@@ -1,0 +1,20 @@
+Required Notice: Copyright (c) 2026 Shenglong Liu (Ldsystem) (https://github.com/Ldsystem/work-bundle-release)
+
+WorkBundle is licensed under the PolyForm Noncommercial License 1.0.0
+(https://polyformproject.org/licenses/noncommercial/1.0.0).
+For commercial licensing inquiries, please contact the copyright holder via the
+repository above.
+
+University, Educational, and Research Use:
+- Under the "Noncommercial Organizations" and "Personal Uses" provisions of PolyForm Noncommercial
+  License 1.0.0, universities, schools, educational institutions, public research organizations,
+  faculty, and students are expressly permitted to use and internally distribute WorkBundle
+  free of charge for teaching, study, and research (regardless of funding source), provided that
+  distributed copies retain LICENSE and the "Required Notice:" line above.
+- Institutions that require a written educational license confirmation for internal IT or
+  procurement compliance may contact the copyright holder via the repository above.
+
+Third-Party Software Notices:
+- Unmodified third-party Python packages and models retain their respective upstream licenses,
+  including file-level MPL-2.0 transitive dependencies (certifi, tqdm) when optional embedding
+  indexing is used.
