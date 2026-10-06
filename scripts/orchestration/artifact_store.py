@@ -647,6 +647,15 @@ def _candidate_pattern(policy: Mapping[str, Any], state: str) -> str:
         _fail(f"Invalid artifact index locator for {policy['name']}: {exc}")
 
 
+def _scoped_identity(
+    policy: Mapping[str, Any], identity: Any, bindings: Mapping[str, Any],
+) -> tuple[Any, ...]:
+    """Lifecycle states share an identity within the catalog's locator namespace."""
+    return (identity, *(bindings.get(item["name"])
+                        for item in policy["relationships"]["bindings"]
+                        if item["name"] in policy["locator"]["variables"]))
+
+
 def _scan_candidates(
     catalog_path: Path, policy: Mapping[str, Any], anchors: Mapping[str, Path],
     states: Any, *, replacement: Path | None = None,
@@ -654,7 +663,7 @@ def _scan_candidates(
     """Declared catalog discovery only; raw identity remains a fact even if schema fails."""
     anchor = Path(anchors[str(policy["anchor"])]).resolve()
     observations: list[dict[str, Any]] = []
-    identities: set[str] = set()
+    identities: set[tuple[Any, ...]] = set()
     for state in states:
         for candidate in sorted(anchor.glob(_candidate_pattern(policy, str(state)))):
             observation: dict[str, Any] = {"path": candidate, "state": str(state), "data": None}
@@ -673,9 +682,10 @@ def _scan_candidates(
                                                    state=str(state), bindings=bindings)
                 if candidate.resolve() != expected:
                     _fail(f"wrong canonical placement: expected {expected}", code="location.noncanonical")
-                if identity in identities:
+                scoped_identity = _scoped_identity(policy, identity, bindings)
+                if scoped_identity in identities:
                     _fail(f"duplicate identity: {identity}", code="identity.duplicate")
-                identities.add(identity)
+                identities.add(scoped_identity)
                 observation["bindings"] = bindings
             except (OSError, SystemExit) as exc:
                 diagnostic = dict(getattr(exc, "diagnostic", None) or {"code": "read.io"})
@@ -690,6 +700,7 @@ def _check_target_conflicts(
 ) -> None:
     conflicts: list[dict[str, Any]] = []
     occupied_states: set[Path] = set()
+    target_identity = _scoped_identity(policy, identity, bindings)
     # These are exact catalog-owned locations, not identities inferred from discovery names.
     for state in policy["lifecycle"]["states"]:
         candidate = canonical_artifact_path(policy, anchors, identity=identity,
@@ -708,8 +719,10 @@ def _check_target_conflicts(
         if data is None:
             continue  # An unreadable current target can be repaired; unrelated names confer no identity.
         actual = data.get(policy["identity"]["field"])
+        actual_bindings = {item["name"]: data.get(item["field"])
+                           for item in policy["relationships"]["bindings"]}
         code = None
-        if candidate != target and actual == identity:
+        if candidate != target and _scoped_identity(policy, actual, actual_bindings) == target_identity:
             code = "target.identity-conflict"
         elif candidate == target:
             if actual is not None and actual != identity:

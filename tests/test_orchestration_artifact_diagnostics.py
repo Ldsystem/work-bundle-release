@@ -19,6 +19,55 @@ from test_orchestration_stage5_current_path import _ordinary_executor_semantics,
 CURRENT_CATALOG = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
 
 
+@pytest.mark.parametrize("family", ["phase", "task"])
+def test_plan_local_ids_can_be_indexed_across_independent_plans(tmp_path: Path, family: str) -> None:
+    policy = family_policy(load_catalog(CURRENT_CATALOG), family)
+    anchors = {"workspace_root": tmp_path}
+    for plan_id in ("plan-first", "plan-second"):
+        data = {**_current_family_payload(family), "plan_id": plan_id}
+        bindings = validate_artifact(policy, data, catalog_path=CURRENT_CATALOG, derive_bindings=True)
+        path = canonical_artifact_path(policy, anchors, identity=data["id"], state="archived", bindings=bindings)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(serialize_artifact(policy, data))
+    result = rebuild_index(CURRENT_CATALOG, family, anchors)
+    rows = [json.loads(line) for line in Path(result["path"]).read_text().splitlines()]
+    assert result["count"] == 2
+    assert {row["plan_id"] for row in rows} == {"plan-first", "plan-second"}
+
+
+def test_writer_scopes_local_identity_to_locator_namespace(tmp_path: Path) -> None:
+    catalog = _temporary_catalog(tmp_path)
+    document = yaml.safe_load(catalog.read_text())
+    document["families"][0]["locator"] = {
+        "template": "artifacts/{state}/{parent}/{id}.yaml", "variables": ["state", "parent", "id"],
+    }
+    catalog.write_text(yaml.safe_dump(document))
+    anchors = {"workspace_root": tmp_path}
+    for parent in ("parent-001", "parent-002"):
+        result = write_artifact(catalog, "note", anchors,
+                                {"id": "note-001", "parent_id": parent, "value": "ok"},
+                                state="active", bindings={"parent": parent})
+        assert result["index_effect"] == "rebuilt"
+    rows = [json.loads(line) for line in (tmp_path / "artifacts/index.jsonl").read_text().splitlines()]
+    assert len(rows) == 2
+    with pytest.raises(SystemExit, match="target conflict"):
+        write_artifact(catalog, "note", anchors,
+                       {"id": "note-001", "parent_id": "parent-001", "value": "conflict"},
+                       state="archived", bindings={"parent": "parent-001"})
+
+
+def test_relationship_outside_locator_does_not_change_identity_namespace(tmp_path: Path) -> None:
+    catalog = _temporary_catalog(tmp_path)
+    anchors = {"workspace_root": tmp_path}
+    write_artifact(catalog, "note", anchors,
+                   {"id": "note-001", "parent_id": "parent-001", "value": "ok"},
+                   state="active", bindings={"parent": "parent-001"})
+    with pytest.raises(SystemExit, match="target conflict"):
+        write_artifact(catalog, "note", anchors,
+                       {"id": "note-001", "parent_id": "parent-002", "value": "conflict"},
+                       state="archived", bindings={"parent": "parent-002"})
+
+
 def _current_family_payload(family: str) -> dict:
     reference = {"id": "task-stage5", "sha256": "1" * 64}
     knowledge = {"action": "none", "reason": "Mechanical storage fixture."}
