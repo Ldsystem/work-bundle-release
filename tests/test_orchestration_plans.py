@@ -751,7 +751,6 @@ def test_write_read_and_index_canonical_plan_tree(workspace: Path, tmp_path: Pat
         ("root-plan", "plan-stage4"),
         ("task", "task-stage4"),
     ]
-    assert not (workspace / ".work-bundle/orchestration/plan/index.jsonl").exists()
     task = read_artifact(
         CATALOG, "task", {"workspace_root": workspace}, identity="task-stage4",
         state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"},

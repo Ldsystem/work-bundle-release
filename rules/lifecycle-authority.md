@@ -30,7 +30,7 @@ Keep accepted execution authority compact and monotonic so later lifecycle consu
 
 - Do not generate `.mdc` files.
 - Do not include raw logs or secrets.
-- Do not replay transient acceptance evidence or historical handoff chains after the compact accepted result exists.
+- Do not replay transient acceptance evidence after the compact accepted result exists.
 - Do not make status-only lifecycle progression or append-only evidence records create new plan authority, repeat acceptance, or rerun an otherwise current terminal validation.
 
 ## Validation

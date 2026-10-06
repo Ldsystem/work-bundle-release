@@ -62,7 +62,7 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 
 When registry data is used:
 
-- Read `~/.work-bundle/bootstrap.yaml` and resolve project data through its `project_registry` path. Do not advertise `KS_PROJECT_REGISTRY` or `--registry-file` as overrides; current registry resolution uses bootstrap authority.
+- Read `~/.work-bundle/bootstrap.yaml` and resolve project data through its `project_registry` path.
 - Treat registry data as local runtime state, not durable knowledge.
 
 ### Embedding-export exclusions

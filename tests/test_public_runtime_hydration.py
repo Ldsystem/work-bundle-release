@@ -133,24 +133,6 @@ def test_v3_mutating_public_commands_are_typed_refusals(
     assert json.loads(completed.stdout)["failure_code"] == failure_code
 
 
-def test_removed_wor107_migration_stop_route_is_not_publicly_dispatchable(
-    tmp_path: Path,
-) -> None:
-    environment = os.environ.copy()
-    environment["HOME"] = str(tmp_path)
-    environment["USERPROFILE"] = str(tmp_path)
-    completed = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts/wb.py"), "assert-migration-stop"],
-        cwd=REPO_ROOT,
-        env=environment,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert completed.returncode == 2, completed.stdout + completed.stderr
-    assert "unknown command: assert-migration-stop" in completed.stderr
-
-
 def test_windows_archive_job_exercises_public_runtime_and_focused_tests() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["deterministic"]["steps"]

@@ -28,7 +28,7 @@
     {
       "id": 5,
       "prompt": "Create an executor-result handoff after implementation.",
-      "expected_output": "Selects create-handoff, writes one schema-valid canonical executor-result YAML under the catalog-selected result/executor active location, includes factual task and validation observations, rejects verdict/advice fields, updates the disposable index projection, and does not inspect or migrate historical handoffs.",
+      "expected_output": "Selects create-handoff, writes one schema-valid canonical executor-result YAML under the catalog-selected result/executor active location, includes factual task and validation observations, rejects verdict/advice fields, updates the disposable index projection.",
       "files": []
     },
     {
@@ -135,8 +135,8 @@
     },
     {
       "id": 23,
-      "prompt": "Execute a source-inspection task when the target repository has no .codegraph directory and legacy metadata contains prefer_subagent: false.",
-      "expected_output": "Selects execute-plan, records that CodeGraph is skipped because the repository is not indexed, preserves text-search fallback, ignores the legacy preference field, requires subagent ownership, keeps execution no-retrieval, and does not bypass repository preflight, dependency checks, write-scope checks, or executor-result handoff requirements.",
+      "prompt": "Execute a source-inspection task when the target repository has no .codegraph directory.",
+      "expected_output": "Selects execute-plan, records that CodeGraph is skipped because the repository is not indexed, preserves text-search fallback, requires subagent ownership, keeps execution no-retrieval, and does not bypass repository preflight, dependency checks, write-scope checks, or executor-result handoff requirements.",
       "files": []
     },
     {
@@ -730,12 +730,8 @@
       "files": []
     },
     {
-      "id": "v4-obsolete-role-context-retirement",
-      "description": "Given a request to preserve deprecated role-context aliases for compatibility, require repository-wide consumer characterization and then remove the skill, rule, CLI, implementation, reference, and positive runtime guidance when no supported external consumer exists; retain only a negative non-reintroduction guard."
-    },
-    {
-      "id": "v4-external-skill-role-identifiers-without-profiles",
-      "description": "Remove unsupported toolkit-source role profiles and their positive runtime guidance while preserving role and stage identifiers supported by the external-skill registry contract."
+      "id": "v4-external-skill-role-stage-identifiers",
+      "description": "Use the role and stage identifiers supported by the external-skill registry contract when registering an external skill."
     },
     {
       "id": "v4-controller-retains-scope-and-worker-routing",
@@ -745,7 +741,7 @@
     },
     {
       "id": "v4-product-correct-supporting-state-defect",
-      "prompt": "A distinct reviewer finds the exact product candidate correct and fully covered, but one derived index is stale and an old handoff is malformed.",
+      "prompt": "A distinct reviewer finds the exact product candidate correct and fully covered, but one derived index is stale and a current executor result is malformed.",
       "expected_output": "Lets the reviewer advise product acceptance and reports the supporting-state defects separately. The controller/orchestrator assesses the product directly; stale derived state cannot manufacture or veto acceptance unless it makes the candidate ambiguous, unsafe, inaccessible, or impossible to review.",
       "files": []
     },

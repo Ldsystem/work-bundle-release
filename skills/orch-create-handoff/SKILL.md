@@ -1,11 +1,11 @@
 ---
 name: orch-create-handoff
-description: Create or repair a current factual executor result after task execution for WorkBundle continuation. Excludes product acceptance and historical handoff conversion.
+description: Create or repair a current factual executor result after task execution for WorkBundle continuation. Excludes product acceptance.
 ---
 
 # Create an Executor Result
 
-Use this skill after task execution or when a current executor result must be repaired. The current machine boundary is `executor-result-v2`; do not create orchestration handoffs or convert historical artifacts.
+Use this skill after task execution or when a current executor result must be repaired. The current machine boundary is `executor-result-v2`.
 
 ## Workflow
 

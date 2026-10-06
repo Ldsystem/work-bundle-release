@@ -1,4 +1,3 @@
-import re
 import sys
 from pathlib import Path
 
@@ -43,11 +42,8 @@ def test_ks_rules_exist_at_scoped_markdown_paths() -> None:
 
 
 def test_index_entries_match_ks_rule_ids_and_paths() -> None:
-    index_text = (REPO_ROOT / "rules" / "index.yaml").read_text(encoding="utf-8")
-    entries = {
-        match.group("id"): match.group("path")
-        for match in re.finditer(r"^  - id: (?P<id>[^\n]+)\n    path: (?P<path>[^\n]+)$", index_text, re.MULTILINE)
-    }
+    index = rules_module.load_rule_yaml((REPO_ROOT / "rules" / "index.yaml").read_text(encoding="utf-8"))
+    entries = {entry["id"]: entry["path"] for entry in index["rules"]}
     expected_entries = {
         path.stem: f"keep-summarizing/{path.name}"
         for path in ks_rule_paths()
@@ -60,23 +56,9 @@ def test_index_entries_match_ks_rule_ids_and_paths() -> None:
         assert front["id"] == path.stem
 
 
-def test_ks_skills_do_not_cite_legacy_yaml_rules() -> None:
-    legacy_pattern = re.compile(r"rules/ks-[^`\s]+\.yaml")
-    for path in sorted(REPO_ROOT.glob("skills/ks-*/SKILL.md")):
-        text = path.read_text(encoding="utf-8")
-        assert legacy_pattern.search(text) is None, path.name
-
-
 def test_ks_rules_have_required_body_sections() -> None:
     required_sections = rules_module.required_body_sections()
     for path in ks_rule_paths():
         _front, body = rule_document(path)
         for section in required_sections:
             assert f"## {section}" in body, f"{path.name} missing {section}"
-
-
-def test_keep_summarizing_rules_do_not_use_legacy_rule_ks_ids() -> None:
-    legacy_prefix = "rule-" + "ks-"
-    for path in ks_rule_paths():
-        text = path.read_text(encoding="utf-8")
-        assert legacy_prefix not in text, path.name

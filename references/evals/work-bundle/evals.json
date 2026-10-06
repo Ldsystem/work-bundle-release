@@ -22,7 +22,7 @@
     {
       "id": 4,
       "prompt": "Migrate an ordinary v3 single-repository workspace whose origin is already unambiguous into metadata v4.",
-      "expected_output": "Uses the explicit migrate-control-plane proposal and accepted apply path, preserves workspace script/index.yaml and credentials/credentials.yaml with protected permissions, publishes portable metadata and its device binding through the owning transaction, and does not create toolkit-source script or role-profile files.",
+      "expected_output": "Uses the explicit migrate-control-plane proposal and accepted apply path, preserves workspace script/index.yaml and credentials/credentials.yaml with protected permissions, publishes portable metadata and its device binding through the owning transaction.",
       "files": []
     },
     {

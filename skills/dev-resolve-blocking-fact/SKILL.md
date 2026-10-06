@@ -11,7 +11,7 @@ Make an agent-owned semantic diagnosis, not another evidence-completeness review
 
 Read the selected blocker and intended specification/plan, then inspect the relevant current source, Git diff, designed files, tests, and observable behavior. Explain whether the implementation fulfills the intended requirements. Passing tests alone do not establish this; an untested requirement or incorrect test oracle may expose a real gap.
 
-MUST NOT use evidence-version differences, missing receipts/handoffs/stored execution or review records, historical reviewer chains, or other execution-evidence bookkeeping gaps as reasons to reject implementation, retain its blocker, or demand repair. MUST NOT regenerate those artifacts, replay execution, or request a confirming review for this diagnosis. Do not invent historical acceptance.
+MUST NOT use evidence-version differences, missing executor results or stored review records, or other execution-evidence bookkeeping gaps as reasons to reject implementation, retain its blocker, or demand repair. MUST NOT regenerate those artifacts, replay execution, or request a confirming review for this diagnosis. Do not invent historical acceptance.
 
 This exclusion does not excuse broken product behavior: if the specified product itself processes evidence, a demonstrated failure of that feature is still an implementation defect.
 

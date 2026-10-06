@@ -28,7 +28,6 @@ Keep every current orchestration artifact in its canonical role and keep structu
 ## Must Not
 
 - Do not merge artifact roles, reconstruct authority from history, create compatibility sidecars, let structural helpers decide correctness or acceptance, treat reviewer advice as an automatic acceptance/rejection command, or act on reviewer-proposed scope expansion without controller/orchestrator assessment and any required user decision.
-- Do not read, migrate, or rewrite historical orchestration artifacts during current-path work.
 
 ## Validation
 

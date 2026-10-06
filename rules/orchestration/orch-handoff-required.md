@@ -24,7 +24,7 @@ Require one canonical factual executor result for safe continuation without gran
 
 ## Must Not
 
-- Do not create current orchestration handoffs, inspect or convert historical instances, infer identity from filenames, or use embedded legacy status.
+- Do not infer executor-result identity or lifecycle state from filenames; use the maintained catalog, schema, and canonical location.
 - Do not put verdicts, acceptance, repair advice, final-audit conclusions, or knowledge-write authorization in executor results.
 
 ## Validation

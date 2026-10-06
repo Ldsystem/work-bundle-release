@@ -24,7 +24,7 @@ Keep completion claims evidence-bound without turning mechanical closure checks 
 
 ## Must Not
 
-- Do not reuse stale evidence or substitute executor assertions or historical handoff replay.
+- Do not reuse stale evidence or substitute executor assertions for claim-relevant observations.
 - Do not turn partial evidence into a broader passing, fixed, or complete claim.
 - Do not let a deterministic helper, post-write check, supporting-state defect, or ceremony manufacture or veto semantic correctness when the product remains reviewable.
 - Do not make a terminal claim while required durable knowledge remains unresolved.

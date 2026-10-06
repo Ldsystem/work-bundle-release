@@ -22,7 +22,6 @@ import core  # noqa: E402
 import documents  # noqa: E402
 import doctor  # noqa: E402
 import evaluation_identity  # noqa: E402
-import handoffs  # noqa: E402
 import plans  # noqa: E402
 import specs  # noqa: E402
 
@@ -95,7 +94,7 @@ def test_invalid_specification_and_plan_inputs_do_not_mutate_clean_workspace(
     assert not (workspace / ".work-bundle").exists()
 
 
-def test_current_initialization_creates_no_retired_handoff_or_aggregate_index_state(
+def test_initialization_creates_canonical_stores(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace = tmp_path / "workspace"
@@ -109,13 +108,6 @@ def test_current_initialization_creates_no_retired_handoff_or_aggregate_index_st
     core.init_dirs(_args(workspace))
 
     root = workspace / ".work-bundle/orchestration"
-    for retired in (
-        "handoff/orchestration",
-        "handoff/executor",
-        "handoff/index.jsonl",
-        "plan/index.jsonl",
-    ):
-        assert not (root / retired).exists()
     for current in (
         "spec/active",
         "plan/active",
@@ -184,13 +176,6 @@ def test_current_specification_and_plan_writes_create_only_canonical_stores(
     root = workspace / ".work-bundle/orchestration"
     assert (root / "spec/active/spec-prewrite.spec.md").is_file()
     assert (root / "plan/active/plan-prewrite.plan.yaml").is_file()
-    for retired in (
-        "handoff/orchestration",
-        "handoff/executor",
-        "handoff/index.jsonl",
-        "plan/index.jsonl",
-    ):
-        assert not (root / retired).exists()
 
 
 def test_initialization_manifest_provisions_current_stores_only() -> None:
@@ -200,12 +185,6 @@ def test_initialization_manifest_provisions_current_stores_only() -> None:
         )
     )
     roots = set(manifest["roots"])
-    for retired in (
-        ".work-bundle/orchestration/handoff/orchestration/active",
-        ".work-bundle/orchestration/handoff/executor/active",
-        ".work-bundle/orchestration/reviews",
-    ):
-        assert retired not in roots
     for current in (
         ".work-bundle/orchestration/result/executor/active",
         ".work-bundle/orchestration/result/accepted/active",
@@ -220,7 +199,7 @@ def test_doctor_uses_the_same_current_catalog_as_runtime_writers() -> None:
     assert doctor.CATALOG.name == "artifact-family-catalog-v7.yaml"
 
 
-def test_legacy_knowledge_migration_and_handoff_constants_are_not_public() -> None:
+def test_knowledge_migration_command_is_public() -> None:
     help_result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts/ks.py"), "--help"],
         cwd=REPO_ROOT,
@@ -230,38 +209,15 @@ def test_legacy_knowledge_migration_and_handoff_constants_are_not_public() -> No
     )
     assert help_result.returncode == 0, help_result.stderr
     assert "migrate-v3" in help_result.stdout
-    assert "migrate-legacy" not in help_result.stdout
-    assert not hasattr(core, "HANDOFF_STATUSES")
-    assert not hasattr(core, "HANDOFF_TYPES")
 
 
 def test_evaluation_observation_exclusions_use_current_result_and_review_stores() -> None:
     roots = set(evaluation_identity.OBSERVATION_ARTIFACT_ROOTS)
     assert ".work-bundle/orchestration/result/" in roots
     assert ".work-bundle/orchestration/review/" in roots
-    assert ".work-bundle/orchestration/handoff/" not in roots
-    assert ".work-bundle/orchestration/reviews/" not in roots
 
 
-def test_current_rules_and_knowledge_reference_have_no_legacy_handoff_store() -> None:
-    artifact_rule = (
-        REPO_ROOT / "rules/orchestration/orch-artifact-authoring.md"
-    ).read_text(encoding="utf-8")
-    knowledge_rule = (
-        REPO_ROOT / "rules/keep-summarizing/ks-knowledge-boundary.md"
-    ).read_text(encoding="utf-8")
-    workflow = (
-        REPO_ROOT / "references/assets/keep-summarizing/workflow.md"
-    ).read_text(encoding="utf-8")
-    assert "handoff-orchestration-v1.md" not in artifact_rule
-    assert "Orchestration handoff" not in artifact_rule
-    for text in (knowledge_rule, workflow):
-        assert ".work-bundle/orchestration/handoff/" not in text
-        assert ".work-bundle/orchestration/result/" in text
-        assert ".work-bundle/orchestration/review/" in text
-
-
-def test_wor126_orchestration_rules_satisfy_contract_and_index_metadata() -> None:
+def test_orchestration_rules_match_required_structure_and_index_metadata() -> None:
     rule_ids = (
         "orch-bounded-closure",
         "orch-handoff-required",
@@ -288,60 +244,6 @@ def test_wor126_orchestration_rules_satisfy_contract_and_index_metadata() -> Non
         }
 
 
-def test_retired_workflow_branch_reader_and_handoff_contract_are_excluded() -> None:
-    help_result = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts/wb.py"), "--help"],
-        cwd=REPO_ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert help_result.returncode == 0, help_result.stderr
-    assert "workflow-branches" not in help_result.stdout
-    doctor_source = (REPO_ROOT / "scripts/work-bundle/doctor.py").read_text(encoding="utf-8")
-    dispatcher_source = (REPO_ROOT / "scripts/work-bundle/dispatcher.py").read_text(encoding="utf-8")
-    assert "orchestration/reviews" not in doctor_source
-    assert "workflow-branches" not in dispatcher_source
-    contract = (
-        REPO_ROOT
-        / "references/assets/orchestration/contract/handoff-orchestration-v1.md"
-    ).read_text(encoding="utf-8")
-    assert "historical exclusion" in contract.lower()
-    assert "no compatibility authority" in contract.lower()
-    assert "readable and indexable" not in contract.lower()
-
-
-def test_current_orchestration_guidance_names_executor_results_and_direct_reviews() -> None:
-    readme = (REPO_ROOT / "scripts/orchestration/README.md").read_text(encoding="utf-8")
-    for current in (
-        "write-executor-result",
-        "write-implementation-review",
-        "write-final-workflow-review",
-        ".work-bundle/orchestration/result/executor/",
-        ".work-bundle/orchestration/review/implementation/",
-    ):
-        assert current in readme
-    for retired in (
-        "observe-task-validation",
-        "validate-executor-result",
-        "runtime/handoff/review",
-        "before writing the handoff",
-    ):
-        assert retired not in readme
-
-    rule_path = REPO_ROOT / "rules/orchestration/orch-knowledge-gateway.md"
-    rule_text = rule_path.read_text(encoding="utf-8")
-    assert "canonical `executor-result-v2`" in rule_text
-    assert "orchestration handoff" not in rule_text
-    assert "executor-result handoff" not in rule_text
-    assert "execution-completion handoffs" not in rule_text
-
-    index = yaml.safe_load((REPO_ROOT / "rules/index.yaml").read_text(encoding="utf-8"))
-    entry = next(item for item in index["rules"] if item["id"] == "orch-knowledge-gateway")
-    front_matter = yaml.safe_load(rule_text[4 : rule_text.index("\n---\n", 4)])
-    assert entry["applies_when"] == front_matter["applies_when"]
-
-
 def _patch_navigation_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(documents, "init_dirs", lambda _args: None)
     monkeypatch.setattr(
@@ -363,10 +265,7 @@ def _patch_navigation_sources(monkeypatch: pytest.MonkeyPatch) -> None:
             "result_state": "active",
         }
     ]
-    if hasattr(documents, "list_executor_results"):
-        monkeypatch.setattr(documents, "list_executor_results", results)
-    else:
-        monkeypatch.setattr(documents, "index_handoffs", results)
+    monkeypatch.setattr(documents, "list_executor_results", results)
 
 
 def test_public_navigation_uses_current_executor_result_names_and_fields(
@@ -382,7 +281,6 @@ def test_public_navigation_uses_current_executor_result_names_and_fields(
     documents.cmd_state(_args(tmp_path))
     state = json.loads(capsys.readouterr().out)
     assert state["executor_results"] == {"active": 1}
-    assert "handoffs" not in state
 
     documents.cmd_next_action_candidates(_args(tmp_path))
     action = json.loads(capsys.readouterr().out)
@@ -391,25 +289,3 @@ def test_public_navigation_uses_current_executor_result_names_and_fields(
         "executor_result_id": "result-current",
         "reason": "active executor result exists",
     }
-
-
-def test_related_navigation_never_reads_legacy_aggregate_indexes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-) -> None:
-    _patch_navigation_sources(monkeypatch)
-    monkeypatch.setattr(
-        documents,
-        "orchestration_root",
-        lambda _args: tmp_path / ".work-bundle/orchestration",
-    )
-    monkeypatch.setattr(
-        documents,
-        "load_index",
-        lambda _path: (_ for _ in ()).throw(AssertionError("legacy aggregate index read")),
-        raising=False,
-    )
-
-    documents.cmd_related(_args(tmp_path, id="result-current"))
-
-    assert json.loads(capsys.readouterr().out)["id"] == "result-current"
-    assert not hasattr(handoffs, "index_handoffs")

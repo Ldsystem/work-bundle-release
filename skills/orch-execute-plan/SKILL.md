@@ -27,7 +27,7 @@ If execution exposes a bounded plan-task allocation defect, the worker reports i
 
 Cross-phase entry consumes the upstream delivery task's current accepted result through its ordinary task dependency. After accepting delivery, surface the snapshot and concise invocation to the user and continue asynchronously. Later feedback returns to the affected authority closure unless evidence proves broader impact; do not introduce a phase reviewer, phase receipt, or user wait state.
 
-Executor results must not contain product verdicts, recommended repair strategy, final-audit conclusions, or knowledge-write authorization. Missing historical records, indexes, or handoffs do not become product findings.
+Executor results must not contain product verdicts, recommended repair strategy, final-audit conclusions, or knowledge-write authorization. Missing supporting-state records or indexes do not become product findings.
 
 ## Self-check
 

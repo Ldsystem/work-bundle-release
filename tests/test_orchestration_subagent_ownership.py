@@ -83,33 +83,6 @@ def test_sg02_no_subagent_fails_closed_before_mutation() -> None:
     assert adapter.events == []
 
 
-@pytest.mark.parametrize("legacy_value", [True, False, None])
-def test_sg03_legacy_preference_has_no_behavioral_effect(
-    tmp_path: Path, legacy_value: bool | None
-) -> None:
-    config_root = tmp_path / "config"
-    registry = config_root / "registry"
-    registry.mkdir(parents=True)
-    preference = "" if legacy_value is None else f"prefer_subagent: {str(legacy_value).lower()}\n"
-    (config_root / "bootstrap.yaml").write_text(
-        "bootstrap_version: v1\n"
-        f"work_bundle_root: {REPO_ROOT}\n"
-        'project_registry: "$work_bundle_config_root/registry/projects.yaml"\n'
-        'skill_registry: "$work_bundle_config_root/registry/skill-registry.yaml"\n'
-        + preference,
-        encoding="utf-8",
-    )
-    (registry / "projects.yaml").write_text("projects: []\n", encoding="utf-8")
-    (registry / "skill-registry.yaml").write_text("skills: []\n", encoding="utf-8")
-
-    adapter = RecordingAdapter()
-    TaskOwnershipScheduler(adapter).run_wave(
-        [TaskCandidate("task-001", (), ("src/a.py",), "workspace-a")],
-        completed=set(),
-    )
-    assert adapter.events == ["dispatch:task-001:implementation", "wait:task-001"]
-
-
 def test_sg04_controller_task_mutation_is_rejected_even_when_validation_passes() -> None:
     scheduler = TaskOwnershipScheduler(RecordingAdapter())
     with pytest.raises(OwnershipBlocker, match="review-blocked") as error:

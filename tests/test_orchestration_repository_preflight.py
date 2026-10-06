@@ -415,7 +415,7 @@ def test_resolution_excludes_orchestration_artifacts_and_falls_through_to_source
     task.write_text(
         "---\n"
         "target_files:\n"
-        "  - .work-bundle/orchestration/handoff/index.jsonl\n"
+        "  - .work-bundle/orchestration/result/executor/active/result-current.executor-result.yaml\n"
         "source_files:\n"
         "  - .work-bundle/orchestration/spec/active/spec.md\n"
         f"  - {source / 'tracked.txt'}\n"

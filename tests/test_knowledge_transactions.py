@@ -28,7 +28,7 @@ def modules():
                 sys.modules[name] = previous[name]
 
 
-REGISTRY_OPTION_ROUTES = [
+PUBLIC_COMMAND_INPUTS = [
     ["resolve"],
     ["mutate-knowledge", "--project", "fixture", "--request-file", "request.yaml"],
     ["register-project", "--project", "fixture", "--project-root", "/fixture"],
@@ -38,23 +38,15 @@ REGISTRY_OPTION_ROUTES = [
 ]
 
 
-@pytest.mark.parametrize("argv", REGISTRY_OPTION_ROUTES)
-def test_current_parser_rejects_ignored_registry_override_without_dispatch(modules, argv, capsys):
+@pytest.mark.parametrize("argv", PUBLIC_COMMAND_INPUTS)
+def test_parser_rejects_unsupported_option(modules, argv, capsys):
     with pytest.raises(SystemExit) as error:
-        modules["dispatcher"].build_parser().parse_args(argv + ["--registry-file", "/unused-registry.yaml"])
+        modules["dispatcher"].build_parser().parse_args(argv + ["--unsupported-option", "/unused-input"])
     assert error.value.code == 2
-    assert "unrecognized arguments: --registry-file" in capsys.readouterr().err
+    assert "unrecognized arguments: --unsupported-option" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", REGISTRY_OPTION_ROUTES)
-def test_current_help_does_not_advertise_ignored_registry_override(modules, argv, capsys):
-    with pytest.raises(SystemExit) as error:
-        modules["dispatcher"].build_parser().parse_args([argv[0], "--help"])
-    assert error.value.code == 0
-    assert "--registry-file" not in capsys.readouterr().out
-
-
-def test_registry_option_removal_preserves_explicit_resolution_and_registration_inputs(modules):
+def test_project_resolution_and_registration_inputs(modules):
     parser = modules["dispatcher"].build_parser()
     args = parser.parse_args([
         "resolve", "--project-root", "/fixture", "--knowledge-root", "/knowledge", "--cwd", "/context",

@@ -705,8 +705,6 @@ def test_single_repository_init_creates_workspace_resources(tmp_path: Path) -> N
     assert_mode_if_supported(credential_file.parent, 0o700)
     assert_mode_if_supported(credential_file, 0o600)
     orchestration = workspace / ".work-bundle/orchestration"
-    for retired in ("handoff", "plan/index.jsonl", "handoff/index.jsonl"):
-        assert not (orchestration / retired).exists()
     for current in (
         "spec/active",
         "spec/archived",

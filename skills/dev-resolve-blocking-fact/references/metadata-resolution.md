@@ -12,11 +12,11 @@ A resolution is a later fact, not a rewrite of why the earlier flow closed with 
 
 ## Admit a concrete repair
 
-Diagnosis itself is read-only and needs no ordinary execution admission. Once an actual defect is established, choose the repair path by its scope, not by the old flow's version or missing receipts.
+Diagnosis itself is read-only and needs no ordinary execution admission. Once an actual defect is established, choose the repair path by its scope, not by execution-evidence bookkeeping gaps.
 
 For an authorized repair while the blocker remains active, preserve an exact metadata backup and use the existing `orchestration_control.implementation_exemptions` list. Add only the selected `blocker_id`, the actual repair `flow_id`, `status: active`, and the scoped operator authority. Keep the blocker active until its implementation is resolved. Use the same flow ID at ordinary dispatch; do not relabel execution as diagnosis/finalization. An exhausted origin flow stays exhausted—an explicitly authorized remediation flow is distinct, not a reset of its counter.
 
-Unrelated active blockers still apply. If one prevents dispatch, report that specific authority restriction; do not clear it or broaden the exemption. Missing historical receipts for the selected target are never a reason to create more repair work.
+Unrelated active blockers still apply. If one prevents dispatch, report that specific authority restriction; do not clear it or broaden the exemption. Missing execution-evidence records for the selected target are never a reason to create more repair work.
 
 On abort, restore the backed-up selected blocker and retire only the owned exemption, preserving newer unrelated metadata. On successful repair, retire the exemption and apply the new semantic resolution; if a restoration helper is used, restore first so it cannot overwrite that new resolution. Do not restore the whole metadata file over concurrent changes.
 

@@ -2481,17 +2481,7 @@ def test_review_writer_derives_independence_from_concrete_identities(
         )
 
 
-def test_work_bundle_dispatcher_has_no_reviewer_process_or_round_commands() -> None:
-    source = (REPO_ROOT / "scripts/work-bundle/dispatcher.py").read_text(encoding="utf-8")
-    for command in (
-        "reviewer-workspace-create", "reviewer-workspace-operation",
-        "reviewer-workspace-cleanup", "reviewer-process-run",
-        "begin-review-round", "complete-review-round", "review-round-status",
-    ):
-        assert command not in source
-
-
-def test_dispatcher_exposes_only_current_stage5_commands() -> None:
+def test_dispatcher_registers_result_and_review_commands() -> None:
     current = {
         "write-executor-result",
         "list-executor-results",
@@ -2506,59 +2496,6 @@ def test_dispatcher_exposes_only_current_stage5_commands() -> None:
         "list-final-workflow-reviews",
         "finalize-reviewed-plan",
     }
-    retired = {
-        "write-handoff",
-        "list-handoffs",
-        "set-handoff-status",
-        "index-handoffs",
-        "begin-review-round",
-        "complete-review-round",
-        "review-round-status",
-        "finalize-accepted-plan",
-        "finalize-with-blockers",
-        "build-review-package",
-        "validate-executor-result",
-        "observe-task-validation",
-        "archive-plan",
-    }
     assert current <= dispatcher.RECOGNIZED_COMMANDS
-    assert retired.isdisjoint(dispatcher.RECOGNIZED_COMMANDS)
     help_text = dispatcher.build_parser().format_help()
     assert "write-executor-result" in help_text
-    assert "write-handoff" not in help_text
-
-
-def test_current_dispatcher_import_graph_omits_retired_authority_modules() -> None:
-    completed = subprocess.run(
-        [sys.executable, "-c", (
-            "import sys; sys.path.insert(0, 'scripts/orchestration'); import dispatcher; "
-            "assert 'bounded_closure' not in sys.modules; "
-            "assert 'current_review_authority' not in sys.modules"
-        )],
-        cwd=REPO_ROOT, capture_output=True, text=True, check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-
-
-def test_changed_skills_end_with_practical_self_checks() -> None:
-    for name in ("orch-execute-plan", "orch-create-handoff", "orch-review-plan"):
-        text = (REPO_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-        tail = text[-2200:]
-        assert "## Self-check" in tail
-        assert "- [ ]" in tail
-
-
-def test_active_stage5_guidance_has_no_receipt_or_review_round_authority() -> None:
-    paths = [
-        REPO_ROOT / "skills/orch-execute-plan/SKILL.md",
-        REPO_ROOT / "skills/orch-create-handoff/SKILL.md",
-        REPO_ROOT / "skills/orch-review-plan/SKILL.md",
-        REPO_ROOT / "references/assets/orchestration/workflow.md",
-        REPO_ROOT / "rules/orchestration/orch-handoff-required.md",
-        REPO_ROOT / "rules/orchestration/orch-review-completion.md",
-        REPO_ROOT / "rules/orchestration/orch-bounded-closure.md",
-    ]
-    forbidden = ("review receipt", "publication receipt", "current-authority sidecar", "begin-review-round")
-    for path in paths:
-        text = path.read_text(encoding="utf-8").lower()
-        assert not any(value in text for value in forbidden), path

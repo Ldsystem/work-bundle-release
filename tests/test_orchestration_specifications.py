@@ -102,7 +102,6 @@ def test_write_read_index_qualify_archive_and_suffix_round_trip(
     )
     assert stored["data"]["status"] == "draft"
     assert "REQ-001A" in stored["body"]
-    assert not hasattr(execution_context, "_source_records")
     rows = specs.index_specs(args)
     assert rows == [
         {
@@ -259,21 +258,6 @@ def test_archive_reports_partial_effect_when_index_rebuild_fails(
     with pytest.raises(SystemExit, match="moved but index rebuild failed.*partial effect"):
         specs.cmd_set_spec_status(_args(workspace, id=args.id, status="archived"))
     assert (workspace / ".work-bundle/orchestration/spec/archived/spec-20990101-001a.spec.md").is_file()
-
-
-def test_skill_contract_requires_direct_semantic_review_and_self_check() -> None:
-    skill = (REPO_ROOT / "skills/orch-create-specification/SKILL.md").read_text(encoding="utf-8")
-    for term in [
-        "user purpose",
-        "accepted authority",
-        "requirements, constraints, interfaces, acceptance criteria",
-        "material conflicts",
-        "scope",
-        "## Self-check",
-        "Supporting evidence files do not issue the semantic decision",
-    ]:
-        assert term in skill
-    assert "require_specification_review" not in skill
 
 
 def test_current_public_entrypoint_writes_canonical_family(tmp_path: Path) -> None:

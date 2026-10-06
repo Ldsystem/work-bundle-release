@@ -9,7 +9,7 @@ Diagnose the maintained orchestration contracts and instruction boundaries read-
 
 ## Workflow
 
-1. Run `python3 scripts/orch.py doctor` through the current public dispatcher. It checks maintained catalog policies, current/retired command registration, required contract references, self-check presence, and evaluation fixture shape. A structural failure is a bounded observation, not a product verdict.
+1. Run `python3 scripts/orch.py doctor` through the current public dispatcher. It checks maintained catalog policies, supported command registration, and the evaluation file's nonempty case-list structure. A structural failure is a bounded observation, not a product verdict.
 2. Inspect only the affected `skills/orch-*/SKILL.md`, `rules/orchestration/`, `references/assets/orchestration/workflow.md`, referenced contracts, and existing orchestration evaluation cases needed to explain the finding. Installation symlink/front-matter checks may use `python3 bin/work-bundle-skill validate` when installation is in diagnosis scope.
 3. As an agent, assess the actual instruction purpose and observable positive, negative, and adjacent request cases. Scripts check fields, references, and fixture structure; they do not select applicability, evaluate meaning, or declare semantic coverage.
 4. Report the exact conflicting instruction/contract and first repair owner. Do not invoke mutation, artifact writers, initialization, installation, or knowledge retrieval as part of doctor.

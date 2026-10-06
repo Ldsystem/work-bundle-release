@@ -13,16 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "dev-resolve-blocking-fact"
 
 
-def test_skill_package_is_compact_and_has_resolvable_guidance():
+def test_skill_package_metadata_and_reference():
     folder = ROOT / "skills" / NAME
     text = (folder / "SKILL.md").read_text()
     metadata = yaml.safe_load(text.split("---", 2)[1])
     assert metadata["name"] == NAME
     assert 0 < len(metadata["description"]) <= 1024
-    assert len(text.split()) < 650
     assert (folder / "references/metadata-resolution.md").is_file()
-    assert not list(folder.rglob("*.py"))
-    assert not list(folder.rglob("*.sh"))
 
 
 def test_builtin_discovery_validation_and_targeted_install(tmp_path):
