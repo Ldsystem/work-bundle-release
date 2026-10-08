@@ -17,7 +17,8 @@ Execute only the task authority supplied by the controller. Use its verified spe
 
 Apply `orch-artifact-authoring`: do not directly create or edit canonical YAML/Markdown under `.work-bundle/orchestration/`, including bootstrap repair. A malformed active result uses its writer; target-affecting conflicts remain strict. If the target is applied while unrelated invalid siblings leave `index_effect: stale`, report diagnostics and return sibling repair to the controller for each sibling's own writer and existing family index rebuild.
 
-For a designated delivery task, publish its canonical immutable phase bundle before writing factual `phase_handoff` evidence. Reuse exact current observations rather than rerunning prepare, startup, tests, signing, or packaging solely because lifecycle state advanced. Preacceptance run authority binds the current candidate and accepted predecessors; after acceptance the runner consumes the exact accepted result and executor handoff. A stale accepted reference never falls back to candidate mode.
+
+Reuse exact current observations while their source, scope, command, and freshness bindings remain unchanged.
 
 ## Controller continuation
 
@@ -25,7 +26,6 @@ When task review is required, the controller sends the exact candidate, complete
 
 If execution exposes a bounded plan-task allocation defect, the worker reports it to the controller. The plan owner repairs the canonical task when authorized, and the controller refreshes the affected brief and review closure. Unaffected qualified tasks and accepted results retain their authority.
 
-Cross-phase entry consumes the upstream delivery task's current accepted result through its ordinary task dependency. After accepting delivery, surface the snapshot and concise invocation to the user and continue asynchronously. Later feedback returns to the affected authority closure unless evidence proves broader impact; do not introduce a phase reviewer, phase receipt, or user wait state.
 
 Executor results must not contain product verdicts, recommended repair strategy, final-audit conclusions, or knowledge-write authorization. Missing supporting-state records or indexes do not become product findings.
 

@@ -35,7 +35,7 @@ def _semantic_shell(family: str) -> dict[str, Any]:
     fields = {
         "specification": "project source_knowledge related_handoffs tags execution_workspace",
         "root-plan": "source_coverage authority strategy phase_index dependency_graph risks validation_strategy completion_criteria knowledge_base_update semantic_loop execution_workspace",
-        "phase": "order source_ids depends_on task_index barriers validation completion_criteria allocated_rules allocated_skills delivery",
+        "phase": "order source_ids depends_on task_index barriers validation completion_criteria allocated_rules allocated_skills",
         "task": "order task_type source_ids source_obligations truth_basis depends_on source_files target_files target_symbols interfaces steps validation evidence_capability completion_criteria methodology executor_profile acceptance_review allocated_rules allocated_skills handoff_contract",
         "executor-result": "result_state summary changes validation_observations unresolved_product_blockers task_fit repository_observations codegraph_observations delegation knowledge_disposition",
         "implementation-review": "scope specification_id authority_identity target implementor_agent_id reviewer reviewed_obligations focused_observations verdict findings",
@@ -141,7 +141,6 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
                 context["task"] = {"id": task_id, "phase_id": phase_id}
                 if family == "executor-result":
                     invocation["phase_id"] = phase_id
-                    context["delivery_task"] = tree["phases"][phase_id].get("delivery", {}).get("task_id") == task_id
     source_ids = list(getattr(args, "source_id", []) or [])
     if len(source_ids) != len(set(source_ids)):
         raise SystemExit("Duplicate scaffold source ID")
@@ -202,8 +201,6 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         semantic["source_ids"] = source_ids
     if family == "task" and source_ids:
         semantic["source_obligations"] = [{"source_id": item, "semantic": "<agent-authored-obligation>"} for item in source_ids]
-    if family == "executor-result" and context.get("delivery_task"):
-        semantic["phase_handoff"] = _placeholder("phase_handoff")
     result = {"artifact_family": requested, "writer_command": command,
               "invocation_inputs": invocation, "semantic_input": semantic,
               "resolved_context": context, "script_owned_fields": sorted(_structural_fields(family))}

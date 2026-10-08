@@ -310,9 +310,6 @@ def _phase_authority_projection(
         )
         if key in value
     }
-    delivery = value.get("delivery")
-    if isinstance(delivery, Mapping) and str(delivery.get("task_id") or "") in task_ids:
-        projected["delivery"] = delivery
     raw_sources = value.get("source_ids")
     if isinstance(raw_sources, list):
         projected["source_ids"] = [

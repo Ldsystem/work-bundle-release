@@ -6,11 +6,9 @@ from execution_context import (
     _dump_yaml,
     _iter_task_bindings,
     _persist_binding,
-    _validate_phase_catalog,
-    _validate_task_catalog,
-    _validate_delivery_graph,
     _validate_phase_dependencies,
     _catalog_repository_ids,
+    _validate_task_processes,
     compile_task_candidate,
     static_plan_task_admission,
 )
@@ -342,7 +340,7 @@ def _current_plan_tasks(
     return tasks
 
 
-def _validate_complete_delivery_candidate(
+def _validate_complete_plan_candidate(
     args: argparse.Namespace, plan: dict[str, object],
     tasks: dict[str, dict[str, object]], *, phase_candidate: dict[str, object] | None = None,
 ) -> None:
@@ -364,11 +362,6 @@ def _validate_complete_delivery_candidate(
     for task_id in tasks:
         _task_dependency_ancestors(tasks, task_id)
     _validate_phase_dependencies(phases)
-    dependencies = {task_id: list(map(str, task["depends_on"])) for task_id, task in tasks.items()}
-    # Authors may declare an intermediate snapshot before adding the final phase.
-    # Qualification performs the final-mode check on the completed canonical tree.
-    _validate_delivery_graph(plan, phases, tasks, dependencies, validate_modes=False,
-                             repository_ids=_catalog_repository_ids(resolve_workspace_root(args)))
 
 
 def _validate_task_shared_authority_before_write(
@@ -689,30 +682,15 @@ def cmd_write_phase(args: argparse.Namespace) -> None:
     today = now_date()
     data = {
         **semantic,
-        "artifact_type": "phase", "schema_version": 2,
+        "artifact_type": "phase", "schema_version": 1,
         "id": args.phase_id, "plan_id": args.plan_id, "name": args.title,
         "status": PLANNED_STATUS,
         "date_created": _creation_date(existing or {}, today),
         "last_updated": today,
     }
     _validate_candidate("phase", data, bindings)
-    delivery = data.get("delivery")
-    if isinstance(delivery, dict):
-        declared_tasks = {
-            str(item.get("id") or "")
-            for item in data.get("task_index", [])
-            if isinstance(item, dict)
-        }
-        delivery_task_id = str(delivery.get("task_id") or "")
-        if delivery_task_id and delivery_task_id not in declared_tasks:
-            raise SystemExit("Phase delivery task must be declared in task_index")
-        catalog = _validate_phase_catalog(data)
-        tasks = _current_plan_tasks(args, str(args.plan_id))
-        repository_ids = _catalog_repository_ids(resolve_workspace_root(args))
-        for task_id, task in tasks.items():
-            if task_id in catalog:
-                _validate_task_catalog(task, catalog[task_id], repository_ids=repository_ids)
-        _validate_complete_delivery_candidate(args, plan, tasks, phase_candidate=data)
+    tasks = _current_plan_tasks(args, str(args.plan_id))
+    _validate_complete_plan_candidate(args, plan, tasks, phase_candidate=data)
     result = write_artifact(
         CATALOG_PATH, "phase", _plan_anchors(args), data, state="active",
         bindings=bindings,
@@ -747,7 +725,7 @@ def _prepare_task_write(
     }
     _validate_candidate("task", data, bindings)
     try:
-        phase = read_artifact(
+        read_artifact(
             CATALOG_PATH,
             "phase",
             _plan_anchors(args),
@@ -759,12 +737,12 @@ def _prepare_task_write(
         raise SystemExit(
             f"Task parent phase is not canonical for plan {args.plan_id}: {args.phase_id}"
         ) from error
-    catalog = _validate_phase_catalog(phase)
-    _validate_task_catalog(data, catalog.get(str(args.task_id), []),
-                           repository_ids=_catalog_repository_ids(resolve_workspace_root(args)))
+    _validate_task_processes(
+        data, repository_ids=_catalog_repository_ids(resolve_workspace_root(args))
+    )
     tasks = _validate_task_dependencies_before_write(args, data)
     _validate_task_shared_authority_before_write(data, plan, tasks)
-    _validate_complete_delivery_candidate(args, plan, tasks)
+    _validate_complete_plan_candidate(args, plan, tasks)
     return data, bindings, existing
 
 
@@ -813,45 +791,11 @@ def cmd_amend_task(args: argparse.Namespace) -> None:
     }, sort_keys=True))
 
 
-def _preflight_phase_cleanup(workspace: Path, plan_id: str, chain: dict[str, object], *, archived: bool = False) -> list[tuple[str, dict[str, object], str]]:
-    """Resolve already-verified accepted handoffs and preflight every target."""
-    from phase_delivery import preflight_cleanup, read_cleaned_state, read_removed_runtime, runtime_paths
-
-    executors = {record["data"]["task_id"]: record["data"]
-                 for record, _bindings, _state in chain["executor_records"]}
-    targets = []
-    for phase_id, phase in chain["tree"]["phases"].items():
-        task_id = phase.get("delivery", {}).get("task_id")
-        if not task_id:
-            continue
-        handoff = executors[task_id].get("phase_handoff")
-        if not isinstance(handoff, dict) or handoff.get("phase_id") != phase_id or handoff.get("delivery_task_id") != task_id:
-            raise SystemExit("Finalization requires the exact accepted delivery phase_handoff")
-        expected = handoff["runtime_bundle"]
-        paths = runtime_paths(workspace, plan_id, phase_id)
-        if any(expected.get(key) != value for key, value in paths.items()):
-            raise SystemExit("Finalization delivery runtime path mismatch")
-        state_path = workspace / paths["state_relative_path"]
-        # All artifacts archived explains post-archive state-removal retry only.
-        if archived and not state_path.exists() and not state_path.is_symlink() and not (workspace / paths["relative_path"]).exists():
-            read_removed_runtime(workspace, plan_id, phase_id, expected=expected)
-            targets.append((phase_id, expected, "removed"))
-            continue
-        state = json.loads(state_path.read_text()) if state_path.is_file() and not state_path.is_symlink() else {}
-        if state.get("state") == "cleaned":
-            checked = read_cleaned_state(workspace, plan_id, phase_id, expected=expected)
-        else:
-            checked = preflight_cleanup(workspace, plan_id, phase_id, reason="finalization", expected=expected)
-        targets.append((phase_id, expected, checked["state"]))
-    return targets
-
-
 def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     """Mechanically archive one exact accepted current plan and release bindings."""
 
     from artifact_store import transition_artifact
     from review_runtime import CURRENT_CATALOG, validate_final_workflow_chain, _reference
-    from phase_delivery import release_bundle, remove_cleaned_state, prune_removed_runtime
 
     anchors = _plan_anchors(args)
     review = _reference(args, "final-workflow-review", str(args.final_review_id), {"plan": str(args.plan_id)})
@@ -981,20 +925,7 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         if destination.exists():
             raise SystemExit(f"Finalization archive destination already exists: {destination}")
 
-    cleanup_targets = _preflight_phase_cleanup(
-        workspace_root, str(args.plan_id), current_chain,
-        archived=all(state == "archived" for state in transition_states.values()),
-    )
     completed_operations: list[dict[str, str]] = []
-    for phase_id, expected, state in cleanup_targets:
-        if state in {"cleaned", "removed"}:
-            continue
-        operation = {"operation": "phase-runtime-cleanup", "phase_id": phase_id}
-        try:
-            release_bundle(workspace_root, str(args.plan_id), phase_id, reason="finalization", expected=expected)
-        except (Exception, SystemExit) as error:
-            _raise_finalization_partial(completed_operations, operation, error)
-        completed_operations.append(operation)
     released = _release_plan_bindings(
         workspace_root,
         str(args.plan_id),
@@ -1027,14 +958,6 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         }
         try:
             rebuild_index(catalog, family, anchors)
-        except (Exception, SystemExit) as error:
-            _raise_finalization_partial(completed_operations, operation, error)
-        completed_operations.append(operation)
-    for phase_id, expected, state in cleanup_targets:
-        operation = {"operation": "phase-runtime-state-remove", "phase_id": phase_id}
-        try:
-            remover = prune_removed_runtime if state == "removed" else remove_cleaned_state
-            remover(workspace_root, str(args.plan_id), phase_id, expected=expected)
         except (Exception, SystemExit) as error:
             _raise_finalization_partial(completed_operations, operation, error)
         completed_operations.append(operation)

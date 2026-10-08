@@ -22,8 +22,8 @@ Diagnose the maintained orchestration contracts and instruction boundaries read-
 - Task review is required only when the task's `acceptance_review.required` is true; an omitted optional review is not a structural defect. Integrated implementation review and final audit keep their allocated scopes.
 - Knowledge-using authoring/review uses the approved gateway; accepted execution workers and execution-completion results consume carried authority without retrieval.
 - Current CodeGraph policy distinguishes indexed source work from `no-index`/`sync-failed` fallback and non-code instruction work.
-- Executor results contain factual scope/observations and no product verdict, repair advice, or knowledge-write authority. Designated delivery tasks alone publish phase handoffs; accepted snapshots surface asynchronously.
-- Delivery/snapshot observation reuse, cleanup, finalization, and historical immutability retain their existing identity-bound procedures. Read-only diagnosis never authorizes those effects.
+- Executor results contain factual scope/observations and no product verdict, repair advice, or knowledge-write authority.
+- Observation reuse, finalization, and historical immutability retain their existing identity-bound procedures. Read-only diagnosis never authorizes those effects.
 
 ## Output
 

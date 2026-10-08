@@ -201,7 +201,7 @@ def test_review_scaffold_exposes_target_contract_without_computing_candidate_or_
     assert "target" not in shell["script_owned_fields"]
 
 
-def test_integrated_review_and_non_delivery_executor_shells_use_current_bindings(
+def test_integrated_review_and_executor_shells_use_current_bindings(
     workspace: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from test_orchestration_stage5_current_path import _write_peer_task
@@ -216,7 +216,7 @@ def test_integrated_review_and_non_delivery_executor_shells_use_current_bindings
     executor = scaffolds.build_scaffold(dispatcher.build_parser().parse_args(
         _argv("executor-result-v2") + ["--task-id", "task-peer"]
     ))
-    assert "phase_handoff" not in executor["semantic_input"]
+    assert executor["invocation_inputs"]["phase_id"] == "phase-stage5"
 
 
 @pytest.mark.parametrize("family", FAMILIES)

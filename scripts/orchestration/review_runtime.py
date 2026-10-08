@@ -277,20 +277,6 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     executor_record = _reference(args, "executor-result", str(executor.get("id")), {"plan": str(args.plan_id), "task": str(args.task_id)})
     if executor_record["digest"] != executor.get("sha256"):
         raise SystemExit("Accepted task result executor digest mismatch")
-    from handoffs import validate_phase_handoff
-    tree = load_canonical_plan_tree(_workspace(args), str(args.plan_id), state="active")
-    phase = tree["phases"][task["phase_id"]]
-    if phase.get("delivery", {}).get("task_id") == str(args.task_id):
-        factual = executor_record["data"]
-        handoff = factual.get("phase_handoff")
-        if (executor_record["state"] != "active" or factual.get("result_state") != "implemented"
-                or factual.get("phase_id") != task["phase_id"]
-                or not isinstance(handoff, dict)):
-            raise SystemExit("Accepted delivery requires a current implemented executor phase_handoff")
-        # read_bundle verifies the exact current task/candidate and every accepted
-        # predecessor. No semantic decision is supplied by the runtime.
-        validate_phase_handoff(_workspace(args), str(args.plan_id), task["phase_id"],
-                               str(args.task_id), handoff, product=product, require_pass=True)
     if review is not None:
         if not isinstance(review, dict):
             raise SystemExit("Accepted task result implementation review reference is invalid")

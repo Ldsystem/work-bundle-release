@@ -170,7 +170,7 @@ fixtures:
     actor: worker
     stage: completion
     observable_signals:
-      prompt: ["Write the allocated factual executor result through write-executor-result. This is not product acceptance and an ordinary task has no phase_handoff."]
+      prompt: ["Write the allocated factual executor result through write-executor-result. This is not product acceptance."]
       artifact: ["executor result"]
     selected_rule_ids: [orch-handoff-required, orch-artifact-authoring]
     carried_rule_ids: [orch-handoff-required, orch-artifact-authoring]

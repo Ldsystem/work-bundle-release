@@ -1289,20 +1289,10 @@ def _task_context(
             PLAN_CATALOG, "task", {"workspace_root": root}, identity=task_id,
             state=state, bindings={"plan": plan_id, "phase": phase_id},
         )
-    phase_record = read_artifact(
+    read_artifact(
         PLAN_CATALOG, "phase", {"workspace_root": root}, identity=phase_id,
         state=state, bindings={"plan": plan_id},
     )
-    accepted_dependencies = []
-    for dependency_phase in phase_record["data"].get("depends_on", []):
-        upstream = read_artifact(
-            PLAN_CATALOG, "phase", {"workspace_root": root}, identity=str(dependency_phase),
-            state=state, bindings={"plan": plan_id},
-        )["data"]
-        delivery_task = upstream.get("delivery", {}).get("task_id")
-        if delivery_task and delivery_task in task_data.get("depends_on", []):
-            accepted_dependencies.append(delivery_task)
-    args._accepted_dependencies = sorted(set(accepted_dependencies))
     source_paths = _resolve_spec_paths(root, task_data, plan_data)
     records = source_obligation_records(task_data, label="Canonical task")
     for source_path in source_paths:
@@ -1514,41 +1504,6 @@ def static_task_brief(root: Path, task_path: Path) -> dict[str, Any]:
     return compile_task_authority(root, task_path)
 
 
-def _validate_phase_catalog(phase: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """Check declared catalog accounting without deciding test applicability."""
-
-    delivery = phase.get("delivery")
-    if not isinstance(delivery, dict):
-        return {}
-    declared = {str(row["id"]) for row in phase["task_index"]}
-    catalog = delivery["test_catalog"]
-    if delivery["mode"] == "final" and not catalog:
-        return {}
-    by_task: dict[str, list[dict[str, Any]]] = {}
-    test_ids: set[str] = set()
-    for row in catalog:
-        task_id = str(row["task_id"])
-        if task_id not in declared:
-            raise SystemExit(f"Phase delivery test_catalog references an unknown task: {task_id}")
-        by_task.setdefault(task_id, []).append(row)
-        if row["disposition"] == "executable":
-            test_id = str(row["test_id"])
-            if test_id in test_ids:
-                raise SystemExit(f"Phase delivery test_catalog has duplicate executable test ID: {test_id}")
-            test_ids.add(test_id)
-        elif not str(row["reason"]).strip():
-            raise SystemExit(f"Phase delivery test_catalog not_applicable reason is empty: {task_id}")
-    if set(by_task) != declared:
-        raise SystemExit("Phase delivery test_catalog must account for every task")
-    for task_id, rows in by_task.items():
-        excluded = [row for row in rows if row["disposition"] == "not_applicable"]
-        if excluded and len(excluded) != len(rows):
-            raise SystemExit(f"Phase delivery test_catalog mixes executable and not_applicable: {task_id}")
-        if len(excluded) > 1:
-            raise SystemExit(f"Phase delivery test_catalog has multiple not_applicable rows: {task_id}")
-    return by_task
-
-
 def _catalog_repository_ids(root: Path) -> set[str] | None:
     if not (root / ".work-bundle/project.yaml").is_file():
         return None
@@ -1559,79 +1514,19 @@ def _catalog_repository_ids(root: Path) -> set[str] | None:
     return {str(item["id"]) for item in metadata["source_repositories"]}
 
 
-def _validate_task_catalog(
-    task: dict[str, Any], rows: list[dict[str, Any]], *, repository_ids: set[str] | None = None,
+def _validate_task_processes(
+    task: dict[str, Any], *, repository_ids: set[str] | None = None,
 ) -> None:
-    """Resolve catalog IDs to exact current process declarations in canonical tasks."""
-
-    for row in rows:
-        if row["disposition"] != "executable":
+    """Check declared process repository bindings without choosing validation."""
+    for observation in task["validation"]:
+        process = observation.get("process")
+        if observation.get("kind") != "process" or not isinstance(process, dict):
             continue
-        test_id = str(row["test_id"])
-        matches = [item for item in task["validation"] if str(item.get("id") or "") == test_id]
-        if not matches:
-            raise SystemExit(f"Phase delivery test_catalog references unknown process validation: {test_id}")
-        if len(matches) != 1:
-            raise SystemExit(f"Phase delivery test_catalog references ambiguous validation ID: {test_id}")
-        if matches[0].get("kind") != "process":
-            raise SystemExit(f"Phase delivery test_catalog must reference a process validation: {test_id}")
-        # Only the current schema closes argv, repository/cwd and timeout authority.
-        if task.get("schema_version") != 3 or not isinstance(matches[0].get("process"), dict):
-            raise SystemExit(f"Phase delivery test_catalog requires a current safe process validation: {test_id}")
-        repository_id = str(matches[0]["process"]["repository_id"])
-        if repository_ids is not None and repository_id not in repository_ids:
-            raise SystemExit(f"Phase delivery test_catalog process references an unknown repository: {test_id} -> {repository_id}")
-
-
-def _validate_delivery_graph(
-    plan: dict[str, Any], phases: dict[str, dict[str, Any]],
-    tasks: dict[str, dict[str, Any]], dependencies: dict[str, list[str]],
-    *, validate_modes: bool = True, repository_ids: set[str] | None = None,
-) -> None:
-    """Apply declared delivery coverage and progression policy to a validated DAG."""
-
-    ancestors: dict[str, set[str]] = {}
-
-    def predecessors(task_id: str) -> set[str]:
-        if task_id not in ancestors:
-            ancestors[task_id] = set(dependencies[task_id])
-            for dependency in dependencies[task_id]:
-                ancestors[task_id].update(predecessors(dependency))
-        return ancestors[task_id]
-
-    final_order = max(int(row["order"]) for row in plan["phase_index"])
-    final_ids = {str(row["id"]) for row in plan["phase_index"] if int(row["order"]) == final_order}
-    has_delivery = any(isinstance(phase.get("delivery"), dict) for phase in phases.values())
-    for phase_id, phase in phases.items():
-        delivery = phase.get("delivery")
-        if has_delivery and validate_modes:
-            expected = "final" if phase_id in final_ids else "executable_snapshot"
-            label = "final phase" if expected == "final" else "non-final phase"
-            if not isinstance(delivery, dict) or delivery.get("mode") != expected:
-                raise SystemExit(f"{label} delivery mode must be {expected}: {phase_id}")
-        if not isinstance(delivery, dict):
-            continue
-        members = {task_id for task_id, task in tasks.items() if task["phase_id"] == phase_id}
-        delivery_id = delivery.get("task_id")
-        if delivery_id is not None and delivery_id not in members:
-            raise SystemExit(f"Phase delivery task must be a member of its phase: {phase_id}")
-        if delivery["mode"] == "executable_snapshot" and members - {str(delivery_id)} - predecessors(str(delivery_id)):
-            raise SystemExit(f"Phase delivery task must transitively cover every phase task: {phase_id}")
-        catalog = _validate_phase_catalog(phase)
-        for task_id, rows in catalog.items():
-            _validate_task_catalog(tasks[task_id], rows, repository_ids=repository_ids)
-    for phase_id, phase in phases.items():
-        members = {task_id for task_id, task in tasks.items() if task["phase_id"] == phase_id}
-        for upstream in phase["depends_on"]:
-            upstream_delivery = phases[upstream].get("delivery")
-            if not isinstance(upstream_delivery, dict):
-                continue
-            upstream_task = upstream_delivery.get("task_id")
-            if upstream_delivery.get("mode") != "executable_snapshot" or upstream_task is None:
-                raise SystemExit(f"Phase dependency has no upstream delivery task: {phase_id} -> {upstream}")
-            for task_id in members:
-                if not members.intersection(dependencies[task_id]) and upstream_task not in dependencies[task_id]:
-                    raise SystemExit(f"Phase entry task must depend on upstream delivery task: {task_id} -> {upstream_task}")
+        if repository_ids is not None and process["repository_id"] not in repository_ids:
+            raise SystemExit(
+                f"Task validation process references an unknown repository: "
+                f"{observation['id']} -> {process['repository_id']}"
+            )
 
 
 def _validate_phase_dependencies(phases: dict[str, dict[str, Any]]) -> None:
@@ -1802,12 +1697,9 @@ def static_plan_task_admission(
     for task_id in dependencies:
         visit(task_id)
     try:
-        _validate_delivery_graph(
-            plan, phase_data,
-            {task_id: _read_structured(path)[0] for task_id, path in by_id.items()},
-            dependencies,
-            repository_ids=_catalog_repository_ids(root),
-        )
+        repository_ids = _catalog_repository_ids(root)
+        for task_id, path in by_id.items():
+            _validate_task_processes(_read_structured(path)[0], repository_ids=repository_ids)
     except SystemExit as error:
         raise SystemExit(f"plan review static-admission-blocked: {error}") from error
     return compiled
@@ -1899,7 +1791,6 @@ def _compile_task_brief(
             "task_id": task_id,
             "plan_id": plan_id,
             "depends_on": [str(value) for value in _as_list(task.get("depends_on"))],
-            "accepted_dependencies": list(getattr(args, "_accepted_dependencies", [])),
             "source_ids": source_ids,
             "goal": resolved_goal,
             "truth_basis": truth_basis,

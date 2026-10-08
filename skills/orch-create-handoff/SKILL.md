@@ -11,7 +11,6 @@ Use this skill after task execution or when a current executor result must be re
 
 1. Confirm the exact plan/task bindings, identity, lifecycle operation, and canonical catalog location.
 2. Summarize only factual implemented scope, changed paths, validation observations, unresolved product blockers, task fit, repository/CodeGraph observations, delegation provenance, and task-local knowledge disposition.
-   For the designated phase delivery task, materialize the canonical temporary bundle first. Only a published payload may appear in `phase_handoff`: exact bundle/snapshot/manifest and bridge identities, reproducible entrypoint instructions, required bridge observations, the complete `--all` report, and limitations. Failed observations remain factual; they do not authorize acceptance. Ordinary tasks omit this payload.
 3. Validate the full semantic input, bindings, identity, canonical path, and requested transition before mutation.
 4. Supply semantic input to `scripts/orch.py write-executor-result` to create or repair the active YAML artifact atomically at the same canonical identity. Allocate a new identity only for a genuinely distinct executor result; a transitioned result is not rewritten. Treat the derived index as a regenerable projection.
 5. Apply `orch-artifact-authoring`: do not directly create or edit canonical YAML/Markdown under `.work-bundle/orchestration/`, including bootstrap repair. The writer handles malformed-active repair; target-affecting conflicts still reject before mutation.

@@ -131,28 +131,36 @@ def _phase_semantics() -> dict[str, object]:
         "completion_criteria": ["The task compiles."],
         "allocated_rules": [],
         "allocated_skills": ["dev-test-driven-development"],
-        "delivery": {
-            "mode": "executable_snapshot",
-            "task_id": "task-stage4",
-            "snapshot": {
-                "start_required": False,
-                "retention": "until_finalization_or_explicit_release",
-            },
-            "bridges": {
-                "config_env": "required",
-                "start_snapshot": "optional",
-                "test_runner": "required",
-            },
-            "test_catalog": [
-                {
-                    "task_id": "task-stage4",
-                    "disposition": "executable",
-                    "test_id": "VAL-001",
-                    "purpose": "Run the phase validation through the declared bridge.",
-                }
-            ],
-        },
     }
+
+
+def test_phase_writer_round_trips_dependency_and_validation_authority(
+    workspace: Path, tmp_path: Path,
+) -> None:
+    plan_input = _write_yaml(tmp_path / "plan.yaml", _plan_semantics())
+    plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
+    semantic = {
+        "order": 1,
+        "source_ids": ["REQ-001A", "AC-001"],
+        "depends_on": [],
+        "task_index": [{"id": "task-stage4", "order": 1}],
+        "barriers": [],
+        "validation": [{"id": "VAL-001", "kind": "process"}],
+        "completion_criteria": ["The contract is settled."],
+        "allocated_rules": [],
+        "allocated_skills": [],
+    }
+    phase_input = _write_yaml(tmp_path / "phase.yaml", semantic)
+    plans.cmd_write_phase(_args(
+        workspace, plan_id="plan-stage4", phase_id="phase-stage4",
+        title="Contract boundary", content_file=str(phase_input), status="planned",
+    ))
+    stored = read_artifact(
+        CATALOG, "phase", {"workspace_root": workspace}, identity="phase-stage4",
+        state="active", bindings={"plan": "plan-stage4"},
+    )["data"]
+    assert stored["schema_version"] == 1
+    assert {key: stored[key] for key in semantic} == semantic
 
 
 def _task_semantics() -> dict[str, object]:
@@ -224,15 +232,10 @@ def _task_semantics() -> dict[str, object]:
     }
 
 
-def _create_tree(workspace: Path, tmp_path: Path, *, final: bool = False) -> tuple[Path, Path, Path]:
+def _create_tree(workspace: Path, tmp_path: Path) -> tuple[Path, Path, Path]:
     plan_input = _write_yaml(tmp_path / "plan.yaml", _plan_semantics())
     plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
     phase = _phase_semantics()
-    if final:
-        phase["delivery"] = {
-            "mode": "final", "task_id": None, "snapshot": None,
-            "bridges": {}, "test_catalog": [],
-        }
     phase_input = _write_yaml(tmp_path / "phase.yaml", phase)
     plans.cmd_write_phase(
         _args(
@@ -373,7 +376,7 @@ def test_reverse_overlap_rejects_invalid_peer_ancestry_before_mutation(
     assert task_path.read_bytes() == before
 
 
-def test_catalog_v7_registers_immutable_delivery_contracts() -> None:
+def test_catalog_v7_registers_planning_families() -> None:
     assert load_catalog(CATALOG)["catalog_id"] == "artifact-family-catalog-v7"
     catalog = load_catalog(CATALOG)
     for family, suffix in (
@@ -390,7 +393,7 @@ def test_catalog_v7_registers_immutable_delivery_contracts() -> None:
     assert family_policy(catalog, "executor-result")["schema"]["id"] == "executor-result-v2"
 
 
-def test_current_phase_and_task_writers_emit_delivery_and_process_contracts(
+def test_current_phase_and_task_writers_emit_validation_contracts(
     workspace: Path, tmp_path: Path,
 ) -> None:
     _root_path, phase_path, task_path = _create_tree(workspace, tmp_path)
@@ -398,14 +401,10 @@ def test_current_phase_and_task_writers_emit_delivery_and_process_contracts(
     phase = yaml.safe_load(phase_path.read_text(encoding="utf-8"))
     task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
 
-    assert phase["schema_version"] == 2
-    assert phase["delivery"]["snapshot"] == {
-        "start_required": False,
-        "retention": "until_finalization_or_explicit_release",
-    }
+    assert phase["schema_version"] == 1
     assert task["schema_version"] == 3
     assert task["validation"][0]["id"] == "VAL-001"
-    assert "bridge_test_id" not in task["validation"][0]["process"]
+    assert task["validation"][0]["process"]["timeout_seconds"] > 0
     assert "command" not in task["validation"][0]
 
 
@@ -444,7 +443,6 @@ def test_catalog_v7_reads_legacy_phase_and_task_without_rewriting(
     anchors = {"workspace_root": workspace}
     phase = yaml.safe_load(phase_path.read_text(encoding="utf-8"))
     phase["schema_version"] = 1
-    phase.pop("delivery")
     write_artifact(
         CATALOG, "phase", anchors, phase, state="active",
         bindings={"plan": "plan-stage4"},
@@ -472,98 +470,7 @@ def test_catalog_v7_reads_legacy_phase_and_task_without_rewriting(
     assert task_path.read_bytes() == task_before
 
 
-def test_task_validation_id_must_match_phase_test_catalog_before_mutation(
-    workspace: Path, tmp_path: Path,
-) -> None:
-    _root_path, _phase_path, task_path = _create_tree(workspace, tmp_path)
-    before = task_path.read_bytes()
-    invalid = _task_semantics()
-    invalid["validation"][0]["id"] = "VAL-OTHER"
-    content = _write_yaml(tmp_path / "catalog-mismatch.yaml", invalid)
-
-    with pytest.raises(SystemExit, match="test_catalog"):
-        plans.cmd_write_task(
-            _args(
-                workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
-                task_id="task-stage4", title="Stage 4 task", content_file=str(content),
-                status="planned",
-            )
-        )
-
-    assert task_path.read_bytes() == before
-
-
-def test_duplicate_executable_catalog_test_id_is_rejected_before_phase_mutation(
-    workspace: Path, tmp_path: Path,
-) -> None:
-    plan_input = _write_yaml(tmp_path / "plan-duplicate-test.yaml", _plan_semantics())
-    plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
-    invalid = _phase_semantics()
-    invalid["task_index"].append({"id": "task-other", "order": 2})
-    invalid["delivery"]["test_catalog"].append(
-        {
-            "task_id": "task-other", "disposition": "executable",
-            "test_id": "VAL-001", "purpose": "Duplicate selection.",
-        }
-    )
-    content = _write_yaml(tmp_path / "duplicate-test-phase.yaml", invalid)
-    phase_path = (
-        workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4.phase.yaml"
-    )
-
-    with pytest.raises(SystemExit, match="duplicate executable test ID"):
-        plans.cmd_write_phase(
-            _args(
-                workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
-                task_id=None, title="Stage 4 phase", content_file=str(content),
-                status="planned",
-            )
-        )
-
-    assert not phase_path.exists()
-
-
-def test_reasoned_not_applicable_catalog_does_not_infer_test_necessity(
-    workspace: Path, tmp_path: Path,
-) -> None:
-    plan_input = _write_yaml(tmp_path / "plan-not-applicable.yaml", _plan_semantics())
-    plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
-    phase = _phase_semantics()
-    phase["delivery"]["test_catalog"] = [
-        {
-            "task_id": "task-stage4", "disposition": "not_applicable",
-            "reason": "No executable validation declared.",
-        }
-    ]
-    phase["delivery"]["bridges"]["test_runner"] = "optional"
-    phase_input = _write_yaml(tmp_path / "not-applicable-phase.yaml", phase)
-    plans.cmd_write_phase(
-        _args(
-            workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
-            task_id=None, title="Stage 4 phase", content_file=str(phase_input),
-            status="planned",
-        )
-    )
-    task = _task_semantics()
-    task["validation"] = [{"kind": "inspection", "mechanism": "Inspect source."}]
-    task_input = _write_yaml(tmp_path / "behavior-not-applicable-task.yaml", task)
-    task_path = (
-        workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4"
-        / "task-stage4.task.yaml"
-    )
-
-    plans.cmd_write_task(
-        _args(
-            workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
-            task_id="task-stage4", title="Stage 4 task", content_file=str(task_input),
-            status="planned",
-        )
-    )
-
-    assert yaml.safe_load(task_path.read_text())["task_type"] == "implementation"
-
-
-def test_catalog_references_allow_additional_uncataloged_process_validations(
+def test_task_accepts_multiple_process_validations(
     workspace: Path, tmp_path: Path,
 ) -> None:
     _plan, _phase, task_path = _create_tree(workspace, tmp_path)
@@ -584,115 +491,12 @@ def test_catalog_references_allow_additional_uncataloged_process_validations(
     assert len(yaml.safe_load(task_path.read_text())["validation"]) == 2
 
 
-def test_executable_snapshot_union_enforces_start_and_test_bridges(
-    workspace: Path, tmp_path: Path,
-) -> None:
-    plan_input = _write_yaml(tmp_path / "plan-union.yaml", _plan_semantics())
-    plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
-    for case in ("start", "test"):
-        invalid = _phase_semantics()
-        if case == "start":
-            invalid["delivery"]["snapshot"]["start_required"] = True
-        else:
-            invalid["delivery"]["bridges"]["test_runner"] = "optional"
-        content = _write_yaml(tmp_path / f"invalid-{case}-bridge.yaml", invalid)
-        with pytest.raises(SystemExit, match="schema validation failed"):
-            plans.cmd_write_phase(
-                _args(
-                    workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
-                    task_id=None, title="Stage 4 phase", content_file=str(content),
-                    status="planned",
-                )
-            )
-    assert not (workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4.phase.yaml").exists()
-
-
-def test_executable_snapshot_requires_all_bridge_roles_and_a_required_runner(
-    workspace: Path, tmp_path: Path,
-) -> None:
-    plan_input = _write_yaml(tmp_path / "plan-bridge-closure.yaml", _plan_semantics())
-    plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
-    cases = []
-    missing_role = _phase_semantics()
-    missing_role["delivery"]["bridges"].pop("config_env")
-    cases.append(missing_role)
-    no_required_role = _phase_semantics()
-    no_required_role["delivery"]["test_catalog"] = [
-        {"task_id": "task-stage4", "disposition": "not_applicable", "reason": "No automated test."}
-    ]
-    no_required_role["delivery"]["bridges"] = {
-        "config_env": "optional", "start_snapshot": "optional", "test_runner": "optional"
-    }
-    cases.append(no_required_role)
-
-    for index, invalid in enumerate(cases):
-        content = _write_yaml(tmp_path / f"invalid-bridge-closure-{index}.yaml", invalid)
-        with pytest.raises(SystemExit, match="schema validation failed"):
-            plans.cmd_write_phase(
-                _args(
-                    workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
-                    task_id=None, title="Stage 4 phase", content_file=str(content), status="planned",
-                )
-            )
-
-
-def test_executable_snapshot_without_start_or_tests_uses_required_config_bridge(
-    workspace: Path, tmp_path: Path,
-) -> None:
-    plan_input = _write_yaml(tmp_path / "plan-config-runner.yaml", _plan_semantics())
-    plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
-    semantic = _phase_semantics()
-    semantic["delivery"]["test_catalog"] = [
-        {"task_id": "task-stage4", "disposition": "not_applicable", "reason": "No automated test."}
-    ]
-    semantic["delivery"]["bridges"] = {
-        "config_env": "required", "start_snapshot": "optional", "test_runner": "optional"
-    }
-    content = _write_yaml(tmp_path / "config-runner-phase.yaml", semantic)
-
-    plans.cmd_write_phase(
-        _args(
-            workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
-            task_id=None, title="Stage 4 phase", content_file=str(content), status="planned",
-        )
-    )
-
-
-def test_final_delivery_allows_null_and_empty_delivery_fields(
-    workspace: Path, tmp_path: Path,
-) -> None:
-    plan_input = _write_yaml(tmp_path / "plan-final.yaml", _plan_semantics())
-    plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
-    semantic = _phase_semantics()
-    semantic["delivery"] = {
-        "mode": "final",
-        "task_id": None,
-        "snapshot": None,
-        "bridges": {},
-        "test_catalog": [],
-    }
-    content = _write_yaml(tmp_path / "final-phase.yaml", semantic)
-
-    plans.cmd_write_phase(
-        _args(
-            workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
-            task_id=None, title="Stage 4 phase", content_file=str(content), status="planned",
-        )
-    )
-
-    stored = yaml.safe_load(
-        (workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4.phase.yaml").read_text()
-    )
-    assert stored["delivery"] == semantic["delivery"]
-
-
 def test_validation_id_accepts_named_val_shape(
     workspace: Path, tmp_path: Path,
 ) -> None:
     plan_input = _write_yaml(tmp_path / "plan-named-validation.yaml", _plan_semantics())
     plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
     phase = _phase_semantics()
-    phase["delivery"]["test_catalog"][0]["test_id"] = "VAL-FEATURE-UNIT"
     phase_input = _write_yaml(tmp_path / "phase-named-validation.yaml", phase)
     plans.cmd_write_phase(
         _args(
@@ -892,7 +696,7 @@ def test_structural_override_and_unverified_source_fail_before_mutation(
 def test_existing_plan_tree_is_updated_in_place_without_revision_copies(
     workspace: Path, tmp_path: Path,
 ) -> None:
-    root_path, phase_path, task_path = _create_tree(workspace, tmp_path, final=True)
+    root_path, phase_path, task_path = _create_tree(workspace, tmp_path)
     plans.cmd_set_plan_status(_args(workspace, id="plan-stage4", status="verified"))
     plans.cmd_set_plan_status(_args(workspace, id="plan-stage4", status="draft"))
 
@@ -936,7 +740,7 @@ def test_existing_plan_tree_is_updated_in_place_without_revision_copies(
 def test_verified_plan_rejects_child_updates_until_returned_to_draft(
     workspace: Path, tmp_path: Path,
 ) -> None:
-    _root_path, _phase_path, task_path = _create_tree(workspace, tmp_path, final=True)
+    _root_path, _phase_path, task_path = _create_tree(workspace, tmp_path)
     plans.cmd_set_plan_status(_args(workspace, id="plan-stage4", status="verified"))
     before = task_path.read_bytes()
     task_semantic = _task_semantics()
@@ -1014,7 +818,7 @@ def test_task_source_obligations_must_exactly_bind_source_ids_before_write(
 def test_status_is_planning_only_and_phase_task_execution_state_is_deferred(
     workspace: Path, tmp_path: Path,
 ) -> None:
-    root_path, _phase_path, _task_path = _create_tree(workspace, tmp_path, final=True)
+    root_path, _phase_path, _task_path = _create_tree(workspace, tmp_path)
     plans.cmd_set_plan_status(_args(workspace, id="plan-stage4", status="verified"))
     assert yaml.safe_load(root_path.read_text())["status"] == "verified"
     with pytest.raises(SystemExit, match="stage5-required"):
@@ -1026,7 +830,7 @@ def test_status_is_planning_only_and_phase_task_execution_state_is_deferred(
 def test_plan_qualification_transitions_are_monotonic(
     workspace: Path, tmp_path: Path,
 ) -> None:
-    root_path, _phase_path, _task_path = _create_tree(workspace, tmp_path, final=True)
+    root_path, _phase_path, _task_path = _create_tree(workspace, tmp_path)
     plans.cmd_set_plan_status(_args(workspace, id="plan-stage4", status="verified"))
     plans.cmd_set_plan_status(_args(workspace, id="plan-stage4", status="draft"))
     assert yaml.safe_load(root_path.read_text())["status"] == "draft"

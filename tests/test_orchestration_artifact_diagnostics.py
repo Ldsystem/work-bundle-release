@@ -13,7 +13,7 @@ from artifact_store import (DIAGNOSTIC_LIMIT, family_policy, load_catalog,
                             canonical_artifact_path, rebuild_index, serialize_artifact,
                             validate_artifact, write_artifact)
 from test_orchestration_plans import _plan_semantics, _phase_semantics, _task_semantics
-from test_orchestration_stage5_current_path import _ordinary_executor_semantics, _review_semantics
+from test_orchestration_stage5_current_path import _executor_semantics, _review_semantics
 
 
 CURRENT_CATALOG = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
@@ -85,10 +85,10 @@ def _current_family_payload(family: str) -> dict:
                       "goal": "Storage", "purpose": "Storage boundary", "component": "orchestration",
                       "version": "1", "status": "draft"},
         "phase": {**_phase_semantics(), "id": "phase-stage4", "plan_id": "plan-stage4",
-                  "name": "Storage", "status": "planned", "schema_version": 2},
+                  "name": "Storage", "status": "planned", "schema_version": 1},
         "task": {**_task_semantics(), "id": "task-stage4", "plan_id": "plan-stage4",
                  "phase_id": "phase-stage4", "name": "Storage", "status": "planned", "schema_version": 3},
-        "executor-result": {**_ordinary_executor_semantics(), "id": "result-test", "plan_id": "plan-stage5",
+        "executor-result": {**_executor_semantics(), "id": "result-test", "plan_id": "plan-stage5",
                             "phase_id": "phase-stage5", "task_id": "task-stage5", "schema_version": 2},
         "implementation-review": {
             **_review_semantics({**candidate, "base_commit": "1" * 40, "manifest": []}),
