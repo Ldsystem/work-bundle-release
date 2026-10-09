@@ -1,40 +1,30 @@
 ---
 name: orch-execute-plan
-description: Execute verified WorkBundle tasks and produce factual canonical executor results for direct independent product review.
+description: Execute verified WorkBundle tasks within accepted scope and return factual results. Excludes product acceptance and creating new plans for routine iterations.
 ---
 
 # Execute a WorkBundle Plan
 
-Execute only the task authority supplied by the controller. Use its verified specification, canonical plan/task, compiled Truth Basis, accepted dependency results, allocated rules, and task-local methodology. Do not retrieve durable knowledge during execution or broaden repository/write scope.
+Consume the bound task, compiled Truth Basis, accepted dependencies, allocated rules, and applicable methodology. Workers do not retrieve durable knowledge or reconstruct controller history.
 
 ## Execution
 
-1. Verify the exact task, bindings, source baseline, write scope, dependencies, and validation obligations before mutation.
-2. Follow the task methodology. For behavior changes, use GROUND → RED → GREEN → REFACTOR and retain focused observations that can disprove the claim.
-3. Keep each worker inside its existing task ownership. A worker reports source changes and factual observations; it does not accept the product.
-4. Freeze the resulting commit or worktree candidate with a path-sorted changed-path manifest.
-5. Supply semantic input to `scripts/orch.py write-executor-result` for one canonical `executor-result-v2` with implemented scope, changed paths, focused observations, unresolved product blockers, task fit, repository/CodeGraph facts, delegation provenance, and knowledge disposition. Repair that active result in place instead of retaining intermediate versions.
+1. Confirm task/repository bindings, baseline, authorized writes/effects, and essential checks from existing validation/completion criteria.
+2. Use `verification-evidence-before-claim` for check selection, failure handling, reuse, and stopping. Correct an in-scope fixture in this task and rerun its affected observation; add no attempt-level plan or approval lifecycle. If the allocated method lacks a capable oracle, report it to the controller rather than manufacturing RED or silently changing required validation.
+3. Return product/oracle defects, unsafe effects, and material scope changes to the controller. Before writing an additional path, obtain the owning task's scope amendment; unaffected accepted work remains valid.
+4. Freeze the resulting commit or worktree with its path-sorted changed-path manifest and write one current factual `executor-result-v2` through `scripts/orch.py write-executor-result`. Include implemented scope, changed paths, focused observations, blockers, task fit, repository facts, delegation, and knowledge disposition. Repair the same active identity, not revision copies.
 
-Apply `orch-artifact-authoring`: do not directly create or edit canonical YAML/Markdown under `.work-bundle/orchestration/`, including bootstrap repair. A malformed active result uses its writer; target-affecting conflicts remain strict. If the target is applied while unrelated invalid siblings leave `index_effect: stale`, report diagnostics and return sibling repair to the controller for each sibling's own writer and existing family index rebuild.
-
-
-Reuse exact current observations while their source, scope, command, and freshness bindings remain unchanged.
+Apply `orch-artifact-authoring`: never directly edit canonical YAML/Markdown, including malformed-active bootstrap repair. Report an applied target with `index_effect: stale` separately; the controller routes unrelated siblings through their writers and the existing index rebuild.
 
 ## Controller continuation
 
-When task review is required, the controller sends the exact candidate, complete current task authority closure, and focused observations to a distinct reviewer for advisory findings. It supplies every specification and plan obligation only for an integrated review. The controller assesses the advice and owns the product decision under `orch-orchestration-boundary` and `orch-review-completion`.
+When task review is required, a distinct reviewer receives the exact candidate, complete current task authority closure, and capable observations. Every plan/specification obligation belongs only to integrated review. The controller assesses advice and owns repair, acceptance, and continuation.
 
-If execution exposes a bounded plan-task allocation defect, the worker reports it to the controller. The plan owner repairs the canonical task when authorized, and the controller refreshes the affected brief and review closure. Unaffected qualified tasks and accepted results retain their authority.
-
-
-Executor results must not contain product verdicts, recommended repair strategy, final-audit conclusions, or knowledge-write authorization. Missing supporting-state records or indexes do not become product findings.
+A bounded allocation defect is amended by its plan owner; refresh only the affected brief and authority closure. Routine setup progress does not reopen the plan. Executor results report facts, not product verdicts, repair recommendations, final-audit conclusions, or knowledge-write authorization.
 
 ## Self-check
 
-- [ ] Actual executor-result creation/active repair used `scripts/orch.py write-executor-result`, without direct canonical or bootstrap editing.
-- [ ] The executed task and repository/write scope match accepted authority.
-- [ ] The executor result is canonical, factual, schema-valid, and bound to the exact plan/task.
-- [ ] Focused observations are current and claim-relevant; green tests do not substitute for checking every obligation.
-- [ ] When review was required, the controller received independent advice on the exact candidate and recorded its own product decision.
-- [ ] No receipt, history replay, or supporting-state defect issued or changed a semantic verdict.
-- [ ] Any task-local authority repair preserved unrelated qualified plan regions and accepted results.
+- [ ] Actual work and effects match accepted authority; essential checks and limits are explicit.
+- [ ] Observations distinguish product from harness failure and remain current for their claims.
+- [ ] The canonical result used its writer and retained one active identity.
+- [ ] Required independent advice returns to controller judgment; no supporting ceremony issued a verdict.

@@ -47,7 +47,7 @@ evidence_capability:
       evidence_ids: [VAL-001]
       closure_result: pending
 completion_criteria: [<measurable criterion>]
-methodology: {primary: tdd, required_skills: [dev-test-driven-development]}
+methodology: {primary: <selected-method>, required_skills: []}
 executor_profile: {capability: judgment, context_mode: compiled-brief, review_capability: judgment}
 acceptance_review: {required: false, reviewer_independent: false, verdict: pending, reviewed_head: '', findings: []}
 allocated_rules: []
@@ -55,14 +55,14 @@ allocated_skills: []
 handoff_contract: executor-result-v2
 ```
 
-Every current `kind: process` validation requires its canonical `id` and one closed `process` descriptor. That validation `id`—including named forms such as `VAL-FEATURE-UNIT`—is joined directly to the phase test catalog; there is no second bridge-test identity. `argv` is an argument vector, not shell text; `repository_id`, `working_directory`, and `timeout_seconds` close the execution target and bound. Inspection validation remains non-executable and uses its named `mechanism` instead of a process descriptor.
+Every current `kind: process` validation requires its canonical `id` and one closed `process` descriptor. `argv` is an argument vector, not shell text; repository, working directory, and timeout bind the target and bound. Inspection uses its named `mechanism` instead. Select `tdd`, `systematic-debugging`, `direct`, or `loop-coding` and only applicable required skills; the template does not select a method for the agent.
 
-`interfaces.external_targets` is the only current task authority for effects outside the declared repository. Each closed row carries exactly `target_id`, `permitted_actions`, and `purpose`; permitted actions are closed to `configure`, `start`, `readiness`, `stop`, and `run`. Delivery tasks declare every such target explicitly; an empty array declares none.
+`interfaces.external_targets` is the only current task authority for effects outside the declared repository. Each closed row carries exactly `target_id`, `permitted_actions`, and `purpose`; permitted actions are closed to `configure`, `start`, `readiness`, `stop`, and `run`. Every affected task declares its targets; an empty array declares none.
 
 `decision_authority` is semantically distinct from generic `source_ids`. Use `none-relevant` only when the verified specification carries no accepted authority, otherwise use its ordered `AUTH-NNN` aliases; the compiler resolves `AUTH-NNN: <carried constraint>`. A conflict status of `escalate` routes `decision-blocked`. `EXC-*`, rejected, deferred, candidate, background, blocked, or superseded authority never enters executor briefs.
 
 Use `no_validation_bearing_obligation` only with a non-empty reason and no invariants. Otherwise every validation-bearing obligation has a task-owned invariant, `capability_reason`, `freshness`, and a capable oracle. Exact suffixed IDs such as `REQ-001A` remain intact.
 
-The compiler validates canonical family, parent bindings, source IDs, dependencies, safe exact scope, structured validation, and authority aliases. It does not decide semantic completeness, appropriate decomposition, evidence sufficiency, or acceptance. Those are direct reviewer judgments against the verified specification and concrete plan tree.
+The compiler validates canonical family, parent bindings, source IDs, dependencies, safe exact scope, structured validation, and authority aliases. It does not decide semantic completeness, appropriate decomposition, evidence sufficiency, or acceptance. Independent advice informs the controller’s judgment against accepted authority and the actual product.
 
 Each task is a coherent bounded execution packet: its source neighborhood, deliverable, capable local validation, review boundary, and repair frontier should let one executor implement and verify the result without unfinished sibling work. A production responsibility may contain several dependency-ordered tasks under one production owner; `depends_on` alone does not prove distinct packets. Keep work together when an intermediate state would be unstable or unreviewable. When ordered tasks reuse a target file, strict dependency order and the predecessor's canonical accepted result are required before successor execution; unordered overlap is rejected. Existing source IDs, interfaces, dependencies, validation, and accepted handoffs express this without a new schema field or contract artifact. A distinct reviewer assesses packet coherence in the existing full-plan or affected-closure review; the controller/orchestrator owns qualification.

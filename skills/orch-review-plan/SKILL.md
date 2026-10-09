@@ -1,39 +1,34 @@
 ---
 name: orch-review-plan
-description: Review a frozen task or integrated implementation, record controller acceptance after advisory review, or perform final workflow closure against verified authority. Reviewers advise; controllers own acceptance.
+description: Give independent product advice, record controller acceptance, or audit final closure. Excludes routine fixture progress; reviewers do not control scope or acceptance.
 ---
 
 # Review WorkBundle Implementation and Closure
 
-Use direct product review for implementation correctness and one compact final workflow review for closure. These are separate judgments.
-
-Apply `orch-artifact-authoring` to every current review/acceptance/closure record: supply semantic input to `scripts/orch.py write-implementation-review`, `scripts/orch.py write-accepted-task-result`, or `scripts/orch.py write-final-workflow-review` in the responsible role. Do not directly create or edit canonical YAML/Markdown under `.work-bundle/orchestration/`, including bootstrap repair. Malformed-active repair uses the same family writer; target-affecting conflicts remain prewrite refusals. Report applied-target and `index_effect: stale` sibling diagnostics separately; each sibling is repaired through its own family writer before the existing family index rebuild. No command success or stale projection issues the semantic decision.
+Product review and final closure are different judgments. Use `orch-artifact-authoring` and the respective canonical writers: `write-implementation-review`, `write-accepted-task-result`, and `write-final-workflow-review`. Never directly edit canonical files or retain active revision copies. Separate target write effects from stale sibling indexes; route each sibling to its owner. Writer success is not acceptance.
 
 ## Implementation review
 
-Build the exact target through `build-implementation-review-candidate`: commit mode uses `--candidate-commit`, worktree mode uses `--base-commit`. The stored `target.base_commit` field is unchanged. Use the current result/review ID conventions from the shared workflow; optional scaffolds provide editable payload/context rather than review meaning or acceptance.
+Build the exact target through `build-implementation-review-candidate`: commit mode uses `--candidate-commit`; worktree mode uses `--base-commit`. Persisted `target.base_commit` is unchanged. Scaffolds and ID conventions from the shared workflow supply structure, not judgment.
 
-The reviewer must be distinct from the implementor. For a task review, compare the exact frozen commit or worktree candidate with the complete current task authority closure: its named specification requirements/decisions, applicable root/phase authority, complete task and dependencies, accepted dependency results, connected ownership/interfaces, edge/failure behavior, and claim-relevant focused observations. For an integrated review, compare the exact candidate with every planned feature and acceptance obligation in the complete plan tree. After a repair, repeat the applicable complete closure or integrated comparison against the current candidate; prior findings may guide inspection but cannot narrow review to the textual delta or carry forward acceptance. Passing tests cannot hide omitted behavior.
+A reviewer distinct from the implementor assesses the frozen product against the complete current task authority closure: named specification obligations, applicable root/phase authority, task/dependencies, accepted dependency results, connected interfaces/ownership, edge behavior, and capable observations. Integrated review covers every planned feature and acceptance obligation.
 
-Issue an advisory `accept`, `repair`, or `blocked` assessment from product correctness. Missing or defective indexes, executor results, knowledge state, or controller ceremony are separate supporting-state defects unless they make the actual product ambiguous, unsafe, inaccessible, or impossible to review. Store the advice and findings in the current canonical `implementation-review-v3`; its `authority_identity` binds a task review to the complete task authority closure and an integrated review to the complete plan tree. Its schema field remains named `verdict`, but it is the reviewer's recommendation, not orchestration authority. Re-review after repair updates the same active review identity; it does not preserve intermediate verdict copies.
+The controller determines the impact of a product, authority, or oracle change. Review its complete affected closure, not just changed lines, while preserving unaffected advice and acceptance. Routine fixture or bookkeeping changes with unchanged product meaning and valid observations do not themselves demand another review. A corrected false pass does invalidate its affected claim. Follow `verification-evidence-before-claim`; never relabel stale canonical bindings as current.
+
+Give advisory `accept`, `repair`, or `blocked` findings from product correctness in the current `implementation-review-v3`. Its `authority_identity` binds task scope to the task closure and integrated scope to the plan tree. Supporting-state defects are not product findings unless the product becomes ambiguous, unsafe, inaccessible, or unreviewable.
 
 ## Accepted continuation
 
-The controller/orchestrator assesses the exact review advice and findings against user purpose, accepted specification/plan authority, the product, and current observations. It then owns acceptance, repair routing, blocking, and continuation. When it accepts, it creates one `accepted-task-result-v2` that references the exact executor result and implementation review advice when required, plus the current task-authority identity, validation outcomes, product identity, material defects, and knowledge disposition. Repair the active record at the same identity. Consumers reuse this compact controller decision; they do not reconstruct review history.
+The controller assesses advice against user purpose, accepted authority, product, and observations. Acceptance uses one `accepted-task-result-v2` with exact executor/review references, current task-authority and product identities, validation outcomes, material defects, and knowledge disposition. Repair that active identity; consumers use it without reconstructing history.
 
 ## Final workflow review
 
-A distinct final auditor advises on plan/task coverage, controller-accepted implementation decisions, relevant current test outcomes, unresolved material defects, knowledge disposition/return, repository finalization facts, and truthful archive readiness. Do not reread source for code quality or repeat implementation review. The controller/orchestrator assesses that advice and writes or repairs its `final-workflow-review-v1` closure decision at the same identity. Deterministic finalization validates canonical references, lifecycle state, clean baselines, archive destinations, indexes, and binding release without inventing or reinterpreting the controller decision.
+One distinct auditor advises on coverage, accepted decisions, current tests, material defects, knowledge follow-up, repository facts, and archive readiness—not another code review or validation replay. The controller records its closure decision in one `final-workflow-review-v1`. Finalization checks references, lifecycle, clean baselines, destinations, indexes, and binding release; delivery remains separately authorized.
 
 ## Self-check
 
-- [ ] Actual creation/active repair used the respective canonical `write-implementation-review`, `write-accepted-task-result`, or `write-final-workflow-review` command; no direct canonical or bootstrap edit occurred.
-- [ ] Target-affecting refusals and applied-target/stale-sibling observations are reported separately with writer-based sibling repair.
-- [ ] A task implementation verdict covers every obligation in its complete current authority closure, while an integrated verdict covers every specification and plan obligation against the exact candidate.
-- [ ] A repaired candidate received a complete current-candidate review rather than delta-only inspection or inherited acceptance.
-- [ ] A task review is fresh for its source-addressed authority closure; unrelated specification prose, source records, plan allocation, and phase membership did not manufacture staleness, while referenced requirements/decisions, applicable root/phase policy, task/dependency authority, accepted dependency results, or connected ownership/interfaces did.
-- [ ] Active executor, review, accepted-result, and final-review repairs retained their canonical identities instead of creating revision copies.
-- [ ] The reviewer is distinct, findings identify the affected requirement and product boundary, and the controller/orchestrator explicitly assessed the advice rather than obeying it automatically.
-- [ ] Supporting-state defects were routed separately and did not veto otherwise correct reviewable work.
-- [ ] The final workflow review is compact and does not repeat code review or reconstruct history.
-- [ ] Finalization carried the controller/orchestrator decision and performed only mechanical checks and transitions.
+- [ ] Exact candidate and required canonical identities are current; no direct canonical edits occurred.
+- [ ] Review covers the complete relevant authority, not textual delta or unrelated workflow history.
+- [ ] Genuine product/oracle changes were reassessed; unaffected valid work was preserved.
+- [ ] Independent advice informs controller acceptance, never automatic rejection or approval.
+- [ ] Final audit and mechanical finalization do not repeat product review or invent a verdict.

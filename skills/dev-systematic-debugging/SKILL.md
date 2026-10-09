@@ -1,21 +1,21 @@
 ---
 name: dev-systematic-debugging
-description: Use when executable behavior is failing, inconsistent, or unexplained and a root-cause diagnosis is required before a durable fix is implemented.
+description: Diagnose a concrete unexplained failure before fixing it. Excludes already-understood setup corrections and routine verification progress.
 ---
 
 # Systematic Debugging
 
-Debug in an evidence-led sequence:
+Consume the accepted Truth Basis and task scope; do not rebuild controller context for each attempt.
 
-1. **Establish the Truth Basis.** Reconcile purpose, exact as-is evidence, applicable decision authority, expected delta, and conflict status. Stop for authority repair when they conflict.
-2. **Reproduce and capture evidence.** Establish the smallest reliable reproduction, expected behavior, actual behavior, and relevant logs or state; do not let the failure itself redefine the expected behavior.
-3. **Locate the root cause.** Trace backward from the failure and identify where the incorrect state or behavior first enters the system.
-4. **Compare working and broken cases.** List meaningful differences between a working and broken path, environment, input, or revision.
-5. **Form one hypothesis.** State one falsifiable explanation tied to the evidence.
-6. **Run a minimal experiment.** Change or observe one variable and record whether the result supports the hypothesis.
-7. **Implement the root-cause fix.** Make the smallest production change that corrects the cause, not merely the visible symptom; transition to TDD when the repair has a meaningful test surface.
-8. **Verify.** Rerun the reproduction and relevant regression coverage, revalidate the Truth Basis and impact, and record an evidence-backed knowledge disposition.
+1. Locate the first failing boundary using the smallest reproduction or existing failure evidence and permitted diagnostics. Separate product behavior from setup, syntax, isolation, or observation failure.
+2. State one falsifiable cause and use the cheapest observation or one-variable experiment that can distinguish it. Stop probing once the owning cause is established.
+3. Repair that owner within authorized writes/effects. Select TDD only when its regression oracle is useful; otherwise use the applicable focused check. A harness correction reruns its affected observation, not the whole workflow.
+4. Follow `verification-evidence-before-claim` for essential checks, evidence reuse, stopping, and supported claims. Report unresolved uncertainty rather than inventing a failing test.
 
-If diagnosis shows that scope grows beyond the accepted files, interfaces, or expected delta, stop implementation and update the plan. Escalate to full orchestration for wide impact, multiple repositories, migration/deployment, durable policy, or a new architecture, API, data-model, or workflow decision. Do not let root-cause discovery silently authorize a broader fix.
+Amend the existing task/plan before additional writes when the same bounded outcome needs another owned file. New authority, interfaces, source owners, repositories, or external effects return to the controller; do not expand silently. Do not patch before diagnosis except bounded temporary containment needed to prevent immediate harm; keep its limits explicit.
 
-Do not implement a fix before establishing the root cause. The only exception is documented containment needed to limit immediate harm; label it temporary, preserve diagnostic evidence, and continue root-cause work before calling the issue fixed.
+## Self-check
+
+- [ ] Evidence distinguishes the actual failing boundary; setup failure is not product RED.
+- [ ] The repair addresses the first owner within authorized scope.
+- [ ] The essential observation is capable, current, and sufficient for the stated claim.

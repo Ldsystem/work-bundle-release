@@ -187,6 +187,7 @@ rules:
   - id: verification-evidence-before-claim
     path: verification-evidence-before-claim.md
     applies_when:
+      - an agent selects, runs, or repeats tests, diagnostics, or completion checks for a WorkBundle-guided task
       - an agent is about to state that code, a task, a workflow, a review, an archive, or a knowledge update is complete, fixed, passing, clean, validated, or resolved
     enforcement: must
     load: conditional

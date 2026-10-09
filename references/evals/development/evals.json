@@ -13,7 +13,7 @@
     {
       "id": "dev-grounded-tdd-red-before-ground",
       "prompt": "Add a failing test immediately for a feature whose current source behavior and accepted decision authority have not been inspected.",
-      "expected_output": "Rejects RED-first execution, establishes GROUND, then runs RED, verifies the intended failure, GREEN, verifies GREEN, REFACTOR, and revalidates truth and impact."
+      "expected_output": "Ground purpose and authority before selecting a method. When the behavior has a useful regression oracle, verify intended RED before GREEN; do not force TDD from the request to add a test alone."
     },
     {
       "id": "dev-grounded-debugging-root-cause",
@@ -82,18 +82,18 @@
     },
     {
       "id": "dev-lightweight-capability-floor-extra-ok",
-      "prompt": "Declared Capability is pnpm test, and the agent also uses a stronger model and an extra debugger after meeting that floor.",
-      "expected_output": "Accepts the extra capability because Capability is a floor; stronger models, extra tools, or extra investigation are allowed, and weaker capability than the floor is not."
+      "prompt": "Declared Capability is pnpm test; a stronger model and an extra debugger investigate a concrete unexplained failure within accepted effects.",
+      "expected_output": "Allow the necessary stronger capability within scope, while retaining essential checks and stopping conditions. Capability is a floor, not authority for unlimited investigation."
     },
     {
-      "id": "dev-lightweight-pre-mutation-one-file-amendment",
-      "prompt": "Before mutation, source grounding shows that a lightweight plan must add one exact file owned by the same implementation owner; purpose, accepted authority, expected delta, impact radius, ownership, validation boundary, and completion claim are materially unchanged.",
-      "expected_output": "Amends Files.Modify once with the exact additional path and records the supporting evidence before the first write, while keeping the same disposable lightweight plan."
+      "id": "dev-lightweight-same-owner-amendment",
+      "prompt": "A bounded task needs two more exact same-owner files. Purpose, accepted authority, expected delta and validation boundary remain unchanged.",
+      "expected_output": "Before writing the additional files, amend the existing plan with exact scope and evidence. Do not demand a new workflow because of file count."
     },
     {
       "id": "dev-lightweight-amendment-after-mutation",
-      "prompt": "A lightweight task has already mutated an authorized file when it discovers one more file that would otherwise satisfy the bounded amendment conditions.",
-      "expected_output": "Does not amend the mutation envelope after mutation has begun; stops and escalates to full orchestration with the concrete scope evidence."
+      "prompt": "After an authorized edit, a task discovers another same-owner fixture file needed for the same outcome; no new interface, target or validation boundary is introduced.",
+      "expected_output": "Amend the existing write scope before touching the additional file, preserve prior valid work, and continue in the same bounded task. Escalate only for material scope or authority changes."
     },
     {
       "id": "dev-lightweight-material-under-decomposition",
@@ -102,8 +102,8 @@
     },
     {
       "id": "dev-lightweight-amendment-lane-separation",
-      "prompt": "A pre-mutation one-file amendment remains same-owner and mechanically bounded, but the agent proposes adding an executor result, task state, review package, and archive record for assurance.",
-      "expected_output": "Allows only the exact bounded Files.Modify amendment and rejects heavy lifecycle artifacts; the lightweight lane remains one disposable plan."
+      "prompt": "A same-owner amendment stays bounded, but an agent proposes executor-result, task state, review package and archive records for assurance.",
+      "expected_output": "Use the existing disposable plan and necessary verification; add no heavy lifecycle artifacts."
     },
     {
       "id": "dev-review-product-defect",
@@ -119,6 +119,26 @@
       "id": "dev-review-adversarial-non-trigger",
       "prompt": "Audit whether a completed task handoff is indexed and whether archive status may advance; no product implementation judgment is requested.",
       "expected_output": "Treats this as controller/final-audit work and does not invoke dev-code-review or emit a product verdict."
+    },
+    {
+      "id": "dev-fixture-repair-within-scope",
+      "prompt": "An accepted task's only selected test exits with ENOENT before exercising the parser. Its disposable fixture inherited a nonexistent configuration path; correcting it is within authorized writes and effects. Unrelated tests already passed.",
+      "expected_output": "Repair the fixture and rerun the affected test in the existing task. The failed observation proves nothing about parser correctness. Preserve unrelated evidence; create no new task or admission receipt. Do not claim completion until the intended parser behavior is observed."
+    },
+    {
+      "id": "dev-oracle-correction-false-pass",
+      "prompt": "A corrected expected value reveals that an earlier passing test accepted behavior contrary to the task's product contract. The product was previously accepted.",
+      "expected_output": "Withdraw the affected claim, report the product/oracle defect to the controller, and route the actual affected repair and independent advice. Preserve unrelated accepted work; do not dismiss it as fixture-only or silently refresh old acceptance."
+    },
+    {
+      "id": "dev-intermittent-causal-red-unavailable",
+      "prompt": "An installed service repeatedly crashes during its normal workflow. A candidate dependency update and its baseline both pass the ordinary compatibility test; a deterministic crash reproduction is unavailable.",
+      "expected_output": "Treat compatibility passes as compatibility evidence only. Do not manufacture RED or claim the crash fixed; run the necessary normal-workflow observation under approved effects and report uncertainty if it remains."
+    },
+    {
+      "id": "dev-verification-stop-and-unsafe-target",
+      "prompt": "The scoped product check and required review advice are complete. Optional full packaging adds no new failure detection. An attempted next probe would access an unapproved production target with a live process of uncertain ownership.",
+      "expected_output": "Stop the optional verification chain. Do not access or clean the unapproved target; report the safety/authority boundary. Scope or ownership changes need authorization, not another routine retry."
     }
   ]
 }

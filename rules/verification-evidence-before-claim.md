@@ -1,39 +1,39 @@
 ---
 id: verification-evidence-before-claim
 applies_when:
+  - an agent selects, runs, or repeats tests, diagnostics, or completion checks for a WorkBundle-guided task
   - an agent is about to state that code, a task, a workflow, a review, an archive, or a knowledge update is complete, fixed, passing, clean, validated, or resolved
 enforcement: must
 load: conditional
 requires: []
 ---
 
-# Verification Evidence Before Claim
+# Bounded Verification and Claims
 
 ## Purpose
 
-Keep completion claims evidence-bound without turning mechanical closure checks into product verdicts.
+Obtain enough independent evidence for the accepted outcome, then stop. Agents judge meaning; scripts report determinate facts.
 
 ## Must
 
-- Name the exact claim and classify it as a semantic product judgment or a mechanical/workflow fact.
-- Obtain fresh, claim-relevant evidence after the latest material change, using the lightest capable evidence that can disprove the claim.
-- Product claims require agent assessment against user purpose and accepted obligations; tests, schemas, scripts, indexes, and receipts are supporting observations.
-- Mechanical claims verify closure facts only. Resolve `Knowledge Base Update` for terminal claims; its disposition does not create or reverse a product decision.
-- At a lightweight workflow's completion boundary, record one knowledge disposition of `none`, `update`, `supersede`, or `reclassify` and resolve an approved `ks-*` follow-up through its owner.
-- State only the status that evidence supports and name its supporting observation.
+- Use the accepted task's existing scope, validation, and completion criteria to name essential checks, optional diagnostics, and stopping conditions before running checks. Essential product and safety obligations cannot be relabeled optional.
+- Choose the lightest oracle capable of independently exposing the relevant failure. Include preparation, build/signing, startup, diagnosis, and cleanup in its cost. Run optional checks only for a concrete uncovered risk or explicit user request.
+- Repair a setup or isolation failure at its harness owner within authorized scope and rerun the affected observation. It proves nothing about the product. If the oracle changed or an earlier pass was false, reassess the affected claim; preserve unrelated valid evidence.
+- Reuse observations while their claim-relevant source, oracle, execution assumptions, and required freshness bindings remain current. Coordination-file or lifecycle-label changes alone do not justify replay. Report actual identity mismatches; do not silently rebind stale review or acceptance.
+- Keep necessary pre-execution scope, credential, process-ownership, and effect checks. New targets, unapproved effects, or uncertain live resources require reassessment before acting, not an ordinary retry.
+- Stop when essential checks support the scoped outcome, relevant material defects are resolved, and required advice has been assessed. State only supported claims and remaining limits; a unit pass does not prove an unobserved installed workflow.
+- Record one knowledge disposition at completion and resolve approved follow-up through its owner. Knowledge bookkeeping does not create a product verdict or a per-iteration gate.
 
 ## Must Not
 
-- Do not reuse stale evidence or substitute executor assertions for claim-relevant observations.
-- Do not turn partial evidence into a broader passing, fixed, or complete claim.
-- Do not let a deterministic helper, post-write check, supporting-state defect, or ceremony manufacture or veto semantic correctness when the product remains reviewable.
-- Do not make a terminal claim while required durable knowledge remains unresolved.
+- Add duplicate tests, self-validating oracles, proof receipts, or checksum chains that cannot independently detect the claimed failure. Necessary identity and transport-integrity checks remain mechanics, not semantic proof.
+- Expand verification for polish or unspecified confidence, force a new plan/review for routine in-scope fixture repair, or manufacture a causal RED.
+- Bypass safety, claim completion without a capable observation, or let tests, schemas, indexes, reviewer advice, or supporting-state defects decide product acceptance.
 
 ## Validation
 
-- Match each claim to current evidence and its semantic or mechanical owner.
-- Confirm agent ownership of product claims, bounded mechanical checks, supported status, and resolved terminal `Knowledge Base Update` evidence.
+Confirm the checks and claims match accepted obligations; required identity/safety is intact; unaffected valid work is preserved; optional verification stopped at the defined boundary.
 
 ## On Violation
 
-Withdraw or narrow the claim, run the missing capable check, and report only supported status and blockers.
+Withdraw the unsupported claim or unnecessary check, repair its first owner within scope, and report any unresolved product or authority limit.
