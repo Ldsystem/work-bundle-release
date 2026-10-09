@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
-from core import RETRIEVAL_POLICY_HINTS
+from core import RETRIEVAL_POLICY_HINTS, _infrastructure
+from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
 from doctor import cmd_doctor
 from git_ops import cmd_git
 from indexes import cmd_index, cmd_index_open_questions
@@ -15,17 +17,9 @@ from questions import cmd_add_question, cmd_list_questions, cmd_match_questions,
 from registry import cmd_list_projects, cmd_register_project, cmd_registry_doctor, cmd_unregister_project
 from transactions import cmd_mutate_knowledge
 
-RECOGNIZED_COMMANDS = frozenset({
-    "init", "resolve", "write-note", "index", "query", "index-open-questions",
-    "git", "doctor", "output", "breakdown-design", "add-question",
-    "list-questions", "match-questions", "resolve-question", "migrate-v3",
-    "register-project", "unregister-project", "list-projects",
-    "registry-doctor", "mutate-knowledge",
-})
-
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser()
+    parser = ObservedArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_resolution_args(command: argparse.ArgumentParser) -> None:
@@ -34,13 +28,13 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--cwd")
 
     def add_mutation_args(command: argparse.ArgumentParser) -> None:
-        command.add_argument("--project", required=True)
+        command.add_argument("--project", required=True, observation_safe=True)
         command.add_argument("--request-file", required=True, help="YAML/JSON declared one-record effect")
         command.add_argument("--dry-run", action="store_true")
         add_resolution_args(command)
 
     init = sub.add_parser("init")
-    init.add_argument("--project", required=True)
+    init.add_argument("--project", required=True, observation_safe=True)
     init.add_argument("--source")
     add_resolution_args(init)
     init.set_defaults(func=cmd_init)
@@ -54,11 +48,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_mutation_args(mutate)
     mutate.set_defaults(func=cmd_mutate_knowledge)
     index = sub.add_parser("index")
-    index.add_argument("--project", required=True)
+    index.add_argument("--project", required=True, observation_safe=True)
     add_resolution_args(index)
     index.set_defaults(func=cmd_index)
     query = sub.add_parser("query")
-    query.add_argument("--project", required=True)
+    query.add_argument("--project", required=True, observation_safe=True)
     query.add_argument("--target", choices=sorted(RETRIEVAL_POLICY_HINTS))
     query.add_argument("--query", required=True)
     query.add_argument("--mode", default="neutral")
@@ -67,27 +61,27 @@ def build_parser() -> argparse.ArgumentParser:
     add_resolution_args(query)
     query.set_defaults(func=cmd_query)
     index_oq = sub.add_parser("index-open-questions")
-    index_oq.add_argument("--project", required=True)
+    index_oq.add_argument("--project", required=True, observation_safe=True)
     add_resolution_args(index_oq)
     index_oq.set_defaults(func=cmd_index_open_questions)
     git = sub.add_parser("git")
-    git.add_argument("--project", required=True)
+    git.add_argument("--project", required=True, observation_safe=True)
     add_resolution_args(git)
     git.add_argument("git_args", nargs=argparse.REMAINDER)
     git.set_defaults(func=cmd_git)
     doctor = sub.add_parser("doctor")
-    doctor.add_argument("--project", required=True)
+    doctor.add_argument("--project", required=True, observation_safe=True)
     add_resolution_args(doctor)
     doctor.set_defaults(func=cmd_doctor)
     output = sub.add_parser("output")
-    output.add_argument("--project", required=True)
+    output.add_argument("--project", required=True, observation_safe=True)
     output.add_argument("--title", required=True)
     output.add_argument("--content-file", required=True)
     output.add_argument("--output-file")
     add_resolution_args(output)
     output.set_defaults(func=cmd_output)
     breakdown = sub.add_parser("breakdown-design")
-    breakdown.add_argument("--project", required=True)
+    breakdown.add_argument("--project", required=True, observation_safe=True)
     breakdown.add_argument("--input", required=True)
     breakdown.add_argument("--parts")
     breakdown.add_argument("--language", default="same-as-source")
@@ -97,13 +91,13 @@ def build_parser() -> argparse.ArgumentParser:
     add_mutation_args(add_question)
     add_question.set_defaults(func=cmd_add_question)
     list_questions = sub.add_parser("list-questions")
-    list_questions.add_argument("--project", required=True)
+    list_questions.add_argument("--project", required=True, observation_safe=True)
     list_questions.add_argument("--status")
     list_questions.add_argument("--perspective")
     add_resolution_args(list_questions)
     list_questions.set_defaults(func=cmd_list_questions)
     match_questions = sub.add_parser("match-questions")
-    match_questions.add_argument("--project", required=True)
+    match_questions.add_argument("--project", required=True, observation_safe=True)
     match_questions.add_argument("--text-file")
     match_questions.add_argument("--text")
     match_questions.add_argument("--include-resolved", action="store_true")
@@ -113,19 +107,19 @@ def build_parser() -> argparse.ArgumentParser:
     add_mutation_args(resolve_question)
     resolve_question.set_defaults(func=cmd_resolve_question)
     migrate_v3 = sub.add_parser("migrate-v3")
-    migrate_v3.add_argument("--project", required=True)
+    migrate_v3.add_argument("--project", required=True, observation_safe=True)
     migrate_v3.add_argument("--dry-run", action="store_true")
     add_resolution_args(migrate_v3)
     migrate_v3.set_defaults(func=cmd_migrate_v3)
     register = sub.add_parser("register-project")
-    register.add_argument("--project", required=True)
+    register.add_argument("--project", required=True, observation_safe=True)
     register.add_argument("--project-root", required=True)
     register.add_argument("--name")
     register.add_argument("--alias", action="append")
     register.add_argument("--source", action="append")
     register.set_defaults(func=cmd_register_project)
     unregister = sub.add_parser("unregister-project")
-    unregister.add_argument("--project", required=True)
+    unregister.add_argument("--project", required=True, observation_safe=True)
     unregister.set_defaults(func=cmd_unregister_project)
     list_projects = sub.add_parser("list-projects")
     list_projects.set_defaults(func=cmd_list_projects)
@@ -137,6 +131,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
+    if observation_active():
+        report_workspace(None)
+        if not any(getattr(args, name, None) for name in ("project_root", "cwd", "knowledge_root")):
+            try:
+                report_workspace(_infrastructure.find_workspace_root(Path.cwd()))
+            except Exception:
+                pass
     args.func(args)
     return 0
 

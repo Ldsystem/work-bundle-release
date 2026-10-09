@@ -40,9 +40,15 @@ def cmd_doctor(_args: argparse.Namespace) -> None:
     except (OSError, SystemExit) as error:
         issues.append(f"invalid current artifact-family catalog: {error}")
 
-    from dispatcher import RECOGNIZED_COMMANDS
+    from dispatcher import build_parser
 
-    missing = sorted(CURRENT_COMMANDS - RECOGNIZED_COMMANDS)
+    registered = {
+        command
+        for action in build_parser()._actions
+        if isinstance(action, argparse._SubParsersAction)
+        for command in action.choices
+    }
+    missing = sorted(CURRENT_COMMANDS - registered)
     if missing:
         issues.append(f"missing current orchestration commands: {', '.join(missing)}")
 

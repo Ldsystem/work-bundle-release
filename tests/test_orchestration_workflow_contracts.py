@@ -36,6 +36,14 @@ def read(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8")
 
 
+def native_commands(parser: argparse.ArgumentParser) -> set[str]:
+    return {
+        command for action in parser._actions
+        if isinstance(action, argparse._SubParsersAction)
+        for command in action.choices
+    }
+
+
 def test_candidate_cli_names_commit_and_worktree_inputs_truthfully(capsys: pytest.CaptureFixture[str]) -> None:
     parser = dispatcher.build_parser()
     route = ["build-implementation-review-candidate", "--source-root", "/repository", "--kind", "commit"]
@@ -72,8 +80,9 @@ def test_result_review_id_help_matches_accepted_catalog_shapes(command: str, pre
 
 
 def test_dispatcher_registers_review_commands() -> None:
-    assert CURRENT_STAGE5_COMMANDS <= dispatcher.RECOGNIZED_COMMANDS
-    help_text = dispatcher.build_parser().format_help()
+    parser = dispatcher.build_parser()
+    assert CURRENT_STAGE5_COMMANDS <= native_commands(parser)
+    help_text = parser.format_help()
     for command in CURRENT_STAGE5_COMMANDS:
         assert command in help_text
 
@@ -81,7 +90,7 @@ def test_dispatcher_registers_review_commands() -> None:
 def test_scaffold_registration_and_documented_scope_match_public_parser() -> None:
     import scaffolds
     parser = dispatcher.build_parser()
-    assert "scaffold" in dispatcher.RECOGNIZED_COMMANDS
+    assert "scaffold" in native_commands(parser)
     for family in scaffolds.SUPPORTED_FAMILIES:
         args = parser.parse_args(["scaffold", "--family", family])
         assert args.family == family
@@ -109,9 +118,10 @@ def test_doctor_reports_invalid_catalog(
 def test_doctor_reports_missing_registered_command(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(
-        dispatcher, "RECOGNIZED_COMMANDS", dispatcher.RECOGNIZED_COMMANDS - {"write-executor-result"},
-    )
+    parser = dispatcher.build_parser()
+    routes = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+    routes.choices.pop("write-executor-result")
+    monkeypatch.setattr(dispatcher, "build_parser", lambda: parser)
     with pytest.raises(SystemExit) as error:
         cmd_doctor(argparse.Namespace())
     assert error.value.code == 1

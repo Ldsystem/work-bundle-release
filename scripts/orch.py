@@ -66,8 +66,6 @@ def main() -> int:
     dispatcher = _load_dispatcher()
     return invoke_observed(
         "orch",
-        sys.argv[1:],
-        dispatcher.RECOGNIZED_COMMANDS,
         lambda: int(dispatcher.main()),
     )
 

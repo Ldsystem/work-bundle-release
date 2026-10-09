@@ -21,6 +21,14 @@ python3 scripts/orch.py doctor
 
 Orchestration artifacts resolve from the containing `workspace_root`, including when invoked inside a nested member. Repository inspection, tests, preflight, commits, and CodeGraph remain scoped to each selected member `project_root`. Execution consumes carried specification, plan, and task context and never reads `.work-bundle/knowledge/` or credential values directly.
 
+## Private invocation observations
+
+After managed-runtime readiness, the public wrapper records one local best-effort invocation. Native routing supplies the selected spelling, including aliases and accepted selector placement; known commands remain known on argument errors. `__no_command__` denotes top-level help or absent command, and `__unknown__` denotes failed selection. Set `WORK_BUNDLE_INVOCATION_LOG=0` to disable capture. Recorder failures are silent and do not change native output, returns, exceptions, or dispatch count.
+
+SQLite schema v2 at `${WB_CONFIG_ROOT}/usage/invocations.sqlite3` (default `~/.work-bundle/usage/invocations.sqlite3`) retains `id`, `started_at_utc`, `surface`, `command`, `state`, `exit_code`, and `duration_ms`; it adds nullable `workspace_root`, `parameters_json`, and `failure_diagnostic_json`. Workspace facts come from native resolution or the lightweight cwd locator. Failed explicit selectors clear unrelated cwd attribution; unresolved context is null. Parameter JSON v1 contains bounded effective `values`, `redacted` names, and `truncated` (16 KiB maximum). Safe numbers, booleans, finite choices, and explicitly approved operational IDs may be retained; paths, content, and unclassified values are redacted before binding.
+
+Failure diagnostic JSON v1 contains nullable `code` and `message` (2 KiB maximum), only from an existing owner-approved safe code or literal message. It is null on success or when safe diagnostics are unavailable. Arbitrary errors, parser messages, streams, and tracebacks are not captured. Recognized v1 rows are discarded atomically once for a fresh v2 start, without migration, archive, or backfill; later v2 data and unrelated objects are preserved. Unknown schemas and locks fail open. Missing or unfinished `started` rows are lower-bound usage evidence, never crash proof, audit completeness, or orchestration authority.
+
 Current canonical outputs are stored by family:
 
 - executor results: `.work-bundle/orchestration/result/executor/`

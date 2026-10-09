@@ -52,6 +52,7 @@ def _infrastructure_module():
 
 
 _infrastructure = _infrastructure_module()
+from invocation_observation import report_failure, report_workspace
 
 
 LEAF_PERSPECTIVES = {
@@ -214,16 +215,24 @@ def work_bundle_knowledge_root(workspace_root: Path) -> Path:
 
 def _anchor_context(**selectors: object):
     try:
-        return _infrastructure.resolve_anchor_context(**selectors)
+        context = _infrastructure.resolve_anchor_context(**selectors)
     except _infrastructure.InfrastructureError as exc:
+        report_workspace(None)
+        report_failure(code=exc.code, code_safe=True)
         raise SystemExit(exc.code) from exc
+    report_workspace(context.workspace_root)
+    return context
 
 
 def _workspace_context(**selectors: object):
     try:
-        return _infrastructure.resolve_workspace_context(**selectors)
+        context = _infrastructure.resolve_workspace_context(**selectors)
     except _infrastructure.InfrastructureError as exc:
+        report_workspace(None)
+        report_failure(code=exc.code, code_safe=True)
         raise SystemExit(exc.code) from exc
+    report_workspace(context.workspace_root)
+    return context
 
 
 def resolve_workspace_root(start: Path) -> Path:
@@ -254,6 +263,7 @@ def resolve_knowledge_base(args: argparse.Namespace | None = None) -> tuple[Path
     if args is not None:
         explicit_root = getattr(args, "knowledge_root", None)
         if explicit_root:
+            report_workspace(None)
             return Path(explicit_root).resolve(), "work-bundle"
         workspace_arg = getattr(args, "workspace_root", None)
         if workspace_arg:

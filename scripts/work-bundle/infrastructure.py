@@ -3,16 +3,42 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from contextvars import ContextVar
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from typing import Any, Mapping, Sequence
 
 import jsonschema
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
+
+
+class WBArgumentParser(ObservedArgumentParser):
+    """Discard cwd attribution when the public native parser owns a target.
+
+    Nested native parsing keeps facts already established by context resolution.
+    No selector is resolved or parsed a second time for observation.
+    """
+    _started = ContextVar('wb_native_parser_started', default=False)
+
+    @classmethod
+    def begin_invocation(cls):
+        cls._started.set(False)
+
+    def parse_known_args(self, args=None, namespace=None):
+        if observation_active() and not self._started.get():
+            self._started.set(True)
+            selectors = {action.dest for action in self._actions}
+            if selectors & {'workspace_root', 'project_root'} or {'workspace_id', 'execution_id', 'repository_id'} <= selectors:
+                report_workspace(None)
+        return super().parse_known_args(args, namespace)
 
 
 CATALOG_RELATIVE_PATH = Path(
@@ -327,6 +353,7 @@ def resolve_workspace_context(
     toolkit_root: str | Path | None = None,
 ) -> WorkspaceContext:
     """Resolve workspace authority without asserting source-checkout freshness."""
+    report_workspace(None)
     selected_project = Path(project_root).expanduser().resolve() if project_root is not None else None
     selected_workspace = Path(workspace_root).expanduser().resolve() if workspace_root is not None else None
     current = Path(cwd).expanduser().resolve() if cwd is not None else Path.cwd().resolve()
@@ -378,6 +405,7 @@ def resolve_workspace_context(
             "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
             "The device binding workspace root contradicts the selected workspace",
         )
+    report_workspace(selected_workspace)
     return WorkspaceContext(
         config_root=resolve_config_root(config_root),
         workspace_root=selected_workspace,
@@ -409,6 +437,8 @@ def join_workspace_binding(
     *,
     expected_workspace_root: str | Path | None = None,
 ) -> dict[str, Any]:
+    if expected_workspace_root is not None:
+        report_workspace(None)
     workspace = metadata.get("workspace")
     workspace_id = workspace.get("id") if isinstance(workspace, Mapping) else None
     bindings = registry.get("device_bindings")
@@ -520,6 +550,8 @@ def join_workspace_binding(
     result = deepcopy(dict(binding))
     result["workspace_root"] = actual_workspace
     result["repositories"] = normalized_repositories
+    if expected_workspace_root is not None:
+        report_workspace(actual_workspace)
     return result
 
 
@@ -532,6 +564,7 @@ def resolve_anchor_context(
     toolkit_root: str | Path | None = None,
     member_required: bool = False,
 ) -> AnchorContext:
+    report_workspace(None)
     selected_project = Path(project_root).expanduser().resolve() if project_root is not None else None
     selected_workspace = Path(workspace_root).expanduser().resolve() if workspace_root is not None else None
     current = Path(cwd).expanduser().resolve() if cwd is not None else Path.cwd().resolve()
@@ -549,6 +582,8 @@ def resolve_anchor_context(
     metadata = load_workspace_metadata(selected_workspace, toolkit_root=toolkit_root)
     registry = load_project_registry(config_root=config_root, toolkit_root=toolkit_root)
     binding = join_workspace_binding(metadata, registry, expected_workspace_root=selected_workspace)
+    # The joined root is provisional until this requested member/freshness resolves.
+    report_workspace(None)
     repositories = binding["repositories"]
     matches: list[tuple[str, Path]] = []
     anchor = selected_project or (current if workspace_root is None else None)
@@ -605,6 +640,7 @@ def resolve_anchor_context(
         local = repositories[str(repository_id)]
         if local.get("checkout_kind") == "manual":
             workspace_id = str(metadata["workspace"]["id"])
+            report_workspace(selected_workspace)
             return AnchorContext(
                 config_root=resolve_config_root(config_root),
                 workspace_root=selected_workspace,
@@ -647,6 +683,7 @@ def resolve_anchor_context(
                 details={"repository_id": repository_id, "field": "git_common_dir"},
             )
     workspace_id = str(metadata["workspace"]["id"])
+    report_workspace(selected_workspace)
     return AnchorContext(
         config_root=resolve_config_root(config_root),
         workspace_root=selected_workspace,

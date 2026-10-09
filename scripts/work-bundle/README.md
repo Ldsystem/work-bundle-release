@@ -4,6 +4,16 @@ Implementation modules in this directory are the manual maintenance surface for 
 
 The top-level `../wb.py` entrypoint is the supported public command. It declares and hydrates its maintained YAML and JSON Schema runtime before loading implementation modules. Implementation is split by skill area, with `dispatcher.py` only wiring commands.
 
+## Private invocation observations
+
+The public wrapper records one private best-effort invocation only after managed-runtime readiness. Native routing and parsing supply selected command spelling, accepted option placement, and effective arguments; known commands remain known on argument errors. `__no_command__` means top-level help or absent command; `__unknown__` means failed selection. `WORK_BUNDLE_INVOCATION_LOG=0` disables capture. Recorder failures are silent and preserve native output, returns, exceptions, and dispatch count.
+
+The database is `${WB_CONFIG_ROOT}/usage/invocations.sqlite3`, defaulting to `~/.work-bundle/usage/invocations.sqlite3`. SQLite schema v2 retains `id`, `started_at_utc`, `surface`, `command`, `state`, `exit_code`, and `duration_ms`, and adds nullable `workspace_root`, `parameters_json`, and `failure_diagnostic_json`. Native context owners report the effective workspace; global commands can use the lightweight cwd locator. Failed target resolution clears unrelated cwd attribution, and unavailable context remains null. No telemetry-only preflight or credential access fills missing facts.
+
+Parameter JSON v1 contains effective `values`, `redacted` names, and `truncated`, with a 16 KiB maximum. Only safe numbers, booleans, finite choices, and explicitly approved operational IDs are retained; paths, payloads, and unclassified values are redacted before SQLite binding. Failure-only diagnostic JSON v1 contains nullable `code` and `message`, bounded to 2 KiB, from existing owner-approved safe codes or literal messages. Success, unsafe messages, and unavailable diagnostics produce null. Arbitrary exception text, parser errors, streams, and tracebacks are not captured.
+
+Recognized v1 rows are discarded atomically once for a fresh v2 store, without migration, archive, or backfill. Later v2 rows and unrelated objects are preserved; unknown schemas or locks fail open. Observations are lower-bound local usage evidence: missing rows do not prove absence, and unfinished `started` rows do not prove a crash or provide semantic or audit authority.
+
 Command examples:
 
 The examples use the macOS/Linux `python3` launcher. On Windows, use `py -3.13` or a resolved `python` executable instead.

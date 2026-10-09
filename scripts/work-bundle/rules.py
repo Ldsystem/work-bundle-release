@@ -252,7 +252,7 @@ def resolve_rule_store_root(scope: str, project_root: Path | None = None) -> Pat
 
 
 def _parse_rules_command_args(args: list[str], prog: str) -> tuple[Path, str, Path | None, list[str] | None]:
-    parser = argparse.ArgumentParser(prog=prog)
+    parser = WBArgumentParser(prog=prog)
     parser.add_argument("rules_root", nargs="?")
     parser.add_argument("--scope", choices=sorted(_RULE_STORE_SCOPES))
     parser.add_argument("--project-root")

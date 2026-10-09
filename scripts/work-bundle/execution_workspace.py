@@ -18,9 +18,11 @@ if _core_spec is None or _core_spec.loader is None:
 _work_bundle_core = importlib.util.module_from_spec(_core_spec)
 _core_spec.loader.exec_module(_work_bundle_core)
 out = _work_bundle_core.out
+WBArgumentParser = _work_bundle_core.WBArgumentParser
 utc_now_rfc3339 = _work_bundle_core.utc_now_rfc3339
 work_bundle_config_root = _work_bundle_core.work_bundle_config_root
 from workspace_resources import _load_yaml
+from invocation_observation import report_workspace
 
 
 OWNERS = frozenset({"work-bundle", "harness", "user"})
@@ -282,6 +284,7 @@ def prepare_worktree(
             admission.require_orchestration_admission(authority, operation="ordinary_new", flow_id=flow_id)
         except admission.BoundedClosureError as error:
             raise ExecutionWorkspaceError(error.code, {"detail": error.detail or str(error)}) from error
+        report_workspace(authority)
     runtime_root = (runtime_root or default_runtime_root()).expanduser().resolve()
     target = workspace_path(runtime_root, workspace_id, execution_id, repository_id)
     record = state_path(runtime_root, workspace_id, execution_id, repository_id)
@@ -654,72 +657,77 @@ def _state_records(runtime_root: Path) -> list[Path]:
 
 
 def doctor_stale(runtime_root: Path, *, max_age_hours: int = 168, cleanup: bool = False) -> dict[str, object]:
-    if max_age_hours < 0:
-        raise ExecutionWorkspaceError("WB_EXECUTION_STALE_AGE_INVALID")
-    runtime_root = runtime_root.expanduser().resolve()
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
-    stale: list[dict[str, object]] = []
-    cleaned = 0
-    for record in _state_records(runtime_root):
-        try:
-            state, _ = _read_record(record)
-            created = datetime.fromisoformat(str(state["created_at"]).replace("Z", "+00:00"))
-        except (ExecutionWorkspaceError, TypeError, ValueError):
-            stale.append({"state_path": str(record), "reason": "invalid-provenance", "cleaned": False})
-            continue
-        if state.get("owner") != "work-bundle" or created > cutoff:
-            continue
-        item: dict[str, object] = {
-            "state_path": str(record),
-            "path": str(state["path"]),
-            "created_at": str(state["created_at"]),
-            "reason": "age-threshold-exceeded",
-            "cleaned": False,
-            "lifecycle_status": state.get("lifecycle_status", "active"),
-        }
-        if cleanup and state.get("cleanup_policy") == "after_integration":
-            workspace_id = record.parents[2].name
-            execution_id = record.parents[1].name
-            repository_id = record.stem
+    report_workspace(None)
+    try:
+        if max_age_hours < 0:
+            raise ExecutionWorkspaceError("WB_EXECUTION_STALE_AGE_INVALID")
+        runtime_root = runtime_root.expanduser().resolve()
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+        stale: list[dict[str, object]] = []
+        cleaned = 0
+        for record in _state_records(runtime_root):
             try:
-                cleanup_owned(runtime_root, workspace_id, execution_id, repository_id)
-                item["cleaned"] = True
-                cleaned += 1
-            except ExecutionWorkspaceError as exc:
-                item["cleanup_failure_code"] = exc.code
-        stale.append(item)
-    return {
-        "status": "reported",
-        "runtime_root": str(runtime_root),
-        "max_age_hours": max_age_hours,
-        "cleanup_permitted": cleanup,
-        "stale_count": len(stale),
-        "cleaned_count": cleaned,
-        "stale": stale,
-    }
+                state, _ = _read_record(record)
+                created = datetime.fromisoformat(str(state["created_at"]).replace("Z", "+00:00"))
+            except (ExecutionWorkspaceError, TypeError, ValueError):
+                stale.append({"state_path": str(record), "reason": "invalid-provenance", "cleaned": False})
+                continue
+            if state.get("owner") != "work-bundle" or created > cutoff:
+                continue
+            item: dict[str, object] = {
+                "state_path": str(record),
+                "path": str(state["path"]),
+                "created_at": str(state["created_at"]),
+                "reason": "age-threshold-exceeded",
+                "cleaned": False,
+                "lifecycle_status": state.get("lifecycle_status", "active"),
+            }
+            if cleanup and state.get("cleanup_policy") == "after_integration":
+                workspace_id = record.parents[2].name
+                execution_id = record.parents[1].name
+                repository_id = record.stem
+                try:
+                    cleanup_owned(runtime_root, workspace_id, execution_id, repository_id)
+                    item["cleaned"] = True
+                    cleaned += 1
+                except ExecutionWorkspaceError as exc:
+                    item["cleanup_failure_code"] = exc.code
+            stale.append(item)
+        return {
+            "status": "reported",
+            "runtime_root": str(runtime_root),
+            "max_age_hours": max_age_hours,
+            "cleanup_permitted": cleanup,
+            "stale_count": len(stale),
+            "cleaned_count": cleaned,
+            "stale": stale,
+        }
+    finally:
+        # Nested single-workspace owners cannot select a scalar for this batch.
+        report_workspace(None)
 
 
 def cmd_execution_workspace(action: str, argv: list[str]) -> int:
     prog = f"wb.py execution-workspace-{action}"
-    parser = argparse.ArgumentParser(prog=prog)
+    parser = WBArgumentParser(prog=prog)
     parser.add_argument("--runtime-root", type=Path, default=default_runtime_root())
     if action == "prepare":
         parser.add_argument("--workspace-root", type=Path)
         parser.add_argument("--source-repository", type=Path, required=True)
-        parser.add_argument("--workspace-id", required=True)
-        parser.add_argument("--execution-id", required=True)
-        parser.add_argument("--repository-id", required=True)
+        parser.add_argument("--workspace-id", required=True, observation_safe=True)
+        parser.add_argument("--execution-id", required=True, observation_safe=True)
+        parser.add_argument("--repository-id", required=True, observation_safe=True)
         parser.add_argument("--branch")
         parser.add_argument("--created-for", required=True)
-        parser.add_argument("--flow-id")
+        parser.add_argument("--flow-id", observation_safe=True)
         parser.add_argument("--profile", default="default")
         parser.add_argument("--cleanup-policy", choices=sorted(CLEANUP_POLICIES))
         parser.add_argument("--kind", choices=sorted(KINDS), default="worktree")
         parser.add_argument("--owner", choices=sorted(OWNERS), default="work-bundle")
     elif action in {"status", "cleanup-owned", "mark-terminal"}:
-        parser.add_argument("--workspace-id", required=True)
-        parser.add_argument("--execution-id", required=True)
-        parser.add_argument("--repository-id", required=True)
+        parser.add_argument("--workspace-id", required=True, observation_safe=True)
+        parser.add_argument("--execution-id", required=True, observation_safe=True)
+        parser.add_argument("--repository-id", required=True, observation_safe=True)
         if action == "mark-terminal":
             parser.add_argument("--status", dest="lifecycle_status", choices=sorted(TERMINAL_LIFECYCLE_STATUSES), required=True)
             parser.add_argument("--evidence", required=True)

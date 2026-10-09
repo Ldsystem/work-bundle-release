@@ -1110,7 +1110,7 @@ def _session_start_metadata_warnings(project_root: Path) -> list[str]:
 
 
 def cmd_session_start(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py session-start')
+    parser = WBArgumentParser(prog='wb.py session-start')
     parser.add_argument('--project-root', default='.')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--json', action='store_true')
@@ -1239,7 +1239,7 @@ def cmd_init_project(args: list[str]) -> int:
 
 
 def cmd_register_project_command(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py register-project")
+    parser = WBArgumentParser(prog="wb.py register-project")
     parser.add_argument("project_root")
     parser.add_argument("--name")
     parsed = parser.parse_args(args)
@@ -1279,7 +1279,7 @@ def cmd_register_project_command(args: list[str]) -> int:
 
 
 def cmd_show_project(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py show-project")
+    parser = WBArgumentParser(prog="wb.py show-project")
     roots = parser.add_mutually_exclusive_group()
     roots.add_argument("--project-root")
     roots.add_argument("--workspace-root")
@@ -1304,7 +1304,7 @@ def cmd_show_project(args: list[str]) -> int:
 
 
 def cmd_validate_project(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py validate-project")
+    parser = WBArgumentParser(prog="wb.py validate-project")
     parser.add_argument("project_root")
     parser.add_argument("--dry-run", action="store_true")
     parsed = parser.parse_args(args)
@@ -1374,7 +1374,7 @@ def cmd_migrate_project(args: list[str]) -> int:
 
 
 def cmd_doctor_project(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py doctor-project')
+    parser = WBArgumentParser(prog='wb.py doctor-project')
     parser.add_argument('project_root')
     parser.add_argument('--force', action='store_true')
     parser.add_argument('--repair', action='store_true')

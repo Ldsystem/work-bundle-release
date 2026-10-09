@@ -9,7 +9,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from core import out, read, work_bundle_config_root, write
+from core import WBArgumentParser, out, read, work_bundle_config_root, write
 
 
 REFERENCE_PATH = Path(__file__).resolve().parents[2] / 'references' / 'wb-defect-evidence.yaml'
@@ -471,7 +471,7 @@ def _run(handler) -> int:
 
 
 def cmd_defect_migrate_store(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py defect-migrate-store')
+    parser = WBArgumentParser(prog='wb.py defect-migrate-store')
     parser.parse_args(argv)
 
     def handler() -> int:
@@ -522,14 +522,14 @@ def cmd_defect_migrate_store(argv: list[str]) -> int:
 
 
 def cmd_defect_ensure_store(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py defect-ensure-store')
+    parser = WBArgumentParser(prog='wb.py defect-ensure-store')
     parser.parse_args(argv)
     return _run(lambda: (out(_ensure_store()) or 0))
 
 
 def cmd_defect_create_evidence(argv: list[str]) -> int:
     catalog = _catalog()
-    parser = argparse.ArgumentParser(prog='wb.py defect-create-evidence')
+    parser = WBArgumentParser(prog='wb.py defect-create-evidence')
     parser.add_argument('--status', required=True, metavar=_catalog_metavar(catalog, 'statuses'))
     parser.add_argument('--short-description', required=True)
     parser.add_argument('--deviation', required=True)
@@ -564,7 +564,7 @@ def cmd_defect_create_evidence(argv: list[str]) -> int:
 
 
 def cmd_defect_build_index(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py defect-build-index')
+    parser = WBArgumentParser(prog='wb.py defect-build-index')
     parser.parse_args(argv)
     try:
         sys.stdout.write(_render_index(_build_index_data()))
@@ -575,7 +575,7 @@ def cmd_defect_build_index(argv: list[str]) -> int:
 
 
 def cmd_defect_write_index(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py defect-write-index')
+    parser = WBArgumentParser(prog='wb.py defect-write-index')
     parser.parse_args(argv)
 
     def handler() -> int:
@@ -591,7 +591,7 @@ def cmd_defect_write_index(argv: list[str]) -> int:
 
 def cmd_defect_archive_evidence(argv: list[str]) -> int:
     catalog = _catalog()
-    parser = argparse.ArgumentParser(prog='wb.py defect-archive-evidence')
+    parser = WBArgumentParser(prog='wb.py defect-archive-evidence')
     parser.add_argument('evidence')
     parser.add_argument('--action', required=True, metavar=_catalog_metavar(catalog, 'actions'))
     parsed = parser.parse_args(argv)

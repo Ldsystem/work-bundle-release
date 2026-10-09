@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Callable
 
 from core import (
+    WBArgumentParser,
     out,
     read,
     resolve_project_registry_path,
@@ -18,6 +19,7 @@ from core import (
     write,
 )
 from workspace_resources import _load_yaml
+from invocation_observation import report_workspace
 from infrastructure import (
     InfrastructureError,
     dump_canonical_yaml,
@@ -777,65 +779,70 @@ def migrate_registered_projects(
     apply_step: Callable[[LayoutMigrationStep, Path, dict[str, object]], dict[str, object]] = apply_layout_step,
     validate: Callable[[Path, str], list[str]] = validate_layout_version,
 ) -> dict[str, object]:
-    catalog = load_migration_catalog()
-    plan = inspect_registered_projects(slug=slug, catalog=catalog)
-    payload: dict[str, object] = {
-        'command': 'migrate-registered-projects',
-        'dry_run': dry_run,
-        'registry_path': plan['registry_path'],
-        'registry_schema_version': plan['registry_schema_version'],
-        'target_layout_version': plan['target_layout_version'],
-        'plan_id': plan['plan_id'],
-        'projects': plan['projects'],
-        'changed_files': [],
-    }
-    if dry_run:
-        payload['status'] = 'passed'
-        return payload
-    if not apply:
-        payload['status'] = 'issues-found'
-        payload['failure_code'] = 'WB_REGISTRY_LAYOUT_EXPLICIT_ACTION_REQUIRED'
-        return payload
-    if accepted_plan_id != plan['plan_id']:
-        payload['status'] = 'issues-found'
-        payload['failure_code'] = 'WB_REGISTRY_LAYOUT_PLAN_STALE'
-        return payload
-    registry_path = resolve_project_registry_path()
-    registry_document = _validate_registry_document(
-        _parse_registry_document(read(registry_path))
-    )
-    from project import _project_blocks_from_document
-    entries = {
-        str(entry.get('slug') or ''): entry
-        for entry in (_project_blocks_from_document(registry_document) or [])
-    }
-    results: list[dict[str, object]] = []
-    changed: list[str] = []
-    for inspection in plan['projects']:
-        if not isinstance(inspection, dict):
-            continue
-        entry = entries.get(str(inspection.get('slug') or ''), {})
-        result = apply_registered_project(
-            entry,
-            inspection,
-            catalog,
-            apply_step=apply_step,
-            validate=validate,
+    report_workspace(None)
+    try:
+        catalog = load_migration_catalog()
+        plan = inspect_registered_projects(slug=slug, catalog=catalog)
+        payload: dict[str, object] = {
+            'command': 'migrate-registered-projects',
+            'dry_run': dry_run,
+            'registry_path': plan['registry_path'],
+            'registry_schema_version': plan['registry_schema_version'],
+            'target_layout_version': plan['target_layout_version'],
+            'plan_id': plan['plan_id'],
+            'projects': plan['projects'],
+            'changed_files': [],
+        }
+        if dry_run:
+            payload['status'] = 'passed'
+            return payload
+        if not apply:
+            payload['status'] = 'issues-found'
+            payload['failure_code'] = 'WB_REGISTRY_LAYOUT_EXPLICIT_ACTION_REQUIRED'
+            return payload
+        if accepted_plan_id != plan['plan_id']:
+            payload['status'] = 'issues-found'
+            payload['failure_code'] = 'WB_REGISTRY_LAYOUT_PLAN_STALE'
+            return payload
+        registry_path = resolve_project_registry_path()
+        registry_document = _validate_registry_document(
+            _parse_registry_document(read(registry_path))
         )
-        results.append(result)
-        changed.extend(str(item) for item in result.get('changed_files') or [])
-    failed = [item for item in results if item.get('status') == 'failed']
-    payload['results'] = results
-    payload['changed_files'] = sorted(set(changed))
-    payload['status'] = 'issues-found' if failed else 'passed'
-    if failed:
-        payload['failure_code'] = str((failed[0].get('diagnostic') or {}).get('failure_code') or 'WB_REGISTRY_LAYOUT_STEP_FAILED')
-        payload['diagnostics'] = [item.get('diagnostic') for item in failed if item.get('diagnostic')]
-    return payload
+        from project import _project_blocks_from_document
+        entries = {
+            str(entry.get('slug') or ''): entry
+            for entry in (_project_blocks_from_document(registry_document) or [])
+        }
+        results: list[dict[str, object]] = []
+        changed: list[str] = []
+        for inspection in plan['projects']:
+            if not isinstance(inspection, dict):
+                continue
+            entry = entries.get(str(inspection.get('slug') or ''), {})
+            result = apply_registered_project(
+                entry,
+                inspection,
+                catalog,
+                apply_step=apply_step,
+                validate=validate,
+            )
+            results.append(result)
+            changed.extend(str(item) for item in result.get('changed_files') or [])
+        failed = [item for item in results if item.get('status') == 'failed']
+        payload['results'] = results
+        payload['changed_files'] = sorted(set(changed))
+        payload['status'] = 'issues-found' if failed else 'passed'
+        if failed:
+            payload['failure_code'] = str((failed[0].get('diagnostic') or {}).get('failure_code') or 'WB_REGISTRY_LAYOUT_STEP_FAILED')
+            payload['diagnostics'] = [item.get('diagnostic') for item in failed if item.get('diagnostic')]
+        return payload
+    finally:
+        # Nested single-workspace owners cannot select a scalar for this batch.
+        report_workspace(None)
 
 
 def cmd_migrate_registered_projects(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py migrate-registered-projects')
+    parser = WBArgumentParser(prog='wb.py migrate-registered-projects')
     parser.add_argument('--slug')
     parser.add_argument('--accepted-plan-id')
     action = parser.add_mutually_exclusive_group(required=True)

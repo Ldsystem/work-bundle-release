@@ -12,6 +12,7 @@ from typing import Iterable
 from urllib.parse import parse_qsl, urlsplit
 
 from core import (
+    WBArgumentParser,
     out,
     read,
     resolve_project_registry_path,
@@ -33,6 +34,7 @@ from infrastructure import (
     parse_yaml_mapping,
     validate_infrastructure_document,
 )
+from invocation_observation import report_workspace
 
 
 VERSION = "4"
@@ -846,6 +848,13 @@ def _registry_bindings() -> dict[str, dict[str, object]]:
     } if isinstance(bindings, dict) else {}
 
 
+def _binding_root_matches(actual_root: Path | None, expected_root: Path, *, portable_valid: bool) -> bool:
+    """Consume the native portable-valid and exact device-root comparison facts."""
+    matched = actual_root == expected_root
+    report_workspace(expected_root if portable_valid and matched else None)
+    return matched
+
+
 def _binding_from_v3(
     workspace_root: Path, workspace_id: str, slug: str, repositories: list[dict[str, object]]
 ) -> dict[str, object]:
@@ -1046,9 +1055,9 @@ def _parse_repository_specs(values: list[str], *, required: bool = True) -> list
 
 
 def cmd_init_workspace(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py init-workspace")
+    parser = WBArgumentParser(prog="wb.py init-workspace")
     parser.add_argument("workspace_root")
-    parser.add_argument("--slug", required=True)
+    parser.add_argument("--slug", required=True, observation_safe=True)
     parser.add_argument("--mode", choices=["single-repository", "multi-repository"], default="multi-repository")
     parser.add_argument("--repository", action="append", default=[], metavar="ID=REMOTE")
     parser.add_argument("--optional-repository", action="append", default=[], metavar="ID=REMOTE")
@@ -1077,6 +1086,7 @@ def cmd_init_workspace(args: list[str]) -> int:
     except ControlPlaneError as exc:
         out({"command": "init-workspace", "status": "issues-found", "failure_code": exc.code, "changed_files": []})
         return 1
+    report_workspace(workspace_root)
     if parsed.dry_run:
         out({"command": "init-workspace", "status": "passed", "dry_run": True, "workspace_id": workspace_id, "changed_files": []})
         return 0
@@ -1218,7 +1228,7 @@ def _control_plane_gitlink_paths(control: Path) -> list[str]:
 
 
 def cmd_publish_control_plane(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py publish-control-plane")
+    parser = WBArgumentParser(prog="wb.py publish-control-plane")
     parser.add_argument("workspace_root")
     parser.add_argument("--remote", required=True)
     action = parser.add_mutually_exclusive_group(required=True)
@@ -1235,6 +1245,7 @@ def cmd_publish_control_plane(args: list[str]) -> int:
         code = failures[0] if failures else "WB_CONTROL_PLANE_PROTECTED_PATH_TRACKED"
         out({"command": "publish-control-plane", "status": "issues-found", "failure_code": code, "protected_paths": protected, "changed_files": []})
         return 1
+    report_workspace(workspace_root)
     try:
         remote = validated_remote(parsed.remote)
     except ControlPlaneError as exc:
@@ -1459,9 +1470,9 @@ def apply_historical_layout_to_v4(
 
 
 def cmd_migrate_control_plane(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py migrate-control-plane")
+    parser = WBArgumentParser(prog="wb.py migrate-control-plane")
     parser.add_argument("workspace_root")
-    parser.add_argument("--accepted-proposal-id")
+    parser.add_argument("--accepted-proposal-id", observation_safe=True)
     parser.add_argument("--repository-remote", action="append", default=[], metavar="ID=REMOTE")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
@@ -1799,13 +1810,17 @@ def _require_observed_branch(path: Path, expected: str, repository_id: str) -> s
     return actual
 
 
-def _add_workspace_member_preflight(workspace_root: Path, text: str) -> dict[str, object]:
+def _add_workspace_member_preflight(
+    workspace_root: Path, text: str, *, portable_valid: bool = False
+) -> dict[str, object]:
     workspace_id = _workspace_id(text)
     binding = _registry_bindings().get(workspace_id)
     if not isinstance(binding, dict):
         raise ControlPlaneError("WB_CONTROL_PLANE_BINDING_MISSING")
     bound_root = str(binding.get("workspace_root") or "")
-    if not bound_root or Path(bound_root).expanduser().resolve() != workspace_root:
+    if not bound_root or not _binding_root_matches(
+        Path(bound_root).expanduser().resolve(), workspace_root, portable_valid=portable_valid
+    ):
         raise ControlPlaneError("WB_CONTROL_PLANE_BINDING_ROOT_MISMATCH")
     if _workspace_value(text, "mode") == "multi-repository":
         if (workspace_root / ".git").exists():
@@ -2167,7 +2182,9 @@ def _attach(
     bindings = _registry_bindings()
     existing_binding = bindings.get(workspace_id, {})
     existing_root = str(existing_binding.get("workspace_root") or "") if isinstance(existing_binding, dict) else ""
-    if existing_root and Path(existing_root).expanduser().resolve() != workspace_root:
+    if existing_root and not _binding_root_matches(
+        Path(existing_root).expanduser().resolve(), workspace_root, portable_valid=True
+    ):
         return {
             "status": "issues-found",
             "failure_code": "WB_CONTROL_PLANE_DUPLICATE_MATERIALIZATION",
@@ -2440,7 +2457,7 @@ def _attach(
 
 
 def cmd_attach_workspace(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py attach-workspace")
+    parser = WBArgumentParser(prog="wb.py attach-workspace")
     parser.add_argument("workspace_root")
     parser.add_argument("--materialize", choices=["none", "missing", "all"], default="none")
     parser.add_argument("--repository-path", action="append", default=[], metavar="ID=PATH")
@@ -2458,7 +2475,7 @@ def cmd_attach_workspace(args: list[str]) -> int:
 
 
 def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspace") -> int:
-    parser = argparse.ArgumentParser(prog="wb.py doctor-workspace")
+    parser = WBArgumentParser(prog="wb.py doctor-workspace")
     parser.add_argument("workspace_root")
     parser.add_argument("--repair", action="store_true")
     parsed = parser.parse_args(args)
@@ -2484,9 +2501,13 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
         if code == 0:
             bindings = _registry_bindings()
             binding = bindings.get(workspace_id)
+    matching_root = _binding_root_matches(
+        Path(str(binding.get("workspace_root") or "")).resolve() if binding else None,
+        workspace_root, portable_valid=not portable_failures and bool(binding and binding.get("workspace_root")),
+    )
     if not binding:
         local_failures.append("WB_CONTROL_PLANE_BINDING_MISSING")
-    elif Path(str(binding.get("workspace_root") or "")).resolve() != workspace_root:
+    elif not matching_root:
         local_failures.append("WB_CONTROL_PLANE_BINDING_ROOT_MISMATCH")
     repositories = binding.get("repositories") if isinstance(binding, dict) else {}
     local_repositories = repositories if isinstance(repositories, dict) else {}
@@ -2585,7 +2606,7 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
 
 
 def cmd_detach_workspace(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py detach-workspace")
+    parser = WBArgumentParser(prog="wb.py detach-workspace")
     parser.add_argument("workspace_root")
     parser.add_argument("--apply", action="store_true", required=True)
     parsed = parser.parse_args(args)
@@ -2619,7 +2640,7 @@ def _apply_add_workspace_member(
     multi = _workspace_value(text, "mode") == "multi-repository"
     owned_member = False
     try:
-        _add_workspace_member_preflight(workspace_root, text)
+        _add_workspace_member_preflight(workspace_root, text, portable_valid=True)
         if member_path.exists() or member_path.is_symlink():
             _inspect_existing_member_checkout(member_path, member)
         else:
@@ -2677,9 +2698,9 @@ def _apply_add_workspace_member(
 
 
 def cmd_defer_workspace_member(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py defer-workspace-member")
+    parser = WBArgumentParser(prog="wb.py defer-workspace-member")
     parser.add_argument("workspace_root")
-    parser.add_argument("--repository-id", required=True)
+    parser.add_argument("--repository-id", required=True, observation_safe=True)
     parser.add_argument("--name", required=True)
     parser.add_argument("--path", required=True)
     parser.add_argument("--default-branch", required=True)
@@ -2687,7 +2708,7 @@ def cmd_defer_workspace_member(args: list[str]) -> int:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--apply", action="store_true")
-    parser.add_argument("--accepted-proposal-id")
+    parser.add_argument("--accepted-proposal-id", observation_safe=True)
     parsed = parser.parse_args(args)
     if parsed.apply and not parsed.accepted_proposal_id:
         parser.error("--accepted-proposal-id is required with --apply")
@@ -2715,7 +2736,7 @@ def cmd_defer_workspace_member(args: list[str]) -> int:
             raise ControlPlaneError("WB_CONTROL_PLANE_MEMBER_PATH_INVALID")
         if _portable_failures(text):
             raise ControlPlaneError(_portable_failures(text)[0])
-        _add_workspace_member_preflight(workspace_root, text)
+        _add_workspace_member_preflight(workspace_root, text, portable_valid=True)
         if _root_index_tracks(workspace_root, member["path"]):
             raise ControlPlaneError("WB_CONTROL_PLANE_MEMBER_PATH_TRACKED")
         if (workspace_root / member["path"]).exists() or (workspace_root / member["path"]).is_symlink():
@@ -2779,14 +2800,14 @@ def _deferred_attachment_preflight(
 
 
 def cmd_attach_deferred_remote(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py attach-deferred-remote")
+    parser = WBArgumentParser(prog="wb.py attach-deferred-remote")
     parser.add_argument("workspace_root")
-    parser.add_argument("--repository-id", required=True)
+    parser.add_argument("--repository-id", required=True, observation_safe=True)
     parser.add_argument("--remote", required=True)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--apply", action="store_true")
-    parser.add_argument("--accepted-proposal-id")
+    parser.add_argument("--accepted-proposal-id", observation_safe=True)
     parsed = parser.parse_args(args)
     if parsed.apply and not parsed.accepted_proposal_id:
         parser.error("--accepted-proposal-id is required with --apply")
@@ -2861,9 +2882,9 @@ def cmd_attach_deferred_remote(args: list[str]) -> int:
 
 
 def cmd_add_workspace_member(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py add-workspace-member")
+    parser = WBArgumentParser(prog="wb.py add-workspace-member")
     parser.add_argument("workspace_root")
-    parser.add_argument("--repository-id", required=True)
+    parser.add_argument("--repository-id", required=True, observation_safe=True)
     parser.add_argument("--remote", required=True)
     parser.add_argument("--name", required=True)
     parser.add_argument("--path", required=True)
@@ -2871,7 +2892,7 @@ def cmd_add_workspace_member(args: list[str]) -> int:
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--apply", action="store_true")
-    parser.add_argument("--accepted-proposal-id")
+    parser.add_argument("--accepted-proposal-id", observation_safe=True)
     parsed = parser.parse_args(args)
     if parsed.apply and not parsed.accepted_proposal_id:
         parser.error("--accepted-proposal-id is required with --apply")
@@ -2904,7 +2925,7 @@ def cmd_add_workspace_member(args: list[str]) -> int:
         portable = _portable_failures(text)
         if portable:
             raise ControlPlaneError(portable[0])
-        _add_workspace_member_preflight(workspace_root, text)
+        _add_workspace_member_preflight(workspace_root, text, portable_valid=True)
         if _root_index_tracks(workspace_root, path):
             raise ControlPlaneError("WB_CONTROL_PLANE_MEMBER_PATH_TRACKED")
         repositories = _v4_repositories(text)
@@ -2938,7 +2959,7 @@ def cmd_add_workspace_member(args: list[str]) -> int:
             out({**payload, "status": "issues-found", "failure_code": "WB_CONTROL_PLANE_PROPOSAL_STALE", "changed_files": []})
             return 1
         if classification == "match":
-            live_binding = _add_workspace_member_preflight(workspace_root, live_text)
+            live_binding = _add_workspace_member_preflight(workspace_root, live_text, portable_valid=True)
             live_repository = next(
                 item
                 for item in _v4_repositories(live_text)

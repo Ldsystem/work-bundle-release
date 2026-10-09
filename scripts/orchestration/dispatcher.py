@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import argparse
 import importlib
+from pathlib import Path
+from core import _infrastructure
+from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
 from doctor import cmd_doctor
 from execution_context import (
     cmd_build_implementation_review_candidate,
@@ -55,39 +58,26 @@ cmd_state = _lazy_command("documents", "cmd_state")
 cmd_write_doc = _lazy_command("documents", "cmd_write_doc")
 cmd_scaffold = _lazy_command("scaffolds", "cmd_scaffold")
 
-RECOGNIZED_COMMANDS = frozenset({
-    "init", "doctor", "state", "next-action-candidates", "git-status", "scaffold",
-    "repository-preflight", "build-task-brief",
-    "related", "write-doc", "write-spec",
-    "list-specs", "set-spec-status", "index-specs", "write-plan", "list-plans",
-    "set-plan-status", "index-plans", "write-phase", "write-task", "amend-task",
-    "write-executor-result", "list-executor-results",
-    "transition-executor-result", "index-executor-results",
-    "build-implementation-review-candidate", "write-implementation-review",
-    "list-implementation-reviews", "write-accepted-task-result",
-    "list-accepted-task-results", "write-final-workflow-review",
-    "list-final-workflow-reviews", "finalize-reviewed-plan",
-})
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser()
+    parser = ObservedArgumentParser()
     parser.add_argument("--project-root")
     parser.add_argument("--workspace-root")
-    parent = argparse.ArgumentParser(add_help=False)
+    parent = ObservedArgumentParser(add_help=False)
     parent.add_argument("--project-root", default=argparse.SUPPRESS)
     parent.add_argument("--workspace-root", default=argparse.SUPPRESS)
-    parent.add_argument("--workspace-id")
-    parent.add_argument("--execution-id")
-    parent.add_argument("--repository-id")
+    parent.add_argument("--workspace-id", observation_safe=True)
+    parent.add_argument("--execution-id", observation_safe=True)
+    parent.add_argument("--repository-id", observation_safe=True)
     parent.add_argument("--execution-runtime-root")
     sub = parser.add_subparsers(dest="command", required=True)
     from scaffolds import SUPPORTED_FAMILIES
     scaffold = sub.add_parser("scaffold", parents=[parent], help="Print a read-only semantic-input shell for an explicit current family")
     scaffold.add_argument("--family", choices=tuple(SUPPORTED_FAMILIES), required=True)
     for option in ("id", "title", "purpose", "component", "version", "status", "source-spec-id", "plan-id", "phase-id", "task-id", "source-root"):
-        scaffold.add_argument("--" + option)
-    scaffold.add_argument("--source-id", action="append", default=[])
+        scaffold.add_argument("--" + option, observation_safe=option.endswith("-id") or option == "id")
+    scaffold.add_argument("--source-id", observation_safe=True, action="append", default=[])
     scaffold.set_defaults(func=cmd_scaffold)
     sub.add_parser("init", parents=[parent]).set_defaults(func=cmd_init)
     sub.add_parser("doctor", parents=[parent]).set_defaults(func=cmd_doctor)
@@ -107,7 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     task_brief.add_argument("--task", required=True)
     task_brief.set_defaults(func=cmd_build_task_brief)
     related = sub.add_parser("related", parents=[parent])
-    related.add_argument("--id", required=True)
+    related.add_argument("--id", observation_safe=True, required=True)
     related.set_defaults(func=cmd_related)
     write_doc = sub.add_parser("write-doc", parents=[parent])
     write_doc.add_argument("--title", required=True)
@@ -120,13 +110,13 @@ def build_parser() -> argparse.ArgumentParser:
     write_spec.add_argument("--version", default="1")
     write_spec.add_argument("--content-file", required=True)
     write_spec.add_argument("--status", default="draft")
-    write_spec.add_argument("--id")
+    write_spec.add_argument("--id", observation_safe=True)
     write_spec.set_defaults(func=cmd_write_spec)
     list_specs = sub.add_parser("list-specs", parents=[parent])
     list_specs.add_argument("--status")
     list_specs.set_defaults(func=cmd_list_specs)
     set_spec = sub.add_parser("set-spec-status", parents=[parent])
-    set_spec.add_argument("--id", required=True)
+    set_spec.add_argument("--id", observation_safe=True, required=True)
     set_spec.add_argument("--status", required=True)
     set_spec.set_defaults(func=cmd_set_spec_status)
     sub.add_parser("index-specs", parents=[parent]).set_defaults(func=cmd_index_specs)
@@ -137,8 +127,8 @@ def build_parser() -> argparse.ArgumentParser:
     write_plan.add_argument("--version", default="1")
     write_plan.add_argument("--content-file", required=True)
     write_plan.add_argument("--status", default="draft")
-    write_plan.add_argument("--id")
-    write_plan.add_argument("--source-spec-id", required=True)
+    write_plan.add_argument("--id", observation_safe=True)
+    write_plan.add_argument("--source-spec-id", observation_safe=True, required=True)
     write_plan.add_argument("--filename")
     write_plan.set_defaults(func=cmd_write_plan)
     list_plans = sub.add_parser("list-plans", parents=[parent])
@@ -146,49 +136,49 @@ def build_parser() -> argparse.ArgumentParser:
     list_plans.add_argument("--kind", choices=["plan", "phase", "task"])
     list_plans.set_defaults(func=cmd_list_plans)
     set_plan = sub.add_parser("set-plan-status", parents=[parent])
-    set_plan.add_argument("--id", required=True)
+    set_plan.add_argument("--id", observation_safe=True, required=True)
     set_plan.add_argument("--status", required=True)
     set_plan.add_argument("--kind", choices=["plan", "phase", "task"])
-    set_plan.add_argument("--plan-id")
+    set_plan.add_argument("--plan-id", observation_safe=True)
     set_plan.set_defaults(func=cmd_set_plan_status)
     sub.add_parser("index-plans", parents=[parent]).set_defaults(func=cmd_index_plans)
     write_phase = sub.add_parser("write-phase", parents=[parent])
-    write_phase.add_argument("--plan-id", required=True)
-    write_phase.add_argument("--phase-id", required=True)
+    write_phase.add_argument("--plan-id", observation_safe=True, required=True)
+    write_phase.add_argument("--phase-id", observation_safe=True, required=True)
     write_phase.add_argument("--title", required=True)
     write_phase.add_argument("--content-file", required=True)
     write_phase.add_argument("--status", default="planned")
     write_phase.set_defaults(func=cmd_write_phase)
     write_task = sub.add_parser("write-task", parents=[parent])
-    write_task.add_argument("--plan-id", required=True)
-    write_task.add_argument("--phase-id", required=True)
-    write_task.add_argument("--task-id", required=True)
+    write_task.add_argument("--plan-id", observation_safe=True, required=True)
+    write_task.add_argument("--phase-id", observation_safe=True, required=True)
+    write_task.add_argument("--task-id", observation_safe=True, required=True)
     write_task.add_argument("--title", required=True)
     write_task.add_argument("--content-file", required=True)
     write_task.add_argument("--status", default="planned")
     write_task.set_defaults(func=cmd_write_task)
     amend_task = sub.add_parser("amend-task", parents=[parent])
-    amend_task.add_argument("--plan-id", required=True)
-    amend_task.add_argument("--phase-id", required=True)
-    amend_task.add_argument("--task-id", required=True)
+    amend_task.add_argument("--plan-id", observation_safe=True, required=True)
+    amend_task.add_argument("--phase-id", observation_safe=True, required=True)
+    amend_task.add_argument("--task-id", observation_safe=True, required=True)
     amend_task.add_argument("--title", required=True)
     amend_task.add_argument("--content-file", required=True)
     amend_task.add_argument("--status", default="planned")
     amend_task.set_defaults(func=cmd_amend_task)
     write_result = sub.add_parser("write-executor-result", parents=[parent])
     for flag in ("id", "plan-id", "task-id", "content-file"):
-        write_result.add_argument(f"--{flag}", required=True, **(
+        write_result.add_argument(f"--{flag}", observation_safe=flag != "content-file", required=True, **(
             {"help": "Artifact ID: result-[a-z0-9][a-z0-9-]*"} if flag == "id" else {}
         ))
-    write_result.add_argument("--phase-id")
+    write_result.add_argument("--phase-id", observation_safe=True)
     write_result.set_defaults(func=cmd_write_executor_result)
     list_results = sub.add_parser("list-executor-results", parents=[parent])
-    list_results.add_argument("--plan-id")
-    list_results.add_argument("--task-id")
+    list_results.add_argument("--plan-id", observation_safe=True)
+    list_results.add_argument("--task-id", observation_safe=True)
     list_results.set_defaults(func=cmd_list_executor_results)
     transition_result = sub.add_parser("transition-executor-result", parents=[parent])
     for flag in ("id", "plan-id", "task-id", "current-state", "target-state"):
-        transition_result.add_argument(f"--{flag}", required=True)
+        transition_result.add_argument(f"--{flag}", observation_safe=flag in {"id", "plan-id", "task-id"}, required=True)
     transition_result.set_defaults(func=cmd_transition_executor_result)
     sub.add_parser("index-executor-results", parents=[parent]).set_defaults(func=cmd_index_executor_results)
     candidate = sub.add_parser("build-implementation-review-candidate", parents=[parent])
@@ -207,10 +197,10 @@ def build_parser() -> argparse.ArgumentParser:
         current = sub.add_parser(command, parents=[parent])
         prefix = {"write-implementation-review": "review", "write-accepted-task-result": "accepted",
                   "write-final-workflow-review": "final"}[command]
-        current.add_argument("--id", required=True, help=f"Artifact ID: {prefix}-[a-z0-9][a-z0-9-]*")
-        current.add_argument("--plan-id", required=True)
+        current.add_argument("--id", observation_safe=True, required=True, help=f"Artifact ID: {prefix}-[a-z0-9][a-z0-9-]*")
+        current.add_argument("--plan-id", observation_safe=True, required=True)
         if task_optional is not None:
-            current.add_argument("--task-id", required=not task_optional)
+            current.add_argument("--task-id", observation_safe=True, required=not task_optional)
         if command == "write-implementation-review":
             current.add_argument("--source-root", required=True)
         current.add_argument("--content-file", required=True)
@@ -221,19 +211,32 @@ def build_parser() -> argparse.ArgumentParser:
         ("list-final-workflow-reviews", cmd_list_final_workflow_reviews, False),
     ):
         current = sub.add_parser(command, parents=[parent])
-        current.add_argument("--plan-id")
+        current.add_argument("--plan-id", observation_safe=True)
         if has_task:
-            current.add_argument("--task-id")
+            current.add_argument("--task-id", observation_safe=True)
         current.set_defaults(func=function)
     finalize = sub.add_parser("finalize-reviewed-plan", parents=[parent])
-    finalize.add_argument("--plan-id", required=True)
-    finalize.add_argument("--final-review-id", required=True)
+    finalize.add_argument("--plan-id", observation_safe=True, required=True)
+    finalize.add_argument("--final-review-id", observation_safe=True, required=True)
     finalize.set_defaults(func=cmd_finalize_reviewed_plan)
     return parser
 
 
 def main() -> int:
     args = build_parser().parse_args()
+    if observation_active():
+        # Context resolvers replace this lightweight fallback with their actual
+        # result. Explicit selectors cannot fall back to an unrelated cwd.
+        if any(getattr(args, name, None) for name in (
+            "workspace_root", "project_root", "workspace_id", "execution_id",
+            "repository_id", "execution_runtime_root",
+        )):
+            report_workspace(None)
+        else:
+            try:
+                report_workspace(_infrastructure.find_workspace_root(Path.cwd()))
+            except Exception:
+                report_workspace(None)
     args.func(args)
     return 0
 

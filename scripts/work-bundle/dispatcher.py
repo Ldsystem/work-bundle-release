@@ -5,7 +5,9 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from core import CLI_HELP_EPILOG, LEGACY_COMMAND_MIGRATIONS, out
+from core import CLI_HELP_EPILOG, LEGACY_COMMAND_MIGRATIONS, WBArgumentParser, out
+from infrastructure import find_workspace_root
+from invocation_observation import NO_COMMAND, UNKNOWN_COMMAND, observation_active, report_command, report_workspace
 from doctor import cmd_doctor
 from instruction_audit import cmd_instruction_audit
 from legacy import cmd_legacy_command_removed
@@ -66,160 +68,133 @@ COMMAND_ALIASES = {
     'validate-runtime-artifacts': 'doctor',
     'validate-repository-health': 'repository-health',
 }
-EXECUTION_WORKSPACE_COMMANDS = frozenset({
-    'execution-workspace-prepare',
-    'execution-workspace-status',
-    'execution-workspace-mark-terminal',
-    'execution-workspace-cleanup-owned',
-    'execution-workspace-doctor-stale',
-})
-LIVE_COMMANDS = frozenset({
-    'migrate-work-bundle-config', 'init-project', 'initialize-project',
-    'register-project', 'show-project', 'migrate-project',
-    'migrate-control-plane', 'migrate-registered-projects', 'init-workspace',
-    'publish-control-plane', 'attach-workspace', 'doctor-workspace',
-    'add-workspace-member', 'detach-workspace', 'migrate-to-multi-repository',
-    'defer-workspace-member', 'attach-deferred-remote',
-    'doctor-project', 'provision-member', 'cleanup-member', 'credential-list',
-    'instruction-audit', 'session-start', 'inspect-project-initialization',
-    'validate-project', 'create-rules', 'validate-rules', 'rule-packet',
-    'defect-ensure-store', 'defect-create-evidence', 'defect-build-index',
-    'defect-write-index', 'defect-archive-evidence', 'defect-migrate-store',
-    'evaluation-identity-freeze', 'evaluation-identity-complete',
-    'evaluation-identity-transition',
-    'stage-event-append', 'stage-event-query', 'stage-event-export',
-    'doctor', 'repository-health', 'validate-directive-wiring',
-    'validate-skill-registry', 'validate-work-bundle-rules',
-    'render-doctor-report',
-    'generate-project-metadata-profile', 'merge-project-metadata-profile',
-    'validate-project-metadata-profile', 'inspect-skill',
-    'validate-registry-entry', 'register-skill', 'merge-skill-hints',
-}) | EXECUTION_WORKSPACE_COMMANDS
-RECOGNIZED_COMMANDS = frozenset(
-    LIVE_COMMANDS
-    | COMMAND_ALIASES.keys()
-    | LEGACY_DEFECT_COMMANDS.keys()
-    | LEGACY_COMMAND_MIGRATIONS.keys()
-)
+
+
+def command_routes():
+    """The authoritative native route table, including aliases and retired routes."""
+    routes = {
+        'migrate-work-bundle-config': cmd_migrate_work_bundle_config,
+        'init-project': cmd_init_project,
+        'initialize-project': cmd_init_project,
+        'register-project': cmd_register_project_command,
+        'show-project': cmd_show_project,
+        'migrate-project': cmd_migrate_project,
+        'migrate-control-plane': cmd_migrate_control_plane,
+        'migrate-registered-projects': cmd_migrate_registered_projects,
+        'init-workspace': cmd_init_workspace,
+        'publish-control-plane': cmd_publish_control_plane,
+        'attach-workspace': cmd_attach_workspace,
+        'doctor-workspace': cmd_doctor_workspace,
+        'add-workspace-member': cmd_add_workspace_member,
+        'defer-workspace-member': cmd_defer_workspace_member,
+        'attach-deferred-remote': cmd_attach_deferred_remote,
+        'detach-workspace': cmd_detach_workspace,
+        'migrate-to-multi-repository': cmd_migrate_to_multi_repository,
+        'doctor-project': cmd_doctor_project,
+        'provision-member': cmd_provision_member,
+        'cleanup-member': cmd_cleanup_member,
+        'credential-list': _credential_list,
+        'instruction-audit': cmd_instruction_audit,
+        'session-start': cmd_session_start,
+        'inspect-project-initialization': lambda args: cmd_project(args, inspect_only=True, repo_model=True),
+        'validate-project': cmd_validate_project,
+        'create-rules': cmd_create_rules,
+        'validate-rules': cmd_validate_rules,
+        'rule-packet': cmd_rule_packet,
+        'defect-ensure-store': cmd_defect_ensure_store,
+        'defect-create-evidence': cmd_defect_create_evidence,
+        'defect-build-index': cmd_defect_build_index,
+        'defect-write-index': cmd_defect_write_index,
+        'defect-archive-evidence': cmd_defect_archive_evidence,
+        'defect-migrate-store': cmd_defect_migrate_store,
+        'doctor': cmd_doctor,
+        'repository-health': cmd_doctor,
+        'validate-directive-wiring': cmd_doctor,
+        'validate-skill-registry': cmd_doctor,
+        'validate-work-bundle-rules': cmd_doctor,
+        'render-doctor-report': lambda args: cmd_doctor(args, report=True),
+        'generate-project-metadata-profile': cmd_domain_profile,
+        'merge-project-metadata-profile': lambda args: cmd_domain_profile(args, merge=True),
+        'validate-project-metadata-profile': lambda args: cmd_domain_profile(args, validate=True),
+        'inspect-skill': lambda args: cmd_registry(args, inspect=True),
+        'validate-registry-entry': lambda args: cmd_registry(args, validate=True),
+        'register-skill': cmd_registry,
+        'merge-skill-hints': cmd_merge_skill_hints,
+    }
+    for action in ('prepare', 'status', 'mark-terminal', 'cleanup-owned', 'doctor-stale'):
+        routes[f'execution-workspace-{action}'] = lambda args, action=action: cmd_execution_workspace(action, args)
+    for command in ('evaluation-identity-freeze', 'evaluation-identity-complete', 'evaluation-identity-transition'):
+        routes[command] = lambda args, command=command: _load_evaluation_identity().cmd_evaluation_identity(command, args)
+    for command in ('stage-event-append', 'stage-event-query', 'stage-event-export'):
+        routes[command] = lambda args, command=command: cmd_stage_events(command, args)
+    for alias, canonical in COMMAND_ALIASES.items():
+        routes[alias] = routes[canonical]
+    for command, replacement in {**LEGACY_DEFECT_COMMANDS, **LEGACY_COMMAND_MIGRATIONS}.items():
+        routes[command] = lambda args, command=command, replacement=replacement: cmd_legacy_command_removed(command, replacement)
+    return routes
+
+
+def _credential_list(args):
+    parser = WBArgumentParser(prog='wb.py credential-list')
+    parser.add_argument('--workspace-root', required=True)
+    parsed = parser.parse_args(args)
+    try:
+        out([item.__dict__ for item in list_metadata(Path(parsed.workspace_root))])
+        return 0
+    except CredentialError as exc:
+        out({'status': 'blocked', 'failure_code': str(exc)})
+        return 1
+
+
+class _SelectCommand(argparse.Action):
+    def __init__(self, *args, routes, **kwargs):
+        self.routes = routes
+        super().__init__(*args, **kwargs)
+
+    def __call__(self, parser, namespace, value, option_string=None):
+        parser.command_selected = True
+        report_command(value if value in self.routes else UNKNOWN_COMMAND)
+        setattr(namespace, self.dest, value)
+
+
+class _DispatchArgumentParser(argparse.ArgumentParser):
+    command_selected = False
+
+    def _parse_optional(self, arg_string):
+        result = super()._parse_optional(arg_string)
+        if result is not None and all(option[0] is None for option in result):
+            report_command(UNKNOWN_COMMAND)
+        return result
+
+    def error(self, message):
+        if not self.command_selected and message != 'the following arguments are required: command':
+            report_command(UNKNOWN_COMMAND)
+        return super().error(message)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
+    WBArgumentParser.begin_invocation()
+    routes = command_routes()
+    report_command(NO_COMMAND)
+    if observation_active():
+        try:
+            report_workspace(find_workspace_root(Path.cwd()))
+        except Exception:
+            report_workspace(None)
+    parser = _DispatchArgumentParser(
         prog='wb.py',
         description='Canonical work-bundle helper CLI.',
         formatter_class=argparse.RawTextHelpFormatter,
         epilog=CLI_HELP_EPILOG,
     )
-    parser.add_argument('command', help='Canonical command (retired legacy commands error with migration guidance).')
+    parser.add_argument('command', action=_SelectCommand, routes=routes,
+                        help='Canonical command (retired legacy commands error with migration guidance).')
     parser.add_argument('args', nargs=argparse.REMAINDER)
     parsed = parser.parse_args()
-    command = parsed.command
-    if command in LEGACY_DEFECT_COMMANDS:
-        return cmd_legacy_command_removed(command, LEGACY_DEFECT_COMMANDS[command])
-    if command in LEGACY_COMMAND_MIGRATIONS:
-        return cmd_legacy_command_removed(command, LEGACY_COMMAND_MIGRATIONS[command])
-    command = COMMAND_ALIASES.get(command, command)
-    if command == 'migrate-work-bundle-config':
-        return cmd_migrate_work_bundle_config(parsed.args)
-    if command in {'init-project', 'initialize-project'}:
-        return cmd_init_project(parsed.args)
-    if command == 'register-project':
-        return cmd_register_project_command(parsed.args)
-    if command == 'show-project':
-        return cmd_show_project(parsed.args)
-    if command == 'migrate-project':
-        return cmd_migrate_project(parsed.args)
-    if command == 'migrate-control-plane':
-        return cmd_migrate_control_plane(parsed.args)
-    if command == 'migrate-registered-projects':
-        return cmd_migrate_registered_projects(parsed.args)
-    if command == 'init-workspace':
-        return cmd_init_workspace(parsed.args)
-    if command == 'publish-control-plane':
-        return cmd_publish_control_plane(parsed.args)
-    if command == 'attach-workspace':
-        return cmd_attach_workspace(parsed.args)
-    if command == 'doctor-workspace':
-        return cmd_doctor_workspace(parsed.args)
-    if command == 'add-workspace-member':
-        return cmd_add_workspace_member(parsed.args)
-    if command == 'defer-workspace-member':
-        return cmd_defer_workspace_member(parsed.args)
-    if command == 'attach-deferred-remote':
-        return cmd_attach_deferred_remote(parsed.args)
-    if command == 'detach-workspace':
-        return cmd_detach_workspace(parsed.args)
-    if command == 'migrate-to-multi-repository':
-        return cmd_migrate_to_multi_repository(parsed.args)
-    if command == 'doctor-project':
-        return cmd_doctor_project(parsed.args)
-    if command == 'provision-member':
-        return cmd_provision_member(parsed.args)
-    if command == 'cleanup-member':
-        return cmd_cleanup_member(parsed.args)
-    if command in {'evaluation-identity-freeze', 'evaluation-identity-complete', 'evaluation-identity-transition'}:
-        return _load_evaluation_identity().cmd_evaluation_identity(command, parsed.args)
-    if command in {'stage-event-append', 'stage-event-query', 'stage-event-export'}:
-        return cmd_stage_events(command, parsed.args)
-    if command == 'credential-list':
-        credential_parser = argparse.ArgumentParser(prog='wb.py credential-list')
-        credential_parser.add_argument('--workspace-root', required=True)
-        credential_args = credential_parser.parse_args(parsed.args)
-        try:
-            out([item.__dict__ for item in list_metadata(Path(credential_args.workspace_root))])
-            return 0
-        except CredentialError as exc:
-            out({'status': 'blocked', 'failure_code': str(exc)})
-            return 1
-    if command in EXECUTION_WORKSPACE_COMMANDS:
-        action = command.removeprefix('execution-workspace-')
-        return cmd_execution_workspace(action, parsed.args)
-    if command == 'instruction-audit':
-        return cmd_instruction_audit(parsed.args)
-    if command == 'session-start':
-        return cmd_session_start(parsed.args)
-    if command == 'inspect-project-initialization':
-        return cmd_project(parsed.args, inspect_only=True, repo_model=True)
-    if command == 'validate-project':
-        return cmd_validate_project(parsed.args)
-    if command == 'create-rules':
-        return cmd_create_rules(parsed.args)
-    if command == 'validate-rules':
-        return cmd_validate_rules(parsed.args)
-    if command == 'rule-packet':
-        return cmd_rule_packet(parsed.args)
-    if command == 'defect-ensure-store':
-        return cmd_defect_ensure_store(parsed.args)
-    if command == 'defect-create-evidence':
-        return cmd_defect_create_evidence(parsed.args)
-    if command == 'defect-build-index':
-        return cmd_defect_build_index(parsed.args)
-    if command == 'defect-write-index':
-        return cmd_defect_write_index(parsed.args)
-    if command == 'defect-archive-evidence':
-        return cmd_defect_archive_evidence(parsed.args)
-    if command == 'defect-migrate-store':
-        return cmd_defect_migrate_store(parsed.args)
-    if command in {'doctor', 'repository-health', 'validate-directive-wiring', 'validate-skill-registry', 'validate-work-bundle-rules'}:
-        return cmd_doctor(parsed.args)
-    if command == 'render-doctor-report':
-        return cmd_doctor(parsed.args, report=True)
-    if command == 'generate-project-metadata-profile':
-        return cmd_domain_profile(parsed.args)
-    if command == 'merge-project-metadata-profile':
-        return cmd_domain_profile(parsed.args, merge=True)
-    if command == 'validate-project-metadata-profile':
-        return cmd_domain_profile(parsed.args, validate=True)
-    if command == 'inspect-skill':
-        return cmd_registry(parsed.args, inspect=True)
-    if command == 'validate-registry-entry':
-        return cmd_registry(parsed.args, validate=True)
-    if command == 'register-skill':
-        return cmd_registry(parsed.args)
-    if command == 'merge-skill-hints':
-        return cmd_merge_skill_hints(parsed.args)
-    parser.error(f'unknown command: {parsed.command}')
-    return 2
+    route = routes.get(parsed.command)
+    if route is None:
+        parser.error(f'unknown command: {parsed.command}')
+    return route(parsed.args)
 
 
 if __name__ == '__main__':

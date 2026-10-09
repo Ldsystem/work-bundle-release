@@ -17,7 +17,7 @@ import tempfile
 from datetime import datetime, timezone
 
 import rules
-from core import out
+from core import WBArgumentParser, out
 
 
 def _digest(value: object) -> str:
@@ -251,11 +251,11 @@ def inspect_packet(workspace: Path, name: str, binding: dict[str, object]) -> di
 
 
 def cmd_rule_packet(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py rule-packet")
+    parser = WBArgumentParser(prog="wb.py rule-packet")
     parser.add_argument("action", choices=("capture", "inspect"))
     parser.add_argument("--workspace-root", type=Path, required=True)
     parser.add_argument("--name", default="selected")
-    parser.add_argument("--packet-id", required=True, help="Exact canonical/runtime controller or task packet ID supplied by the agent.")
+    parser.add_argument("--packet-id", required=True, help="Exact canonical/runtime controller or task packet ID supplied by the agent.", observation_safe=True)
     parser.add_argument("--stage", required=True)
     parser.add_argument("--signals", required=True, help="JSON mapping of observable signal names to string lists; agent supplied.")
     parser.add_argument("--loaded", action="append", default=[], help="Previously loaded, agent-selected rule ID=SHA256; repeat for dependencies.")

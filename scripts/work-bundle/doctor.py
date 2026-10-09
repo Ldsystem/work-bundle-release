@@ -2,7 +2,7 @@ from core import *
 from project import inspect_project, project_failures
 
 def cmd_doctor(args: list[str], report: bool = False) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py doctor')
+    parser = WBArgumentParser(prog='wb.py doctor')
     parser.add_argument('project_root')
     parsed = parser.parse_args(args)
     project_root = Path(parsed.project_root).resolve()

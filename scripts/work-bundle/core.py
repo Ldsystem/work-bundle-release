@@ -9,7 +9,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from invocation_observation import observation_active, report_failure
+
 from infrastructure import (
+    WBArgumentParser,
     atomic_write_text,
     load_bootstrap,
     parse_yaml_mapping,
@@ -76,7 +80,32 @@ Retired metadata commands return typed migration guidance:
 '''
 
 
+# This presenter approves only closed literal diagnostics; arbitrary payloads and
+# composite/path-bearing codes remain unavailable to invocation evidence.
+_SAFE_FAILURE_CODES = frozenset({
+    DIAG_PROJECT_METADATA_MISSING, DIAG_PROJECT_METADATA_INVALID,
+    DIAG_LEGACY_COMMAND_REMOVED, DIAG_WORKSPACE_MODE_INVALID,
+    DIAG_GIT_CONTROL_SCOPE_EXTERNAL, 'WB_METADATA_MIGRATION_REQUIRED',
+    'WB_V3_MEMBER_COMMAND_RETIRED', 'WB_CONTROL_PLANE_ALREADY_INITIALIZED',
+    'WB_CONTROL_PLANE_REPOSITORIES_MISSING', 'WB_CONTROL_PLANE_REPOSITORY_SPEC_INVALID',
+    'WB_CONTROL_PLANE_SINGLE_REPOSITORY_TOPOLOGY_UNRESOLVED',
+    'WB_INFRASTRUCTURE_READ_FAILED', 'WB_INFRASTRUCTURE_ANCHOR_CONFLICT',
+    'WB_INFRASTRUCTURE_WORKSPACE_NOT_FOUND', 'WB_INFRASTRUCTURE_MEMBER_AMBIGUOUS',
+    'WB_INFRASTRUCTURE_SCHEMA_INVALID', 'WB_INFRASTRUCTURE_PROJECT_BINDING_MISSING',
+    'WB_INFRASTRUCTURE_WORKSPACE_BINDING_MISSING',
+    'WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY',
+    'WB_INFRASTRUCTURE_REPOSITORY_UNMATERIALIZED',
+})
+
+
 def out(data: object) -> None:
+    if observation_active() and isinstance(data, dict):
+        try:
+            code = data.get('failure_code', data.get('diagnostic'))
+            if isinstance(code, str) and code in _SAFE_FAILURE_CODES:
+                report_failure(code=code, code_safe=True)
+        except Exception:
+            pass
     print(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
 
 

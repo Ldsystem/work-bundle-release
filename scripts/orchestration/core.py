@@ -13,6 +13,9 @@ import shutil
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from invocation_observation import report_failure, report_workspace
+
 
 def _artifact_store_module():
     """Load the orchestration sibling even when this file is loaded directly."""
@@ -114,7 +117,10 @@ def resolve_workspace_root(args: argparse.Namespace) -> Path:
             cwd=Path.cwd(),
         )
     except _infrastructure.InfrastructureError as exc:
+        report_workspace(None)
+        report_failure(code=exc.code, code_safe=True)
         raise SystemExit(exc.code) from exc
+    report_workspace(context.workspace_root)
     return context.workspace_root
 
 
@@ -146,9 +152,14 @@ def resolve_member_project_root(args: argparse.Namespace, workspace: Path | None
             member_required=True,
         )
     except _infrastructure.InfrastructureError as exc:
+        report_workspace(None)
+        report_failure(code=exc.code, code_safe=True)
         raise SystemExit(exc.code) from exc
     if context.project_root is None:
+        report_workspace(None)
+        report_failure(code="WB_PROJECT_ROOT_AMBIGUOUS", code_safe=True)
         raise SystemExit("WB_PROJECT_ROOT_AMBIGUOUS")
+    report_workspace(context.workspace_root)
     return context.project_root
 
 

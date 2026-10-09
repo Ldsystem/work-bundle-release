@@ -6,7 +6,6 @@ product-review verdict, artifact qualification, or lifecycle decision.
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -20,6 +19,8 @@ from typing import Any, Mapping, Sequence
 SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPT_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPT_ROOT))
+
+from invocation_observation import report_workspace
 
 from platform_runtime import blocking_file_lock, contains_link_like_component, is_link_like
 
@@ -474,6 +475,7 @@ def _event_store_path(workspace_root: Path, *, create_parent: bool) -> Path:
         _fail("WB_STAGE_EVENT_STORE_BOUNDARY_INVALID")
     if is_link_like(path):
         _fail("WB_STAGE_EVENT_STORE_BOUNDARY_INVALID")
+    report_workspace(root)
     return path
 
 
@@ -598,13 +600,15 @@ def export_stage_events(workspace_root: Path) -> str:
 
 
 def cmd_stage_events(command: str, argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog=f"wb.py {command}")
+    from infrastructure import WBArgumentParser
+
+    parser = WBArgumentParser(prog=f"wb.py {command}")
     parser.add_argument("--workspace-root", required=True, type=Path)
     if command == "stage-event-append":
         parser.add_argument("--event-file", required=True, type=Path)
     elif command == "stage-event-query":
-        parser.add_argument("--process-id")
-        parser.add_argument("--attempt-id")
+        parser.add_argument("--process-id", observation_safe=True)
+        parser.add_argument("--attempt-id", observation_safe=True)
         parser.add_argument("--event-type")
     args = parser.parse_args(argv)
     try:

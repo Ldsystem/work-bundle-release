@@ -9,12 +9,16 @@ import re
 import os
 import stat
 import subprocess
+import sys
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from invocation_observation import ObservedArgumentParser
 
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
@@ -796,11 +800,11 @@ def _print_failure(error: Exception) -> int:
 
 
 def cmd_evaluation_identity_freeze(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py evaluation-identity-freeze")
-    parser.add_argument("--evaluation-id", required=True)
+    parser = ObservedArgumentParser(prog="wb.py evaluation-identity-freeze")
+    parser.add_argument("--evaluation-id", required=True, observation_safe=True)
     parser.add_argument("--product-root", type=Path, required=True)
-    parser.add_argument("--specification-id", required=True)
-    parser.add_argument("--specification-revision", required=True)
+    parser.add_argument("--specification-id", required=True, observation_safe=True)
+    parser.add_argument("--specification-revision", required=True, observation_safe=True)
     parser.add_argument("--specification-file", type=Path, required=True)
     parser.add_argument("--task-file", type=Path, action="append", required=True)
     parser.add_argument("--instruction-file", type=Path, action="append", required=True)
@@ -831,7 +835,7 @@ def cmd_evaluation_identity_freeze(argv: list[str]) -> int:
 
 
 def cmd_evaluation_identity_complete(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py evaluation-identity-complete")
+    parser = ObservedArgumentParser(prog="wb.py evaluation-identity-complete")
     parser.add_argument("--freeze", type=Path, required=True)
     parser.add_argument("--invocation-file", type=Path, required=True)
     parser.add_argument("--raw-response-file", type=Path, required=True)
@@ -854,13 +858,13 @@ def cmd_evaluation_identity_complete(argv: list[str]) -> int:
 
 
 def cmd_evaluation_identity_transition(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py evaluation-identity-transition")
+    parser = ObservedArgumentParser(prog="wb.py evaluation-identity-transition")
     parser.add_argument("--previous", type=Path, required=True)
     parser.add_argument("--current-freeze", type=Path, required=True)
-    parser.add_argument("--affected-run-id", action="append", required=True)
+    parser.add_argument("--affected-run-id", action="append", required=True, observation_safe=True)
     parser.add_argument("--reason", required=True)
     parser.add_argument("--timestamp", required=True)
-    parser.add_argument("--invalidation-id", required=True)
+    parser.add_argument("--invalidation-id", required=True, observation_safe=True)
     parsed = parser.parse_args(argv)
     try:
         previous = validate_evaluation_identity(_read_document(parsed.previous))
@@ -885,7 +889,7 @@ def cmd_evaluation_identity(command: str, argv: list[str]) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="evaluation_identity.py")
+    parser = ObservedArgumentParser(prog="evaluation_identity.py")
     parser.add_argument("command", choices=("freeze", "complete", "transition"))
     parsed, remaining = parser.parse_known_args(argv)
     return cmd_evaluation_identity(f"evaluation-identity-{parsed.command}", remaining)

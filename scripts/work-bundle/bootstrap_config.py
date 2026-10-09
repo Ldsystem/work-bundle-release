@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 from core import (
+    WBArgumentParser,
     GLOBAL_BOOTSTRAP_FILE_NAME,
     LEGACY_ROOT_POINTER_FILE_NAME,
     compact_yaml_map,
@@ -194,7 +195,7 @@ def migrate_work_bundle_config(
 
 
 def cmd_migrate_work_bundle_config(args: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog='wb.py migrate-work-bundle-config')
+    parser = WBArgumentParser(prog='wb.py migrate-work-bundle-config')
     parser.add_argument('--toolkit-root', help='Explicit work-bundle toolkit installation root.')
     parser.add_argument('--force', action='store_true')
     parser.add_argument('--dry-run', action='store_true')

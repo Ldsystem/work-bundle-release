@@ -13,6 +13,7 @@ if _core_spec is None or _core_spec.loader is None:
 _work_bundle_core = importlib.util.module_from_spec(_core_spec)
 _core_spec.loader.exec_module(_work_bundle_core)
 out = _work_bundle_core.out
+WBArgumentParser = _work_bundle_core.WBArgumentParser
 from workspace_resources import _load_yaml
 
 
@@ -167,7 +168,7 @@ def audit_instructions(root: Path, *, soft_threshold_words: int = 500) -> dict[s
 
 
 def cmd_instruction_audit(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="wb.py instruction-audit")
+    parser = WBArgumentParser(prog="wb.py instruction-audit")
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--soft-threshold-words", type=int, default=500)
     parser.add_argument("--discovery-fixtures", type=Path, help="Agent-authored YAML scenarios; shape checks only.")

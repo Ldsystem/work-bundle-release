@@ -29,7 +29,7 @@ def registry_entry_failures(text: str) -> list[str]:
 
 def cmd_registry(args: list[str], inspect: bool = False, validate: bool = False) -> int:
     if inspect:
-        parser = argparse.ArgumentParser(prog='wb.py inspect-skill')
+        parser = WBArgumentParser(prog='wb.py inspect-skill')
         parser.add_argument('skill_file')
         parsed = parser.parse_args(args)
         path = Path(parsed.skill_file)
@@ -39,14 +39,14 @@ def cmd_registry(args: list[str], inspect: bool = False, validate: bool = False)
         out({'skill_id': norm(name), 'source': str(path), 'capability_summary': ' '.join(text.split())[:240], 'warnings': []})
         return 0
     if validate:
-        parser = argparse.ArgumentParser(prog='wb.py validate-registry-entry')
+        parser = WBArgumentParser(prog='wb.py validate-registry-entry')
         parser.add_argument('entry')
         parsed = parser.parse_args(args)
         text = read(Path(parsed.entry))
         failures = registry_entry_failures(text)
         out({'status': 'passed' if not failures else 'issues-found', 'failures': failures})
         return 0 if not failures else 1
-    parser = argparse.ArgumentParser(prog='wb.py register-skill')
+    parser = WBArgumentParser(prog='wb.py register-skill')
     parser.add_argument('--registry', required=True)
     parser.add_argument('--entry', required=True)
     parser.add_argument('--confirmed', action='store_true')

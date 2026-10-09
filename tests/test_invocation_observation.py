@@ -1,264 +1,400 @@
 from __future__ import annotations
 
 import importlib.util
-import ast
+import json
 import os
 import sqlite3
 import stat
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import invocation_observation as observation
 
 
-def load_module(name: str, path: Path):
+def load_module(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def load_observation():
-    return load_module("invocation_observation_test", SCRIPTS / "invocation_observation.py")
+def database(root):
+    return root / "usage/invocations.sqlite3"
 
 
-def rows(config_root: Path) -> list[tuple[object, ...]]:
-    database = config_root / "usage" / "invocations.sqlite3"
-    with sqlite3.connect(database) as connection:
-        return connection.execute(
-            "SELECT surface, command, state, exit_code, duration_ms FROM invocation ORDER BY id"
-        ).fetchall()
+def rows(root):
+    with sqlite3.connect(database(root)) as connection:
+        connection.row_factory = sqlite3.Row
+        return [dict(row) for row in connection.execute("SELECT * FROM invocation ORDER BY id")]
+
+
+def dispatch(code=0):
+    observation.report_command("doctor")
+    return code
 
 
 @pytest.fixture
-def enabled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+def enabled(monkeypatch, tmp_path):
     monkeypatch.setenv("WORK_BUNDLE_INVOCATION_LOG", "1")
     monkeypatch.setenv("WB_CONFIG_ROOT", str(tmp_path))
     return tmp_path
 
 
-def test_surface_aware_command_extraction_never_persists_option_values() -> None:
-    observation = load_observation()
-    recognized = {"doctor", "state"}
-
-    assert observation.extract_command("wb", ["doctor"], recognized) == "doctor"
-    assert observation.extract_command("ks", [], recognized) == "__no_command__"
-    assert observation.extract_command("wb", ["--invented", "/secret"], recognized) == "__unknown__"
-    assert observation.extract_command(
-        "orch", ["--project-root", "/private/path", "doctor"], recognized
-    ) == "doctor"
-    assert observation.extract_command(
-        "orch", ["--project-root=/private/path", "doctor"], recognized
-    ) == "doctor"
-    assert observation.extract_command("orch", ["--help", "doctor"], recognized) == "__no_command__"
-    assert observation.extract_command(
-        "orch", ["--project-root", "--help", "doctor"], recognized
-    ) == "__no_command__"
-    assert observation.extract_command(
-        "orch", ["--project-root", "--unknown", "doctor"], recognized
-    ) == "__unknown__"
-    assert observation.extract_command("orch", ["--project", "/secret", "doctor"], recognized) == "__unknown__"
-
-
-def test_success_creates_v1_schema_and_privacy_safe_row(enabled: Path) -> None:
-    observation = load_observation()
-    secret = "/private/a-secret-path"
-
-    result = observation.invoke_observed("orch", ["doctor", secret], {"doctor"}, lambda: 0)
-
-    assert result == 0
-    assert rows(enabled) == [("orch", "doctor", "completed", 0, rows(enabled)[0][4])]
-    assert isinstance(rows(enabled)[0][4], int) and rows(enabled)[0][4] >= 0
-    database = enabled / "usage" / "invocations.sqlite3"
-    with sqlite3.connect(database) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone() == (1,)
-        assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-        columns = [item[1] for item in connection.execute("PRAGMA table_info(invocation)")]
-        assert columns == ["id", "started_at_utc", "surface", "command", "state", "exit_code", "duration_ms"]
+def test_success_creates_private_v2_schema(enabled):
+    assert observation.invoke_observed("orch", dispatch) == 0
+    row = rows(enabled)[0]
+    assert (row["surface"], row["command"], row["state"], row["exit_code"]) == ("orch", "doctor", "completed", 0)
+    assert isinstance(row["duration_ms"], int) and row["duration_ms"] >= 0
+    assert row["failure_diagnostic_json"] is None
+    with sqlite3.connect(database(enabled)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (2,)
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert [column[1] for column in connection.execute("PRAGMA table_info(invocation)")] == [
+            "id", "started_at_utc", "surface", "command", "state", "exit_code", "duration_ms",
+            "workspace_root", "parameters_json", "failure_diagnostic_json",
+        ]
         indexes = {item[1] for item in connection.execute("PRAGMA index_list(invocation)")}
         assert {"invocation_surface_command_started", "invocation_state"} <= indexes
-    assert secret.encode() not in database.read_bytes()
     if os.name != "nt":
-        assert stat.S_IMODE((enabled / "usage").stat().st_mode) == 0o700
-        assert stat.S_IMODE(database.stat().st_mode) == 0o600
+        assert stat.S_IMODE(database(enabled).parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(database(enabled).stat().st_mode) == 0o600
 
 
-@pytest.mark.parametrize(
-    ("code", "state", "stored_code"),
-    [(None, "completed", 0), (0, "completed", 0), (2, "failed", 2), ("bad", "failed", 1)],
-)
-def test_system_exit_is_classified_and_reraised_literally(
-    enabled: Path, code: object, state: str, stored_code: int
-) -> None:
-    observation = load_observation()
+@pytest.mark.parametrize("code,state,stored", [(None, "completed", 0), (0, "completed", 0), (2, "failed", 2), ("unsafe text", "failed", 1)])
+def test_system_exit_identity_and_native_code(enabled, code, state, stored):
     original = SystemExit(code)
-
-    def dispatch() -> int:
+    def fail():
+        observation.report_command("doctor")
         raise original
-
     with pytest.raises(SystemExit) as caught:
-        observation.invoke_observed("wb", ["doctor"], {"doctor"}, dispatch)
-
+        observation.invoke_observed("wb", fail)
     assert caught.value is original
-    assert rows(enabled)[0][2:4] == (state, stored_code)
+    row = rows(enabled)[0]
+    assert (row["state"], row["exit_code"], row["failure_diagnostic_json"]) == (state, stored, None)
 
 
-@pytest.mark.parametrize("error", [RuntimeError("boom"), KeyboardInterrupt()])
-def test_base_exceptions_fail_and_retain_identity(enabled: Path, error: BaseException) -> None:
-    observation = load_observation()
-
-    def dispatch() -> int:
+@pytest.mark.parametrize("error", [RuntimeError("unsafe message"), KeyboardInterrupt()])
+def test_base_exception_identity_preserved(enabled, error):
+    def fail():
         raise error
-
     with pytest.raises(BaseException) as caught:
-        observation.invoke_observed("ks", ["doctor"], {"doctor"}, dispatch)
-
+        observation.invoke_observed("ks", fail)
     assert caught.value is error
-    assert rows(enabled)[0][2:4] == ("failed", 1)
+    assert (rows(enabled)[0]["state"], rows(enabled)[0]["exit_code"]) == ("failed", 1)
 
 
-def test_nonzero_return_is_failed(enabled: Path) -> None:
-    observation = load_observation()
-    assert observation.invoke_observed("wb", ["doctor"], {"doctor"}, lambda: 3) == 3
-    assert rows(enabled)[0][2:4] == ("failed", 3)
+def test_native_parser_redacts_unclassified_content_and_keeps_safe_effective_values(enabled):
+    secret = "synthetic-secret-canary"
+    parser = observation.ObservedArgumentParser()
+    parser.add_argument("--innocent")
+    parser.add_argument("--content-file")
+    parser.add_argument("--count", type=int, default=3)
+    parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--mode", choices=["draft", "active"], default="draft")
+    parser.add_argument("--id", action="append", observation_safe=True, default=[])
+    parser.add_argument("--force-redact", type=int, observation_safe=False)
+    def run():
+        args = parser.parse_args(["--innocent", secret, "--content-file", secret, "--id", "one", "--id", "two", "--force-redact", "42"])
+        assert args.innocent == secret
+        return 0
+    assert observation.invoke_observed("orch", run) == 0
+    parameters = json.loads(rows(enabled)[0]["parameters_json"])
+    assert parameters == {
+        "version": 1,
+        "values": {"innocent": "<redacted>", "content_file": "<redacted>", "count": 3,
+                   "verbose": False, "mode": "draft", "id": ["one", "two"], "force_redact": "<redacted>"},
+        "redacted": ["innocent", "content_file", "force_redact"], "truncated": False,
+    }
+    for path in database(enabled).parent.iterdir():
+        assert secret.encode() not in path.read_bytes()
 
 
-def test_exact_zero_is_only_disable_value(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    observation = load_observation()
-    monkeypatch.setenv("WB_CONFIG_ROOT", str(tmp_path))
+def test_parameter_bounds_defaults_empty_and_serialization_failure(enabled, monkeypatch):
+    parser = observation.ObservedArgumentParser()
+    def run():
+        parser.parse_args([])
+        return 0
+    observation.invoke_observed("orch", run)
+    assert json.loads(rows(enabled)[0]["parameters_json"])["values"] == {}
+    def large():
+        observation.report_parameters({"id": ["汉" * 9000], "count": 4, "opaque": object()}, safe_names={"id"})
+        return 0
+    observation.invoke_observed("orch", large)
+    encoded = rows(enabled)[1]["parameters_json"]
+    assert len(encoded.encode()) <= 16 * 1024
+    payload = json.loads(encoded)
+    assert payload["truncated"] and payload["values"] == {"count": 4, "opaque": "<redacted>"}
+    monkeypatch.setattr(observation, "_parameters", lambda *_: (_ for _ in ()).throw(ValueError("secret")))
+    assert observation.invoke_observed("orch", run) == 0
+    assert rows(enabled)[2]["parameters_json"] is None
+
+
+@pytest.mark.parametrize("diagnostic_kind", ["presentation", "exception", "system_exit"])
+def test_safe_failure_boundary_preserves_original_behavior(enabled, diagnostic_kind):
+    original = SystemExit(2) if diagnostic_kind == "system_exit" else RuntimeError("unsafe original")
+    if diagnostic_kind != "presentation":
+        original.invocation_diagnostic = observation.SafeDiagnostic(code="SAFE_CODE", message="Static literal failure")
+    def run():
+        if diagnostic_kind == "presentation":
+            observation.report_failure(code="SAFE_CODE", message="Static literal failure", code_safe=True, message_safe=True)
+        raise original
+    with pytest.raises(type(original)) as caught:
+        observation.invoke_observed("orch", run)
+    assert caught.value is original
+    assert json.loads(rows(enabled)[0]["failure_diagnostic_json"]) == {"version": 1, "code": "SAFE_CODE", "message": "Static literal failure"}
+
+
+def test_failure_last_safe_report_survives_numeric_exit_and_success_is_null(enabled):
+    def run():
+        observation.report_failure(code="FIRST", code_safe=True)
+        observation.report_failure(code="SECOND", code_safe=True)
+        observation.report_failure(code="unsafe", message="synthetic-secret")
+        raise SystemExit(1)
+    with pytest.raises(SystemExit):
+        observation.invoke_observed("orch", run)
+    assert json.loads(rows(enabled)[0]["failure_diagnostic_json"])["code"] == "SECOND"
+    def success():
+        observation.report_failure(code="IGNORED_ON_SUCCESS", code_safe=True)
+        return 0
+    observation.invoke_observed("orch", success)
+    assert rows(enabled)[1]["failure_diagnostic_json"] is None
+    observation.invoke_observed("orch", lambda: 3)
+    assert rows(enabled)[2]["failure_diagnostic_json"] is None
+
+
+def test_diagnostic_bounds_unsafe_message_and_sanitizer_failure(enabled, monkeypatch, capsys):
+    secret = "private-synthetic-error-canary"
+    def run():
+        observation.report_failure(code="X" * 5000, message="汉" * 3000, code_safe=True, message_safe=True)
+        observation.report_failure(message=secret)
+        raise RuntimeError(secret)
+    with pytest.raises(RuntimeError):
+        observation.invoke_observed("orch", run)
+    encoded = rows(enabled)[0]["failure_diagnostic_json"]
+    assert len(encoded.encode()) <= 2048
+    assert json.loads(encoded)["code"] is None
+    assert json.loads(encoded)["message"].startswith("汉")
+    monkeypatch.setattr(observation, "_diagnostic", lambda *_: (_ for _ in ()).throw(ValueError(secret)))
+    assert observation.invoke_observed("orch", lambda: observation.report_failure(message=secret, message_safe=True) or 2) == 2
+    assert rows(enabled)[1]["failure_diagnostic_json"] is None
+    assert capsys.readouterr() == ("", "")
+    for path in database(enabled).parent.iterdir():
+        assert secret.encode() not in path.read_bytes()
+
+
+def test_disabled_skips_capture_and_context_work(monkeypatch, tmp_path):
     monkeypatch.setenv("WORK_BUNDLE_INVOCATION_LOG", "0")
-    assert observation.invoke_observed("wb", ["doctor"], {"doctor"}, lambda: 0) == 0
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(tmp_path))
+    def run():
+        assert not observation.observation_active()
+        observation.report_parameters(object())
+        observation.report_failure(code="safe", code_safe=True)
+        return 7
+    assert observation.invoke_observed("wb", run) == 7
     assert not (tmp_path / "usage").exists()
 
-    monkeypatch.setenv("WORK_BUNDLE_INVOCATION_LOG", "false")
-    assert observation.invoke_observed("wb", ["doctor"], {"doctor"}, lambda: 0) == 0
-    assert rows(tmp_path)[0][1] == "doctor"
+
+def test_disabled_exception_capture_skips_custom_properties(monkeypatch, tmp_path):
+    monkeypatch.setenv("WORK_BUNDLE_INVOCATION_LOG", "0")
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(tmp_path))
+    calls = []
+    class OriginalError(RuntimeError):
+        @property
+        def invocation_diagnostic(self):
+            calls.append(1)
+            raise RuntimeError("must not inspect")
+    original = OriginalError("original")
+    def fail():
+        raise original
+    with pytest.raises(OriginalError) as caught:
+        observation.invoke_observed("orch", fail)
+    assert caught.value is original and not calls
+    assert not (tmp_path / "usage").exists()
 
 
-def test_database_failure_is_silent_and_does_not_change_dispatch(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    observation = load_observation()
-    blocked_root = tmp_path / "not-a-directory"
-    blocked_root.write_text("occupied", encoding="utf-8")
+@pytest.mark.parametrize("root_kind", ["blocked", "unexpandable"])
+def test_store_failure_is_silent_and_dispatches_once(monkeypatch, tmp_path, capsys, root_kind):
+    root = tmp_path / "file"
+    root.write_text("occupied")
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(root) if root_kind == "blocked" else "~missing-workbundle-test-user/config")
     monkeypatch.setenv("WORK_BUNDLE_INVOCATION_LOG", "1")
-    monkeypatch.setenv("WB_CONFIG_ROOT", str(blocked_root))
-
-    assert observation.invoke_observed("wb", ["doctor"], {"doctor"}, lambda: 7) == 7
-    assert capsys.readouterr() == ("", "")
-
-
-def test_config_root_resolution_failure_is_silent_and_does_not_change_dispatch(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    observation = load_observation()
-    monkeypatch.setenv("WORK_BUNDLE_INVOCATION_LOG", "1")
-    monkeypatch.setenv("WB_CONFIG_ROOT", "~workbundle-user-that-does-not-exist/usage")
-
-    assert observation.invoke_observed("wb", ["doctor"], {"doctor"}, lambda: 7) == 7
-    assert capsys.readouterr() == ("", "")
+    calls = []
+    assert observation.invoke_observed("wb", lambda: calls.append(1) or 7) == 7
+    assert calls == [1] and capsys.readouterr() == ("", "")
 
 
-@pytest.mark.parametrize(("filename", "surface"), [("wb.py", "wb"), ("orch.py", "orch")])
-def test_public_wrappers_observe_once(
-    enabled: Path, monkeypatch: pytest.MonkeyPatch, filename: str, surface: str
-) -> None:
-    module = load_module(f"{surface}_wrapper_test", SCRIPTS / filename)
-    dispatcher = SimpleNamespace(main=lambda: 0, RECOGNIZED_COMMANDS=frozenset({"doctor"}))
+def make_v1(root):
+    database(root).parent.mkdir(parents=True)
+    with sqlite3.connect(database(root)) as connection:
+        connection.execute("""CREATE TABLE invocation (
+            id INTEGER PRIMARY KEY, started_at_utc TEXT NOT NULL, surface TEXT NOT NULL,
+            command TEXT NOT NULL, state TEXT NOT NULL, exit_code INTEGER, duration_ms INTEGER)""")
+        for state in ["completed", "failed", "started", "__unknown__"]:
+            connection.execute("INSERT INTO invocation VALUES (?, 'old', 'orch', 'legacy', ?, NULL, NULL)", (len(connection.execute("SELECT * FROM invocation").fetchall()) + 1, state))
+        connection.execute("CREATE TABLE unrelated (value TEXT)")
+        connection.execute("INSERT INTO unrelated VALUES ('preserve')")
+        connection.execute("PRAGMA user_version=1")
+
+
+def test_recognized_v1_reset_once_preserves_new_rows_and_unrelated_objects(enabled):
+    make_v1(enabled)
+    with sqlite3.connect(database(enabled)) as reader:
+        reader.execute("PRAGMA journal_mode=WAL")
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT COUNT(*) FROM invocation").fetchone() == (4,)
+        observation.invoke_observed("orch", dispatch)
+        assert reader.execute("SELECT COUNT(*) FROM invocation").fetchone() == (4,)
+    observation.invoke_observed("orch", dispatch)
+    assert [row["command"] for row in rows(enabled)] == ["doctor", "doctor"]
+    with sqlite3.connect(database(enabled)) as connection:
+        assert connection.execute("SELECT * FROM unrelated").fetchall() == [("preserve",)]
+        assert connection.execute("PRAGMA user_version").fetchone() == (2,)
+
+
+def test_concurrent_v1_openers_do_not_repeat_reset(enabled):
+    make_v1(enabled)
+    barrier = Barrier(2)
+    def run():
+        barrier.wait()
+        return observation.invoke_observed("orch", dispatch)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert list(executor.map(lambda _: run(), range(2))) == [0, 0]
+    with sqlite3.connect(database(enabled)) as connection:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+    retained = rows(enabled)
+    if version == 2:
+        assert len(retained) <= 2
+        assert all(row["started_at_utc"] != "old" for row in retained)
+    else:
+        assert version == 1 and len(retained) == 4
+        assert all(row["started_at_utc"] == "old" for row in retained)
+    # Short lock contention may drop evidence, but never fail the commands or
+    # erase v2 observations. The uncontended next call establishes progress.
+    observation.invoke_observed("orch", dispatch)
+    current = rows(enabled)
+    assert current[-1]["command"] == "doctor"
+    assert all(row["started_at_utc"] != "old" for row in current)
+    if version == 2:
+        assert current[:-1] == retained
+    with sqlite3.connect(database(enabled)) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone() == (2,)
+        assert connection.execute("SELECT * FROM unrelated").fetchall() == [("preserve",)]
+
+
+def test_readonly_v1_file_does_not_reset(enabled):
+    if os.name == "nt" or os.getuid() == 0:
+        pytest.skip("POSIX read-only file fixture")
+    make_v1(enabled)
+    with sqlite3.connect(database(enabled)) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
+    database(enabled).chmod(0o400)
+    try:
+        assert observation.invoke_observed("orch", lambda: 7) == 7
+        with sqlite3.connect(database(enabled)) as connection:
+            assert connection.execute("PRAGMA user_version").fetchone() == (1,)
+            assert connection.execute("SELECT COUNT(*) FROM invocation").fetchone() == (4,)
+    finally:
+        database(enabled).chmod(0o600)
+
+
+def test_unfamiliar_same_column_schema_is_not_reset(enabled):
+    database(enabled).parent.mkdir(parents=True)
+    with sqlite3.connect(database(enabled)) as connection:
+        connection.execute("""CREATE TABLE invocation (
+            id INTEGER PRIMARY KEY, started_at_utc TEXT NOT NULL, surface TEXT NOT NULL,
+            command TEXT NOT NULL, state TEXT NOT NULL, exit_code INTEGER,
+            duration_ms INTEGER CHECK(duration_ms >= 0))""")
+        connection.execute("INSERT INTO invocation VALUES (1, 'old', 'orch', 'legacy', 'completed', 0, 1)")
+        connection.execute("PRAGMA user_version=1")
+    assert observation.invoke_observed("orch", dispatch) == 0
+    assert [row["command"] for row in rows(enabled)] == ["legacy"]
+
+
+def test_v1_locked_reset_is_bounded_and_rolls_back(enabled):
+    make_v1(enabled)
+    with sqlite3.connect(database(enabled)) as blocker:
+        blocker.execute("PRAGMA journal_mode=WAL")
+        blocker.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        assert observation.invoke_observed("orch", lambda: 7) == 7
+        assert time.monotonic() - started < 1
+        assert blocker.execute("SELECT COUNT(*) FROM invocation").fetchone() == (4,)
+        assert blocker.execute("PRAGMA user_version").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("kind", ["unknown-version", "unknown-columns", "trigger", "rollback"])
+def test_unrecognized_or_failed_reset_preserves_store(enabled, kind):
+    make_v1(enabled)
+    with sqlite3.connect(database(enabled)) as connection:
+        if kind == "unknown-version":
+            connection.execute("PRAGMA user_version=19")
+        elif kind == "unknown-columns":
+            connection.execute("ALTER TABLE invocation ADD COLUMN surprise TEXT")
+        elif kind == "trigger":
+            connection.execute("CREATE TRIGGER unrelated_observer AFTER DELETE ON invocation BEGIN DELETE FROM unrelated; END")
+        else:
+            # The new column's conflicting unrelated index forces ALTER failure.
+            connection.execute("CREATE INDEX workspace_root ON unrelated(value)")
+            connection.execute("CREATE VIEW invocation_surface_command_started AS SELECT value FROM unrelated")
+    assert observation.invoke_observed("orch", lambda: 4) == 4
+    with sqlite3.connect(database(enabled)) as connection:
+        if kind == "rollback":
+            # Index creation conflicts after delete/alter, so the whole reset rolls back.
+            assert connection.execute("PRAGMA user_version").fetchone() == (1,)
+        assert connection.execute("SELECT COUNT(*) FROM invocation").fetchone() == (4,)
+        assert connection.execute("SELECT * FROM unrelated").fetchall() == [("preserve",)]
+
+
+def test_started_row_when_finish_fails_is_lower_bound_evidence(enabled, monkeypatch):
+    monkeypatch.setattr(observation, "_finish", lambda *args, **kwargs: None)
+    observation.invoke_observed("orch", dispatch)
+    assert rows(enabled)[0]["state"] == "started"
+    assert rows(enabled)[0]["exit_code"] is None
+
+
+@pytest.mark.parametrize("filename,surface", [("wb.py", "wb"), ("ks.py", "ks"), ("orch.py", "orch")])
+def test_wrappers_observe_only_after_runtime_readiness(enabled, monkeypatch, filename, surface):
+    module = load_module(surface + "_invocation_wrapper_test", SCRIPTS / filename)
+    calls = []
+    dispatcher = SimpleNamespace(main=lambda: calls.append(1) or dispatch())
     monkeypatch.setattr(module, "_load_dispatcher", lambda: dispatcher)
-    monkeypatch.setattr(sys, "argv", [filename, "doctor"])
-
-    assert module.main() == 0
-    assert rows(enabled) == [(surface, "doctor", "completed", 0, rows(enabled)[0][4])]
-
-
-def test_ks_logs_only_after_runtime_readiness(enabled: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    module = load_module("ks_wrapper_test", SCRIPTS / "ks.py")
-    dispatcher = SimpleNamespace(main=lambda: 0, RECOGNIZED_COMMANDS=frozenset({"doctor"}))
-    monkeypatch.setattr(module, "_load_dispatcher", lambda: dispatcher)
-    monkeypatch.setattr(sys, "argv", ["ks.py", "doctor"])
     monkeypatch.setattr(module, "_ensure_managed_runtime", lambda: (False, "not ready"))
-
-    assert module.main() == 2
+    assert module.main() in {1, 2}
     assert not (enabled / "usage").exists()
-
     monkeypatch.setattr(module, "_ensure_managed_runtime", lambda: (True, None))
     assert module.main() == 0
-    assert len(rows(enabled)) == 1
+    assert calls == [1]
+    assert len(rows(enabled)) == 1 and rows(enabled)[0]["surface"] == surface
 
 
-def test_recognized_vocabulary_is_exact() -> None:
-    wb = (SCRIPTS / "work-bundle" / "dispatcher.py").read_text(encoding="utf-8")
-    for command in (
-        "execution-workspace-prepare",
-        "execution-workspace-status",
-        "execution-workspace-mark-terminal",
-        "execution-workspace-cleanup-owned",
-        "execution-workspace-doctor-stale",
-    ):
-        assert repr(command) in wb
-    assert "violation-list" not in wb
+def test_native_argparse_class_is_not_globally_replaced():
+    assert argparse_class() is not observation.ObservedArgumentParser
 
 
-@pytest.mark.parametrize(
-    "path",
-    [SCRIPTS / "keep-summarizing" / "dispatcher.py", SCRIPTS / "orchestration" / "dispatcher.py"],
-)
-def test_subparser_vocabulary_matches_exported_recognized_set(path: Path) -> None:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    routed = {
-        call.args[0].value
-        for call in ast.walk(tree)
-        if isinstance(call, ast.Call)
-        and isinstance(call.func, ast.Attribute)
-        and call.func.attr == "add_parser"
-        and call.args
-        and isinstance(call.args[0], ast.Constant)
-        and isinstance(call.args[0].value, str)
-    }
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.For) or not isinstance(node.target, ast.Tuple):
-            continue
-        command_target = node.target.elts[0]
-        if not isinstance(command_target, ast.Name) or not isinstance(node.iter, (ast.Tuple, ast.List)):
-            continue
-        dynamically_routed = any(
-            isinstance(call, ast.Call)
-            and isinstance(call.func, ast.Attribute)
-            and call.func.attr == "add_parser"
-            and call.args
-            and isinstance(call.args[0], ast.Name)
-            and call.args[0].id == command_target.id
-            for statement in node.body
-            for call in ast.walk(statement)
-        )
-        if not dynamically_routed:
-            continue
-        routed.update(
-            item.elts[0].value
-            for item in node.iter.elts
-            if isinstance(item, ast.Tuple)
-            and item.elts
-            and isinstance(item.elts[0], ast.Constant)
-            and isinstance(item.elts[0].value, str)
-        )
-    exported: set[str] | None = None
-    for node in tree.body:
-        if not isinstance(node, ast.Assign):
-            continue
-        if not any(isinstance(target, ast.Name) and target.id == "RECOGNIZED_COMMANDS" for target in node.targets):
-            continue
-        assert isinstance(node.value, ast.Call) and node.value.args
-        assert isinstance(node.value.args[0], ast.Set)
-        exported = {
-            item.value
-            for item in node.value.args[0].elts
-            if isinstance(item, ast.Constant) and isinstance(item.value, str)
-        }
-    assert exported == routed
+@pytest.mark.parametrize("argv,command,exit_code", [
+    (["--unsupported"], "__unknown__", 2),
+    ([], "__no_command__", 2),
+    (["--unsupported", "--help"], "__no_command__", 0),
+    (["state", "--unsupported"], "state", 2),
+])
+def test_native_option_selection_distinguishes_absence_and_help(enabled, argv, command, exit_code):
+    parser = observation.ObservedArgumentParser()
+    parser.add_subparsers(dest="command", required=True).add_parser("state")
+    with pytest.raises(SystemExit) as caught:
+        observation.invoke_observed("ks", lambda: parser.parse_args(argv))
+    assert caught.value.code == exit_code
+    assert rows(enabled)[0]["command"] == command
+
+
+def argparse_class():
+    import argparse
+    return argparse.ArgumentParser

@@ -1941,6 +1941,12 @@ def test_dispatcher_registers_result_and_review_commands() -> None:
         "list-final-workflow-reviews",
         "finalize-reviewed-plan",
     }
-    assert current <= dispatcher.RECOGNIZED_COMMANDS
-    help_text = dispatcher.build_parser().format_help()
+    parser = dispatcher.build_parser()
+    registered = {
+        command for action in parser._actions
+        if isinstance(action, argparse._SubParsersAction)
+        for command in action.choices
+    }
+    assert current <= registered
+    help_text = parser.format_help()
     assert "write-executor-result" in help_text
