@@ -4,7 +4,7 @@ applies_when:
   - a specification, implementation plan, or reader-facing orchestration document needs durable project knowledge for scope or drafting
   - implementation or final workflow review needs durable project knowledge outside an accepted worker packet
   - a factual executor result authored outside execution completion needs durable project knowledge
-  - the operation is outside verified task execution and execution-completion reporting; accepted workers consume carried obligations
+  - the operation is outside verified task execution, execution-completion reporting, and a selected v2 lightweight stage consuming its qualified specification context
 enforcement: must
 load: conditional
 requires: []
@@ -14,7 +14,7 @@ requires: []
 
 ## Purpose
 
-Route orchestration access to durable project knowledge through the approved `ks-what-is-helpful` gateway. Orchestration creates derived artifacts; keep-summarizing preserves durable knowledge. This rule does **not** apply during `execute-plan`.
+Route orchestration access to durable project knowledge through the approved `ks-what-is-helpful` gateway. Orchestration creates derived artifacts; keep-summarizing preserves durable knowledge. This rule does **not** apply during `execute-plan` or while a selected v2 lightweight stage consumes the authority context already carried by its qualified ordinary specification.
 
 ## Must
 
@@ -40,6 +40,7 @@ Route orchestration access to durable project knowledge through the approved `ks
 - Treat non-material `candidate`, `background`, or `blocked` context as source context or omit it from the artifact; do not resolve non-material unsettled notes during `create-specification`.
 - Treat `blocked` context as non-shaping evidence that must not drive downstream work; when material, surface its unresolved scope impact in Open Questions and determine blocking status through `orch-open-questions` instead of silently deciding from the classification alone.
 - Carry accepted authority context into orchestration artifacts so downstream executors do not need future knowledge-base lookup.
+- A selected v2 lightweight stage reuses that qualified context for its disposable plan, execution, and direct product review; it does not repeat retrieval solely because it changes lifecycle steps. Material new facts or authority conflicts return to the controller for bounded reassessment, not automatic ceremony.
 - Treat repository metadata preflight blockers as blockers for broad repository evidence gathering, source inspection, impact-radius traversal, downstream implementation planning, and execution trust, not as automatic blockers for bounded durable-knowledge discovery.
 
 ## Must Not
@@ -52,6 +53,7 @@ Route orchestration access to durable project knowledge through the approved `ks
 - Block `create-specification` only because non-material unsettled notes exist.
 - retrieve durable knowledge during execute-plan; execution agents must not read `.work-bundle/knowledge/` directly.
 - Apply this gateway rule to `execute-plan`, executor results created during execution, or any execution-stage retrieval.
+- Repeat gateway retrieval for a selected v2 lightweight stage when its qualified specification already supplies the applicable authority context and no material authority gap has appeared.
 - Defer required execution context to future `.work-bundle/knowledge/` lookup after planning completes.
 - Treat a stale repository commit baseline as proof that durable notes are stale without retrieval classification evidence from note metadata, supersession, current user decisions, or accepted authority.
 - Block bounded gateway retrieval solely because source-repository metadata preflight blocks source inspection, when the gateway and knowledge base are otherwise accessible.
@@ -65,6 +67,7 @@ Route orchestration access to durable project knowledge through the approved `ks
 - Confirm no direct `.work-bundle/knowledge/` browsing occurred from the active orchestration directive.
 - Confirm repository metadata blockers stopped only repository-trust-dependent work and did not prevent accessible bounded gateway discovery.
 - Confirm `execute-plan` and execution-completion executor results did not invoke this gateway.
+- Confirm a selected v2 lightweight stage reused carried qualified context, with only material new authority gaps returning to the controller.
 
 ## On Violation
 

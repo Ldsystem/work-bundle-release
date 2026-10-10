@@ -9,9 +9,11 @@ description: 'Create or repair WorkBundle implementation specifications, includi
 
 Create a complete, nonredundant authoritative specification under `.work-bundle/orchestration/spec/active/`, with an optional outline under `.work-bundle/orchestration/outline/active/`. Preserve every load-bearing requirement, constraint, interface, acceptance criterion, validation target, and decision needed downstream; such authority must not be removed merely to make the artifact smaller. Reject duplicate prose that adds no authority. Do not implement source changes or provision execution workspaces.
 
-Choose form from settledness and coordination needs: lightweight planning for bounded settled work, an ordinary full specification for settled coordinated work, or optional outline grouping for uncertain later scope. For grouping, load `references/assets/orchestration/contract/outline-specification-v1.md`; ordinary specs use `specification-v1.md` unchanged, including required `version`, `tags` (possibly empty) and `execution_workspace`.
+Choose form from settledness and coordination needs: lightweight planning for bounded settled work, an ordinary full specification for settled coordinated work, or optional outline grouping for uncertain later scope. Load `references/assets/orchestration/contract/outline-specification-v1.md` for existing full-only grouping, or `outline-specification-v2.md` in that contract directory for explicitly adopted mixed stages. Ordinary specs use `specification-v1.md` unchanged, including required `version`, `tags` (possibly empty) and `execution_workspace`.
 
 ## Adaptive authoring
+
+For v2, choose each current stage's `execution_path` from settled scope and actual coordination needs; keep proposed future choice provisional. Full stages use ordinary planning. Lightweight stages carry their qualified ordinary spec context into `dev-create-task-plan`, without repeating retrieval or creating a full tree. Existing v1 workflows need no upgrade. Path rationale belongs in current stage scope, not a score or separate approval artifact.
 
 Write the draft outline through `write-outline` with overall purpose/boundaries, coarse outcomes and provisional stages. Reserve the initial ordinary spec ID in a proposed row, create that spec through `write-spec`, then select the row and qualify both before planning. The initial concrete body reconciles applicable overall constraints, accepted starting capability and complete local requirements/interfaces/acceptance/validation. Later rows stay coarse until selected; they authorize no future tasks or execution. One distinct assessment may cover the coherent outline and initial spec, with the controller owning each qualification decision.
 
@@ -117,3 +119,4 @@ Follow `orch-orchestration-boundary`.
 - [ ] A distinct reviewer assessed the complete current semantics directly, and the controller/orchestrator evaluated that advice before qualification; no delta-only, inherited, or automatic reviewer verdict qualified the repaired specification.
 - [ ] The quality gate, semantic loop, execution-workspace policy, and Knowledge Base Update disposition agree.
 - [ ] Optional grouping reserves then creates/selects an ordinary spec; future roadmap rows contain no executable task DAG, phase-delivery requirement or whole-outline freshness gate.
+- [ ] A mixed stage's controller-chosen path consumes the same ordinary scope; light execution imports no full-plan ceremony and v1 remains unchanged.

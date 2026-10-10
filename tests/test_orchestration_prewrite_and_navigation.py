@@ -195,10 +195,13 @@ def test_initialization_manifest_provisions_current_stores_only() -> None:
         assert current in roots
 
 
-def test_doctor_uses_the_same_current_catalog_as_runtime_writers() -> None:
-    assert doctor.CATALOG.resolve() == plans.CATALOG_PATH.resolve()
-    assert doctor.CATALOG.resolve() == documents.CATALOG.resolve()
-    assert doctor.CATALOG.is_file()
+def test_doctor_policies_match_runtime_writers_and_navigation() -> None:
+    current = doctor.load_catalog(doctor.CATALOG)
+    planning = plans.load_catalog(plans.CATALOG_PATH)
+    navigation = documents.load_catalog(documents.CATALOG)
+    for family in plans.PLAN_FAMILIES:
+        assert doctor.family_policy(current, family) == plans.family_policy(planning, family)
+    assert current["families"] == navigation["families"]
 
 
 def test_knowledge_migration_command_is_public() -> None:

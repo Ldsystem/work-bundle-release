@@ -21,6 +21,186 @@ import plans
 import specs
 from test_orchestration_stage5_current_path import _write_finalization_case, workspace
 
+
+def _lightweight_spec(root):
+    specification = {
+        "artifact_type": "specification", "schema_version": 1, "id": "spec-light",
+        "title": "Bounded stage", "project": "test", "status": "verified",
+        "date_created": "2026-10-10", "last_updated": "2026-10-10",
+        "purpose": "A bounded observable change", "component": "test", "version": "1",
+        "source_knowledge": [], "related_handoffs": [], "tags": [],
+        "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+    }
+    store.write_artifact(outlines.CATALOG_PATH, "specification", {"workspace_root": root},
+                         specification, state="active", body="# Bounded stage\n")
+
+
+def _lightweight_group(root):
+    data = outline(schema_version=2, status="verified")
+    data["stages"][0].update(specification_id="spec-light", disposition="selected",
+                             execution_path="lightweight")
+    _lightweight_spec(root)
+    store.write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": root},
+                         data, state="active", body="# Program\n")
+    return outlines._located_record(root, outlines.FAMILY, data["id"])
+
+
+def _lightweight_input():
+    return {
+        "outcome": "accepted", "reason": None,
+        "closure": {
+            "summary": "The bounded feature is ready.",
+            "delivery": {"reference": "src/current.py", "instructions": "Run the product",
+                         "observable_result": "Current feature works", "limitations": ["Not published"]},
+            "validation_outcomes": [
+                {"id": "unit", "result": "passed", "summary": "Relevant tests passed"},
+                {"id": "optional", "result": "not-run", "summary": "Not relevant to current scope"},
+            ],
+            "knowledge_disposition": {"action": "update", "reason": "Owned follow-up pending permission"},
+        },
+    }
+
+
+def _settle_lightweight(root, monkeypatch, semantic=None, *, stage_id="stage-first"):
+    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda args: root)
+    monkeypatch.setattr(outlines, "resolve_working_workspace", lambda root: None)
+    content = root / ".work-bundle/runtime/lightweight-input.yaml"
+    content.parent.mkdir(parents=True, exist_ok=True)
+    content.write_text(yaml.safe_dump(semantic or _lightweight_input()), encoding="utf-8")
+    args = dispatcher.build_parser().parse_args([
+        "settle-lightweight-stage", "--outline-id", "outline-program",
+        "--stage-id", stage_id, "--content-file", str(content),
+    ])
+    args.func(args)
+
+
+def test_lightweight_stage_settlement_is_inline_and_retryable(workspace, monkeypatch, capsys):
+    record = _lightweight_group(workspace)
+    runtime_plan = workspace / ".work-bundle/runtime/dev-plans/stage.md"
+    runtime_plan.parent.mkdir(parents=True, exist_ok=True)
+    runtime_plan.write_text("# Bounded plan\n", encoding="utf-8")
+    (workspace / "src/current.py").write_text("print('uncommitted feature')\n")
+    import subprocess
+    head = subprocess.check_output(["git", "-C", str(workspace), "rev-parse", "HEAD"])
+    _settle_lightweight(workspace, monkeypatch)
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "settled-retained"
+    data, body = store.read_markdown_artifact(Path(record["path"]))
+    assert data["status"] == "verified"
+    assert data["stages"][0]["disposition"] == "accepted"
+    assert data["stages"][0]["closure"] == _lightweight_input()["closure"]
+    assert body == "# Program\n"
+    assert not list(workspace.rglob("*.plan.yaml"))
+    assert not list(workspace.rglob("*.implementation-review.yaml"))
+    assert not list(workspace.rglob("*.final-workflow-review.yaml"))
+    assert not list(workspace.rglob("*.executor-result.yaml"))
+    assert not list(workspace.rglob("*.accepted-task-result.yaml"))
+    before = Path(record["path"]).read_bytes()
+    runtime_plan.unlink()
+    _settle_lightweight(workspace, monkeypatch)
+    assert json.loads(capsys.readouterr().out)["write_effect"] == "unchanged"
+    assert Path(record["path"]).read_bytes() == before
+    assert subprocess.check_output(["git", "-C", str(workspace), "rev-parse", "HEAD"]) == head
+
+
+def test_v2_outline_scaffold_is_explicit_and_v1_payload_stays_supported(workspace, monkeypatch):
+    monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda args: workspace)
+    parser = dispatcher.build_parser()
+    old = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification-v1"]))
+    new = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification-v2"]))
+    assert "schema_version" not in old["invocation_inputs"]
+    assert new["invocation_inputs"]["schema_version"] == 2
+    assert new["writer_command"] == old["writer_command"] == "write-outline"
+    assert old["semantic_input"] == new["semantic_input"]
+    write(workspace, outline())
+    assert outlines._located_record(workspace, outlines.FAMILY, "outline-program")["data"]["schema_version"] == 1
+
+
+@pytest.mark.parametrize("damage", ["delivery", "full-closure", "unknown-field", "outcome", "stopped-reason"])
+def test_lightweight_settlement_rejects_invalid_input_before_write(workspace, monkeypatch, damage):
+    record = _lightweight_group(workspace)
+    semantic = _lightweight_input()
+    if damage == "delivery":
+        semantic["closure"]["delivery"] = None
+    elif damage == "full-closure":
+        semantic["closure"] = {"plan_id": "plan-phantom", "final_review": {"id": "final-phantom", "sha256": "a" * 64}}
+    elif damage == "unknown-field":
+        semantic["review_receipt"] = "not-authority"
+    elif damage == "outcome":
+        semantic["outcome"] = "almost-accepted"
+    else:
+        semantic["outcome"] = "stopped"
+    before = Path(record["path"]).read_bytes()
+    with pytest.raises(SystemExit):
+        _settle_lightweight(workspace, monkeypatch, semantic)
+    assert Path(record["path"]).read_bytes() == before
+
+
+def test_lightweight_stopping_and_reopening_preserve_other_rows(workspace, monkeypatch, capsys):
+    record = _lightweight_group(workspace)
+    data = record["data"]
+    future = {**data["stages"][0], "id": "stage-future", "disposition": "proposed",
+              "specification_id": None, "execution_path": None}
+    data["stages"].append(future)
+    store.write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
+                         data, state="active", body=record["body"])
+    semantic = _lightweight_input()
+    semantic.update(outcome="stopped", reason="Current outcome cannot be completed")
+    semantic["closure"]["delivery"] = None
+    semantic["closure"]["validation_outcomes"][0]["result"] = "blocked"
+    _settle_lightweight(workspace, monkeypatch, semantic)
+    capsys.readouterr()
+    current = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    assert current["data"]["stages"][0]["disposition"] == "omitted"
+    assert current["data"]["stages"][1] == future
+    reopened = copy.deepcopy(current["data"])
+    reopened["stages"][0].update(disposition="selected", closure=None, reason=None)
+    store.write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
+                         reopened, state="active", body=current["body"])
+    _settle_lightweight(workspace, monkeypatch)
+    assert outlines._located_record(workspace, outlines.FAMILY, "outline-program")["data"]["stages"][1] == future
+
+
+def test_lightweight_acceptance_records_failed_optional_observation(workspace, monkeypatch):
+    record = _lightweight_group(workspace)
+    semantic = _lightweight_input()
+    semantic["closure"]["validation_outcomes"][1].update(result="failed", summary="Optional diagnostic failed")
+    _settle_lightweight(workspace, monkeypatch, semantic)
+    assert store.read_markdown_artifact(Path(record["path"]))[0]["stages"][0]["disposition"] == "accepted"
+
+
+def test_lightweight_settlement_checks_live_full_ownership(workspace, monkeypatch):
+    record = _lightweight_group(workspace)
+    fixture_tree(workspace)
+    plan = outlines._located_record(workspace, "root-plan", "plan-stage5", {"source_spec": "spec-stage5"})["data"]
+    plan = {**plan, "id": "plan-light", "source_spec_id": "spec-light"}
+    store.write_artifact(outlines.CATALOG_PATH, "root-plan", {"workspace_root": workspace}, plan,
+                         state="active", bindings={"source_spec": "spec-light"})
+    from completion_provenance import FailureOwnershipV1, ManagedProvenanceStore
+    import execution_context
+    owner = FailureOwnershipV1.create(
+        ManagedProvenanceStore(workspace / ".work-bundle/runtime/completion-provenance"),
+        "binding:plan-light:task-light", "local_project", "task-light",
+    )
+    execution_context._persist_binding({"plan_id": "plan-light", "task_id": "task-light",
+                                        "ownership": owner.to_dict()}, workspace)
+    before = Path(record["path"]).read_bytes()
+    with pytest.raises(SystemExit, match="live full execution"):
+        _settle_lightweight(workspace, monkeypatch)
+    assert Path(record["path"]).read_bytes() == before
+
+
+def test_lightweight_settlement_reports_applied_target_and_stale_index(workspace, monkeypatch, capsys):
+    record = _lightweight_group(workspace)
+    def fail_index(*args):
+        raise store.ArtifactError("Unrelated sibling is invalid", [{"code": "schema.validation", "path": "sibling"}])
+    monkeypatch.setattr(store, "rebuild_index", fail_index)
+    _settle_lightweight(workspace, monkeypatch)
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["write_effect"] == "applied"
+    assert outcome["index_effect"] == "stale"
+    assert store.read_markdown_artifact(Path(record["path"]))[0]["stages"][0]["disposition"] == "accepted"
+
 CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v8.yaml"
 OLD_CATALOG = CATALOG.with_name("artifact-family-catalog-v7.yaml")
 

@@ -14,6 +14,7 @@ from review_identity import _specification_source_records, load_canonical_plan_t
 # Deliberate feature boundary: adding a catalog family does not add a scaffold.
 SUPPORTED_FAMILIES = {
     "outline-specification-v1": ("outline-specification", "write-outline"),
+    "outline-specification-v2": ("outline-specification", "write-outline"),
     "specification-v1": ("specification", "write-spec"),
     "plan-v1": ("root-plan", "write-plan"),
     "phase-v2": ("phase", "write-phase"),
@@ -23,7 +24,7 @@ SUPPORTED_FAMILIES = {
     "accepted-task-result-v2": ("accepted-task-result", "write-accepted-task-result"),
     "final-workflow-review-v2": ("final-workflow-review", "write-final-workflow-review"),
 }
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v10.yaml"
 
 
 def _placeholder(field: str) -> str:
@@ -85,7 +86,8 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     family, command = SUPPORTED_FAMILIES[requested]
     root = resolve_workspace_root(args)
     anchors = {"workspace_root": root}
-    catalog = load_catalog(CATALOG)
+    catalog = load_catalog(CATALOG.with_name("artifact-family-catalog-v9.yaml")
+                           if requested == "outline-specification-v1" else CATALOG)
     policy = family_policy(catalog, family)
     if policy["schema"]["id"] != requested:
         raise SystemExit(f"Scaffold requires its explicit supported schema: {requested}")
@@ -115,6 +117,8 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     if unexpected:
         raise SystemExit("Unsupported scaffold invocation binding: " + ", ".join(unexpected))
     invocation = dict(supplied)
+    if requested == "outline-specification-v2":
+        invocation["schema_version"] = 2
     context: dict[str, Any] = {"source_ids": []}
     source_spec_id = supplied.get("source_spec_id")
     task = None

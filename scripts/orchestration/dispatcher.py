@@ -64,6 +64,7 @@ cmd_list_outlines = _lazy_command("outlines", "cmd_list_outlines")
 cmd_set_outline_status = _lazy_command("outlines", "cmd_set_outline_status")
 cmd_index_outlines = _lazy_command("outlines", "cmd_index_outlines")
 cmd_finalize_outline = _lazy_command("outlines", "cmd_finalize_outline")
+cmd_settle_lightweight_stage = _lazy_command("outlines", "cmd_settle_lightweight_stage")
 
 
 
@@ -124,6 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("id", "title", "purpose", "content-file"):
         write_outline.add_argument("--" + flag, required=True, observation_safe=flag == "id")
     write_outline.add_argument("--status", default="draft")
+    write_outline.add_argument("--schema-version", type=int, choices=[1, 2], observation_safe=True)
     write_outline.set_defaults(func=cmd_write_outline)
     list_outlines = sub.add_parser("list-outlines", parents=[parent])
     list_outlines.add_argument("--status")
@@ -136,6 +138,10 @@ def build_parser() -> argparse.ArgumentParser:
     set_outline.add_argument("--status", required=True)
     set_outline.set_defaults(func=cmd_set_outline_status)
     sub.add_parser("index-outlines", parents=[parent]).set_defaults(func=cmd_index_outlines)
+    light_settlement = sub.add_parser("settle-lightweight-stage", parents=[parent], help="Record the supplied lightweight stage outcome in its outline row")
+    for flag in ("outline-id", "stage-id", "content-file"):
+        light_settlement.add_argument("--" + flag, required=True, observation_safe=flag != "content-file")
+    light_settlement.set_defaults(func=cmd_settle_lightweight_stage)
     write_spec = sub.add_parser("write-spec", parents=[parent])
     write_spec.add_argument("--title", required=True)
     write_spec.add_argument("--purpose", required=True)

@@ -123,7 +123,7 @@ rules:
       - a specification, implementation plan, or reader-facing orchestration document needs durable project knowledge for scope or drafting
       - implementation or final workflow review needs durable project knowledge outside an accepted worker packet
       - a factual executor result authored outside execution completion needs durable project knowledge
-      - the operation is outside verified task execution and execution-completion reporting; accepted workers consume carried obligations
+      - the operation is outside verified task execution, execution-completion reporting, and a selected v2 lightweight stage consuming its qualified specification context
     enforcement: must
     load: conditional
     requires: []

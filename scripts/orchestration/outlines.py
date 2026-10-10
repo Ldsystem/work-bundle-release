@@ -22,7 +22,7 @@ from artifact_store import (
 from core import now_date, rel, resolve_workspace_root
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v10.yaml"
 FAMILY = "outline-specification"
 STRUCTURAL_INPUT_FIELDS = {
     "artifact_type", "schema_version", "id", "title", "purpose", "status",
@@ -134,6 +134,8 @@ def _located_record(root: Path, family: str, identity: str, bindings: Mapping[st
 
 def _closure(root: Path, outline: Mapping[str, Any], stage: Mapping[str, Any], *, final_override: Mapping[str, Any] | None = None) -> None:
     closure = stage["closure"]
+    if execution_path(outline, stage) == "lightweight":
+        return  # The schema owns inline facts; no full record is referenced.
     plan_id = closure["plan_id"]
     plan = _located_record(root, "root-plan", plan_id, {"source_spec": stage["specification_id"]})
     if plan is None:
@@ -153,6 +155,26 @@ def _closure(root: Path, outline: Mapping[str, Any], stage: Mapping[str, Any], *
         _fail("Outline closure does not belong to its exact stage", code="outline.closure-binding")
 
 
+def execution_path(outline: Mapping[str, Any], stage: Mapping[str, Any]) -> str | None:
+    return "full" if outline["schema_version"] == 1 else stage["execution_path"]
+
+
+def _require_no_live_full_owner(root: Path, specification_id: str) -> None:
+    from plans import _iter_task_bindings
+    plan_ids = set()
+    policy = _policy("root-plan")
+    for item in _scan_candidates(CATALOG_PATH, policy, {"workspace_root": root},
+                                 policy["lifecycle"]["states"]):
+        if not isinstance(item["data"], dict) or item["data"].get("source_spec_id") != specification_id:
+            continue
+        if "diagnostic" in item:
+            raise ArtifactError("Invalid associated full plan", [item["diagnostic"]])
+        plan_ids.add(item["data"]["id"])
+    for binding in _iter_task_bindings(root):
+        if binding.get("plan_id") in plan_ids and (binding.get("ownership") or {}).get("state") != "released":
+            _fail("Lightweight stage conflicts with a live full execution owner", code="outline.live-full-owner")
+
+
 def validate_outline_write(anchors: Mapping[str, Path], data: Mapping[str, Any], *, final_override: Mapping[str, Any] | None = None) -> None:
     """Prewrite obligations of the shared owner, including direct store callers."""
     root = Path(anchors["workspace_root"])
@@ -170,6 +192,8 @@ def validate_outline_write(anchors: Mapping[str, Path], data: Mapping[str, Any],
                 _fail("Outline specification association does not resolve in this workspace", code="outline.specification-missing")
         elif spec["data"]["project"] != data["project"]:
             _fail("Outline specification project mismatch", code="outline.project-mismatch")
+        if execution_path(data, stage) == "lightweight":
+            _require_no_live_full_owner(root, spec_id)
         if stage["closure"] is not None:
             _closure(root, data, stage, final_override=final_override)
 
@@ -297,9 +321,24 @@ def cmd_write_outline(args: argparse.Namespace) -> None:
         _fail("Outline content updates must return the outline to draft")
     if existing is not None and existing.get("status") == "superseded":
         _fail("Superseded outline content cannot be changed")
+    version = getattr(args, "schema_version", None)
+    if version is None:
+        version = (existing or {}).get("schema_version", 1)
+    if version not in {1, 2}:
+        _fail("Unsupported outline schema version", code="outline.schema-version")
+    if existing is not None and existing.get("schema_version") == 2 and version == 1:
+        _fail("Outline version cannot be downgraded", code="outline.schema-version")
+    if existing is not None and existing.get("schema_version") == 1 and version == 2:
+        stages = {row["id"]: row for row in semantic.get("stages", [])}
+        for old in existing.get("stages", []):
+            if old["disposition"] != "accepted":
+                continue
+            current = stages.get(old["id"], {})
+            if any(current.get(key) != old[key] for key in ("specification_id", "closure", "disposition")) or current.get("execution_path") != "full":
+                _fail("Outline upgrade must preserve accepted full associations", code="outline.upgrade-association")
     from specs import _creation_date
     today = now_date()
-    data = {**semantic, "artifact_type": FAMILY, "schema_version": 1, "id": args.id,
+    data = {**semantic, "artifact_type": FAMILY, "schema_version": version, "id": args.id,
             "title": args.title, "purpose": args.purpose, "status": args.status,
             "date_created": _creation_date(existing or {}, today), "last_updated": today}
     result = write_artifact(CATALOG_PATH, FAMILY, anchors, data, state="active", body=body)
@@ -340,6 +379,8 @@ def _stage_settlement_data(association: Mapping[str, Any], review: Mapping[str, 
     data = copy.deepcopy(association["outline"])
     stage = next(row for row in data["stages"] if row["id"] == association["stage"]["id"])
     final = review["data"]
+    if execution_path(data, stage) != "full":
+        _fail("Full settlement requires a full stage path", code="outline.execution-path")
     if (association["state"] != "active" or data["completion"]["state"] != "open"
             or final.get("schema_version") != 2
             or final.get("stage_binding") != {"outline_id": data["id"], "stage_id": stage["id"]}
@@ -355,6 +396,60 @@ def _stage_settlement_data(association: Mapping[str, Any], review: Mapping[str, 
     stage["closure"] = {"plan_id": final["plan_id"], "final_review": {"id": final["id"], "sha256": review["digest"]}}
     data["last_updated"] = now_date()
     return data
+
+
+def cmd_settle_lightweight_stage(args: argparse.Namespace) -> None:
+    root = resolve_workspace_root(args)
+    record = read_outline(args, args.outline_id)
+    data = copy.deepcopy(record["data"])
+    stage = next((row for row in data["stages"] if row["id"] == args.stage_id), None)
+    if stage is None or data["schema_version"] != 2 or execution_path(data, stage) != "lightweight":
+        _fail("Settlement requires an exact lightweight stage", code="outline.execution-path")
+    semantic = read_yaml_mapping(Path(args.content_file))
+    if set(semantic) - {"outcome", "reason", "closure"} or not {"outcome", "closure"}.issubset(semantic):
+        _fail("Invalid lightweight settlement input", code="outline.settlement-input")
+    outcome = semantic["outcome"]
+    reason = semantic.get("reason")
+    if outcome == "accepted":
+        if reason is not None:
+            _fail("Accepted settlement reason must be null", code="outline.settlement-input")
+        disposition = "accepted"
+    elif outcome == "stopped" and isinstance(reason, str) and reason.strip():
+        disposition = "omitted"
+    else:
+        _fail("Supply accepted or stopped with its reason", code="outline.settlement-input")
+    closure = semantic["closure"]
+    if not isinstance(closure, dict):
+        _fail("Lightweight settlement requires inline closure", code="outline.settlement-input")
+    supplied = {"disposition": disposition, "reason": reason, "closure": closure}
+    candidate = copy.deepcopy(data)
+    candidate_stage = next(row for row in candidate["stages"] if row["id"] == stage["id"])
+    candidate_stage.update(supplied)
+    validate_artifact(_policy(), candidate, catalog_path=CATALOG_PATH)
+    if all(stage[key] == value for key, value in supplied.items()):
+        print(json.dumps({"status": "settled-retained", "outline_id": data["id"],
+                          "stage_id": stage["id"], "stage_outcome": outcome,
+                          "write_effect": "unchanged", "index_effect": "not-run"}, sort_keys=True))
+        return
+    if (record["state"] != "active" or data["status"] != "verified"
+            or data["completion"]["state"] != "open" or stage["disposition"] != "selected"
+            or stage["closure"] is not None):
+        _fail("Settlement requires its qualified active selected stage", code="outline.settlement-transition")
+    association = specification_association(root, stage["specification_id"])
+    if (association is None or association["outline"]["id"] != data["id"]
+            or association["stage"]["id"] != stage["id"]):
+        _fail("Settlement specification association is not exact", code="outline.settlement-binding")
+    spec = _located_record(root, "specification", stage["specification_id"])
+    if spec is None or spec["state"] != "active" or spec["data"]["status"] != "verified":
+        _fail("Settlement requires an active qualified ordinary specification", code="outline.specification")
+    authority = resolve_working_workspace(root)
+    if authority is not None:
+        require_orchestration_admission(authority, operation="ordinary_new", flow_id=data["id"])
+    candidate["last_updated"] = now_date()
+    written = write_artifact(CATALOG_PATH, FAMILY, {"workspace_root": root}, candidate,
+                             state="active", body=record["body"])
+    print(json.dumps({**written, "status": "settled-retained", "outline_id": data["id"],
+                      "stage_id": stage["id"], "stage_outcome": outcome, "archived": 0}, sort_keys=True))
 
 
 def preflight_stage_reference(root: Path, association: Mapping[str, Any], review: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
@@ -509,6 +604,8 @@ def cmd_finalize_outline(args: argparse.Namespace) -> None:
     for stage in outline["stages"]:
         if stage["closure"] is not None:
             _closure(root, outline, stage)
+            if execution_path(outline, stage) == "lightweight":
+                continue
             final = _located_record(root, "final-workflow-review", stage["closure"]["final_review"]["id"],
                                     {"plan": stage["closure"]["plan_id"]})["data"]
             knowledge = final["knowledge_return"]

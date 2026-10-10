@@ -488,9 +488,11 @@ def _current_plan_integrated_review_refs(
 
 def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
     data = _semantic_input(args, "final-workflow-review")
-    from outlines import specification_association, refresh_stage_reference, preflight_stage_reference
+    from outlines import specification_association, refresh_stage_reference, preflight_stage_reference, execution_path
     association = specification_association(_workspace(args), str(data.get("specification_id") or ""))
     if association is not None:
+        if execution_path(association["outline"], association["stage"]) != "full":
+            raise SystemExit("Final workflow review requires a full stage path")
         if association["state"] != "active" or association["outline"]["completion"]["state"] != "open":
             raise SystemExit("Stage final review requires an active open outline")
         data["stage_binding"] = {"outline_id": association["outline"]["id"], "stage_id": association["stage"]["id"]}

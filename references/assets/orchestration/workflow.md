@@ -20,6 +20,8 @@ Choose the lightest useful form from the accepted outcome: a lightweight task pl
 
 For grouped authoring, load `contract/outline-specification-v1.md`: write a draft outline with a proposed specification-ID reservation through `write-outline`, write the ordinary concrete spec, then select the stage and qualify both before planning. One independent assessment may cover this coherent pair. Plans bind only the concrete `source_spec_id`; future roadmap rows authorize neither tasks nor execution. Workers consume normal bound packets.
 
+Explicit mixed grouping uses `outline-specification-v2` and its contract, preserving v1 producers/callers. The controller selects each stage's `execution_path` from current settledness and coordination needs. Both paths use ordinary stage specs. A light stage carries qualified context into one disposable development plan, receives direct product advice, and records the controller's compact outcome through `settle-lightweight-stage`. It adds no full plan tree, result/review records, repeated gateway, final auditor or Git-clean acceptance gate. A full stage keeps the ordinary flow below. Future selection stays provisional.
+
 ## Planning
 
 The agent authors root-plan, phase, and task semantics from a verified specification. Each artifact cites exact source IDs. The plan assigns ownership, dependencies, write scopes, task-local methodology, validation capability, and completion criteria. Static admission may report structural and graph facts but cannot qualify the plan. A distinct reviewer advises on the accuracy, completeness, decomposition, and executability of the complete current tree for initial/global qualification or the complete affected authority closure for a bounded repair; the controller/orchestrator assesses that advice and owns qualification.
@@ -58,7 +60,7 @@ Store or repair the controller/orchestrator closure decision at one active canon
 
 The plan-bound final workflow record's `accepted_reviews` references exact task reviews carried by accepted task results. Its writer also attaches current integrated implementation reviews matching the same plan and final candidate, validating those references before storage. An integrated review remains plan-scoped, never masquerades as a task review, and does not change the plan's semantic identity or create an acceptance gate.
 
-For grouped settlement, load `contract/final-workflow-review-v2.md`. The controller supplies accepted/stopped scope and safe delivery instructions; `finalize-reviewed-plan` releases bindings, records the exact final reference and reports `settled-retained`. Canonical grouped records stay active. Pending/blocked approved knowledge return does not veto product acceptance, safe release or authorized continuation. Existing cleanup policy may release temporary worktrees.
+For full grouped settlement, load `contract/final-workflow-review-v2.md`. The controller supplies accepted/stopped scope and safe delivery instructions; `finalize-reviewed-plan` releases bindings, records the exact final reference and reports `settled-retained`. A light stage instead stores its supplied accepted/stopped outcome and safe delivery in the existing row. Canonical grouped records stay active. Pending/blocked approved knowledge return does not veto product acceptance, safe release or authorized continuation. Existing cleanup policy may release temporary worktrees.
 
 Accepted milestones remain amendable while active. Choose the current first owner: an integration task may adjust earlier source, or a demonstrated earlier defect may need ordinary in-place spec/plan repair. If the completion claim changes, reopen only that stage row as selected/closure null, reassess the affected closure and refresh its final reference. Only an old task that actually resumes requires exact released-binding fresh renewal; unaffected siblings retain acceptance.
 
@@ -79,12 +81,12 @@ Each meaningful validated move records `none`, `update`, `supersede`, or `reclas
 - `write-accepted-task-result`, `list-accepted-task-results`
 - `write-final-workflow-review`, `list-final-workflow-reviews`
 - `finalize-reviewed-plan`
-- `finalize-outline`
+- `finalize-outline`, `settle-lightweight-stage`
 - `related --id <id> [--family <family>] [--plan-id <id>] [--phase-id <id>]`, `state`
 
 The current catalog accepts result/review ID shapes `result-[a-z0-9][a-z0-9-]*`, `review-[a-z0-9][a-z0-9-]*`, `accepted-[a-z0-9][a-z0-9-]*`, and `final-[a-z0-9][a-z0-9-]*`. After the family prefix, use a lowercase letter or digit followed by zero or more lowercase letters, digits, or hyphens; dates and revision suffixes are optional.
 
-`scaffold --family <family>` emits a read-only semantic-input envelope for precisely `outline-specification-v1`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v2`. Supply canonical parent bindings (`--source-spec-id` for a new root plan, `--plan-id` for descendants/reviews/results, `--phase-id` for a task, and an existing `--task-id` for task-bound results/reviews). For example, `scaffold --family task-v3 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001` resolves that named unit from the plan's active verified specification.
+`scaffold --family <family>` emits a read-only semantic-input envelope for precisely `outline-specification-v1`, `outline-specification-v2`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v2`. Supply canonical parent bindings (`--source-spec-id` for a new root plan, `--plan-id` for descendants/reviews/results, `--phase-id` for a task, and an existing `--task-id` for task-bound results/reviews). For example, `scaffold --family task-v3 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001` resolves that named unit from the plan's active verified specification.
 
 `related` and `state` derive their graph from canonical structured relationships, with artifact schema/version, reader schema, path/location, grouping and lifecycle facts. `related` returns artifacts, relationships, unresolved and diagnostics; `state` embeds that graph with counts and lifecycle. They do not read or write JSONL projections. Existing slim family indexes remain disposable; outline read/list/index envelopes add schema, path, location, group and roadmap facts without a new GUI ledger.
 

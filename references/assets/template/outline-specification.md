@@ -37,6 +37,10 @@ completion:
 <State future uncertainty explicitly. Concrete stage requirements belong in its
 ordinary specification. Future rows do not authorize execution.>
 
+For mixed execution paths, use the v2 scaffold and explicit
+`write-outline --schema-version 2`; add `execution_path` to its stage rows.
+This input remains the supported full-only v1 form.
+
 ## Overall completion intent
 
 <Describe what the controller intends to judge at closure, including boundaries

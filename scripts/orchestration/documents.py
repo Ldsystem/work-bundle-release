@@ -1,7 +1,7 @@
 from core import *
 from artifact_store import _scan_candidates, family_policy, load_catalog, read_artifact
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v10.yaml"
 BINDING_FAMILIES = {"source_spec": "specification", "plan": "root-plan", "phase": "phase", "task": "task"}
 
 
@@ -95,10 +95,12 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
             del edges[start:]
     associations, roadmap = {}, {}
     for outline in [record for record in records if record["family"] == "outline-specification"]:
+        from outlines import execution_path
         rows = []
         for stage in outline["data"]["stages"]:
             row = {**stage, "lifecycle_state": "unsettled", "specification_path": None, "schema": "specification-v1",
-                   "specification_qualification": None, "specification_state": None}
+                   "specification_qualification": None, "specification_state": None,
+                   "execution_path": execution_path(outline["data"], stage)}
             rows.append(row)
             spec_id = stage["specification_id"]
             if spec_id is None:
@@ -120,6 +122,9 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
             associations.setdefault(spec["path"], []).append((outline, row))
             closure = stage["closure"]
             if closure is not None:
+                if row["execution_path"] == "lightweight":
+                    row["lifecycle_state"] = "archived" if outline["state"] == "archived" else "settled-retained"
+                    continue
                 plan = relation(outline, "root-plan", closure["plan_id"], "stages.closure.plan_id",
                                 {"source_spec": spec_id}, stage_id=stage["id"])
                 final = relation(outline, "final-workflow-review", closure["final_review"]["id"],
@@ -153,6 +158,7 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
         outline, stage = associations_for_spec[0]
         grouping[path] = {"outline_id": outline["identity"], "stage_id": stage["id"],
                           "disposition": stage["disposition"], "closure": stage["closure"],
+                          "execution_path": stage["execution_path"],
                           "lifecycle_state": stage["lifecycle_state"]}
     while True:
         affected = invalid_parents | {edge["source"] for edge in edges if edge["target"] in invalid_parents}
@@ -164,7 +170,8 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
             spec = find("specification", record["data"]["source_spec_id"])
             if spec and spec["path"] in grouping:
                 group = dict(grouping[spec["path"]])
-                if group["closure"] is not None and group["closure"]["plan_id"] != record["identity"]:
+                if group["closure"] is not None and (group["execution_path"] != "full"
+                        or group["closure"]["plan_id"] != record["identity"]):
                     group["lifecycle_state"] = "unsettled"
                 grouping[record["path"]] = group
     for record in records:

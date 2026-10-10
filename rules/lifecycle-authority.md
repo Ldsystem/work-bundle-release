@@ -18,13 +18,13 @@ Keep accepted execution authority compact and scoped so later lifecycle consumer
 ## Must
 
 - Follow current source authority and exact execution bindings.
-- Enforce acceptance once: strongly validate the bound task result, required review, ownership, repository identity, and harness observations before materializing one compact accepted result.
-- Bind the compact accepted result to plan, task, source scope, subagent ownership, validation, review, commit, and tree identities.
+- For full tasks, strongly validate the bound task result, required review, ownership, repository identity, and harness observations before materializing one compact accepted result.
+- Bind the full-task compact accepted result to plan, task, source scope, subagent ownership, validation, review, commit, and tree identities. A v2 lightweight stage instead uses its supplied inline settlement, with exact ordinary scope association and necessary pre-write ownership/transition checks; it needs no full-task identity, Git-clean gate or runtime-plan reference.
 - Make dependency release, phase/plan progression, finalization, resume, and archive consume the compact accepted result plus any current harness observation required by freshness policy.
 - Invalidate acceptance only when a bound authority, source, scope, ownership, validation, review, commit/tree, or freshness identity materially changes.
 - Keep runtime files compact.
 - Distinguish settled-retained stage records from runnable tasks and archived records. Settlement releases bindings; it does not make active ordinary specifications/plans or product source immutable. Future roadmap and closure-only edits do not invalidate unaffected concrete acceptance.
-- When an earlier completion claim materially changes, reopen only its stage row as selected/closure null before bounded in-place amendment. Reassess its complete affected authority closure and refresh its latest final reference; preserve unaffected siblings and accurate historical observations.
+- When an earlier completion claim materially changes, reopen only its stage row as selected/closure null before bounded in-place amendment. Reassess its complete affected authority closure and refresh its full reference or inline light settlement; preserve unaffected siblings and accurate historical observations.
 - Renew only the exact resumed task's released binding under current controller-authorized repair scope, qualified authority, fresh ownership/workspace/baseline and normal safety checks. Do not revive old execution identity or renew siblings; an active foreign binding returns to its owner.
 - Make outline archive consume latest exact terminal references and canonical group membership, including superseded/unaccepted descendants. Later live source HEAD does not invalidate a settled observation at its earlier boundary.
 

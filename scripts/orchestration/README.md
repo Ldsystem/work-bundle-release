@@ -51,6 +51,14 @@ For optional outline grouping, reserve a normal spec ID in a proposed draft row,
 
 ## Exact navigation
 
+Mixed stages explicitly adopt `outline-specification-v2` through its scaffold and
+`write-outline --schema-version 2`. Each row carries the controller's path choice.
+Light stages reuse qualified ordinary scope and one disposable dev plan, then
+`settle-lightweight-stage --outline-id … --stage-id … --content-file …` records
+compact inline facts. Full stages retain their current pipeline. Existing v1
+writer/scaffold calls remain valid; no installation or edit automatically upgrades
+them. See `references/assets/orchestration/contract/outline-specification-v2.md`.
+
 `related --id <id> [--family <family>] [--plan-id <id>] [--phase-id <id>]` resolves canonical structured relationships and returns a graph envelope with `artifacts`, `relationships`, `unresolved` and `diagnostics`. Qualify ambiguous identities with family/parent selectors. Artifact entries distinguish persisted `schema`/`schema_version` from `reader_schema`, and expose canonical path/location, qualification, grouping, roadmap and settlement facts. Orphan/partial relationships remain unresolved; substring hits, stray files and newest-file order establish no membership.
 
 `state` embeds this source-derived graph with counts and lifecycle facts. Neither command reads/writes JSONL. Existing slim family indexes remain unchanged disposable projections. Outline read/list/index envelopes add schema/path/location/group/roadmap facts; `index-outlines` uses the normal projection owner and enriches its output, with no persisted GUI ledger. Rebuilding deleted projections cannot change canonical group membership. Generic discovery excludes credential stores, runtime secrets and ignored navigation caches.
@@ -71,7 +79,7 @@ python3 scripts/orch.py scaffold --family outline-specification-v1
 python3 scripts/orch.py scaffold --family final-workflow-review-v2 --plan-id plan-example
 ```
 
-The explicit supported scope is `outline-specification-v1`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
+The explicit supported scope is `outline-specification-v1`, `outline-specification-v2`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
 
 The envelope separates `invocation_inputs` (options for `writer_command`), `semantic_input` (the writer's editable payload), `resolved_context` (read-only canonical reference facts and verified specification source prose), and `script_owned_fields` (fields rejected by that writer's semantic reader). Fill every `<agent-authored-...>` placeholder explicitly, including placeholders for complete arrays/objects, verdicts, and acceptance decisions. Use only the filled `semantic_input` as the writer's JSON/YAML content file. For specifications, use it as Markdown front matter with the filled `semantic_body`. Do not pass the envelope or resolved context as semantic input.
 

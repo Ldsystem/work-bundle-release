@@ -37,10 +37,14 @@ def _outline(root: Path) -> dict:
     }
 
 
-def _group(root: Path) -> dict:
+def _group(root: Path, *, version: int = 1) -> dict:
     _write_finalization_case(root)
+    data = _outline(root)
+    if version == 2:
+        data["schema_version"] = 2
+        data["stages"][0]["execution_path"] = "full"
     write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": root},
-                   _outline(root), state="active", body="# Program\n")
+                   data, state="active", body="# Program\n")
     old = review_runtime._reference(_args(root), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})
     semantic = dict(old["data"])
     for field in review_runtime.CURRENT_STRUCTURAL_FIELDS:
@@ -61,8 +65,9 @@ def outline_workspace(workspace: Path, monkeypatch) -> None:
     monkeypatch.setattr(plans, "rel", lambda path, _args: str(path))
 
 
-def test_stage_settlement_retains_records_and_retries_after_source_changes(workspace: Path, capsys) -> None:
-    final = _group(workspace)
+@pytest.mark.parametrize("version", [1, 2])
+def test_stage_settlement_retains_records_and_retries_after_source_changes(workspace: Path, capsys, version: int) -> None:
+    final = _group(workspace, version=version)
     assert final["data"]["schema_version"] == 2
     assert final["data"]["stage_binding"] == {"outline_id": "outline-program", "stage_id": "stage-first"}
     args = _args(workspace, plan_id="plan-stage5", final_review_id="final-stage5")
@@ -95,6 +100,92 @@ def _update_final(root: Path, data: dict) -> dict:
 
 def _settle(root: Path) -> None:
     plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage5", final_review_id="final-stage5"))
+
+
+def test_mixed_outline_navigation_and_exact_group_archive(workspace, monkeypatch):
+    from test_orchestration_outlines import _lightweight_spec, _settle_lightweight
+    from documents import canonical_graph
+    _group(workspace, version=2)
+    _settle(workspace)
+    parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    original = copy.deepcopy(parent["data"]["stages"][0])
+    _lightweight_spec(workspace)
+    data = copy.deepcopy(parent["data"])
+    data["stages"].extend([
+        {"id": "stage-light", "title": "Bounded next stage", "intended_outcome": "Useful bounded change",
+         "source_ids": ["OUT-001"], "disposition": "selected", "specification_id": "spec-light",
+         "execution_path": "lightweight", "closure": None, "reason": None},
+        {"id": "stage-future", "title": "Later coordinated stage", "intended_outcome": "Provisional outcome",
+         "source_ids": ["OUT-001"], "disposition": "proposed", "specification_id": None,
+         "execution_path": "full", "closure": None, "reason": None},
+    ])
+    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
+                   data, state="active", body=parent["body"])
+    (workspace / "src/current.py").write_text("a bounded later change\n")
+    _settle_lightweight(workspace, monkeypatch, stage_id="stage-light")
+    current = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    assert current["data"]["stages"][0] == original
+    graph = canonical_graph(_args(workspace), root=workspace)
+    roadmap = next(row["roadmap"] for row in graph["artifacts"] if row["family"] == outlines.FAMILY)
+    assert [stage["execution_path"] for stage in roadmap] == ["full", "lightweight", "full"]
+    assert [stage["lifecycle_state"] for stage in roadmap[:2]] == ["settled-retained", "settled-retained"]
+    assert not any(edge.get("stage_id") == "stage-light" and "closure" in edge["field"]
+                   for edge in graph["relationships"])
+    closed = copy.deepcopy(current["data"])
+    closed["stages"][2].update(disposition="omitted", reason="No later scope selected")
+    closed["completion"] = {"state": "completed", "summary": "Current outcomes accepted"}
+    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
+                   closed, state="active", body=current["body"])
+    outlines.cmd_finalize_outline(_args(workspace, id="outline-program"))
+    archived = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    assert archived["state"] == "archived"
+    assert archived["data"]["stages"][0] == original
+    assert outlines._located_record(workspace, "specification", "spec-light")["state"] == "archived"
+    assert not (workspace / ".work-bundle/orchestration/plan/archived/plan-light.plan.yaml").exists()
+    assert outlines._located_record(workspace, "root-plan", "plan-stage5",
+                                    {"source_spec": "spec-stage5"})["state"] == "archived"
+
+
+def test_explicit_v1_upgrade_preserves_full_closure_and_default_write_version(workspace, monkeypatch):
+    import artifact_store
+    _group(workspace)
+    _settle(workspace)
+    parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    original = copy.deepcopy(parent["data"]["stages"][0])
+    semantic = {key: value for key, value in parent["data"].items()
+                if key not in outlines.STRUCTURAL_INPUT_FIELDS}
+    semantic["stages"][0]["execution_path"] = "full"
+    input_path = workspace / ".work-bundle/runtime/outline-input.md"
+    input_path.parent.mkdir(parents=True, exist_ok=True)
+    input_path.write_bytes(artifact_store.serialize_markdown_mapping(semantic, parent["body"]))
+    argv = ["write-outline", "--id", "outline-program", "--title", parent["data"]["title"],
+            "--purpose", parent["data"]["purpose"], "--content-file", str(input_path)]
+    parser = dispatcher.build_parser()
+    args = parser.parse_args([*argv, "--schema-version", "2"])
+    monkeypatch.setattr(outlines, "rel", lambda path, _args: str(path))
+    outlines.cmd_write_outline(args)
+    updated = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    assert updated["data"]["schema_version"] == 2
+    assert updated["data"]["stages"][0] == {**original, "execution_path": "full"}
+    outlines.cmd_write_outline(parser.parse_args(argv))
+    assert outlines._located_record(workspace, outlines.FAMILY, "outline-program")["data"]["schema_version"] == 2
+    before = Path(parent["path"]).read_bytes()
+    with pytest.raises(SystemExit, match="downgraded"):
+        outlines.cmd_write_outline(parser.parse_args([*argv, "--schema-version", "1"]))
+    assert Path(parent["path"]).read_bytes() == before
+
+
+def test_full_final_writer_refuses_lightweight_path_before_mutation(workspace):
+    final = _group(workspace, version=2)
+    parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    data = copy.deepcopy(parent["data"])
+    data["stages"][0]["execution_path"] = "lightweight"
+    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
+                   data, state="active", body=parent["body"])
+    before = Path(final["path"]).read_bytes()
+    with pytest.raises(SystemExit, match="full stage path"):
+        _update_final(workspace, _semantic(final))
+    assert Path(final["path"]).read_bytes() == before
 
 
 def _close(root: Path, *, state="completed") -> None:
