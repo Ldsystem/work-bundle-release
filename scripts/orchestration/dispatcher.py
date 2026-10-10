@@ -10,6 +10,7 @@ from doctor import cmd_doctor
 from execution_context import (
     cmd_build_implementation_review_candidate,
     cmd_build_task_brief,
+    cmd_renew_task_execution_binding,
 )
 from handoffs import (
     cmd_index_executor_results,
@@ -57,6 +58,12 @@ cmd_related = _lazy_command("documents", "cmd_related")
 cmd_state = _lazy_command("documents", "cmd_state")
 cmd_write_doc = _lazy_command("documents", "cmd_write_doc")
 cmd_scaffold = _lazy_command("scaffolds", "cmd_scaffold")
+cmd_write_outline = _lazy_command("outlines", "cmd_write_outline")
+cmd_read_outline = _lazy_command("outlines", "cmd_read_outline")
+cmd_list_outlines = _lazy_command("outlines", "cmd_list_outlines")
+cmd_set_outline_status = _lazy_command("outlines", "cmd_set_outline_status")
+cmd_index_outlines = _lazy_command("outlines", "cmd_index_outlines")
+cmd_finalize_outline = _lazy_command("outlines", "cmd_finalize_outline")
 
 
 
@@ -96,13 +103,39 @@ def build_parser() -> argparse.ArgumentParser:
     task_brief = sub.add_parser("build-task-brief", parents=[parent])
     task_brief.add_argument("--task", required=True)
     task_brief.set_defaults(func=cmd_build_task_brief)
-    related = sub.add_parser("related", parents=[parent])
+    renewal = sub.add_parser("renew-task-execution-binding", parents=[parent])
+    for option in ("plan-id", "task-id", "prior-execution-id", "prior-ownership-transition-id"):
+        renewal.add_argument("--" + option, required=True, observation_safe=True)
+    renewal.add_argument("--controller-authorized", action="store_true")
+    renewal.add_argument("--write-scope", action="append", required=True)
+    renewal.add_argument("--forbidden-scope", action="append", default=[])
+    renewal.set_defaults(func=cmd_renew_task_execution_binding)
+    related = sub.add_parser("related", parents=[parent], help="Read exact canonical artifact relationships, lifecycle and unresolved references")
     related.add_argument("--id", observation_safe=True, required=True)
+    related.add_argument("--family", choices=("outline-specification", "specification", "root-plan", "phase", "task", "executor-result", "implementation-review", "accepted-task-result", "final-workflow-review"))
+    related.add_argument("--plan-id", observation_safe=True)
+    related.add_argument("--phase-id", observation_safe=True)
     related.set_defaults(func=cmd_related)
     write_doc = sub.add_parser("write-doc", parents=[parent])
     write_doc.add_argument("--title", required=True)
     write_doc.add_argument("--content-file", required=True)
     write_doc.set_defaults(func=cmd_write_doc)
+    write_outline = sub.add_parser("write-outline", parents=[parent])
+    for flag in ("id", "title", "purpose", "content-file"):
+        write_outline.add_argument("--" + flag, required=True, observation_safe=flag == "id")
+    write_outline.add_argument("--status", default="draft")
+    write_outline.set_defaults(func=cmd_write_outline)
+    list_outlines = sub.add_parser("list-outlines", parents=[parent])
+    list_outlines.add_argument("--status")
+    list_outlines.set_defaults(func=cmd_list_outlines)
+    read_outline = sub.add_parser("read-outline", parents=[parent])
+    read_outline.add_argument("--id", observation_safe=True, required=True)
+    read_outline.set_defaults(func=cmd_read_outline)
+    set_outline = sub.add_parser("set-outline-status", parents=[parent])
+    set_outline.add_argument("--id", observation_safe=True, required=True)
+    set_outline.add_argument("--status", required=True)
+    set_outline.set_defaults(func=cmd_set_outline_status)
+    sub.add_parser("index-outlines", parents=[parent]).set_defaults(func=cmd_index_outlines)
     write_spec = sub.add_parser("write-spec", parents=[parent])
     write_spec.add_argument("--title", required=True)
     write_spec.add_argument("--purpose", required=True)
@@ -215,10 +248,13 @@ def build_parser() -> argparse.ArgumentParser:
         if has_task:
             current.add_argument("--task-id", observation_safe=True)
         current.set_defaults(func=function)
-    finalize = sub.add_parser("finalize-reviewed-plan", parents=[parent])
+    finalize = sub.add_parser("finalize-reviewed-plan", parents=[parent], help="Release a settled stage and retain grouped records; archive an eligible standalone plan")
     finalize.add_argument("--plan-id", observation_safe=True, required=True)
     finalize.add_argument("--final-review-id", observation_safe=True, required=True)
     finalize.set_defaults(func=cmd_finalize_reviewed_plan)
+    grouped_finalize = sub.add_parser("finalize-outline", parents=[parent], help="Archive the exact descendants of a controller-closed outline without replaying settled product review")
+    grouped_finalize.add_argument("--id", observation_safe=True, required=True)
+    grouped_finalize.set_defaults(func=cmd_finalize_outline)
     return parser
 
 

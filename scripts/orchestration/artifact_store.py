@@ -400,7 +400,11 @@ def validate_artifact(
         raise ArtifactError(f"Invalid artifact identity for {identity_field}: expected {diagnostic['expected']}", [diagnostic])
     schema_path = _schema_path(catalog_path.resolve(), policy)
     schema = _json_mapping(schema_path)
-    _raise_schema(policy, jsonschema.Draft202012Validator(schema).iter_errors(dict(data)))
+    checker = jsonschema.FormatChecker() if policy["name"] == "outline-specification" else None
+    _raise_schema(policy, jsonschema.Draft202012Validator(schema, format_checker=checker).iter_errors(dict(data)))
+    if policy["name"] == "outline-specification":
+        from outlines import _structure
+        _structure(data)
     return _validated_bindings(
         policy, data, bindings, derive_from_data=derive_bindings
     )
@@ -433,9 +437,12 @@ def canonical_artifact_path(
         _fail(f"Invalid artifact locator template for {policy['name']}: {exc}")
     relative = _safe_relative(rendered, label="Artifact locator")
     anchor = Path(anchors[anchor_name]).resolve()
-    target = (anchor / relative).resolve()
+    nominal = anchor / relative
+    target = nominal.resolve()
     if target != anchor and anchor not in target.parents:
         _fail(f"Artifact locator escapes anchor: {rendered}")
+    if target != nominal:
+        _fail(f"Artifact locator uses a symlink: {rendered}", code="location.noncanonical")
     return target
 
 
@@ -572,6 +579,15 @@ def write_artifact(
                    else parse_markdown_artifact(staged)[0])
     validate_artifact(policy, staged_data, catalog_path=catalog_path, bindings=validated)
     _check_target_conflicts(catalog_path, policy, anchors, path, identity, validated)
+    if family == "outline-specification":
+        from outlines import validate_outline_write
+        validate_outline_write(anchors, data)
+    elif family == "specification":
+        from outlines import validate_specification_association
+        validate_specification_association(anchors, data)
+    if state == "archived":
+        from outlines import require_archive_allowed
+        require_archive_allowed(anchors, family, data)
     atomic_write_bytes(path, content)
     try:
         intact = path.read_bytes() == content
@@ -611,6 +627,9 @@ def transition_artifact(
     current_state: str,
     target_state: str,
     bindings: Mapping[str, str] | None = None,
+    # Internal preflighted group-finalizer context, not a public payload or
+    # security token. Ordinary callers must leave this unset.
+    group_archive_id: str | None = None,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
     policy = family_policy(load_catalog(catalog_path), family)
@@ -628,6 +647,9 @@ def transition_artifact(
     allowed = policy["lifecycle"]["transitions"].get(current_state, [])
     if target_state not in allowed:
         _fail(f"Artifact lifecycle transition is not allowed: {current_state} -> {target_state}")
+    if target_state == "archived":
+        from outlines import require_archive_allowed
+        require_archive_allowed(anchors, family, data, group_archive_id=group_archive_id)
     target = canonical_artifact_path(policy, anchors, identity=identity, state=target_state, bindings=validated)
     if target.exists():
         _fail(f"Artifact lifecycle destination collision: {target}")
@@ -669,6 +691,8 @@ def _scan_candidates(
             observation: dict[str, Any] = {"path": candidate, "state": str(state), "data": None}
             observations.append(observation)
             try:
+                if candidate.resolve() != candidate.absolute():
+                    _fail("Artifact discovery candidate uses a symlink", code="location.noncanonical")
                 if policy["representation"] == "yaml":
                     data = read_yaml_mapping(candidate)
                 else:

@@ -16,7 +16,7 @@ from test_orchestration_writer_repair import _case
 
 FAMILIES = (
     "specification-v1", "plan-v1", "phase-v2", "task-v3", "executor-result-v2",
-    "implementation-review-v3", "accepted-task-result-v2", "final-workflow-review-v1",
+    "implementation-review-v3", "accepted-task-result-v2", "final-workflow-review-v2",
 )
 
 
@@ -48,6 +48,10 @@ def test_each_shell_is_consumed_by_its_actual_writer_after_explicit_authorship(
         scaffold_argv += ["--task-id", "task-stage5"]
     if explicit_status:
         scaffold_argv += ["--status", "planned"]
+    if owner == "final-workflow-review":
+        # This ordinary fixture predates the current writer. Author the v2
+        # nullable stage fields explicitly without rewriting its v1 record.
+        document = {**document, "stage_outcome": None, "delivery": None}
     before = {item: item.read_bytes() for item in workspace.rglob("*") if item.is_file()}
     shell = scaffolds.build_scaffold(dispatcher.build_parser().parse_args(scaffold_argv))
     if explicit_status:
@@ -116,7 +120,7 @@ def test_phase_and_task_statuses_rejected_by_writers_refuse_before_output(
 
 
 def test_explicit_scope_does_not_grow_with_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert tuple(scaffolds.SUPPORTED_FAMILIES) == FAMILIES
+    assert tuple(scaffolds.SUPPORTED_FAMILIES) == ("outline-specification-v1", *FAMILIES)
     with pytest.raises(SystemExit, match="Unsupported scaffold family"):
         scaffolds.build_scaffold(type("Args", (), {"family": "future-v1"})())
     with pytest.raises(SystemExit):
@@ -144,7 +148,7 @@ def test_scaffold_does_not_choose_verdicts_or_acceptance(
     ("executor-result-v2", ["--task-id", "task-missing"], "Unknown canonical task"),
     ("executor-result-v2", ["--phase-id", "phase-mismatch"], "does not match"),
     ("implementation-review-v3", ["--source-root", "/missing-scaffold-source"], "existing repository"),
-    ("final-workflow-review-v1", ["--task-id", "task-stage5"], "Unsupported scaffold invocation"),
+    ("final-workflow-review-v2", ["--task-id", "task-stage5"], "Unsupported scaffold invocation"),
     ("specification-v1", ["--status", "unknown"], "qualification status"),
     ("specification-v1", ["--id", "../escape"], "identity"),
 ])

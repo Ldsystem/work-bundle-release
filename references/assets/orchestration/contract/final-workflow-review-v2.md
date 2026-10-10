@@ -1,0 +1,75 @@
+# Final workflow review v2
+
+The controller records its closure decision through
+`write-final-workflow-review --id final-… --plan-id plan-… --content-file …`.
+The distinct final auditor gives compact advice on coverage, accepted decisions,
+relevant observations, material defects, knowledge and repository facts; it
+does not repeat product review. Writer success does not decide acceptance.
+
+Catalog v9 selects `final-workflow-review-v2.schema.json` for current writes and
+scaffolds at `.work-bundle/orchestration/review/final/{active|archived}/<plan-id>/<id>.final-workflow-review.yaml`.
+Its explicit final-v1 branch preserves supported existing reads without
+rewriting records. New/repair writes use schema_version 2. Active repairs retain
+identity; archived records and released schemas are immutable.
+
+The required common fields remain `artifact_type`, `schema_version`, `id`,
+`plan_id`, `specification_id`, `plan_identity`, `candidate_identity`,
+`target_sha256`, `coverage`, `accepted_results`, `accepted_reviews`,
+`test_outcomes`, `unresolved_material_defects`, `knowledge_disposition`,
+`knowledge_return`, `repository_finalization`, `verdict`, `archive_ready`,
+`reasons`, `date_created` and `last_updated`. The writer resolves owned
+identities and exact references from the current plan and accepted records.
+The immutable schema defines their shapes.
+
+V2 also requires these lifecycle fields:
+
+- `stage_binding`: null for standalone work; for grouped work the writer
+  resolves `{outline_id, stage_id}` from the outline's exact specification row.
+- `stage_outcome`: null for standalone work; controller-authored
+  `accepted | stopped` for a bound stage.
+- `delivery`: null for standalone work; accepted stages require exactly
+  `reference`, `instructions`, `observable_result` (safe nonempty text) and
+  `limitations` (text array, possibly empty). A stopped stage may use null.
+
+Delivery points to normal product files, commands, URLs or documents with
+user-evaluable instructions and truthful limits. Exclude secrets and captured
+logs. It requires no phase snapshot, bridge payload, test catalog, runner,
+signing step or separate delivery task.
+
+For a bound accepted stage, use verdict accept and truthful complete coverage.
+For a controller-requested stopped stage, use verdict blocked, stage_outcome
+stopped, actual accepted references, exact missing task IDs, unresolved claims
+and a nonempty reason. Accepted references plus missing IDs must partition the
+current plan; omitted work never becomes fabricated acceptance.
+
+`finalize-reviewed-plan` validates the current exact chain and safe release
+ownership, releases task bindings, records the row's exact
+`{plan_id, final_review: {id, sha256}}` and reports `settled-retained`.
+Grouped records stay active until group closure; archive_ready false describes
+retention, not unfinished product. Pending/blocked knowledge follow-up stays
+with its approved owner and does not veto acceptance, safe release or authorized
+next-stage continuation. Refresh closure-only fields and the exact parent
+reference through the owning writer/finalizer without reopening unaffected
+product advice. Retry consumes that settlement after old worktree cleanup.
+
+Standalone finalization retains its existing archive-ready, knowledge-return
+and current baseline prerequisites. Eligible temporary workspaces use their
+normal cleanup policy; delivery must not depend on retaining a disposable
+worktree as a mandatory snapshot.
+
+At controller-declared outline completion or stopping, `finalize-outline`
+preflights canonical membership, exact terminal references, remaining-stage
+dispositions, safe destinations and current cleanup ownership. It archives the
+outline, associated ordinary specifications and every exact grouped plan
+descendant/result/review, including unaccepted and superseded records.
+Terminal references establish settlement, not the complete archive member list.
+Settled stages do not need historical HEAD, old source cleanliness, current
+task review, or test replay. Later source changes remain valid new observations;
+actual regressions return to their current affected owner.
+
+Active settlement is amendable. If a repair changes a stage's completion claim,
+the controller reopens only that row as selected/closure null, repairs its
+ordinary spec/plan in place and requalifies the affected closure. Renew an old
+released task binding only if that exact task resumes, with fresh identity,
+scope, workspace and baseline. Refresh the latest final reference after
+acceptance; preserve unaffected accepted siblings and factual observations.

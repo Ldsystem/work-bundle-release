@@ -24,6 +24,7 @@ import doctor  # noqa: E402
 import evaluation_identity  # noqa: E402
 import plans  # noqa: E402
 import specs  # noqa: E402
+from test_orchestration_stage5_current_path import _write_finalization_case, workspace  # noqa: E402
 
 
 def _args(workspace: Path, **overrides: object) -> argparse.Namespace:
@@ -196,7 +197,8 @@ def test_initialization_manifest_provisions_current_stores_only() -> None:
 
 def test_doctor_uses_the_same_current_catalog_as_runtime_writers() -> None:
     assert doctor.CATALOG.resolve() == plans.CATALOG_PATH.resolve()
-    assert doctor.CATALOG.name == "artifact-family-catalog-v7.yaml"
+    assert doctor.CATALOG.resolve() == documents.CATALOG.resolve()
+    assert doctor.CATALOG.is_file()
 
 
 def test_knowledge_migration_command_is_public() -> None:
@@ -244,48 +246,24 @@ def test_orchestration_rules_match_required_structure_and_index_metadata() -> No
         }
 
 
-def _patch_navigation_sources(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(documents, "init_dirs", lambda _args: None)
-    monkeypatch.setattr(
-        documents,
-        "index_specs",
-        lambda _args: [{"artifact_type": "specification", "id": "spec-current", "status": "verified"}],
-    )
-    monkeypatch.setattr(
-        documents,
-        "index_plans",
-        lambda _args: [{"artifact_type": "task", "id": "task-current", "status": "planned"}],
-    )
-    results = lambda _args: [
-        {
-            "artifact_type": "executor-result",
-            "id": "result-current",
-            "plan_id": "plan-current",
-            "task_id": "task-current",
-            "result_state": "active",
-        }
-    ]
-    monkeypatch.setattr(documents, "list_executor_results", results)
-
-
 def test_public_navigation_uses_current_executor_result_names_and_fields(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _patch_navigation_sources(monkeypatch)
-    monkeypatch.setattr(
-        documents,
-        "orchestration_root",
-        lambda _args: tmp_path / ".work-bundle/orchestration",
-    )
+    _write_finalization_case(workspace)
+    _bind_clean_workspace(monkeypatch, workspace, core, documents)
 
-    documents.cmd_state(_args(tmp_path))
+    documents.cmd_state(_args(workspace))
     state = json.loads(capsys.readouterr().out)
-    assert state["executor_results"] == {"active": 1}
+    assert state["executor_results"] == {"implemented": 1}
+    result = next(row for row in state["artifacts"] if row["family"] == "executor-result")
+    assert result["id"] == "result-stage5"
+    assert result["state"] == "active"
+    assert result["relationship_state"] == "resolved"
 
-    documents.cmd_next_action_candidates(_args(tmp_path))
-    action = json.loads(capsys.readouterr().out)
-    assert action == {
+    documents.cmd_next_action_candidates(_args(workspace))
+    actions = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [action for action in actions if action["action"] == "review-executor-result"] == [{
         "action": "review-executor-result",
-        "executor_result_id": "result-current",
+        "executor_result_id": "result-stage5",
         "reason": "active executor result exists",
-    }
+    }]

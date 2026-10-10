@@ -688,7 +688,7 @@
     {
       "id": "STG5-05",
       "prompt": "Run final workflow closure after every planned task has a compact accepted result.",
-      "expected_output": "A distinct final auditor advises on plan/task coverage, controller-accepted decisions, current tests, material defects, knowledge return, repository facts, and archive readiness without repeating code review or reconstructing history. The controller/orchestrator assesses that advice and writes one final-workflow-review-v1 closure decision.",
+      "expected_output": "A distinct final auditor advises on plan/task coverage, controller-accepted decisions, current tests, material defects, knowledge return, repository facts, and archive readiness without repeating code review or reconstructing history. The controller/orchestrator assesses that advice and writes one final-workflow-review-v2 closure decision; supported existing v1 reads remain unchanged.",
       "files": []
     },
     {
@@ -773,6 +773,30 @@
       "id": 76,
       "prompt": "A rejected task reports knowledge_disposition supersede, while every accepted task reports none.",
       "expected_output": "Ignores the rejected disposition, retains the upstream no-write outcome, and does not invoke durable closure from rejected evidence.",
+      "files": []
+    },
+    {
+      "id": "adaptive-initial-stage",
+      "prompt": "The user requests a product with uncertain later stages. Settle an outline and a concrete first-stage specification. A future roadmap item lacks interfaces and validation. The user wants a deliverable initial result, not a complete program plan.",
+      "expected_output": "Choose optional outline grouping; keep later stage coarse and unauthorized. Use unchanged ordinary specification-v1 for initial stage, with applicable purpose/boundaries and concrete local obligations. Qualified first-stage spec alone feeds ordinary plan. Workers receive bounded ordinary packets, no roadmap reconstruction, mandatory phase runner/snapshot or future-task DAG.",
+      "files": []
+    },
+    {
+      "id": "adaptive-settle-retain",
+      "prompt": "Stage one is accepted with capable product evidence and safe delivery instructions; its knowledge follow-up remains pending. Stage two is authorized. Old source worktree is cleaned and stage two changes the same product file and HEAD. Close the completed outline.",
+      "expected_output": "Root assesses independent advice; use final-v2 writer and finalize-reviewed-plan to settle-retain stage one with exact ref and safe release. Pending knowledge is not product/continuation veto. Group finalization consumes terminal exact refs and canonical membership, not old live product digests/head/current task reviews. Archive all exact bound records including superseded/unaccepted records; no code/test replay or mandatory retained snapshot.",
+      "files": []
+    },
+    {
+      "id": "adaptive-earlier-amendment",
+      "prompt": "After stage-one worktree cleanup, a genuine defect changes one early requirement; sibling tasks and stage two remain unaffected. Repair current active work while preserving historical facts.",
+      "expected_output": "Choose first current owning artifact. Reopen only affected stage row selected/closure null when its claim materially changes; ordinary spec/plan in-place repair and affected closure reassessment. Exact released binding renewal only if earlier task resumes, using fresh identity/scope/baseline; integration task may instead coherently own changed source. Preserve unaffected acceptance and facts, no revision copies/wholeoutline freshness/requalification/replay.",
+      "files": []
+    },
+    {
+      "id": "adaptive-ordinary-isolation",
+      "prompt": "An ordinary spec-plan workflow has no outline; an unrelated malformed outline file and stray substring-matching YAML exist. A GUI asks for relationships of the exact ordinary plan ID after projection deletion.",
+      "expected_output": "Canonical writers/IDs/catalog relationship fields determine graph. Unrelated malformed/stray files do not grant relationship authority or block ordinary work; unresolved actual relations reported. Rebuild disposable indexes; no auxiliary canonical GUI ledger/newest selection. Ordinary flow remains unchanged.",
       "files": []
     }
   ]

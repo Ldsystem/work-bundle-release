@@ -6,15 +6,15 @@ title: [Concise Title Describing the Specification's Focus]
 project: <project-slug>
 status: draft
 date_created: [YYYY-MM-DD]
-last_updated: [Optional: YYYY-MM-DD]
+last_updated: [YYYY-MM-DD]
 purpose: [Concise implementation purpose]
 component: [Owning component or bounded surface]
 source_knowledge:
   - path: .work-bundle/knowledge/notes/...
     constraint: [task-relevant accepted decision or constraint]
 related_handoffs: []
-version: [Optional: e.g., 1.0, Date]
-tags: [Optional: List of relevant tags or categories, e.g., `infrastructure`, `process`, `design`, `app` etc]
+version: [String or number, e.g., "1"]
+tags: [] # Required array; may be empty
 execution_workspace:
   isolation: required|preferred|existing
   profile: default
@@ -22,6 +22,8 @@ execution_workspace:
 ---
 
 The immutable `specification-v1` schema owns this structural front matter. The agent supplies the human-readable semantic body and semantic metadata, while `scripts/orch.py write-spec` owns family, schema version, identity, qualification, timestamps, canonical `.work-bundle/orchestration/spec/{state}/{id}.spec.md` location, atomic write, lifecycle movement, and index projection. Caller-authored structural overrides and filenames are invalid.
+
+Every displayed front-matter key is required, including `last_updated`, `version`, `tags` and `execution_workspace`. Empty `tags`, `source_knowledge` and `related_handoffs` arrays are valid. A stage specification uses this same contract unchanged; its sole outline association is the outline row's `specification_id`, not child metadata. Load `outline-specification-v1.md` only for grouped authoring.
 
 `write-spec` updates an existing active specification at its canonical identity and returns repaired content to `draft`. Allocate a new identity only for a genuinely distinct specification, not for an intermediate review revision. A distinct reviewer then advises on the complete current specification against the original purpose, accepted authority, and workspace evidence. The controller/orchestrator assesses that advice and owns qualification; review of only the changed passages and an inherited earlier opinion are insufficient.
 
@@ -253,7 +255,7 @@ Candidate, background, blocked, draft, proposed, stale, opposing, or otherwise n
 
 Set disposition to `required` when accepted Design Interrogation conclusions establish new durable orchestration policy, workflow design, or reusable process behavior.
 
-Do not instruct specification authors or executors to write durable knowledge directly. Review must settle carried unsettled evidence through the approved `ks-*` follow-up path or record an evidence-backed no-write disposition before archive.
+Do not instruct specification authors or executors to write durable knowledge directly. Standalone archive keeps its existing knowledge-return requirements. For a grouped stage, the closure controller owns approved follow-up; pending or blocked knowledge does not veto product acceptance, safe binding release or already-authorized continuation. Group closure records completed/not-needed return or a truthful deferred disposition through that owner.
 
 ## 13. Examples & Edge Cases
 

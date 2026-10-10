@@ -4,6 +4,7 @@ applies_when:
   - a frozen task or integrated implementation candidate receives independent advisory product review
   - the controller assesses implementation review advice for task acceptance, repair, or dependency continuation
   - a completed or blocked implementation plan receives final workflow audit, finalization, or archive assessment
+  - a grouped stage is settled or amended, or its outline is completed, stopped, or archived
 enforcement: must
 load: conditional
 requires: []
@@ -26,7 +27,8 @@ Keep independent product review advisory, keep controller/orchestrator acceptanc
 - Apply `orch-artifact-authoring` for current implementation-review, accepted-result, and final-review creation or repair; their writer outcomes do not issue the controller's semantic decision.
 - Use one compact final audit for coverage, review advice, current tests, material defects, knowledge disposition/return, repository facts, and archive readiness; the controller/orchestrator assesses that advice and owns the final workflow decision.
 - At the heavy workflow's completion boundary, have final orchestration review own the approved durable-knowledge persistence follow-up; task executors return task-local evidence only.
-- Keep finalization mechanical and controller-directed: canonical references, lifecycle, clean baselines, destinations, indexes, and binding release only. Commit, push, merge, release, install, or other delivery occurs only under explicit user authority.
+- For grouped stages, require safe observable delivery for accepted scope and truthful accepted/missing coverage for stopped scope. Settlement releases bindings and retains grouped records; pending/blocked approved knowledge return does not veto acceptance, safe release or authorized continuation. Group closure assesses knowledge once through its existing owner with completed/not-needed return or truthful deferred disposition.
+- Keep finalization mechanical and controller-directed: canonical references, lifecycle, safe destinations, indexes and binding release. Standalone archive retains current baseline and knowledge requirements. Group archive consumes exact terminal references and all canonical descendants, including superseded/unaccepted records, without replaying historical HEAD, product review or tests. Commit, push, merge, release, install, or other delivery occurs only under explicit user authority.
 
 ## Must Not
 

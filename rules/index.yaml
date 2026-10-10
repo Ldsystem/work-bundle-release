@@ -97,6 +97,7 @@ rules:
     applies_when:
       - an orchestration artifact is created or validated
       - a specification, plan, phase, task, executor result, implementation review, accepted task result, final workflow review, or orchestration document is authored or repaired
+      - an outline roadmap or concrete stage specification is authored, qualified, selected, or amended
     enforcement: must
     load: conditional
     requires: []
@@ -139,6 +140,7 @@ rules:
     applies_when:
       - any orchestration artifact is created, updated, validated, or reviewed
       - an orch-* skill writes or validates content under .work-bundle/orchestration/
+      - outline-to-stage grouping, settled-stage navigation, or group closure is resolved
     enforcement: must
     load: conditional
     requires: []
@@ -148,6 +150,7 @@ rules:
       - a frozen task or integrated implementation candidate receives independent advisory product review
       - the controller assesses implementation review advice for task acceptance, repair, or dependency continuation
       - a completed or blocked implementation plan receives final workflow audit, finalization, or archive assessment
+      - a grouped stage is settled or amended, or its outline is completed, stopped, or archived
     enforcement: must
     load: conditional
     requires: []
@@ -156,6 +159,7 @@ rules:
     applies_when:
       - an orchestration task result is accepted, released as a dependency, resumed, finalized, or archived
       - accepted execution authority or its freshness binding is validated for lifecycle progression
+      - an accepted grouped stage is settled, reopened for amendment, or consumed by outline archive
     enforcement: must
     load: conditional
     requires: []

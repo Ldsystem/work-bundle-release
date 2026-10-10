@@ -11,7 +11,7 @@ from artifact_store import (
     write_artifact,
 )
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v3.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
 FAMILY = "specification"
 QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 QUALIFICATION_TRANSITIONS = {

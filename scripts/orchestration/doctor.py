@@ -10,7 +10,7 @@ from artifact_store import family_policy, load_catalog
 
 CATALOG = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
 )
 STAGE5_FAMILIES = (
     "executor-result",
@@ -24,7 +24,9 @@ CURRENT_COMMANDS = {
     "write-implementation-review", "list-implementation-reviews",
     "write-accepted-task-result", "list-accepted-task-results",
     "write-final-workflow-review", "list-final-workflow-reviews",
-    "finalize-reviewed-plan",
+    "finalize-reviewed-plan", "finalize-outline",
+    "write-outline", "read-outline", "list-outlines", "set-outline-status", "index-outlines",
+    "state", "related", "next-action-candidates", "renew-task-execution-binding", "scaffold",
 }
 
 
@@ -37,6 +39,13 @@ def cmd_doctor(_args: argparse.Namespace) -> None:
             policy = family_policy(catalog, family)
             if policy["representation"] != "yaml" or policy["lifecycle"]["authority"] != "location":
                 issues.append(f"current family policy is not schema/location owned: {family}")
+        outline = family_policy(catalog, "outline-specification")
+        if outline["representation"] != "markdown-front-matter" or outline["lifecycle"]["authority"] != "location":
+            issues.append("outline family policy is not schema/location owned")
+        from scaffolds import SUPPORTED_FAMILIES
+        for schema, (family, _command) in SUPPORTED_FAMILIES.items():
+            if family_policy(catalog, family)["schema"]["id"] != schema:
+                issues.append(f"scaffold schema does not match current family: {schema}")
     except (OSError, SystemExit) as error:
         issues.append(f"invalid current artifact-family catalog: {error}")
 

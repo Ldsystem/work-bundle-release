@@ -248,11 +248,8 @@ def _git_identity(source_repository: Path, target: Path) -> dict[str, str]:
 
 
 def _write_state(path: Path, state: dict[str, object], identity: dict[str, str]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps({"execution_workspace_state": state, "git_identity": identity}, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    _work_bundle_core.atomic_write_text(path,
+        json.dumps({"execution_workspace_state": state, "git_identity": identity}, indent=2, sort_keys=True) + "\n")
 
 
 def prepare_worktree(
@@ -415,6 +412,28 @@ def load_state(
         "git_identity": identity,
         "state_path": str(record),
     }
+
+
+def preflight_fresh_binding(
+    runtime_root: Path, workspace_id: str, execution_id: str, repository_id: str,
+    *, created_for: str, source_repository: Path,
+) -> dict[str, object]:
+    """Read fresh execution provenance without changing ownership or lifecycle."""
+    loaded = load_state(runtime_root, workspace_id, execution_id, repository_id)
+    state, identity = loaded["execution_workspace_state"], loaded["git_identity"]
+    if (state["id"] != execution_id or state["repository_id"] != repository_id
+        or state.get("created_for") != created_for or state.get("lifecycle_status", "active") != "active"
+        or state.get("completion_binding_ownership") is not None):
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
+    if (Path(str(identity["source_repository"])).resolve() != source_repository.resolve()
+        or not _identity_matches(state, identity)):
+        raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+    if state["kind"] == "worktree" and (
+        state["owner"] != "work-bundle"
+        or Path(str(state["path"])).resolve() != workspace_path(runtime_root, workspace_id, execution_id, repository_id)
+    ):
+        raise ExecutionWorkspaceError("WB_EXECUTION_WORKSPACE_NOT_OWNED")
+    return loaded
 
 
 def _read_record(path: Path) -> tuple[dict[str, object], dict[str, str]]:

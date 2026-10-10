@@ -1,13 +1,23 @@
 ---
 name: orch-create-specification
-description: 'Create or repair an AI-ready WorkBundle implementation specification when requirements, architecture, workflow, or durable decisions must be settled before planning.'
+description: 'Create or repair WorkBundle implementation specifications, including optional adaptive outlines and concrete stage specifications, when scope or durable decisions must be settled before planning.'
 ---
 
 # orch-create-specification
 
 ## Scope
 
-Create a complete, nonredundant authoritative specification under `.work-bundle/orchestration/spec/active/`. Preserve every load-bearing requirement, constraint, interface, acceptance criterion, validation target, and decision needed downstream; such authority must not be removed merely to make the artifact smaller. Reject duplicate prose that adds no authority. Do not implement source changes or provision execution workspaces.
+Create a complete, nonredundant authoritative specification under `.work-bundle/orchestration/spec/active/`, with an optional outline under `.work-bundle/orchestration/outline/active/`. Preserve every load-bearing requirement, constraint, interface, acceptance criterion, validation target, and decision needed downstream; such authority must not be removed merely to make the artifact smaller. Reject duplicate prose that adds no authority. Do not implement source changes or provision execution workspaces.
+
+Choose form from settledness and coordination needs: lightweight planning for bounded settled work, an ordinary full specification for settled coordinated work, or optional outline grouping for uncertain later scope. For grouping, load `references/assets/orchestration/contract/outline-specification-v1.md`; ordinary specs use `specification-v1.md` unchanged, including required `version`, `tags` (possibly empty) and `execution_workspace`.
+
+## Adaptive authoring
+
+Write the draft outline through `write-outline` with overall purpose/boundaries, coarse outcomes and provisional stages. Reserve the initial ordinary spec ID in a proposed row, create that spec through `write-spec`, then select the row and qualify both before planning. The initial concrete body reconciles applicable overall constraints, accepted starting capability and complete local requirements/interfaces/acceptance/validation. Later rows stay coarse until selected; they authorize no future tasks or execution. One distinct assessment may cover the coherent outline and initial spec, with the controller owning each qualification decision.
+
+After a settled outcome, use accepted evidence and available feedback to revise unresolved roadmap rows and author the next concrete spec. Already-authorized continuation needs no extra approval artifact; material scope expansion returns to the user. The outline row alone owns its `specification_id`; plans never use an outline as `source_spec_id`.
+
+Settled active work can be amended at its existing ordinary spec/plan identities or adjusted by explicitly owned current integration tasks. If an earlier completion claim materially changes, reopen only its row as selected/closure null before bounded repair, requalify the complete affected closure and refresh its final reference. Preserve unaffected acceptance and accurate observations. Follow the lifecycle binding owner for exact fresh renewal only when an old released task resumes.
 
 ## Workflow
 
@@ -61,6 +71,8 @@ Use `dev-semantic-convergence` with these lenses:
 - excellence-applicability view, including proposal disposition, accepted projection, and non-authoritative exclusion agreement;
 - Knowledge Base Update disposition;
 - execution-workspace policy when applicable.
+- outline role, current-stage completeness and explicit future uncertainty when grouped;
+- affected-stage amendment, settlement and knowledge timing when grouped.
 
 Repair only discovered defects and view again. Record:
 
@@ -104,3 +116,4 @@ Follow `orch-orchestration-boundary`.
 - [ ] Repairs retained the canonical specification identity, returned its qualification to `draft`, and did not create intermediate revision copies.
 - [ ] A distinct reviewer assessed the complete current semantics directly, and the controller/orchestrator evaluated that advice before qualification; no delta-only, inherited, or automatic reviewer verdict qualified the repaired specification.
 - [ ] The quality gate, semantic loop, execution-workspace policy, and Knowledge Base Update disposition agree.
+- [ ] Optional grouping reserves then creates/selects an ordinary spec; future roadmap rows contain no executable task DAG, phase-delivery requirement or whole-outline freshness gate.

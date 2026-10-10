@@ -1,0 +1,571 @@
+"""Canonical outline authoring and exact ordinary-specification associations.
+
+The roadmap and closure decisions are supplied by the controller. This adapter
+checks their structure and current referenced facts, never their sufficiency.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import hashlib
+import copy
+import subprocess
+from pathlib import Path
+import sys
+from typing import Any, Mapping
+
+from artifact_store import (
+    ArtifactError, _fail, _scan_candidates, canonical_artifact_path, family_policy,
+    load_catalog, parse_markdown_artifact, read_artifact, read_markdown_artifact,
+    read_yaml_mapping, rebuild_index, transition_artifact, validate_artifact, write_artifact,
+)
+from core import now_date, rel, resolve_workspace_root
+from bounded_closure import require_orchestration_admission, resolve_working_workspace
+
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+FAMILY = "outline-specification"
+STRUCTURAL_INPUT_FIELDS = {
+    "artifact_type", "schema_version", "id", "title", "purpose", "status",
+    "date_created", "last_updated",
+}
+QUALIFICATION_TRANSITIONS = {"draft": {"verified", "superseded"},
+                            "verified": {"draft", "superseded"}, "superseded": set()}
+
+
+def _policy(family: str = FAMILY) -> dict[str, Any]:
+    return family_policy(load_catalog(CATALOG_PATH), family)
+
+
+def _structure(data: Mapping[str, Any]) -> None:
+    sources: set[str] = set()
+    for collection, prefix in (("outcomes", "OUT-"), ("boundaries", "CON-")):
+        for source in data[collection]:
+            identity = source["id"]
+            if not identity.startswith(prefix):
+                _fail("Outline source record kind does not match its collection", code="outline.source-kind")
+            if identity in sources:
+                _fail("Duplicate outline source ID", code="outline.source-duplicate")
+            sources.add(identity)
+    stages: set[str] = set()
+    specifications: set[str] = set()
+    for stage in data["stages"]:
+        if stage["id"] in stages:
+            _fail("Duplicate outline stage ID", code="outline.stage-duplicate")
+        stages.add(stage["id"])
+        if not set(stage["source_ids"]).issubset(sources):
+            _fail("Unknown outline source ID", code="outline.source-missing")
+        spec_id = stage["specification_id"]
+        if spec_id is not None:
+            if spec_id in specifications:
+                _fail("Duplicate outline specification association", code="outline.association-duplicate")
+            specifications.add(spec_id)
+        if stage["closure"] is not None and spec_id is None:
+            _fail("Outline closure requires a specification association", code="outline.closure-specification")
+    if data["completion"]["state"] != "open" and any(
+        stage["disposition"] in {"proposed", "selected"} for stage in data["stages"]
+    ):
+        _fail("Closed outline has unsettled stages", code="outline.unsettled")
+
+
+def _matching_stages(data: Any, specification_id: str) -> list[dict[str, Any]]:
+    if not isinstance(data, dict) or not isinstance(data.get("stages"), list):
+        return []
+    return [stage for stage in data["stages"] if isinstance(stage, dict)
+            and stage.get("specification_id") == specification_id]
+
+
+def _has_specification_reference(data: Any) -> bool:
+    if not isinstance(data, dict) or not isinstance(data.get("stages"), list):
+        return False
+    return any(isinstance(stage, dict) and isinstance(stage.get("specification_id"), str)
+               for stage in data["stages"])
+
+
+def specification_association(
+    root: Path, specification_id: str, *, exclude: Path | None = None,
+) -> dict[str, Any] | None:
+    """Discover exact structured references, ignoring unrelated malformed records.
+
+    A malformed candidate that explicitly references this target cannot establish
+    membership; report that bounded conflict rather than silently archiving it.
+    """
+    anchors = {"workspace_root": root}
+    policy = _policy()
+    matches: list[dict[str, Any]] = []
+    for item in _scan_candidates(CATALOG_PATH, policy, anchors, policy["lifecycle"]["states"]):
+        if exclude is not None and item["path"].resolve() == exclude.resolve():
+            continue
+        stages = _matching_stages(item["data"], specification_id)
+        if not stages:
+            continue
+        if "diagnostic" in item:
+            raise ArtifactError("Invalid outline association candidate", [item["diagnostic"]])
+        _structure(item["data"])
+        for stage in stages:
+            matches.append({"outline": item["data"], "stage": stage,
+                            "path": item["path"], "state": item["state"]})
+    if len(matches) > 1:
+        _fail("Duplicate outline specification association", code="outline.association-duplicate")
+    return matches[0] if matches else None
+
+
+def _located_record(root: Path, family: str, identity: str, bindings: Mapping[str, str] | None = None,
+                    *, policy: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+    selected = dict(policy or _policy(family))
+    anchors = {"workspace_root": root}
+    paths = [(state, canonical_artifact_path(selected, anchors, identity=identity, state=state,
+                                             bindings=bindings)) for state in selected["lifecycle"]["states"]]
+    paths = [(state, path) for state, path in paths if path.is_file()]
+    if len(paths) > 1:
+        _fail(f"Canonical identity collision for {family}", code="identity.duplicate")
+    if not paths:
+        return None
+    state, path = paths[0]
+    if policy is None:
+        return read_artifact(CATALOG_PATH, family, anchors, identity=identity, state=state, bindings=bindings)
+    # Explicit supplied policy is used only for maintained exact schema reads.
+    data = read_yaml_mapping(path)
+    validate_artifact(selected, data, catalog_path=CATALOG_PATH, bindings=bindings)
+    if data["id"] != identity:
+        _fail("Final review identity does not match canonical location", code="identity.mismatch")
+    return {"data": data, "path": str(path), "state": state,
+            "digest": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def _closure(root: Path, outline: Mapping[str, Any], stage: Mapping[str, Any], *, final_override: Mapping[str, Any] | None = None) -> None:
+    closure = stage["closure"]
+    plan_id = closure["plan_id"]
+    plan = _located_record(root, "root-plan", plan_id, {"source_spec": stage["specification_id"]})
+    if plan is None:
+        _fail("Outline closure plan not found", code="outline.closure-plan")
+    final = (final_override if final_override is not None
+             and final_override["data"]["id"] == closure["final_review"]["id"]
+             and final_override["data"]["plan_id"] == plan_id
+             else _located_record(root, "final-workflow-review", closure["final_review"]["id"], {"plan": plan_id}))
+    if final is None or final["digest"] != closure["final_review"]["sha256"]:
+        _fail("Outline closure final review reference mismatch", code="outline.closure-reference")
+    data = final["data"]
+    expected_outcome = "accepted" if stage["disposition"] == "accepted" else "stopped"
+    if (data.get("specification_id") != stage["specification_id"]
+            or data["plan_identity"]["id"] != plan_id
+            or data.get("stage_binding") != {"outline_id": outline["id"], "stage_id": stage["id"]}
+            or data.get("stage_outcome") != expected_outcome):
+        _fail("Outline closure does not belong to its exact stage", code="outline.closure-binding")
+
+
+def validate_outline_write(anchors: Mapping[str, Path], data: Mapping[str, Any], *, final_override: Mapping[str, Any] | None = None) -> None:
+    """Prewrite obligations of the shared owner, including direct store callers."""
+    root = Path(anchors["workspace_root"])
+    _structure(data)
+    target = canonical_artifact_path(_policy(), anchors, identity=data["id"], state="active")
+    for stage in data["stages"]:
+        spec_id = stage["specification_id"]
+        if spec_id is None:
+            continue
+        if specification_association(root, spec_id, exclude=target) is not None:
+            _fail("Specification already has an outline association", code="outline.association-duplicate")
+        spec = _located_record(root, "specification", spec_id)
+        if spec is None:
+            if data["status"] != "draft" or stage["disposition"] != "proposed":
+                _fail("Outline specification association does not resolve in this workspace", code="outline.specification-missing")
+        elif spec["data"]["project"] != data["project"]:
+            _fail("Outline specification project mismatch", code="outline.project-mismatch")
+        if stage["closure"] is not None:
+            _closure(root, data, stage, final_override=final_override)
+
+
+def validate_specification_association(anchors: Mapping[str, Path], data: Mapping[str, Any]) -> None:
+    """The unchanged ordinary specification must match any exact reservation."""
+    association = specification_association(Path(anchors["workspace_root"]), str(data["id"]))
+    if association is not None and association["outline"]["project"] != data["project"]:
+        _fail("Outline specification project mismatch", code="outline.project-mismatch")
+
+
+def require_archive_allowed(anchors: Mapping[str, Path], family: str, data: Mapping[str, Any], *, group_archive_id: str | None = None) -> None:
+    """Location retention policy shared by old and current catalog callers."""
+    if "workspace_root" not in anchors:
+        return
+    root = Path(anchors["workspace_root"])
+    if family == FAMILY:
+        if data["completion"]["state"] == "open":
+            _fail("Cannot archive outline while it is open", code="outline.retained")
+        if group_archive_id != data["id"]:
+            _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
+        return
+    # No declared outline reference means no grouped retention scope. This also
+    # preserves ordinary detached-record transitions when only stray files exist.
+    candidates = _scan_candidates(CATALOG_PATH, _policy(), {"workspace_root": root}, ["active", "archived"])
+    if not any(_has_specification_reference(item["data"]) for item in candidates):
+        if group_archive_id is not None:
+            _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
+        return
+    if family == "specification":
+        spec_id = str(data["id"])
+    elif family == "root-plan":
+        spec_id = str(data["source_spec_id"])
+    elif family in {"phase", "task", "executor-result", "implementation-review",
+                    "accepted-task-result", "final-workflow-review"}:
+        plan_id = str(data["plan_id"])
+        policy = _policy("root-plan")
+        # The root-plan locator has no source-spec variable. Parse only to obtain
+        # the declared binding, then require the canonical structured reader.
+        paths = [canonical_artifact_path(policy, {"workspace_root": root}, identity=plan_id, state=state)
+                 for state in policy["lifecycle"]["states"]]
+        existing = [path for path in paths if path.is_file()]
+        if not existing:
+            if group_archive_id is not None:
+                _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
+            return  # No canonical plan can establish exact grouped membership.
+        if len(existing) != 1:
+            _fail("Archive plan association cannot resolve canonically", code="outline.archive-plan")
+        raw = read_yaml_mapping(existing[0])
+        spec_id = str(raw.get("source_spec_id", ""))
+        _located_record(root, "root-plan", plan_id, {"source_spec": spec_id})
+    else:
+        return
+    association = specification_association(root, spec_id)
+    if association is not None:
+        if association["outline"]["completion"]["state"] == "open":
+            _fail("Cannot archive grouped artifact while its outline is open", code="outline.retained")
+        if group_archive_id != association["outline"]["id"]:
+            _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
+    elif group_archive_id is not None:
+        _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
+
+
+def read_outline(args: argparse.Namespace, identity: str | None = None) -> dict[str, Any]:
+    record = _located_record(resolve_workspace_root(args), FAMILY, identity or args.id)
+    if record is None:
+        _fail("Outline not found at canonical location", code="outline.missing")
+    _structure(record["data"])
+    return record
+
+
+def cmd_read_outline(args: argparse.Namespace) -> None:
+    record = read_outline(args)
+    from documents import canonical_graph
+    navigation = next(row for row in canonical_graph(args, root=resolve_workspace_root(args))["artifacts"]
+                      if row["family"] == FAMILY and row["path"] == record["path"])
+    print(json.dumps({**record, "navigation": navigation}, ensure_ascii=False, sort_keys=True))
+
+
+def index_outlines(args: argparse.Namespace) -> list[dict[str, Any]]:
+    anchors = {"workspace_root": resolve_workspace_root(args)}
+    try:
+        rebuild_index(CATALOG_PATH, FAMILY, anchors)
+    except ArtifactError as error:
+        print(json.dumps({"family": FAMILY, "index_effect": "stale", "index_diagnostics": error.diagnostics,
+                          "index_diagnostic_count": error.diagnostic_count}, sort_keys=True), file=sys.stderr)
+    from documents import canonical_graph
+    return [{**read_artifact(CATALOG_PATH, FAMILY, anchors, identity=row["id"], state=row["state"])["data"], **row}
+            for row in canonical_graph(args, root=anchors["workspace_root"])["artifacts"] if row["family"] == FAMILY]
+
+
+def cmd_list_outlines(args: argparse.Namespace) -> None:
+    for row in index_outlines(args):
+        if not args.status or row["status"] == args.status:
+            print(json.dumps(row, ensure_ascii=False, sort_keys=True))
+
+
+def cmd_index_outlines(args: argparse.Namespace) -> None:
+    result = rebuild_index(CATALOG_PATH, FAMILY, {"workspace_root": resolve_workspace_root(args)})
+    from documents import canonical_graph
+    graph = canonical_graph(args, root=resolve_workspace_root(args))
+    print(json.dumps({**result, "outlines": [row for row in graph["artifacts"] if row["family"] == FAMILY],
+                      "unresolved": graph["unresolved"]}, sort_keys=True))
+
+
+def cmd_write_outline(args: argparse.Namespace) -> None:
+    root = resolve_workspace_root(args)
+    authority = resolve_working_workspace(root)
+    if authority is not None:
+        require_orchestration_admission(authority, operation="ordinary_new", flow_id=args.id)
+    if args.status not in QUALIFICATION_TRANSITIONS:
+        _fail("Invalid outline qualification status")
+    semantic, body = parse_markdown_artifact(Path(args.content_file).read_text(encoding="utf-8"))
+    if STRUCTURAL_INPUT_FIELDS.intersection(semantic):
+        _fail("Outline semantic input contains structural field override")
+    anchors = {"workspace_root": root}
+    path = canonical_artifact_path(_policy(), anchors, identity=args.id, state="active")
+    existing = None
+    if path.is_file():
+        try:
+            existing = read_markdown_artifact(path)[0]
+        except ArtifactError:
+            existing = {}
+    if existing is not None and args.status != "draft":
+        _fail("Outline content updates must return the outline to draft")
+    if existing is not None and existing.get("status") == "superseded":
+        _fail("Superseded outline content cannot be changed")
+    from specs import _creation_date
+    today = now_date()
+    data = {**semantic, "artifact_type": FAMILY, "schema_version": 1, "id": args.id,
+            "title": args.title, "purpose": args.purpose, "status": args.status,
+            "date_created": _creation_date(existing or {}, today), "last_updated": today}
+    result = write_artifact(CATALOG_PATH, FAMILY, anchors, data, state="active", body=body)
+    if result["index_effect"] == "stale":
+        print(json.dumps(result, sort_keys=True), file=sys.stderr)
+    print(rel(Path(result["path"]), args))
+
+
+def cmd_set_outline_status(args: argparse.Namespace) -> None:
+    record = read_outline(args)
+    anchors = {"workspace_root": resolve_workspace_root(args)}
+    if args.status == "archived":
+        if record["state"] != "archived":
+            result = transition_artifact(CATALOG_PATH, FAMILY, anchors, identity=args.id,
+                                         current_state="active", target_state="archived")
+            try:
+                rebuild_index(CATALOG_PATH, FAMILY, anchors)
+            except (OSError, SystemExit) as error:
+                raise ArtifactError("Outline moved but index rebuild failed (partial effect)",
+                                    getattr(error, "diagnostics", [{"code": "index.io", "path": result["path"]}]),
+                                    total=getattr(error, "diagnostic_count", None),
+                                    write_effect="applied", index_effect="stale") from error
+    else:
+        data = dict(record["data"])
+        if record["state"] != "active":
+            _fail("Archived outline qualification cannot be changed")
+        if args.status != data["status"]:
+            if args.status not in QUALIFICATION_TRANSITIONS.get(data["status"], set()):
+                _fail("Invalid outline qualification transition")
+            data.update(status=args.status, last_updated=now_date())
+        result = write_artifact(CATALOG_PATH, FAMILY, anchors, data, state="active", body=record["body"])
+        if result["index_effect"] == "stale":
+            print(json.dumps(result, sort_keys=True), file=sys.stderr)
+    print(args.id)
+
+
+def _stage_settlement_data(association: Mapping[str, Any], review: Mapping[str, Any]) -> dict[str, Any]:
+    data = copy.deepcopy(association["outline"])
+    stage = next(row for row in data["stages"] if row["id"] == association["stage"]["id"])
+    final = review["data"]
+    if (association["state"] != "active" or data["completion"]["state"] != "open"
+            or final.get("schema_version") != 2
+            or final.get("stage_binding") != {"outline_id": data["id"], "stage_id": stage["id"]}
+            or final.get("specification_id") != stage["specification_id"]):
+        _fail("Stage settlement requires its exact active open outline association", code="outline.settlement-binding")
+    outcome = final.get("stage_outcome")
+    if outcome == "accepted" and final.get("verdict") == "accept":
+        stage.update(disposition="accepted", reason=None)
+    elif outcome == "stopped" and final.get("verdict") == "blocked" and final.get("reasons"):
+        stage.update(disposition="omitted", reason="; ".join(final["reasons"]))
+    else:
+        _fail("Stage settlement requires an accepted or explicitly stopped controller decision", code="outline.settlement-outcome")
+    stage["closure"] = {"plan_id": final["plan_id"], "final_review": {"id": final["id"], "sha256": review["digest"]}}
+    data["last_updated"] = now_date()
+    return data
+
+
+def preflight_stage_reference(root: Path, association: Mapping[str, Any], review: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    data = _stage_settlement_data(association, review)
+    current = _located_record(root, FAMILY, data["id"])
+    if current is None or current["state"] != "active" or current["data"] != association["outline"]:
+        _fail("Outline association changed before settlement", code="outline.settlement-stale")
+    validate_artifact(_policy(), data, catalog_path=CATALOG_PATH)
+    validate_outline_write({"workspace_root": root}, data, final_override=review)
+    return data, current["body"]
+
+
+def refresh_stage_reference(root: Path, association: Mapping[str, Any], review: Mapping[str, Any]) -> dict[str, Any]:
+    data, body = preflight_stage_reference(root, association, review)
+    return write_artifact(CATALOG_PATH, FAMILY, {"workspace_root": root}, data,
+                          state="active", body=body)
+
+
+def preflight_stage_bindings(root: Path, plan_id: str, *, task_ids: set[str], accepted_ids: set[str]) -> list[dict[str, Any]]:
+    from plans import (_iter_task_bindings, validate_ownership_shape,
+                       validate_execution_binding_ownership, CompletionProvenanceError)
+    bindings = [binding for binding in _iter_task_bindings(root) if binding.get("plan_id") == plan_id]
+    seen: set[str] = set()
+    for binding in bindings:
+        task_id = str(binding.get("task_id") or "")
+        if task_id not in task_ids or task_id in seen:
+            _fail("Stage release binding does not belong to one exact canonical task", code="outline.release-membership")
+        seen.add(task_id)
+        try:
+            ownership = validate_ownership_shape(binding.get("ownership"))
+            validate_execution_binding_ownership(root / ".work-bundle/runtime/completion-provenance", ownership)
+        except (CompletionProvenanceError, TypeError) as error:
+            _fail("Stage binding ownership is invalid", code="outline.release-ownership")
+        state = ownership["state"]
+        if (ownership["binding_id"] != f"binding:{plan_id}:{task_id}"
+                or ownership["original_owner"] != task_id
+                or state not in {"active", "releasable", "released"}
+                or ownership["current_owner"] != ownership["original_owner"]
+                or ownership["repair_owner"] is not None or ownership["rereview_owner"] is not None
+                or (state in {"released", "releasable"} and ownership["releasable"] is not True)
+                or (state == "active" and task_id not in accepted_ids)):
+            _fail("Stage binding has an unsettled execution or repair owner", code="outline.release-live-owner")
+    return bindings
+
+
+def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, Any], review: Mapping[str, Any]) -> dict[str, Any]:
+    from plans import _release_plan_bindings, _raise_finalization_partial
+    from review_runtime import validate_final_workflow_chain
+    from review_identity import load_canonical_plan_tree
+    root = resolve_workspace_root(args)
+    data = _stage_settlement_data(association, review)
+    closure = association["stage"]["closure"]
+    exact = {"plan_id": review["data"]["plan_id"], "final_review": {"id": review["data"]["id"], "sha256": review["digest"]}}
+    if closure is not None and closure != exact:
+        _fail("Stage settlement reference is stale; refresh through its final writer", code="outline.settlement-stale")
+    if closure is None:
+        chain = validate_final_workflow_chain(args, review["data"], finalization=True)
+        tree = chain["tree"]
+        for baseline in review["data"]["repository_finalization"]["repositories"]:
+            source = Path(baseline["root"]).expanduser().resolve()
+            head = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, text=True)
+            dirty = subprocess.run(["git", "-C", str(source), "status", "--porcelain"], capture_output=True, text=True)
+            if (head.returncode or dirty.returncode or head.stdout.strip() != baseline["head"]
+                    or (review["data"]["stage_outcome"] == "accepted" and dirty.stdout)):
+                _fail("Stage settlement repository baseline is not exact and safely retained", code="outline.repository-baseline")
+    else:
+        # Settlement is historical. Read structural task membership only; never
+        # renew old acceptance/source authority just to retry resource release.
+        _closure(root, association["outline"], association["stage"])
+        tree = load_canonical_plan_tree(root, str(args.plan_id), finalization=True)
+    accepted_ids = {reference["task_id"] for reference in review["data"]["accepted_results"]}
+    bindings = preflight_stage_bindings(root, str(args.plan_id), task_ids=set(tree["tasks"]), accepted_ids=accepted_ids)
+    validate_outline_write({"workspace_root": root}, data)
+    completed: list[dict[str, str]] = []
+    released = _release_plan_bindings(root, str(args.plan_id), bindings, completed)
+    if closure is None:
+        try:
+            written = refresh_stage_reference(root, association, review)
+            if written["index_effect"] == "stale":
+                raise ArtifactError("Stage settled but outline index is stale", written["index_diagnostics"],
+                                    write_effect="applied", index_effect="stale")
+        except (Exception, SystemExit) as error:
+            _raise_finalization_partial(completed, {"operation": "outline-settlement", "identity": data["id"]}, error)
+    return {"status": "settled-retained", "plan_id": str(args.plan_id),
+            "final_review_id": review["data"]["id"], "stage_outcome": review["data"]["stage_outcome"],
+            "released_tasks": released["released"], "archived": 0}
+
+
+def _group_members(root: Path, outline: Mapping[str, Any], outline_record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Enumerate catalog candidates, then establish exact declared relationships.
+
+    Terminal references establish settlement, while canonical parent bindings
+    establish the complete archive set, including draft and superseded members.
+    """
+    anchors = {"workspace_root": root}
+    specs = {stage["specification_id"] for stage in outline["stages"] if stage["specification_id"] is not None}
+    members: list[dict[str, Any]] = []
+    for spec_id in sorted(specs):
+        association = specification_association(root, spec_id)
+        if association is None or association["outline"]["id"] != outline["id"]:
+            _fail("Grouped specification association changed", code="outline.group-membership")
+        record = _located_record(root, "specification", spec_id)
+        if record is not None:
+            if record["data"]["project"] != outline["project"]:
+                _fail("Grouped specification project mismatch", code="outline.project-mismatch")
+            members.append({**record, "family": "specification", "bindings": {}})
+        elif any(stage["specification_id"] == spec_id and stage["closure"] is not None for stage in outline["stages"]):
+            _fail("Settled stage specification is missing", code="outline.specification-missing")
+    policy = _policy("root-plan")
+    plan_ids: set[str] = set()
+    for item in _scan_candidates(CATALOG_PATH, policy, anchors, policy["lifecycle"]["states"]):
+        if not isinstance(item["data"], dict) or item["data"].get("source_spec_id") not in specs:
+            continue
+        if "diagnostic" in item:
+            raise ArtifactError("Invalid grouped plan", [item["diagnostic"]])
+        plan_ids.add(item["data"]["id"])
+        members.append({**item, "family": "root-plan"})
+    for family in ("phase", "task", "executor-result", "implementation-review", "accepted-task-result", "final-workflow-review"):
+        policy = _policy(family)
+        for plan_id in sorted(plan_ids):
+            scoped = copy.deepcopy(policy)
+            scoped["locator"]["template"] = policy["locator"]["template"].replace("{plan}", plan_id)
+            for item in _scan_candidates(CATALOG_PATH, scoped, anchors, policy["lifecycle"]["states"]):
+                if "diagnostic" in item:
+                    raise ArtifactError("Invalid grouped member", [item["diagnostic"]])
+                if item["data"]["plan_id"] != plan_id:
+                    _fail("Grouped member has a foreign plan binding", code="outline.group-membership")
+                members.append({**item, "family": family})
+    phases = {(item["data"]["plan_id"], item["data"]["id"]) for item in members if item["family"] == "phase"}
+    tasks = {(item["data"]["plan_id"], item["data"]["id"]) for item in members if item["family"] == "task"}
+    for item in members:
+        data = item["data"]
+        if item["family"] == "task" and (data["plan_id"], data["phase_id"]) not in phases:
+            _fail("Grouped task has no canonical parent phase", code="outline.group-membership")
+        if item["family"] in {"executor-result", "accepted-task-result", "implementation-review"} and data.get("task_id") is not None:
+            if (data["plan_id"], data["task_id"]) not in tasks:
+                _fail("Grouped record has no canonical parent task", code="outline.group-membership")
+    members.append({**outline_record, "family": FAMILY, "bindings": {}})
+    return members
+
+
+def cmd_finalize_outline(args: argparse.Namespace) -> None:
+    from plans import _release_plan_bindings, _raise_finalization_partial
+    root = resolve_workspace_root(args)
+    anchors = {"workspace_root": root}
+    record = read_outline(args)
+    outline = record["data"]
+    if outline["completion"]["state"] == "open":
+        _fail("Group archive requires an explicit completed or stopped outline decision", code="outline.unsettled")
+    # Exact terminal records are historical settlement facts. Do not validate
+    # current task authority, live product bytes, or former checkout cleanliness.
+    for stage in outline["stages"]:
+        if stage["closure"] is not None:
+            _closure(root, outline, stage)
+            final = _located_record(root, "final-workflow-review", stage["closure"]["final_review"]["id"],
+                                    {"plan": stage["closure"]["plan_id"]})["data"]
+            knowledge = final["knowledge_return"]
+            if knowledge["status"] in {"pending", "blocked"} and not str(knowledge["reference"] or "").strip():
+                _fail("Deferred stage knowledge return requires an explicit owned disposition", code="outline.knowledge-disposition")
+    members = _group_members(root, outline, record)
+    source_by_plan = {item["data"]["id"]: item["data"]["source_spec_id"]
+                      for item in members if item["family"] == "root-plan"}
+    from plans import _iter_task_bindings
+    current_bindings = _iter_task_bindings(root)
+    for stage in outline["stages"]:
+        if stage["disposition"] != "omitted" or stage["closure"] is not None:
+            continue
+        plan_ids = {plan_id for plan_id, spec_id in source_by_plan.items() if spec_id == stage["specification_id"]}
+        factual = any(item["family"] in {"executor-result", "accepted-task-result", "implementation-review", "final-workflow-review"}
+                      and item["data"]["plan_id"] in plan_ids for item in members)
+        started = factual or any(binding.get("plan_id") in plan_ids for binding in current_bindings)
+        if started:
+            _fail("Started omitted stage requires its exact stopped final reference", code="outline.stop-reference")
+    releases: list[tuple[str, list[dict[str, Any]]]] = []
+    for plan_id in sorted({item["data"]["id"] for item in members if item["family"] == "root-plan"}):
+        task_ids = {item["data"]["id"] for item in members if item["family"] == "task" and item["data"]["plan_id"] == plan_id}
+        # At group closure all live owners must already be explicitly releasable.
+        releases.append((plan_id, preflight_stage_bindings(root, plan_id, task_ids=task_ids, accepted_ids=set())))
+    for item in members:
+        if item["state"] == "archived":
+            continue
+        policy = _policy(item["family"])
+        if "archived" not in policy["lifecycle"]["transitions"].get(item["state"], []):
+            _fail("Grouped member cannot be archived from its current state", code="outline.group-transition")
+        bindings = item["bindings"]
+        destination = canonical_artifact_path(policy, anchors, identity=item["data"]["id"], state="archived", bindings=bindings)
+        if destination.exists():
+            _fail("Group archive destination already exists", code="outline.group-destination")
+    completed: list[dict[str, str]] = []
+    released: list[str] = []
+    for plan_id, bindings in releases:
+        released.extend(_release_plan_bindings(root, plan_id, bindings, completed)["released"])
+    archived = 0
+    for item in members:
+        if item["state"] == "archived":
+            continue
+        operation = {"operation": "artifact-transition", "family": item["family"], "identity": item["data"]["id"]}
+        try:
+            transition_artifact(CATALOG_PATH, item["family"], anchors, identity=item["data"]["id"],
+                                current_state=item["state"], target_state="archived", bindings=item["bindings"],
+                                group_archive_id=outline["id"])
+        except (Exception, SystemExit) as error:
+            _raise_finalization_partial(completed, operation, error)
+        completed.append(operation)
+        archived += 1
+    for family in sorted({item["family"] for item in members}):
+        operation = {"operation": "index-rebuild", "family": family, "identity": outline["id"]}
+        try:
+            rebuild_index(CATALOG_PATH, family, anchors)
+        except (Exception, SystemExit) as error:
+            _raise_finalization_partial(completed, operation, error)
+        completed.append(operation)
+    print(json.dumps({"status": "archived", "outline_id": outline["id"], "archived": archived,
+                      "released_tasks": sorted(set(released))}, sort_keys=True))

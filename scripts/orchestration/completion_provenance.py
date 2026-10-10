@@ -857,6 +857,44 @@ def execution_binding_ownership(
     ).to_dict()
 
 
+def renew_execution_binding_ownership(
+    store_root: str | Path,
+    *,
+    prior_ownership: Mapping[str, Any],
+    target_kind: str,
+    owner: str,
+    install: Callable[[dict[str, Any]], None],
+) -> dict[str, Any]:
+    """Replace one exact released current owner; the caller preflights execution facts.
+
+    The store lock also serializes the caller's current-binding installation.
+    A released execution remains terminal; the replacement starts fresh ownership.
+    """
+    prior = _validate_ownership_shape(prior_ownership)
+    _identifier(owner, "owner")
+    if (prior["state"] != "released" or prior["releasable"] is not True
+        or prior["current_owner"] != owner or prior["original_owner"] != owner
+        or prior["repair_owner"] is not None or prior["rereview_owner"] is not None):
+        raise CompletionProvenanceError("renewal requires exact released ownership by this task")
+    if target_kind not in TARGET_KINDS:
+        raise CompletionProvenanceError("target_kind is invalid")
+    store = ManagedProvenanceStore(store_root)
+    transition = {"transition_id": _transition_id(), "from": "active", "to": "active",
+                  "owner": owner, "reason": "binding renewed after controller-authorized amendment",
+                  "timestamp": _now_text()}
+    fresh = FailureOwnershipV1(prior["binding_id"], target_kind, "active", owner, owner,
+        transition["reason"], None, None, False, (transition,), store).to_dict()
+    with store.locked():
+        state = store._read_unlocked()
+        if state["bindings"].get(prior["binding_id"]) != prior:
+            raise CompletionProvenanceError("binding changed concurrently")
+        install(fresh)
+        store._register_unlocked(state, transition["transition_id"], "ownership_transition")
+        state["bindings"][prior["binding_id"]] = fresh
+        store._write_unlocked(state)
+    return fresh
+
+
 def validate_execution_binding_ownership(
     store_root: str | Path,
     ownership: Mapping[str, Any],

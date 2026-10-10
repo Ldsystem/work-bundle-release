@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/orchestration"))
+import completion_provenance as cp
+import execution_context as ec
+import plans
+import dispatcher
+from review_identity import canonical_task_authority_identity
+from artifact_store import read_artifact, write_artifact
+from test_orchestration_plans import _plan_semantics, _phase_semantics, _task_semantics
+from test_orchestration_repository_preflight import (
+    write_workspace_metadata_v4, write_v4_registry, use_registry,
+)
+
+CATALOG = ec.PLAN_CATALOG
+PLAN, PHASE, TASK = "plan-stage4", "phase-stage4", "task-stage4"
+SCOPE = ["repo-main/src/current.py"]
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    root = tmp_path / "workspace"
+    source = root / "repo-main"
+    source.mkdir(parents=True)
+    git(source, "init", "-q", "-b", "main")
+    git(source, "config", "user.name", "Renewal")
+    git(source, "config", "user.email", "renewal@example.invalid")
+    (source / "src").mkdir()
+    (source / "src/current.py").write_text("old = True\n")
+    git(source, "add", ".")
+    git(source, "commit", "-qm", "base")
+    write_workspace_metadata_v4(root)
+    registry = tmp_path / "registry.yaml"
+    write_v4_registry(registry, root, source, observed_head=git(source, "rev-parse", "HEAD"))
+    use_registry(monkeypatch, registry)
+    monkeypatch.setattr(ec._loaded_core._infrastructure, "load_project_registry", lambda **_kwargs:
+        ec._loaded_core._infrastructure.load_infrastructure_document(
+            registry, family="project-registry", toolkit_root=ROOT))
+    anchors = {"workspace_root": root}
+    today = "2026-10-09"
+    write_artifact(CATALOG, "specification", anchors, {
+        "artifact_type": "specification", "schema_version": 1, "id": "spec-stage4",
+        "title": "Renew task", "project": "test", "status": "verified",
+        "purpose": "Renew a released task", "component": "orchestration", "version": "1",
+        "date_created": today, "last_updated": today, "source_knowledge": [],
+        "related_handoffs": [], "tags": [],
+        "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+    }, state="active", body="# Renewal\n\n- **REQ-001A:** Renew an affected task.\n- **AC-001:** Fresh execution succeeds.\n")
+    write_artifact(CATALOG, "root-plan", anchors, {
+        **_plan_semantics(), "artifact_type": "root-plan", "schema_version": 1,
+        "id": PLAN, "source_spec_id": "spec-stage4", "status": "verified",
+        "goal": "Renew task", "purpose": "Renew released ownership", "component": "orchestration",
+        "version": "1", "date_created": today, "last_updated": today,
+    }, state="active", bindings={"source_spec": "spec-stage4"})
+    phase = {**_phase_semantics(), "artifact_type": "phase", "schema_version": 1,
+             "id": PHASE, "plan_id": PLAN, "name": "Renewal", "status": "planned",
+             "date_created": today, "last_updated": today}
+    phase["task_index"].append({"id": "task-sibling", "order": 2})
+    write_artifact(CATALOG, "phase", anchors, phase, state="active", bindings={"plan": PLAN})
+    task = {**_task_semantics(), "artifact_type": "task", "schema_version": 3,
+            "id": TASK, "plan_id": PLAN, "phase_id": PHASE, "name": "Affected task",
+            "status": "planned", "date_created": today, "last_updated": today,
+            "source_files": SCOPE, "target_files": SCOPE}
+    task["validation"][0]["process"]["repository_id"] = "repo-main"
+    for tid, order, target in ((TASK, 1, SCOPE), ("task-sibling", 2, ["repo-main/src/sibling.py"])):
+        row = copy.deepcopy(task)
+        row.update(id=tid, order=order, target_files=target)
+        row["evidence_capability"]["invariants"][0]["task_id"] = tid
+        write_artifact(CATALOG, "task", anchors, row, state="active", bindings={"plan": PLAN, "phase": PHASE})
+    runtime = tmp_path / "runtime"
+    ew = ec._execution_workspace_module()
+    def prepare(execution_id, task_id=TASK):
+        return ew.prepare_worktree(source, workspace_id="wb-test", execution_id=execution_id,
+                                   repository_id="repo-main", branch=f"work/{execution_id}",
+                                   created_for=task_id, runtime_root=runtime)
+    prepare("old")
+    binding = ec.create_or_load_task_execution_binding(
+        control_root=root, plan_id=PLAN, task_id=TASK, workspace_id="wb-test",
+        execution_id="old", repository_id="repo-main", runtime_root=runtime, write_scope=SCOPE)
+    binding = ec.capture_task_baseline_once(binding, root)
+    return {"root": root, "source": source, "runtime": runtime, "ew": ew,
+            "prepare": prepare, "binding": binding, "task": task}
+
+
+def release(case, *, cleanup=True):
+    old = case["binding"]
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    ownership = cp.release_completion_binding(store, old["ownership"]["binding_id"], owner=TASK).to_dict()
+    old = {**old, "ownership": ownership}
+    ec._persist_binding(old, case["root"])
+    case["ew"].mark_terminal(case["runtime"], "wb-test", "old", "repo-main",
+                             lifecycle_status="integrated", evidence="settled earlier task",
+                             completion_binding_ownership=ownership)
+    if cleanup:
+        case["ew"].cleanup_owned(case["runtime"], "wb-test", "old", "repo-main")
+        assert not Path(old["execution_path"]).exists()
+        assert not Path(old["state_path"]).exists()
+    case["released"] = old
+    return old
+
+
+def renewal_args(case):
+    old = case["released"]
+    return dict(control_root=case["root"], plan_id=PLAN, task_id=TASK,
+                controller_authorized=True, prior_execution_id="old",
+                prior_ownership_transition_id=old["ownership"]["history"][-1]["transition_id"],
+                workspace_id="wb-test", execution_id="fresh", repository_id="repo-main",
+                runtime_root=case["runtime"], write_scope=SCOPE, forbidden_scope=[])
+
+
+def test_cleaned_released_task_renews_and_executes_with_bounded_retry(case):
+    case["prepare"]("sibling", "task-sibling")
+    sibling_binding = ec.create_or_load_task_execution_binding(
+        control_root=case["root"], plan_id=PLAN, task_id="task-sibling", workspace_id="wb-test",
+        execution_id="sibling", repository_id="repo-main", runtime_root=case["runtime"],
+        write_scope=["repo-main/src/sibling.py"])
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    sibling_owner = cp.release_completion_binding(store, sibling_binding["ownership"]["binding_id"], owner="task-sibling").to_dict()
+    ec._persist_binding({**sibling_binding, "ownership": sibling_owner}, case["root"])
+    sibling_binding_path = ec._binding_path(case["root"], PLAN, "task-sibling")
+    sibling_binding_bytes = sibling_binding_path.read_bytes()
+    sibling_authority = canonical_task_authority_identity(case["root"], PLAN, "task-sibling")
+    accepted = write_artifact(CATALOG, "accepted-task-result", {"workspace_root": case["root"]}, {
+        "artifact_type": "accepted-task-result", "schema_version": 2, "id": "accepted-sibling",
+        "plan_id": PLAN, "task_id": "task-sibling", "authority_identity": sibling_authority,
+        "product_identity": {"kind": "commit", "sha256": "1" * 64}, "product_sha256": "1" * 64,
+        "executor_result": {"id": "result-sibling", "sha256": "2" * 64}, "implementation_review": None,
+        "validation_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "Earlier sibling observation."}],
+        "unresolved_material_defects": [], "knowledge_disposition": {"action": "none", "reason": "No durable delta."},
+        "knowledge_action": "none", "date_created": "2026-10-09", "last_updated": "2026-10-09",
+    }, state="active", bindings={"plan": PLAN, "task": "task-sibling"})
+    accepted_path = Path(accepted["path"])
+    accepted_bytes = accepted_path.read_bytes()
+    old = release(case)
+    # A genuine ordinary amendment still compiles after the old workspace is gone.
+    plans.cmd_set_plan_status(argparse.Namespace(workspace_root=str(case["root"]), project_root=None,
+        id=PLAN, kind=None, status="draft"))
+    semantic = {key: value for key, value in case["task"].items() if key not in plans.TASK_STRUCTURAL_INPUT_FIELDS}
+    semantic["steps"] = ["Implement amended behavior in the fresh workspace."]
+    content = case["root"] / "amendment.yaml"
+    content.write_text(yaml.safe_dump(semantic))
+    plans.cmd_amend_task(argparse.Namespace(workspace_root=str(case["root"]), project_root=None,
+        plan_id=PLAN, phase_id=PHASE, task_id=TASK, title="Amended task", content_file=str(content), status="planned"))
+    plans.cmd_set_plan_status(argparse.Namespace(workspace_root=str(case["root"]), project_root=None,
+        id=PLAN, kind=None, status="verified"))
+    sibling = case["root"] / f".work-bundle/orchestration/plan/active/{PLAN}/{PHASE}/task-sibling.task.yaml"
+    sibling_bytes = sibling.read_bytes()
+    case["prepare"]("fresh")
+    fresh = ec.renew_task_execution_binding(**renewal_args(case))
+    assert fresh["execution_id"] == "fresh"
+    assert fresh["ownership"]["state"] == "active"
+    assert fresh["ownership"]["history"] != old["ownership"]["history"]
+    assert fresh["baseline"]["head"] == git(Path(fresh["execution_path"]), "rev-parse", "HEAD")
+    assert ec.renew_task_execution_binding(**renewal_args(case)) == fresh
+    assert ec.load_task_execution_binding(case["root"], PLAN, TASK) == fresh
+    # The ordinary dispatch adapter recognizes the new binding without renewal.
+    task_path = case["root"] / f".work-bundle/orchestration/plan/active/{PLAN}/{PHASE}/{TASK}.task.yaml"
+    ec._maybe_bind_execution_from_args(argparse.Namespace(workspace_id="wb-test", execution_id="fresh",
+        repository_id="repo-main", execution_runtime_root=str(case["runtime"])),
+        ec.compile_task_authority(case["root"], task_path))
+    assert ec.load_task_execution_binding(case["root"], PLAN, TASK) == fresh
+    assert sibling.read_bytes() == sibling_bytes
+    assert sibling_binding_path.read_bytes() == sibling_binding_bytes
+    assert accepted_path.read_bytes() == accepted_bytes
+    assert canonical_task_authority_identity(case["root"], PLAN, "task-sibling") == sibling_authority
+    current_store = json.loads(store.path.read_text())
+    assert current_store["bindings"][sibling_owner["binding_id"]] == sibling_owner
+    execution = Path(fresh["execution_path"])
+    (execution / "src/current.py").write_text("amended = True\n")
+    git(execution, "add", "src/current.py")
+    git(execution, "commit", "-qm", "amended task execution")
+    terminal = ec.capture_repository_evidence(execution)
+    from repository_preflight import task_caused_paths
+    assert task_caused_paths(fresh["baseline"], terminal, execution) == ["src/current.py"]
+    assert ec.load_task_execution_binding(case["root"], PLAN, TASK)["execution_id"] == "fresh"
+
+
+@pytest.mark.parametrize("failure", ["unauthorized", "active", "foreign", "wrong_prior", "wrong_transition", "stale_id", "scope", "dirty", "workspace", "repository", "created_for", "terminal", "overlap", "foreign_source", "stale_baseline", "unqualified"])
+def test_renewal_refuses_before_binding_or_provenance_mutation(case, failure):
+    if failure in {"active", "foreign"}:
+        if failure == "foreign":
+            store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+            ownership = cp._load_failure_ownership(store, case["binding"]["ownership"]["binding_id"]).record_failure("foreign", "repair").to_dict()
+            ec._persist_binding({**case["binding"], "ownership": ownership}, case["root"])
+        case["released"] = ec._read_binding_file(ec._binding_path(case["root"], PLAN, TASK))
+    else:
+        release(case)
+    prepared = case["prepare"]("fresh", "task-sibling" if failure == "created_for" else TASK)
+    args = renewal_args(case)
+    if failure == "unauthorized": args["controller_authorized"] = False
+    if failure == "wrong_prior": args["prior_execution_id"] = "wrong"
+    if failure == "wrong_transition": args["prior_ownership_transition_id"] = "wrong-transition"
+    if failure == "stale_id": args["execution_id"] = "old"
+    if failure == "scope": args["write_scope"] = ["repo-main/src/unapproved.py"]
+    if failure == "workspace": args["workspace_id"] = "foreign-workspace"
+    if failure == "repository": args["repository_id"] = "foreign-repo"
+    if failure == "dirty": (Path(prepared["execution_workspace_state"]["path"]) / "dirty.txt").write_text("dirty")
+    if failure == "stale_baseline":
+        (case["source"] / "src/current.py").write_text("later = True\n")
+        git(case["source"], "commit", "-qam", "later source baseline")
+    if failure == "foreign_source":
+        record = Path(prepared["state_path"])
+        value = json.loads(record.read_text())
+        value["git_identity"]["source_repository"] = str(case["root"] / "foreign")
+        record.write_text(json.dumps(value))
+    if failure == "terminal":
+        case["ew"].mark_terminal(case["runtime"], "wb-test", "fresh", "repo-main", lifecycle_status="retired", evidence="terminal")
+    if failure == "overlap":
+        ec.create_or_load_task_execution_binding(control_root=case["root"], plan_id=PLAN, task_id="task-sibling",
+            workspace_id="wb-test", execution_id="fresh", repository_id="repo-main", runtime_root=case["runtime"],
+            write_scope=["repo-main/src/sibling.py"])
+    if failure == "unqualified":
+        record = read_artifact(CATALOG, "root-plan", {"workspace_root": case["root"]}, identity=PLAN,
+            state="active", bindings={"source_spec": "spec-stage4"})["data"]
+        write_artifact(CATALOG, "root-plan", {"workspace_root": case["root"]}, {**record, "status": "draft"},
+            state="active", bindings={"source_spec": "spec-stage4"})
+    binding_path = ec._binding_path(case["root"], PLAN, TASK)
+    store_path = case["root"] / ".work-bundle/runtime/completion-provenance/completion-provenance-v1.json"
+    workspace_path = Path(prepared["state_path"])
+    before = [path.read_bytes() for path in (binding_path, store_path, workspace_path)]
+    with pytest.raises(SystemExit):
+        ec.renew_task_execution_binding(**args)
+    assert [path.read_bytes() for path in (binding_path, store_path, workspace_path)] == before
+
+
+def test_cli_exposes_explicit_exact_task_renewal():
+    args = dispatcher.build_parser().parse_args([
+        "renew-task-execution-binding", "--plan-id", PLAN, "--task-id", TASK,
+        "--controller-authorized", "--prior-execution-id", "old",
+        "--prior-ownership-transition-id", "transition-prior", "--workspace-id", "wb-test",
+        "--execution-id", "fresh", "--repository-id", "repo-main", "--write-scope", SCOPE[0],
+    ])
+    assert args.controller_authorized is True and args.prior_execution_id == "old"
+
+
+@pytest.mark.parametrize("change", ["foreign_owner", "authority", "prior", "execution", "runtime"])
+def test_retry_requires_the_exact_fresh_identity_and_current_authority(case, change):
+    release(case)
+    case["prepare"]("fresh")
+    args = renewal_args(case)
+    fresh = ec.renew_task_execution_binding(**args)
+    if change == "foreign_owner":
+        store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+        owner = cp.retain_binding_owner(store, fresh["ownership"]["binding_id"], repair_owner="foreign", reason="repair").to_dict()
+        ec._persist_binding({**fresh, "ownership": owner}, case["root"])
+    if change == "authority":
+        task = read_artifact(CATALOG, "task", {"workspace_root": case["root"]}, identity=TASK,
+            state="active", bindings={"plan": PLAN, "phase": PHASE})["data"]
+        task["steps"] = ["Another amendment"]
+        write_artifact(CATALOG, "task", {"workspace_root": case["root"]}, task,
+            state="active", bindings={"plan": PLAN, "phase": PHASE})
+    if change == "prior": args["prior_execution_id"] = "wrong"
+    if change == "execution": args["execution_id"] = "another-executor"
+    if change == "runtime": args["runtime_root"] = case["runtime"] / "other"
+    before = ec._binding_path(case["root"], PLAN, TASK).read_bytes()
+    with pytest.raises(SystemExit): ec.renew_task_execution_binding(**args)
+    assert ec._binding_path(case["root"], PLAN, TASK).read_bytes() == before
+
+
+def test_partial_workspace_effect_is_reported_without_fabricating_provenance(case, monkeypatch):
+    release(case)
+    case["prepare"]("fresh")
+    before = ec._binding_path(case["root"], PLAN, TASK).read_bytes()
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    provenance_before = store.path.read_bytes()
+    def fail(*_args): raise OSError("injected binding write failure")
+    monkeypatch.setattr(ec, "_persist_binding", fail)
+    with pytest.raises(SystemExit) as raised: ec.renew_task_execution_binding(**renewal_args(case))
+    result = json.loads(str(raised.value))
+    assert result["status"] == "partial"
+    assert result["completed_operations"] == ["fresh-workspace-ownership"]
+    assert ec._binding_path(case["root"], PLAN, TASK).read_bytes() == before
+    assert store.path.read_bytes() == provenance_before

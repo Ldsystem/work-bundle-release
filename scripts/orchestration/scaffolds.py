@@ -13,6 +13,7 @@ from review_identity import _specification_source_records, load_canonical_plan_t
 
 # Deliberate feature boundary: adding a catalog family does not add a scaffold.
 SUPPORTED_FAMILIES = {
+    "outline-specification-v1": ("outline-specification", "write-outline"),
     "specification-v1": ("specification", "write-spec"),
     "plan-v1": ("root-plan", "write-plan"),
     "phase-v2": ("phase", "write-phase"),
@@ -20,9 +21,9 @@ SUPPORTED_FAMILIES = {
     "executor-result-v2": ("executor-result", "write-executor-result"),
     "implementation-review-v3": ("implementation-review", "write-implementation-review"),
     "accepted-task-result-v2": ("accepted-task-result", "write-accepted-task-result"),
-    "final-workflow-review-v1": ("final-workflow-review", "write-final-workflow-review"),
+    "final-workflow-review-v2": ("final-workflow-review", "write-final-workflow-review"),
 }
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
 
 
 def _placeholder(field: str) -> str:
@@ -33,6 +34,7 @@ def _semantic_shell(family: str) -> dict[str, Any]:
     # Only writer-permitted semantic keys. Collection placeholders require an
     # explicit caller decision even when an empty collection would be valid.
     fields = {
+        "outline-specification": "project source_knowledge outcomes boundaries stages completion",
         "specification": "project source_knowledge related_handoffs tags execution_workspace",
         "root-plan": "source_coverage authority strategy phase_index dependency_graph risks validation_strategy completion_criteria knowledge_base_update semantic_loop execution_workspace",
         "phase": "order source_ids depends_on task_index barriers validation completion_criteria allocated_rules allocated_skills",
@@ -40,7 +42,7 @@ def _semantic_shell(family: str) -> dict[str, Any]:
         "executor-result": "result_state summary changes validation_observations unresolved_product_blockers task_fit repository_observations codegraph_observations delegation knowledge_disposition",
         "implementation-review": "scope specification_id authority_identity target implementor_agent_id reviewer reviewed_obligations focused_observations verdict findings",
         "accepted-task-result": "product_identity executor_result implementation_review validation_outcomes unresolved_material_defects knowledge_disposition",
-        "final-workflow-review": "specification_id plan_identity candidate_identity coverage accepted_results accepted_reviews test_outcomes unresolved_material_defects knowledge_disposition knowledge_return repository_finalization verdict archive_ready reasons",
+        "final-workflow-review": "specification_id plan_identity candidate_identity coverage accepted_results accepted_reviews test_outcomes unresolved_material_defects knowledge_disposition knowledge_return repository_finalization verdict archive_ready reasons stage_outcome delivery",
     }
     semantic = {field: _placeholder(field) for field in fields[family].split()}
     if family == "implementation-review":
@@ -57,6 +59,9 @@ def _semantic_shell(family: str) -> dict[str, Any]:
 
 def _structural_fields(family: str) -> set[str]:
     # The actual readers are the restriction owners.
+    if family == "outline-specification":
+        from outlines import STRUCTURAL_INPUT_FIELDS
+        return set(STRUCTURAL_INPUT_FIELDS)
     if family == "specification":
         from specs import STRUCTURAL_INPUT_FIELDS
         return set(STRUCTURAL_INPUT_FIELDS)
@@ -68,7 +73,9 @@ def _structural_fields(family: str) -> set[str]:
         from handoffs import STRUCTURAL_FIELDS
         return set(STRUCTURAL_FIELDS)
     from review_runtime import CURRENT_STRUCTURAL_FIELDS
-    return set(CURRENT_STRUCTURAL_FIELDS) | ({"authority_identity"} if family == "accepted-task-result" else set())
+    return (set(CURRENT_STRUCTURAL_FIELDS)
+            | ({"authority_identity"} if family == "accepted-task-result" else set())
+            | ({"stage_binding"} if family == "final-workflow-review" else set()))
 
 
 def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
@@ -83,15 +90,17 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     if policy["schema"]["id"] != requested:
         raise SystemExit(f"Scaffold requires its explicit supported schema: {requested}")
     allowed = set() if family in {"phase", "task"} else {"id"}
+    if family == "outline-specification":
+        allowed.update({"title", "purpose", "status"})
     if family in {"specification", "root-plan", "phase", "task"}:
         allowed.add("title")
     if family in {"phase", "task"}:
         allowed.add("status")
     if family in {"specification", "root-plan"}:
         allowed.update({"purpose", "component", "version", "status"})
-    if family != "specification":
+    if family not in {"specification", "outline-specification"}:
         allowed.add("source_spec_id")
-    if family not in {"specification", "root-plan"}:
+    if family not in {"specification", "root-plan", "outline-specification"}:
         allowed.add("plan_id")
     if family in {"phase", "task", "executor-result"}:
         allowed.add("phase_id")
@@ -109,7 +118,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     context: dict[str, Any] = {"source_ids": []}
     source_spec_id = supplied.get("source_spec_id")
     task = None
-    if family not in {"specification", "root-plan"}:
+    if family not in {"specification", "root-plan", "outline-specification"}:
         plan_id = supplied.get("plan_id")
         if not plan_id:
             raise SystemExit(f"{requested} requires --plan-id")
@@ -171,6 +180,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     relevant = {item["name"] for item in policy["relationships"]["bindings"]}
     canonical_artifact_path(policy, anchors, identity=str(identity or {
         "specification": "spec-placeholder", "root-plan": "plan-placeholder", "phase": "phase-placeholder",
+        "outline-specification": "outline-placeholder",
         "task": "task-placeholder", "executor-result": "result-placeholder", "implementation-review": "review-placeholder",
         "accepted-task-result": "accepted-placeholder", "final-workflow-review": "final-placeholder",
     }[family]), state="active", bindings={key: value for key, value in bindings.items() if key in relevant})
@@ -181,7 +191,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         from specs import QUALIFICATION_STATUSES
         from plans import PLAN_QUALIFICATION_STATUSES, PLANNED_STATUS
         statuses = ({PLANNED_STATUS} if family in {"phase", "task"} else
-                    QUALIFICATION_STATUSES if family == "specification" else PLAN_QUALIFICATION_STATUSES - {"verified"})
+                    QUALIFICATION_STATUSES if family in {"specification", "outline-specification"} else PLAN_QUALIFICATION_STATUSES - {"verified"})
         if supplied["status"] not in statuses:
             raise SystemExit("Unsupported writer qualification status")
     if source_spec_id and family != "root-plan":
@@ -204,8 +214,8 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     result = {"artifact_family": requested, "writer_command": command,
               "invocation_inputs": invocation, "semantic_input": semantic,
               "resolved_context": context, "script_owned_fields": sorted(_structural_fields(family))}
-    if family == "specification":
-        result["semantic_body"] = "<agent-authored-specification-body>"
+    if family in {"specification", "outline-specification"}:
+        result["semantic_body"] = "<agent-authored-" + family + "-body>"
     return result
 
 

@@ -3,6 +3,7 @@ id: orch-artifact-authoring
 applies_when:
   - an orchestration artifact is created or validated
   - a specification, plan, phase, task, executor result, implementation review, accepted task result, final workflow review, or orchestration document is authored or repaired
+  - an outline roadmap or concrete stage specification is authored, qualified, selected, or amended
 enforcement: must
 load: conditional
 requires: []
@@ -20,13 +21,14 @@ Keep orchestration artifacts human-readable, contract-compliant, and executable 
 - Put the earliest ordinary falsification task before broad simplification when a consequential assumption exists; do not create a separate checkpoint lifecycle.
 
 - Load only the directive contract and template references required for the artifact being created or validated.
+- Choose lightweight, full or adaptive form from settledness and coordination needs. Optional outlines own coarse roadmap intent; selected stages use unchanged ordinary specifications with complete current obligations. The exact outline row owns the association; a proposed draft ID reservation is not execution authority. Plans bind only the concrete specification, never the outline or future stage tasks.
 - For a family registered in the maintained artifact-family catalog, supply the semantic payload to its canonical `scripts/orch.py write-*` or focused amendment command. The shared structural owner selects the immutable schema, validates identity and declared bindings, resolves the canonical anchor/path, serializes, mutates atomically, applies location-owned lifecycle mechanics, and projects any derived index. Structural success is evidence only; the responsible agent still owns semantic correctness, sufficiency, qualification, review, and acceptance.
-- Use `write-spec`, `write-plan`, `write-phase`, `write-task`, `write-executor-result`, `write-implementation-review`, `write-accepted-task-result`, and `write-final-workflow-review` for their respective current families; use `amend-task` for a bounded task amendment. A scaffold provides editable input and read-only context, never a canonical artifact to copy into place.
+- Use `write-outline`, `write-spec`, `write-plan`, `write-phase`, `write-task`, `write-executor-result`, `write-implementation-review`, `write-accepted-task-result`, and `write-final-workflow-review` for their respective current families; use `amend-task` for a bounded task amendment. A scaffold provides editable input and read-only context, never a canonical artifact to copy into place.
 - Repair a malformed active target through its own writer using corrected semantic input, including first-shell or bootstrap repair. Target identity, canonical-path/lifecycle, required-binding, and current-state conflicts still reject mutation before writing.
 - Consume `write_effect` and `index_effect` separately. If a valid target was applied but unrelated invalid siblings leave `index_effect: stale`, report `index_diagnostics` paths/codes and any diagnostic count. Repair each sibling through its own family writer, then rerun the existing family index command; stale projection is neither a product verdict nor direct-edit authority.
 - Treat registration as an owning-stage cutover. Until a specialized artifact family has a real immutable schema and complete structural policy, keep its current owner and reject it through the shared store; do not add permissive placeholder entries, fallback identities, sidecars, or compatibility authority.
 - Search directories only when retrieval, index rebuilding, navigation, or diagnostics is the declared operation. Treat every hit as a candidate until maintained parsing, schema validation, and canonical-location checks succeed; neither a hit nor a passing structural check establishes semantic authority.
-- Use the registered representation for each current family: human-readable Markdown/front matter for specifications and schema-owned YAML for root plans, phases, tasks, executor results, implementation reviews, accepted task results, and final workflow reviews. Do not create Markdown plan/phase/task compatibility copies or other Markdown compatibility copies for YAML families.
+- Use the registered representation for each current family: human-readable Markdown/front matter for outlines and specifications and schema-owned YAML for root plans, phases, tasks, executor results, implementation reviews, accepted task results, and final workflow reviews. Do not create Markdown plan/phase/task compatibility copies or other Markdown compatibility copies for YAML families.
 - Reference stable spec IDs such as `REQ-`, `CON-`, `AC-`, `OQ-`, and `API-` in plans, phases, and tasks instead of repeating full requirement prose.
 - Provide concrete source files, target files, target symbols, validation instructions, and completion criteria in every task.
 - Carry execution context forward through spec-ID references plus file-level instructions only.
@@ -55,6 +57,8 @@ Contract loading by artifact type:
 | Artifact | Load when creating or validating |
 | --- | --- |
 | Specification | `specification-v1.md` |
+| Outline | `outline-specification-v1.md` |
+| Final workflow review | `final-workflow-review-v2.md` |
 | Root plan | `plan-v1.md` |
 | Phase | `phase-v1.md` |
 | Task | `task-v1.md` |
@@ -74,6 +78,7 @@ Contract loading by artifact type:
 - Use a legacy plan-version limit field in a current specification, plan, phase, or task, or describe artifact revisions as post-execution review rounds.
 - Create phases or tasks whose target files are `.work-bundle/knowledge/**`.
 - Embed implementation plan tasks inside specifications.
+- Make future roadmap rows executable, add stage binding metadata to ordinary specifications, or require per-phase snapshots, bridges, runners or an extra stage acceptance receipt.
 - Write raw chat logs, unsupported facts, or hidden reasoning into orchestration artifacts.
 - Infer artifact identity, lifecycle state, relationships, or acceptance from filenames, headings, search order, or fallback defaults when a registered structural contract owns those facts.
 - Preserve intermediate repair versions as additional active canonical artifacts or qualify repaired content from a review limited to changed fields.

@@ -15,6 +15,7 @@ from artifact_store import (
     ArtifactError, _scan_candidates,
     canonical_artifact_path, family_policy, load_catalog, read_artifact,
     read_yaml_mapping, rebuild_index,
+    serialize_artifact, validate_artifact,
 )
 from core import now_date, resolve_workspace_root
 from review_identity import (
@@ -25,7 +26,7 @@ from review_identity import (
 )
 
 
-CURRENT_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
+CURRENT_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
 CURRENT_FAMILIES = {"implementation-review", "accepted-task-result", "final-workflow-review"}
 CURRENT_STRUCTURAL_FIELDS = {
     "artifact_type", "schema_version", "id", "plan_id", "task_id",
@@ -88,6 +89,8 @@ def _semantic_input(args: argparse.Namespace, family: str) -> dict[str, Any]:
     forbidden = set(CURRENT_STRUCTURAL_FIELDS)
     if family == "accepted-task-result":
         forbidden.add("authority_identity")
+    if family == "final-workflow-review":
+        forbidden.add("stage_binding")
     overrides = sorted(forbidden.intersection(data))
     if overrides:
         raise SystemExit(f"{family} semantic input contains structural field override: " + ", ".join(overrides))
@@ -134,6 +137,11 @@ def _write(args: argparse.Namespace, family: str, data: Mapping[str, Any], bindi
             raise SystemExit(
                 "Implementation review update cannot change scope or task binding"
             )
+    document = _document(args, family, data, existing=existing)
+    return write_artifact(CURRENT_CATALOG, family, _anchors(args), document, state="active", bindings=bindings)
+
+
+def _document(args: argparse.Namespace, family: str, data: Mapping[str, Any], *, existing: Mapping[str, Any] | None) -> dict[str, Any]:
     today = now_date()
     schema_id = str(_policy(family)["schema"]["id"])
     try:
@@ -149,7 +157,7 @@ def _write(args: argparse.Namespace, family: str, data: Mapping[str, Any], bindi
     }
     if family == "final-workflow-review":
         document.pop("task_id", None)
-    return write_artifact(CURRENT_CATALOG, family, _anchors(args), document, state="active", bindings=bindings)
+    return document
 
 
 def _validate_plan_authority(args: argparse.Namespace, data: Mapping[str, Any], *, finalization: bool = False) -> dict[str, Any]:
@@ -318,12 +326,20 @@ def validate_final_workflow_chain(
         for reference in accepted_refs
         if isinstance(reference, dict)
     ]
-    if set(referenced_task_ids) != task_ids or len(referenced_task_ids) != len(task_ids):
-        raise SystemExit("Final workflow review must reference every planned task exactly once")
     coverage = data.get("coverage")
-    expected_coverage = {"planned": len(task_ids), "accepted": len(task_ids), "missing": []}
+    stopped = data.get("stage_binding") is not None and data.get("stage_outcome") == "stopped"
+    missing = coverage.get("missing") if isinstance(coverage, dict) else None
+    if (not isinstance(missing, list) or len(missing) != len(set(missing))
+            or len(referenced_task_ids) != len(set(referenced_task_ids))
+            or set(referenced_task_ids).intersection(missing)
+            or set(referenced_task_ids).union(missing) != task_ids
+            or (not stopped and missing)):
+        raise SystemExit("Final workflow review must reference every planned task exactly once, or explicitly partition stopped coverage")
+    expected_coverage = {"planned": len(task_ids), "accepted": len(referenced_task_ids), "missing": missing}
     if coverage != expected_coverage:
         raise SystemExit("Final workflow review coverage does not match canonical tasks")
+    if stopped and (data.get("verdict") != "blocked" or not data.get("reasons")):
+        raise SystemExit("Stopped stage requires a blocked verdict and explicit reason")
 
     declared_review_refs = {
         (str(reference.get("id")), str(reference.get("sha256")))
@@ -472,12 +488,55 @@ def _current_plan_integrated_review_refs(
 
 def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
     data = _semantic_input(args, "final-workflow-review")
+    from outlines import specification_association, refresh_stage_reference, preflight_stage_reference
+    association = specification_association(_workspace(args), str(data.get("specification_id") or ""))
+    if association is not None:
+        if association["state"] != "active" or association["outline"]["completion"]["state"] != "open":
+            raise SystemExit("Stage final review requires an active open outline")
+        data["stage_binding"] = {"outline_id": association["outline"]["id"], "stage_id": association["stage"]["id"]}
+    else:
+        data["stage_binding"] = None
+        data.setdefault("stage_outcome", None)
+        data.setdefault("delivery", None)
     candidate = data.get("candidate_identity")
     if not isinstance(candidate, dict) or not isinstance(candidate.get("sha256"), str):
         raise SystemExit("Final workflow review requires exact candidate identity")
     declared_reviews = data.get("accepted_reviews")
     if not isinstance(declared_reviews, list):
         raise SystemExit("Final workflow review requires review references")
+    # An exact retained settlement permits closure bookkeeping without renewing
+    # current product authority or requiring its former source checkout.
+    closure = association["stage"]["closure"] if association else None
+    if closure is not None and closure["final_review"]["id"] == args.id:
+        old = _reference(args, "final-workflow-review", str(args.id), {"plan": str(args.plan_id)})
+        data["target_sha256"] = candidate["sha256"]
+        if closure["plan_id"] != args.plan_id:
+            raise SystemExit("Stage settlement reference is stale")
+        document = _document(args, "final-workflow-review", data, existing=old)
+        validate_artifact(_policy("final-workflow-review"), document, catalog_path=CURRENT_CATALOG, bindings={"plan": str(args.plan_id)})
+        if closure["final_review"]["sha256"] != old["digest"]:
+            # A prior final write may have succeeded before its parent refresh.
+            # Only the exact already-stored decision is eligible for this retry.
+            if ({key: value for key, value in document.items() if key not in {"date_created", "last_updated"}}
+                    != {key: value for key, value in old["data"].items() if key not in {"date_created", "last_updated"}}):
+                raise SystemExit("Stage settlement reference is stale")
+            return refresh_stage_reference(_workspace(args), association, old)
+        closure_fields = {"knowledge_return", "knowledge_disposition", "archive_ready", "reasons", "delivery", "repository_finalization"}
+        product_fields = set(old["data"]) - CURRENT_STRUCTURAL_FIELDS - closure_fields
+        if any(data.get(field) != old["data"].get(field) for field in product_fields):
+            raise SystemExit("Product amendment requires reopening the affected stage with closure null")
+        import hashlib
+        predicted = {"data": document, "digest": hashlib.sha256(serialize_artifact(_policy("final-workflow-review"), document)).hexdigest()}
+        preflight_stage_reference(_workspace(args), association, predicted)
+        result = _write(args, "final-workflow-review", data, {"plan": str(args.plan_id)})
+        try:
+            refresh_stage_reference(_workspace(args), association,
+                                    _reference(args, "final-workflow-review", str(args.id), {"plan": str(args.plan_id)}))
+        except (Exception, SystemExit) as error:
+            from plans import _raise_finalization_partial
+            _raise_finalization_partial([{"operation": "final-review-write", "identity": str(args.id)}],
+                                        {"operation": "outline-settlement", "identity": association["outline"]["id"]}, error)
+        return result
     declared_ids = {
         str(reference.get("id")) for reference in declared_reviews
         if isinstance(reference, dict)

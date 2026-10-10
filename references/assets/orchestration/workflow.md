@@ -8,11 +8,17 @@ Resolve metadata-v4 workspace and repository authority before source work. Estab
 
 Canonical artifacts are authority. Derived indexes are regenerable projections. Validate all necessary structural facts before authoritative mutation. After creation, perform only lightweight integrity/postcondition checks and truthfully report unavoidable partial effects.
 
-For registered specification, root-plan, phase, task, executor-result, implementation-review, accepted-result, and final-review families, use semantic payload → `scripts/orch.py write-spec`, `write-plan`, `write-phase`, `write-task`, `write-executor-result`, `write-implementation-review`, `write-accepted-task-result`, or `write-final-workflow-review`; bounded task amendment uses `amend-task`. Apply the single `orch-artifact-authoring` policy: no direct canonical YAML/Markdown creation/editing, including malformed-active bootstrap repair. Target-affecting identity/path/lifecycle/binding/current-state conflicts refuse before mutation. An applied valid target with unrelated invalid siblings may report `index_effect: stale` and exact `index_diagnostics`; repair each sibling through its own writer and rebuild the family projection. This outcome does not issue a product verdict or authorize direct edits. Unregistered specialized reader documents retain their existing owner.
+For registered outline, specification, root-plan, phase, task, executor-result, implementation-review, accepted-result, and final-review families, use semantic payload → `scripts/orch.py write-outline`, `write-spec`, `write-plan`, `write-phase`, `write-task`, `write-executor-result`, `write-implementation-review`, `write-accepted-task-result`, or `write-final-workflow-review`; bounded task amendment uses `amend-task`. Apply the single `orch-artifact-authoring` policy: no direct canonical YAML/Markdown creation/editing, including malformed-active bootstrap repair. Target-affecting identity/path/lifecycle/binding/current-state conflicts refuse before mutation. An applied valid target with unrelated invalid siblings may report `index_effect: stale` and exact `index_diagnostics`; repair each sibling through its own writer and rebuild the family projection. This outcome does not issue a product verdict or authorize direct edits. Unregistered specialized reader documents retain their existing owner.
 
 ## Specification
 
+The outline family uses `write-outline` under the same canonical writer policy.
+
 The agent authors complete specification semantics. The schema-backed writer owns structural fields, canonical location, immutable family identity, lifecycle movement, and index projection. A distinct reviewer advises on user-purpose alignment, authority, requirement/constraint/interface/acceptance coverage, conflicts, open questions, and scope. The controller/orchestrator assesses that advice and owns specification qualification.
+
+Choose the lightest useful form from the accepted outcome: a lightweight task plan for bounded settled work, the ordinary full spec/plan flow for settled coordinated work, or optional adaptive grouping when later scope remains uncertain. An outline owns overall intent and a coarse revisable roadmap; each selected stage uses unchanged `specification-v1` with complete local obligations. Phases remain internal plan boundaries and need no independent delivery.
+
+For grouped authoring, load `contract/outline-specification-v1.md`: write a draft outline with a proposed specification-ID reservation through `write-outline`, write the ordinary concrete spec, then select the stage and qualify both before planning. One independent assessment may cover this coherent pair. Plans bind only the concrete `source_spec_id`; future roadmap rows authorize neither tasks nor execution. Workers consume normal bound packets.
 
 ## Planning
 
@@ -48,9 +54,15 @@ After assessing the implementation review advice, the controller/orchestrator ei
 
 A distinct final auditor performs one compact advisory pass over plan/task coverage, controller-accepted implementation decisions, relevant current tests, unresolved material defects, final knowledge disposition/return, repository finalization facts, and truthful archive readiness. The auditor does not reread source for code quality or repeat implementation review. The controller/orchestrator assesses that advice and owns the closure decision.
 
-Store or repair the controller/orchestrator closure decision at one active canonical `final-workflow-review-v1` identity. Deterministic finalization carries that supplied decision and validates only canonical references, lifecycle state, clean baselines, archive destinations, index rebuilds, and binding release. Mechanical failure cannot manufacture or reinterpret a semantic decision.
+Store or repair the controller/orchestrator closure decision at one active canonical `final-workflow-review-v2` identity. Its explicit final-v1 schema branch preserves supported existing reads. Deterministic finalization carries that supplied decision; standalone archive retains current baseline, archive-ready and knowledge-return requirements. Mechanical failure cannot manufacture or reinterpret a semantic decision.
 
-The plan-bound final workflow record's `accepted_reviews` references exact task reviews carried by accepted task results. Its writer also attaches current integrated implementation reviews matching the same plan and final candidate, validating those references before storage. An integrated review remains plan-scoped, never masquerades as a task review, and does not change the plan's semantic identity or create an acceptance gate. Finalization archives each referenced current review with the plan.
+The plan-bound final workflow record's `accepted_reviews` references exact task reviews carried by accepted task results. Its writer also attaches current integrated implementation reviews matching the same plan and final candidate, validating those references before storage. An integrated review remains plan-scoped, never masquerades as a task review, and does not change the plan's semantic identity or create an acceptance gate.
+
+For grouped settlement, load `contract/final-workflow-review-v2.md`. The controller supplies accepted/stopped scope and safe delivery instructions; `finalize-reviewed-plan` releases bindings, records the exact final reference and reports `settled-retained`. Canonical grouped records stay active. Pending/blocked approved knowledge return does not veto product acceptance, safe release or authorized continuation. Existing cleanup policy may release temporary worktrees.
+
+Accepted milestones remain amendable while active. Choose the current first owner: an integration task may adjust earlier source, or a demonstrated earlier defect may need ordinary in-place spec/plan repair. If the completion claim changes, reopen only that stage row as selected/closure null, reassess the affected closure and refresh its final reference. Only an old task that actually resumes requires exact released-binding fresh renewal; unaffected siblings retain acceptance.
+
+The controller adjusts unresolved roadmap rows from accepted outcomes and available feedback, then authors the next concrete spec. At overall completed/stopped closure, `finalize-outline` archives exact grouped descendants, including unaccepted/superseded results and reviews, using latest terminal references and explicit omissions. It does not replay historical source HEAD, old task reviews or tests. No whole-program DAG, phase snapshot, bridge, runner or extra acceptance receipt is required.
 
 ## Knowledge disposition
 
@@ -59,6 +71,7 @@ Each meaningful validated move records `none`, `update`, `supersede`, or `reclas
 ## Current command surface
 
 - `scaffold`
+- `write-outline`, `read-outline`, `list-outlines`, `set-outline-status`, `index-outlines`
 - `build-task-brief`
 - `write-executor-result`, `list-executor-results`, `transition-executor-result`, `index-executor-results`
 - `build-implementation-review-candidate`
@@ -66,10 +79,14 @@ Each meaningful validated move records `none`, `update`, `supersede`, or `reclas
 - `write-accepted-task-result`, `list-accepted-task-results`
 - `write-final-workflow-review`, `list-final-workflow-reviews`
 - `finalize-reviewed-plan`
+- `finalize-outline`
+- `related --id <id> [--family <family>] [--plan-id <id>] [--phase-id <id>]`, `state`
 
 The current catalog accepts result/review ID shapes `result-[a-z0-9][a-z0-9-]*`, `review-[a-z0-9][a-z0-9-]*`, `accepted-[a-z0-9][a-z0-9-]*`, and `final-[a-z0-9][a-z0-9-]*`. After the family prefix, use a lowercase letter or digit followed by zero or more lowercase letters, digits, or hyphens; dates and revision suffixes are optional.
 
-`scaffold --family <family>` emits a read-only semantic-input envelope for precisely `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v1`. Supply canonical parent bindings (`--source-spec-id` for a new root plan, `--plan-id` for descendants/reviews/results, `--phase-id` for a task, and an existing `--task-id` for task-bound results/reviews). For example, `scaffold --family task-v3 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001` resolves that named unit from the plan's active verified specification.
+`scaffold --family <family>` emits a read-only semantic-input envelope for precisely `outline-specification-v1`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v2`. Supply canonical parent bindings (`--source-spec-id` for a new root plan, `--plan-id` for descendants/reviews/results, `--phase-id` for a task, and an existing `--task-id` for task-bound results/reviews). For example, `scaffold --family task-v3 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001` resolves that named unit from the plan's active verified specification.
+
+`related` and `state` derive their graph from canonical structured relationships, with artifact schema/version, reader schema, path/location, grouping and lifecycle facts. `related` returns artifacts, relationships, unresolved and diagnostics; `state` embeds that graph with counts and lifecycle. They do not read or write JSONL projections. Existing slim family indexes remain disposable; outline read/list/index envelopes add schema, path, location, group and roadmap facts without a new GUI ledger.
 
 The output keeps writer CLI options in `invocation_inputs`, editable keys/placeholders in `semantic_input`, canonical source facts/prose in read-only `resolved_context`, and the actual reader's structural restrictions in `script_owned_fields`. Explicitly fill each placeholder and send only the semantic payload to the named writer; specification front matter also uses the filled `semantic_body`. Scripts validate identities and reference existence before output. They do not synthesize decomposition, obligation prose, verdicts, qualification, or acceptance, and scaffolding never writes canonical artifacts or automatically supports new catalog families.
 

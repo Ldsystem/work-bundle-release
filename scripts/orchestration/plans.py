@@ -39,7 +39,7 @@ from task_ownership import canonical_relative_path
 
 
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
 PLAN_FAMILIES = ("root-plan", "phase", "task")
 PLAN_QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 PLAN_QUALIFICATION_TRANSITIONS = {
@@ -495,6 +495,8 @@ def cmd_write_plan(args: argparse.Namespace) -> None:
     source_spec_id = str(getattr(args, "source_spec_id", "") or "")
     if not source_spec_id:
         raise SystemExit("Root plan requires --source-spec-id")
+    if source_spec_id.startswith("outline-"):
+        raise SystemExit("An outline cannot be a plan source; use its concrete ordinary specification")
     bindings = {"source_spec": source_spec_id}
     existing = _active_artifact_or_none(args, "root-plan", pid, bindings)
     if existing is not None:
@@ -527,6 +529,16 @@ def cmd_write_plan(args: argparse.Namespace) -> None:
     )
     if source["data"].get("status") != "verified":
         raise SystemExit("Root plan source specification must be active and verified")
+    from outlines import specification_association
+    association = specification_association(resolve_workspace_root(args), source_spec_id)
+    if association is not None and (
+        association["state"] != "active"
+        or association["outline"]["status"] != "verified"
+        or association["outline"]["completion"]["state"] != "open"
+        or association["stage"]["disposition"] != "selected"
+        or association["stage"]["closure"] is not None
+    ):
+        raise SystemExit("Grouped planning requires a selected stage with closure null in a verified active open outline")
     result = write_artifact(
         CATALOG_PATH, "root-plan", _plan_anchors(args), data, state="active",
         bindings=bindings,
@@ -800,6 +812,12 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     anchors = _plan_anchors(args)
     review = _reference(args, "final-workflow-review", str(args.final_review_id), {"plan": str(args.plan_id)})
     data = review["data"]
+    from outlines import specification_association, settle_reviewed_stage
+    association = specification_association(resolve_workspace_root(args), str(data.get("specification_id") or ""))
+    if association is not None:
+        result = settle_reviewed_stage(args, association, review)
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return
     if data.get("verdict") != "accept" or data.get("archive_ready") is not True:
         raise SystemExit("Final workflow review does not authorize archive readiness")
     knowledge = data.get("knowledge_return")
@@ -812,6 +830,8 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     plan_row = plan_rows[0]
     plan_bindings = _family_bindings("root-plan", plan_row)
     plan_record = _reference(args, "root-plan", str(args.plan_id), plan_bindings)
+    from outlines import require_archive_allowed
+    require_archive_allowed(anchors, "root-plan", plan_record["data"])
     current_chain = validate_final_workflow_chain(args, data, finalization=True)
     accepted_records = current_chain["accepted_records"]
     executor_records = current_chain["executor_records"]

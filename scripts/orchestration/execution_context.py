@@ -52,7 +52,7 @@ SOURCE_ID_RE = re.compile(rf"^{SOURCE_ID_TOKEN}$")
 AUTH_ALIAS_RE = re.compile(r"^AUTH-\d{3}$")
 EXCELLENCE_PROPOSAL_RE = re.compile(r"^EXC-\d+$")
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-PLAN_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
+PLAN_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
 SENSITIVE_KEY_RE = re.compile(
     r"(?:^|[_-])(credential_values?|password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)(?:$|[_-])",
     re.IGNORECASE,
@@ -880,8 +880,7 @@ def _binding_path(control_root: Path, plan_id: str, task_id: str) -> Path:
 
 
 def _write_binding(path: Path, binding: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(binding, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    atomic_write_bytes(path, (json.dumps(binding, indent=2, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def _persist_binding(binding: dict[str, Any], control_root: Path) -> None:
@@ -916,10 +915,12 @@ def _assert_no_overlapping_mutating_siblings(control_root: Path, binding: dict[s
     for other in _iter_task_bindings(control_root):
         if other.get("plan_id") == binding.get("plan_id") and other.get("task_id") == binding.get("task_id"):
             continue
-        if other.get("plan_id") != binding.get("plan_id"):
-            continue
         other_path = Path(str(other.get("execution_path") or "")).resolve()
         if other_path != execution_path:
+            continue
+        if isinstance(other.get("ownership"), dict) and other["ownership"].get("state") == "released":
+            _completion_provenance_module().validate_execution_binding_ownership(
+                control_root / ".work-bundle/runtime/completion-provenance", other["ownership"])
             continue
         if other.get("mutating") is True:
             raise SystemExit(
@@ -1052,7 +1053,8 @@ def create_or_load_task_execution_binding(
     return binding
 
 
-def load_task_execution_binding(control_root: Path, plan_id: str, task_id: str) -> dict[str, Any]:
+def _load_task_binding_ownership(control_root: Path, plan_id: str, task_id: str) -> dict[str, Any]:
+    """Read current ownership without depending on a released execution's workspace."""
     binding = _read_binding_file(_binding_path(control_root.expanduser().resolve(), plan_id, task_id))
     if "ownership" not in binding:
         raise SystemExit("Task execution binding ownership is invalid")
@@ -1081,8 +1083,149 @@ def load_task_execution_binding(control_root: Path, plan_id: str, task_id: str) 
         raise SystemExit("Task execution binding ownership is invalid") from error
     if ownership.get("binding_id") != f"binding:{plan_id}:{task_id}":
         raise SystemExit("Task execution binding ownership identity mismatch")
+    return binding
+
+
+def load_task_execution_binding(control_root: Path, plan_id: str, task_id: str) -> dict[str, Any]:
+    binding = _load_task_binding_ownership(control_root, plan_id, task_id)
+    if binding["ownership"]["state"] == "released":
+        raise SystemExit("Task execution binding is released; explicit renewal is required")
     _verify_binding_provenance(binding)
     return binding
+
+
+def renew_task_execution_binding(
+    *, control_root: Path, plan_id: str, task_id: str, controller_authorized: bool,
+    prior_execution_id: str, prior_ownership_transition_id: str,
+    workspace_id: str, execution_id: str, repository_id: str, runtime_root: Path,
+    write_scope: list[str], forbidden_scope: list[str] | None = None,
+) -> dict[str, Any]:
+    """Install one fresh binding for an explicitly authorized affected-task amendment.
+
+    Controller judgment authorizes the amendment. This owner checks exact current
+    identities, declared scope, released prior ownership, and fresh execution facts.
+    """
+    if controller_authorized is not True:
+        raise SystemExit("Task binding renewal requires explicit controller authorization")
+    control_root = control_root.expanduser().resolve()
+    runtime_root = runtime_root.expanduser().resolve()
+    plan_path, plan = _find_plan(control_root, plan_id)
+    if plan_path.parent.name != "active" or plan.get("status") != "verified":
+        raise SystemExit("Task binding renewal requires a current qualified canonical plan")
+    from review_identity import load_canonical_plan_tree, canonical_task_authority_identity
+    tree = load_canonical_plan_tree(control_root, plan_id, state="active")
+    if task_id not in tree["tasks"]:
+        raise SystemExit("Task binding renewal requires the exact canonical task")
+    task = tree["tasks"][task_id]
+    task_path = canonical_artifact_path(family_policy(load_catalog(PLAN_CATALOG), "task"),
+        {"workspace_root": control_root}, identity=task_id, state="active",
+        bindings={"plan": plan_id, "phase": str(task["phase_id"])})
+    brief = compile_task_authority(control_root, task_path)
+    authority_identity = canonical_task_authority_identity(control_root, plan_id, task_id)
+    approved_write = _task_scope_paths(write_scope, control_root, "write scope")
+    approved_forbidden = _task_scope_paths(forbidden_scope or [], control_root, "forbidden scope")
+    if (not approved_write or sorted(approved_write) != sorted(brief["files"]["write"])
+        or sorted(approved_forbidden) != sorted(brief["files"]["forbidden"])):
+        raise SystemExit("Task binding renewal scope does not match current canonical approved scope")
+    from task_ownership import _scopes_overlap
+    if _scopes_overlap(approved_write, approved_forbidden):
+        raise SystemExit("Task binding renewal write scope overlaps forbidden scope")
+    from repository_preflight import resolve_target_repositories
+    metadata = _loaded_core._infrastructure.load_workspace_metadata(control_root)
+    if metadata["workspace"]["id"] != workspace_id:
+        raise SystemExit("Task binding renewal workspace mismatch")
+    targets = [row for row in resolve_target_repositories(control_root, task_files=[task_path])
+               if row["source"] == "task-write-scope"]
+    if len(targets) != 1 or str(targets[0]["metadata"]["id"]) != repository_id:
+        raise SystemExit("Task binding renewal repository mismatch with canonical write target")
+    selected_source = Path(str(targets[0]["path"])).resolve()
+    current = _load_task_binding_ownership(control_root, plan_id, task_id)
+    if current["workspace_id"] != workspace_id or current["repository_id"] != repository_id:
+        raise SystemExit("Task binding renewal prior workspace/repository mismatch")
+    renewal = {"execution_id": prior_execution_id, "ownership_transition_id": prior_ownership_transition_id}
+    if execution_id == prior_execution_id:
+        raise SystemExit("Task binding renewal requires a fresh execution identity")
+    if current["execution_id"] == execution_id:
+        if (current.get("renewal") != renewal or current.get("runtime_root") != str(runtime_root)
+            or current.get("write_scope") != approved_write or current.get("forbidden_scope") != approved_forbidden
+            or current.get("task_authority_identity") != authority_identity
+            or current["ownership"]["state"] != "active" or current["ownership"]["current_owner"] != task_id):
+            raise SystemExit("Task binding renewal retry identity mismatch")
+        _verify_binding_provenance(current)
+        return current
+    prior = current["ownership"]
+    if (current["execution_id"] != prior_execution_id
+        or prior["history"][-1]["transition_id"] != prior_ownership_transition_id):
+        raise SystemExit("Task binding renewal prior identity mismatch")
+    if (prior["state"] != "released" or prior["original_owner"] != task_id
+        or prior["current_owner"] != task_id or prior["repair_owner"] is not None
+        or prior["rereview_owner"] is not None or prior["releasable"] is not True):
+        raise SystemExit("Task binding renewal requires released ownership; return to the current owner")
+    ew = _execution_workspace_module()
+    try:
+        loaded = ew.preflight_fresh_binding(runtime_root, workspace_id, execution_id, repository_id,
+            created_for=task_id, source_repository=selected_source)
+    except ew.ExecutionWorkspaceError as error:
+        raise SystemExit(f"Task binding renewal workspace refused: {error.code}") from error
+    state, identity = loaded["execution_workspace_state"], loaded["git_identity"]
+    execution_path = Path(str(state["path"])).resolve()
+    if execution_path == Path(str(current["execution_path"])).resolve():
+        raise SystemExit("Task binding renewal cannot reuse the old execution workspace")
+    for path in approved_write:
+        relative = (control_root / path).relative_to(selected_source)
+        if not (execution_path / relative).resolve().is_relative_to(execution_path):
+            raise SystemExit("Task binding renewal write scope escapes fresh execution workspace")
+    baseline = capture_repository_evidence(execution_path)
+    if baseline["status"] != "clean" or baseline["entries"]:
+        raise SystemExit("Task binding renewal requires a clean baseline")
+    if baseline["head"] != identity["head"] or baseline["head"] != _git_head(selected_source):
+        raise SystemExit("Task binding renewal baseline does not match the current selected repository")
+    fresh = {**current, "execution_id": execution_id, "runtime_root": str(runtime_root),
+        "execution_path": str(execution_path), "state_path": loaded["state_path"], "git_identity": identity,
+        "write_scope": approved_write, "forbidden_scope": approved_forbidden, "baseline": baseline,
+        "renewal": renewal, "task_authority_identity": authority_identity, "mutating": True}
+    _assert_no_overlapping_mutating_siblings(control_root, fresh)
+    effects: list[str] = []
+    def install(ownership: dict[str, Any]) -> None:
+        if _read_binding_file(_binding_path(control_root, plan_id, task_id)) != current:
+            raise SystemExit("Task binding renewal current binding changed concurrently")
+        fresh["ownership"] = ownership
+        if state["kind"] == "worktree":
+            ew.retain_binding_owner(runtime_root, workspace_id, execution_id, repository_id, ownership=ownership)
+            effects.append("fresh-workspace-ownership")
+        _persist_binding(fresh, control_root)
+        effects.append("current-task-binding")
+    try:
+        _completion_provenance_module().renew_execution_binding_ownership(
+            control_root / ".work-bundle/runtime/completion-provenance", prior_ownership=prior,
+            target_kind="isolated_worktree" if state["kind"] == "worktree" else "git_backed",
+            owner=task_id, install=install)
+    except (Exception, SystemExit) as error:
+        if effects:
+            raise SystemExit(json.dumps({"status": "partial", "code": "WB_BINDING_RENEWAL_PARTIAL_EFFECT",
+                "plan_id": plan_id, "task_id": task_id, "execution_id": execution_id,
+                "completed_operations": effects, "error": str(error)}, sort_keys=True)) from error
+        raise SystemExit(f"Task binding renewal refused: {error}") from error
+    return fresh
+
+
+def _git_head(root: Path) -> str:
+    result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True)
+    if result.returncode:
+        raise SystemExit("Task binding renewal selected repository HEAD is unavailable")
+    return result.stdout.strip()
+
+
+def cmd_renew_task_execution_binding(args: argparse.Namespace) -> None:
+    if not (args.workspace_id and args.execution_id and args.repository_id):
+        raise SystemExit("Task binding renewal requires workspace, execution, and repository IDs")
+    binding = renew_task_execution_binding(control_root=resolve_workspace_root(args),
+        plan_id=args.plan_id, task_id=args.task_id, controller_authorized=args.controller_authorized,
+        prior_execution_id=args.prior_execution_id, prior_ownership_transition_id=args.prior_ownership_transition_id,
+        workspace_id=args.workspace_id, execution_id=args.execution_id, repository_id=args.repository_id,
+        runtime_root=Path(args.execution_runtime_root or str(_execution_workspace_module().default_runtime_root())),
+        write_scope=args.write_scope, forbidden_scope=args.forbidden_scope)
+    print(json.dumps(binding, sort_keys=True))
 
 
 
@@ -1481,12 +1624,15 @@ def static_task_brief(root: Path, task_path: Path) -> dict[str, Any]:
     task_id = str(task.get("id") or "")
     binding_path = _binding_path(root, task_plan_id, task_id)
     if binding_path.is_file():
-        binding = load_task_execution_binding(root, task_plan_id, task_id)
+        binding = _load_task_binding_ownership(root, task_plan_id, task_id)
+        if binding["ownership"]["state"] != "released":
+            _verify_binding_provenance(binding)
         baseline = binding.get("baseline") if isinstance(binding.get("baseline"), dict) else {}
         execution_path = str(binding.get("execution_path") or "")
         baseline_head = str(baseline.get("head") or "")
         if (
-            binding.get("plan_id") == task.get("plan_id")
+            binding["ownership"]["state"] != "released"
+            and binding.get("plan_id") == task.get("plan_id")
             and binding.get("task_id") == task.get("id")
             and execution_path
             and baseline_head

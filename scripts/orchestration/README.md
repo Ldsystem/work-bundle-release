@@ -2,7 +2,7 @@
 
 Implementation modules in this directory are the manual maintenance surface for orchestration helpers.
 
-The top-level `../orch.py` entrypoint is the public command surface. Implementation is split by current artifact area (`specs.py`, `plans.py`, `handoffs.py`, `review_runtime.py`, `documents.py`, `doctor.py`), with `dispatcher.py` only wiring commands. `handoffs.py` owns canonical `executor-result-v2` records.
+The top-level `../orch.py` entrypoint is the public command surface. Implementation is split by current artifact area (`outlines.py`, `specs.py`, `plans.py`, `handoffs.py`, `review_runtime.py`, `documents.py`, `doctor.py`), with `dispatcher.py` only wiring commands. `handoffs.py` owns canonical `executor-result-v2` records.
 
 Command examples:
 
@@ -10,13 +10,20 @@ The examples use the macOS/Linux `python3` launcher. On Windows, use `py -3.13` 
 
 ```bash
 python3 scripts/orch.py write-spec --title "<title>" --purpose "<purpose>" --component "<component>" --content-file <file>
-python3 scripts/orch.py write-plan --title "<title>" --purpose "<purpose>" --component "<component>" --content-file <file>
+python3 scripts/orch.py write-outline --id outline-example --title "<title>" --purpose "<purpose>" --content-file <file>
+python3 scripts/orch.py write-plan --source-spec-id spec-example --title "<title>" --purpose "<purpose>" --component "<component>" --content-file <file>
 python3 scripts/orch.py write-executor-result --id <result-id> --plan-id <plan-id> --task-id <task-id> --content-file <file>
 python3 scripts/orch.py write-implementation-review --id <review-id> --plan-id <plan-id> --task-id <task-id> --source-root <repository> --content-file <file>
 python3 scripts/orch.py write-final-workflow-review --id <final-id> --plan-id <plan-id> --content-file <file>
 python3 scripts/orch.py build-implementation-review-candidate --source-root <repository> --kind commit --candidate-commit <40-character-commit> --changed-path <path>
 python3 scripts/orch.py build-implementation-review-candidate --source-root <repository> --kind worktree --base-commit <40-character-baseline> --changed-path <path>
 python3 scripts/orch.py doctor
+python3 scripts/orch.py related --id plan-example --family root-plan
+python3 scripts/orch.py state
+python3 scripts/orch.py read-outline --id outline-example
+python3 scripts/orch.py list-outlines
+python3 scripts/orch.py finalize-reviewed-plan --plan-id plan-example --final-review-id final-example
+python3 scripts/orch.py finalize-outline --id outline-example
 ```
 
 Orchestration artifacts resolve from the containing `workspace_root`, including when invoked inside a nested member. Repository inspection, tests, preflight, commits, and CodeGraph remain scoped to each selected member `project_root`. Execution consumes carried specification, plan, and task context and never reads `.work-bundle/knowledge/` or credential values directly.
@@ -38,7 +45,15 @@ Current canonical outputs are stored by family:
 
 Writers enforce schema, identity, bindings, and canonical location before mutation. The controller's semantic decision after independent advisory review owns product acceptance; indexes and doctor output are regenerable structural observations.
 
-Use `build-implementation-review-candidate`, `write-implementation-review`, `write-accepted-task-result`, and `write-final-workflow-review` for the direct review path. Use `finalize-reviewed-plan` only after the required canonical review artifacts exist.
+Use `build-implementation-review-candidate`, `write-implementation-review`, `write-accepted-task-result`, and `write-final-workflow-review` for the direct review path. Use `finalize-reviewed-plan` only after the required canonical review artifacts exist. Current final writes/scaffolds use v2; the reader's explicit v1 branch preserves supported existing records.
+
+For optional outline grouping, reserve a normal spec ID in a proposed draft row, write the unchanged ordinary specification, then select/qualify before planning. Plans bind the concrete `source_spec_id` only. Stage settlement records safe delivery and releases bindings with `settled-retained`, leaving canonical group records active. Pending/blocked approved knowledge follow-up does not veto product acceptance or authorized continuation. `finalize-outline` archives exact grouped descendants and latest terminal references after controller-declared completion/stopping, without historical HEAD, review or test replay. Standalone archive prerequisites remain unchanged. Contract details live in `references/assets/orchestration/contract/outline-specification-v1.md` and `final-workflow-review-v2.md`.
+
+## Exact navigation
+
+`related --id <id> [--family <family>] [--plan-id <id>] [--phase-id <id>]` resolves canonical structured relationships and returns a graph envelope with `artifacts`, `relationships`, `unresolved` and `diagnostics`. Qualify ambiguous identities with family/parent selectors. Artifact entries distinguish persisted `schema`/`schema_version` from `reader_schema`, and expose canonical path/location, qualification, grouping, roadmap and settlement facts. Orphan/partial relationships remain unresolved; substring hits, stray files and newest-file order establish no membership.
+
+`state` embeds this source-derived graph with counts and lifecycle facts. Neither command reads/writes JSONL. Existing slim family indexes remain unchanged disposable projections. Outline read/list/index envelopes add schema/path/location/group/roadmap facts; `index-outlines` uses the normal projection owner and enriches its output, with no persisted GUI ledger. Rebuilding deleted projections cannot change canonical group membership. Generic discovery excludes credential stores, runtime secrets and ignored navigation caches.
 
 Commit mode requires `--candidate-commit` (`candidate_commit` in the builder API) and hashes that commit's bytes even when the worktree differs. Worktree mode requires `--base-commit` (`base_commit` in the API), hashes current files, and uses the baseline to admit deleted paths. These inputs are mutually exclusive; `--base-commit` is unsupported as a commit-mode alias. The existing persisted `target.base_commit` field remains the selected commit for commit mode or the baseline for worktree mode, preserving supported active v2/v3 review reads.
 
@@ -52,9 +67,11 @@ Result/review `--id` values follow the current catalog shapes: `result-[a-z0-9][
 python3 scripts/orch.py scaffold --family task-v3 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001
 python3 scripts/orch.py scaffold --family plan-v1 --source-spec-id spec-example
 python3 scripts/orch.py scaffold --family specification-v1
+python3 scripts/orch.py scaffold --family outline-specification-v1
+python3 scripts/orch.py scaffold --family final-workflow-review-v2 --plan-id plan-example
 ```
 
-The explicit supported scope is `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v1`. Catalog additions do not expand it automatically.
+The explicit supported scope is `outline-specification-v1`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
 
 The envelope separates `invocation_inputs` (options for `writer_command`), `semantic_input` (the writer's editable payload), `resolved_context` (read-only canonical reference facts and verified specification source prose), and `script_owned_fields` (fields rejected by that writer's semantic reader). Fill every `<agent-authored-...>` placeholder explicitly, including placeholders for complete arrays/objects, verdicts, and acceptance decisions. Use only the filled `semantic_input` as the writer's JSON/YAML content file. For specifications, use it as Markdown front matter with the filled `semantic_body`. Do not pass the envelope or resolved context as semantic input.
 
