@@ -14,6 +14,7 @@ from artifact_store import (
     load_catalog,
     read_artifact,
     read_yaml_mapping,
+    serialize_artifact,
 )
 
 
@@ -35,7 +36,7 @@ SOURCE_TABLE_RE = re.compile(
 )
 CURRENT_PLAN_CATALOG = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
 )
 CANONICAL_YAML_CONTROL_FIELDS = frozenset(
     {
@@ -630,13 +631,23 @@ def canonical_task_authority_identity(
             raise SystemExit(
                 f"Task authority requires at most one active accepted dependency result: {dependency_id}"
             )
+        accepted_identity = None
+        if records:
+            record = records[0]
+            dependency_digest = record["digest"]
+            if record["data"].get("schema_version") == 3:
+                observation_free = {
+                    key: value for key, value in record["data"].items()
+                    if key not in {"started_at", "accepted_at"}
+                }
+                dependency_digest = hashlib.sha256(
+                    serialize_artifact(accepted_policy, observation_free)
+                ).hexdigest()
+            accepted_identity = {"id": record["data"]["id"], "sha256": dependency_digest}
         accepted_dependencies.append(
             {
                 "task_id": dependency_id,
-                "accepted_result": (
-                    {"id": records[0]["data"]["id"], "sha256": records[0]["digest"]}
-                    if records else None
-                ),
+                "accepted_result": accepted_identity,
             }
         )
 

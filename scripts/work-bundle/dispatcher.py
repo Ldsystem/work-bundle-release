@@ -26,7 +26,7 @@ from defects import (
     cmd_defect_migrate_store,
     cmd_defect_write_index,
 )
-from credential import CredentialError, list_metadata
+from credential import CredentialError, export_index, list_metadata
 from execution_workspace import cmd_execution_workspace
 from control_plane import (
     cmd_add_workspace_member,
@@ -137,9 +137,13 @@ def command_routes():
 def _credential_list(args):
     parser = WBArgumentParser(prog='wb.py credential-list')
     parser.add_argument('--workspace-root', required=True)
+    parser.add_argument('--export-index', action='store_true', help='Explicitly regenerate the optional local credential metadata index.')
     parsed = parser.parse_args(args)
     try:
-        out([item.__dict__ for item in list_metadata(Path(parsed.workspace_root))])
+        if parsed.export_index:
+            out(export_index(Path(parsed.workspace_root)))
+        else:
+            out([item.__dict__ for item in list_metadata(Path(parsed.workspace_root))])
         return 0
     except CredentialError as exc:
         out({'status': 'blocked', 'failure_code': str(exc)})

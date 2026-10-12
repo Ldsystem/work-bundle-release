@@ -19,13 +19,15 @@ Give advisory `accept`, `repair`, or `blocked` findings from product correctness
 
 ## Accepted continuation
 
-The controller assesses advice against user purpose, accepted authority, product, and observations. Acceptance uses one `accepted-task-result-v2` with exact executor/review references, current task-authority and product identities, validation outcomes, material defects, and knowledge disposition. Repair that active identity; consumers use it without reconstructing history.
+The controller assesses advice against user purpose, accepted authority, product, and observations. Acceptance uses one `accepted-task-result-v3` with exact executor/review references, current task-authority and product identities, validation outcomes, material defects, and knowledge disposition. Repair that active identity; consumers use it without reconstructing history. Supported v1/v2 reads remain unchanged. Optional writer-owned UTC `started_at`/`accepted_at` observations are unavailable when missing and never gate acceptance.
 
 ## Final workflow review
 
-One distinct auditor advises on coverage, accepted decisions, relevant current tests, material defects, knowledge follow-up, repository facts, and archive readiness. The controller records its closure decision in one `final-workflow-review-v2`. Load `references/assets/orchestration/contract/final-workflow-review-v2.md` for its fields and lifecycle; its explicit final-v1 branch preserves existing reads. Standalone finalization retains its current baseline, archive-ready and knowledge-return requirements. Commit, push, merge, release or installation still needs explicit delivery authority.
+One distinct auditor advises on coverage, accepted decisions, relevant current tests, material defects, knowledge follow-up, repository facts, and archive readiness. The controller records its closure decision in one `final-workflow-review-v2`. Load `references/assets/orchestration/contract/final-workflow-review-v2.md` for its fields and lifecycle; its explicit final-v1 branch preserves existing reads. Standalone finalization retains its current baseline, archive-ready and knowledge-return requirements. User-authorized finalization includes scoped local commits under `rule-work-bundle-repository-boundary`; remote push, PR, merge, release and installation still need separate direction.
 
 ## Grouped settlement and closure
+
+Run `finalize-reviewed-plan` after controller-declared standalone closure. It archives the source specification, plan/phase/task files and every plan-bound result/review, including unaccepted or superseded evidence; a spec consumed by another active plan remains active. These are retained records, not cleanup targets. The lifecycle rule owns mandatory retention: never replace archive operations with file deletion or manual moves, and never purge already-archived records. Temporary worktree/build/cache cleanup is a separate permitted effect.
 
 For an explicitly selected v2 lightweight stage, assess direct advice against the complete current stage product and ordinary spec, then use `settle-lightweight-stage` for the supplied inline outcome. It needs no implementation/final review record, separate final auditor, retained runtime plan or Git-clean gate. Material repair may need fresh affected-closure advice; unchanged observations stay valid. The steps below retain the full-stage procedure and shared group closure.
 
@@ -44,3 +46,5 @@ A started stage that is stopped records blocked/stopped with actual accepted ref
 - [ ] Independent advice informs controller acceptance, never automatic rejection or approval.
 - [ ] Final audit and mechanical finalization do not repeat product review or invent a verdict.
 - [ ] Stage settlement, grouped archive and standalone archive are distinguished; delivery is safe and accepted milestones remain amendable while active.
+- [ ] The owning script archived the complete closed scope, retained pending/grouped records, and preserved all specifications, plan files and evidence.
+- [ ] Authorized finalization persisted scoped source/control-plane changes in local commits, or reported an explicit no-commit instruction, operation-policy restriction or concrete limitation; remote actions were separately authorized.

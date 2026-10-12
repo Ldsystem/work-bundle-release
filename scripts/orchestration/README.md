@@ -24,6 +24,7 @@ python3 scripts/orch.py read-outline --id outline-example
 python3 scripts/orch.py list-outlines
 python3 scripts/orch.py finalize-reviewed-plan --plan-id plan-example --final-review-id final-example
 python3 scripts/orch.py finalize-outline --id outline-example
+python3 scripts/orch.py archive-task-plan --path .work-bundle/runtime/dev-plans/example.md
 ```
 
 Orchestration artifacts resolve from the containing `workspace_root`, including when invoked inside a nested member. Repository inspection, tests, preflight, commits, and CodeGraph remain scoped to each selected member `project_root`. Execution consumes carried specification, plan, and task context and never reads `.work-bundle/knowledge/` or credential values directly.
@@ -46,6 +47,12 @@ Current canonical outputs are stored by family:
 Writers enforce schema, identity, bindings, and canonical location before mutation. The controller's semantic decision after independent advisory review owns product acceptance; indexes and doctor output are regenerable structural observations.
 
 Use `build-implementation-review-candidate`, `write-implementation-review`, `write-accepted-task-result`, and `write-final-workflow-review` for the direct review path. Use `finalize-reviewed-plan` only after the required canonical review artifacts exist. Current final writes/scaffolds use v2; the reader's explicit v1 branch preserves supported existing records.
+
+Finalization retains workflow history. Standalone finalization archives its source specification, complete plan tree and all plan-bound results/reviews, including superseded/unaccepted evidence; a spec still used by another active plan stays active. Group archive remains `finalize-outline`. Lightweight plan files use `archive-task-plan` for byte-preserving movement to `runtime/dev-plans/archived`, without full workflow artifacts. Cleanup may release eligible temporary workspaces/builds/caches, never delete specifications, plans, evidence or their archives. Controllers choose closure; scripts own exact safe movement and disposable projection rebuilding.
+
+User-authorized finalization also authorizes scoped local source/control-plane commits after those record effects, unless explicitly excluded or forbidden by repository policy. The agent uses normal Git to persist owned changes and reports commits/limitations; no automatic permission inference is added to finalizer scripts. Push, PR, merge, release and installation remain separately directed.
+
+Current accepted-result writes/scaffolds use `accepted-task-result-v3`; supported v1/v2 reads and their dependency identities remain unchanged. Optional writer-owned UTC `started_at`/`accepted_at` observations support a wall-clock estimate; missing observations are unavailable and never gate acceptance. The v3 semantic accepted-dependency projection excludes timing, while exact canonical references retain stored-record byte digests.
 
 For optional outline grouping, reserve a normal spec ID in a proposed draft row, write the unchanged ordinary specification, then select/qualify before planning. Plans bind the concrete `source_spec_id` only. Stage settlement records safe delivery and releases bindings with `settled-retained`, leaving canonical group records active. Pending/blocked approved knowledge follow-up does not veto product acceptance or authorized continuation. `finalize-outline` archives exact grouped descendants and latest terminal references after controller-declared completion/stopping, without historical HEAD, review or test replay. Standalone archive prerequisites remain unchanged. Contract details live in `references/assets/orchestration/contract/outline-specification-v1.md` and `final-workflow-review-v2.md`.
 
@@ -79,7 +86,7 @@ python3 scripts/orch.py scaffold --family outline-specification-v1
 python3 scripts/orch.py scaffold --family final-workflow-review-v2 --plan-id plan-example
 ```
 
-The explicit supported scope is `outline-specification-v1`, `outline-specification-v2`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v2`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
+The explicit supported scope is `outline-specification-v1`, `outline-specification-v2`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v3`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
 
 The envelope separates `invocation_inputs` (options for `writer_command`), `semantic_input` (the writer's editable payload), `resolved_context` (read-only canonical reference facts and verified specification source prose), and `script_owned_fields` (fields rejected by that writer's semantic reader). Fill every `<agent-authored-...>` placeholder explicitly, including placeholders for complete arrays/objects, verdicts, and acceptance decisions. Use only the filled `semantic_input` as the writer's JSON/YAML content file. For specifications, use it as Markdown front matter with the filled `semantic_body`. Do not pass the envelope or resolved context as semantic input.
 

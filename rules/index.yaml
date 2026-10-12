@@ -160,6 +160,7 @@ rules:
       - an orchestration task result is accepted, released as a dependency, resumed, finalized, or archived
       - accepted execution authority or its freshness binding is validated for lifecycle progression
       - an accepted grouped stage is settled, reopened for amendment, or consumed by outline archive
+      - an agent finalizes or cleans up orchestration specifications, plans, evidence, or archive directories
     enforcement: must
     load: conditional
     requires: []
@@ -168,6 +169,7 @@ rules:
     applies_when:
       - an orchestration task stores execution evidence or source changes in a repository or workspace control plane
       - historical source validation is bound to repository commits or trees
+      - a user authorizes finalization of WorkBundle work
     enforcement: must
     load: conditional
     requires: []

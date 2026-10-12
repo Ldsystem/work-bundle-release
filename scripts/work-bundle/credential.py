@@ -306,6 +306,118 @@ def list_metadata(workspace_root: Path) -> list[CredentialMetadata]:
     ]
 
 
+INDEX_LOCATOR = Path('.work-bundle/credential-index.yaml')
+INDEX_SCHEMA = Path(__file__).resolve().parents[2] / 'references/credential-index-v1.schema.json'
+
+
+def _index_paths(workspace_root: Path) -> tuple[Path, Path, Path]:
+    """Validate the fixed local projection boundary before protected-store access."""
+    if '..' in workspace_root.parts:
+        _fail('WB_CREDENTIAL_INDEX_DESTINATION_INVALID')
+    root = Path(os.path.abspath(workspace_root.expanduser()))
+    control = root / '.work-bundle'
+    index, ignore, metadata = root / INDEX_LOCATOR, control / '.gitignore', control / 'project.yaml'
+    for path in (root, control, index, ignore, metadata):
+        if classify_path(path) in {PathKind.SYMLINK, PathKind.JUNCTION, PathKind.REPARSE}:
+            _fail('WB_CREDENTIAL_INDEX_LINK_LIKE')
+    if not root.is_dir() or not control.is_dir() or not metadata.is_file():
+        _fail('WB_CREDENTIAL_INDEX_DESTINATION_INVALID')
+    if root.resolve() != root or index.resolve().parent != control.resolve():
+        _fail('WB_CREDENTIAL_INDEX_DESTINATION_INVALID')
+    for path in (index, ignore):
+        if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+            _fail('WB_CREDENTIAL_INDEX_DESTINATION_INVALID')
+    if os.name == 'posix':
+        if control.stat().st_mode & 0o022:
+            _fail('WB_CREDENTIAL_INDEX_DIRECTORY_MODE')
+        if index.exists() and index.stat().st_mode & 0o777 != 0o600:
+            _fail('WB_CREDENTIAL_INDEX_FILE_MODE')
+    repository = subprocess.run(
+        ['git', '-C', str(control), 'rev-parse', '--is-inside-work-tree'],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+    )
+    if repository.returncode == 0:
+        tracked = subprocess.run(
+            ['git', '-C', str(control), 'ls-files', '--error-unmatch', '--', index.name],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+        )
+        if tracked.returncode == 0:
+            _fail('WB_CREDENTIAL_INDEX_TRACKED')
+        if tracked.returncode != 1:
+            _fail('WB_CREDENTIAL_INDEX_IGNORE_CHECK_FAILED')
+    elif repository.returncode != 128:
+        _fail('WB_CREDENTIAL_INDEX_IGNORE_CHECK_FAILED')
+    return root, index, ignore
+
+
+def _index_projection(workspace_id: str, metadata: list[CredentialMetadata]) -> dict[str, object]:
+    return {
+        'schema_version': 1,
+        'workspace_id': workspace_id,
+        'generated_at': datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z'),
+        'entries': [{
+            'id': item.id, 'severity': item.severity, 'operation': item.operation,
+            'credential_kind': item.kind,
+        } for item in metadata],
+    }
+
+
+def _validate_index(data: dict[str, object]) -> None:
+    import jsonschema
+    try:
+        schema = json.loads(INDEX_SCHEMA.read_text(encoding='utf-8'))
+        jsonschema.Draft202012Validator.check_schema(schema)
+        jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(data)
+        # JSON Schema date-time format support may be absent in a minimal runtime.
+        # The maintained schema still supplies the UTC lexical boundary.
+        datetime.fromisoformat(str(data['generated_at']).removesuffix('Z') + '+00:00')
+        identifiers = [entry['id'] for entry in data['entries']]
+        if len(identifiers) != len(set(identifiers)):
+            _fail('WB_CREDENTIAL_INDEX_SCHEMA_INVALID')
+    except Exception:
+        raise CredentialError('WB_CREDENTIAL_INDEX_SCHEMA_INVALID') from None
+
+
+def export_index(workspace_root: Path) -> dict[str, object]:
+    """Explicitly regenerate optional metadata; never authorize credential use."""
+    from control_plane import ControlPlaneError, _atomic_publish, _merged_local_only_gitignore
+    from infrastructure import InfrastructureError, dump_canonical_yaml, load_workspace_metadata
+
+    try:
+        root, index, ignore = _index_paths(workspace_root)
+        try:
+            workspace_id = load_workspace_metadata(root)['workspace']['id']
+        except Exception:
+            raise CredentialError('WB_CREDENTIAL_INDEX_WORKSPACE_INVALID') from None
+        try:
+            metadata = list_metadata(root)
+        except CredentialError:
+            raise
+        except Exception:
+            raise CredentialError('WB_CREDENTIAL_INDEX_SOURCE_INVALID') from None
+        data = _index_projection(workspace_id, metadata)
+        _validate_index(data)
+        # The owning policy merge preserves user text. Last exclusions also defeat
+        # earlier user negations for this explicitly requested local projection.
+        ignored = _merged_local_only_gitignore(ignore.read_text(encoding='utf-8') if ignore.exists() else '')
+        exclusions = '/credential-index.yaml\n/.credential-index.yaml.*\n'
+        if not ignored.endswith(exclusions):
+            ignored += '\n# Optional local credential metadata projection\n' + exclusions
+        rendered = dump_canonical_yaml(data)
+        _index_paths(root)
+        _atomic_publish({ignore: ignored, index: rendered})
+        return {'status': 'exported', 'path': INDEX_LOCATOR.as_posix(), 'entry_count': len(data['entries'])}
+    except CredentialError:
+        raise
+    except ControlPlaneError as error:
+        code = ('WB_CREDENTIAL_INDEX_RECOVERY_REQUIRED'
+                if error.code == 'WB_CONTROL_PLANE_TRANSACTION_RECOVERY_REQUIRED'
+                else 'WB_CREDENTIAL_INDEX_WRITE_FAILED')
+        raise CredentialError(code) from None
+    except (OSError, UnicodeError, InfrastructureError):
+        raise CredentialError('WB_CREDENTIAL_INDEX_WRITE_FAILED') from None
+
+
 def authorize_operation(metadata: CredentialMetadata, target: str, requested: str, authorized: bool) -> None:
     if requested not in _OPERATIONS:
         _fail('WB_CREDENTIAL_OPERATION_INVALID')

@@ -6,7 +6,7 @@ The distinct final auditor gives compact advice on coverage, accepted decisions,
 relevant observations, material defects, knowledge and repository facts; it
 does not repeat product review. Writer success does not decide acceptance.
 
-Catalog v9 selects `final-workflow-review-v2.schema.json` for current writes and
+The maintained catalog selects `final-workflow-review-v2.schema.json` for current writes and
 scaffolds at `.work-bundle/orchestration/review/final/{active|archived}/<plan-id>/<id>.final-workflow-review.yaml`.
 Its explicit final-v1 branch preserves supported existing reads without
 rewriting records. New/repair writes use schema_version 2. Active repairs retain
@@ -56,6 +56,24 @@ Standalone finalization retains its existing archive-ready, knowledge-return
 and current baseline prerequisites. Eligible temporary workspaces use their
 normal cleanup policy; delivery must not depend on retaining a disposable
 worktree as a mandatory snapshot.
+
+Standalone `finalize-reviewed-plan` archives its source specification, complete
+plan tree and every canonical plan-bound result/review, including unaccepted
+and superseded evidence. A specification used by another active plan remains
+active. Accepted references establish the accepted outcome, not the complete
+archive set. Existing archives are retained; finalization/cleanup never deletes
+specifications, plans or orchestration evidence. Script-owned transitions
+preserve historical bytes and rebuild derived indexes, with no new acceptance
+record or product requalification.
+
+User permission to finalize authorizes scoped local source/control-plane commits
+under `rule-work-bundle-repository-boundary`. Reuse valid implementation commits;
+commit accepted implementation before archival where the existing baseline check
+requires it, then persist archive and projection changes. `archive_ready` is the
+controller's scope-level decision, not a state propagated into each artifact.
+Explicit no-commit instructions and repository operation restrictions prevail.
+Report commits or concrete limitations; no extra receipt or product gate is added.
+Remote push, PR, merge, release and installation require separate direction.
 
 At controller-declared outline completion or stopping, `finalize-outline`
 preflights canonical membership, exact terminal references, remaining-stage

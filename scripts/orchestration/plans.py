@@ -1,5 +1,6 @@
 import json
 import subprocess
+import os
 
 from core import *
 from execution_context import (
@@ -39,7 +40,7 @@ from task_ownership import canonical_relative_path
 
 
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
 PLAN_FAMILIES = ("root-plan", "phase", "task")
 PLAN_QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 PLAN_QUALIFICATION_TRANSITIONS = {
@@ -612,6 +613,32 @@ def cmd_archive_plan(args: argparse.Namespace) -> None:
     raise SystemExit(
         "unsupported: use finalize-reviewed-plan with current canonical artifacts"
     )
+
+
+def cmd_archive_task_plan(args: argparse.Namespace) -> None:
+    """Retain an exact lightweight plan; no product or acceptance conclusion."""
+    root = resolve_workspace_root(args)
+    active = root / ".work-bundle/runtime/dev-plans"
+    raw = Path(args.path)
+    source = raw if raw.is_absolute() else root / raw
+    if source.parent != active or source.resolve() != source or source.suffix != ".md":
+        raise SystemExit("Task plan must be an exact Markdown file under runtime/dev-plans")
+    target = active / "archived" / source.name
+    if target.parent.resolve() != target.parent:
+        raise SystemExit("Task plan archive destination is unsafe")
+    if not source.exists() and target.is_file() and not target.is_symlink():
+        print(json.dumps({"status": "already-archived", "path": str(target.relative_to(root))}))
+        return
+    if not source.is_file() or source.is_symlink() or target.exists():
+        raise SystemExit("Task plan source is unavailable or archive destination already exists")
+    content = source.read_bytes()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(source, target)
+    if target.read_bytes() != content:
+        raise SystemExit("Task plan moved but archive integrity check failed (partial effect)")
+    print(json.dumps({"status": "archived", "path": str(target.relative_to(root))}))
+
+
 def _raise_finalization_partial(
     completed_operations: list[dict[str, str]],
     failed_operation: dict[str, str],
@@ -806,7 +833,7 @@ def cmd_amend_task(args: argparse.Namespace) -> None:
 def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     """Mechanically archive one exact accepted current plan and release bindings."""
 
-    from artifact_store import transition_artifact
+    from artifact_store import plan_descendants, transition_artifact
     from review_runtime import CURRENT_CATALOG, validate_final_workflow_chain, _reference
 
     anchors = _plan_anchors(args)
@@ -824,13 +851,14 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     if not isinstance(knowledge, dict) or knowledge.get("status") not in {"completed", "not-needed"}:
         raise SystemExit("Final workflow review knowledge return is not closed")
 
-    plan_rows = [row for row in _index_rows(args, "root-plan") if row.get("id") == args.plan_id]
+    all_plan_rows = _index_rows(args, "root-plan")
+    plan_rows = [row for row in all_plan_rows if row.get("id") == args.plan_id]
     if len(plan_rows) != 1:
         raise SystemExit("Finalization requires one canonical plan identity")
     plan_row = plan_rows[0]
     plan_bindings = _family_bindings("root-plan", plan_row)
     plan_record = _reference(args, "root-plan", str(args.plan_id), plan_bindings)
-    from outlines import require_archive_allowed
+    from outlines import _located_record, require_archive_allowed
     require_archive_allowed(anchors, "root-plan", plan_record["data"])
     current_chain = validate_final_workflow_chain(args, data, finalization=True)
     accepted_records = current_chain["accepted_records"]
@@ -901,6 +929,27 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     transitions.append((CURRENT_CATALOG, "final-workflow-review", str(args.final_review_id), {"plan": str(args.plan_id)}))
     transition_states[("root-plan", str(args.plan_id))] = plan_record["state"]
     transition_states[("final-workflow-review", str(args.final_review_id))] = review["state"]
+    # Acceptance references describe the accepted outcome, not all retained evidence.
+    known = {(family, identity) for _catalog, family, identity, _bindings in transitions}
+    for item in plan_descendants(CURRENT_CATALOG, anchors, {str(args.plan_id)}):
+        key = (item["family"], str(item["data"]["id"]))
+        if key not in known:
+            transitions.append((CURRENT_CATALOG, key[0], key[1], item["bindings"]))
+            transition_states[key] = item["state"]
+            known.add(key)
+    spec_id = str(plan_record["data"]["source_spec_id"])
+    specification = _located_record(workspace_root, "specification", spec_id)
+    if specification is None:
+        raise SystemExit("Finalization source specification is unavailable")
+    # Another active plan still consumes this same canonical specification.
+    retained_specification = any(
+        row["id"] != args.plan_id and row["source_spec_id"] == spec_id
+        and _reference(args, "root-plan", str(row["id"]), _family_bindings("root-plan", row))["state"] == "active"
+        for row in all_plan_rows
+    )
+    if not retained_specification:
+        transitions.append((CURRENT_CATALOG, "specification", spec_id, {}))
+        transition_states[("specification", spec_id)] = specification["state"]
     seen_transitions: set[tuple[str, str]] = set()
     for catalog, family, identity, bindings_for_item in transitions:
         transition_key = (family, identity)
@@ -985,4 +1034,6 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         "plan_id": str(args.plan_id), "final_review_id": str(args.final_review_id),
         "archived": len(results), "released_tasks": released["released"],
     }
+    if retained_specification:
+        result["retained_specification"] = spec_id
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

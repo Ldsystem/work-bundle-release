@@ -52,7 +52,7 @@ SOURCE_ID_RE = re.compile(rf"^{SOURCE_ID_TOKEN}$")
 AUTH_ALIAS_RE = re.compile(r"^AUTH-\d{3}$")
 EXCELLENCE_PROPOSAL_RE = re.compile(r"^EXC-\d+$")
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-PLAN_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+PLAN_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
 SENSITIVE_KEY_RE = re.compile(
     r"(?:^|[_-])(credential_values?|password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)(?:$|[_-])",
     re.IGNORECASE,
@@ -897,6 +897,32 @@ def _read_binding_file(path: Path) -> dict[str, Any]:
     if not isinstance(document, dict):
         raise SystemExit("Task execution binding provenance is invalid")
     return document
+
+
+def task_binding_started_at(control_root: Path, plan_id: str, task_id: str) -> str | None:
+    """Observe creation of the exact current binding without rebuilding history."""
+    try:
+        binding = _read_binding_file(_binding_path(control_root.expanduser().resolve(), plan_id, task_id))
+        if binding.get("plan_id") != plan_id or binding.get("task_id") != task_id:
+            return None
+        ownership = binding.get("ownership")
+        if not isinstance(ownership, dict) or ownership.get("binding_id") != f"binding:{plan_id}:{task_id}":
+            return None
+        history = ownership.get("history")
+        if not isinstance(history, list) or not history or not isinstance(history[0], dict):
+            return None
+        creation = history[0]
+        if creation.get("from") != "active" or creation.get("to") != "active" or creation.get("owner") != task_id:
+            return None
+        timestamp = creation.get("timestamp")
+        if not isinstance(timestamp, str) or re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z", timestamp
+        ) is None:
+            return None
+        _completion_provenance_module()._utc(timestamp, "binding creation timestamp")
+        return timestamp
+    except (OSError, SystemExit, ValueError, TypeError):
+        return None
 
 
 def _iter_task_bindings(control_root: Path) -> list[dict[str, Any]]:

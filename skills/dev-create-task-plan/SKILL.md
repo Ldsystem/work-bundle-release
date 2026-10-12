@@ -9,7 +9,7 @@ Use an accepted task packet when it already supplies sufficient scope and valida
 
 Establish the five-field Truth Basis below after repository preflight. For a new plan without already-qualified stage context, run one bounded `ks-what-is-helpful` query; carry reconciled authority or evidence-backed `none relevant`. An outline-selected lightweight stage consumes its qualified ordinary specification's carried context instead of repeating that retrieval. A material conflict stops the affected work. New as-is observations may extend evidence but cannot silently change purpose, authority, or expected delta.
 
-Keep one disposable file under `.work-bundle/runtime/dev-plans/`; do not import executor results, task-state, review-package, or archive machinery. Choose one Method from `tdd`, `systematic-debugging`, `direct`, or `loop-coding` for the actual change. TDD applies only with a useful regression oracle; when selected, ground, verify intended RED, implement/verify GREEN, then refactor and recheck affected behavior.
+Keep one execution-support file under `.work-bundle/runtime/dev-plans/`; do not import executor results, task-state or review-package machinery. At completion use `scripts/orch.py archive-task-plan --path <exact-workspace-relative-plan.md>` to retain that file under `runtime/dev-plans/archived/`, without new review/closure records. It remains outside semantic authority and version control. Choose one Method from `tdd`, `systematic-debugging`, `direct`, or `loop-coding` for the actual change. TDD applies only with a useful regression oracle; when selected, ground, verify intended RED, implement/verify GREEN, then refactor and recheck affected behavior.
 
 ## Plan
 
@@ -46,7 +46,7 @@ Keep one disposable file under `.work-bundle/runtime/dev-plans/`; do not import 
 2. Make the scoped owning change.
 3. Run essential checks; name optional checks and when they would be needed.
 4. Stop or route the actual failure; state completion conditions.
-5. Commit only when authorized.
+5. When the user authorizes finalization, commit scoped accepted source and control-plane changes under `rule-work-bundle-repository-boundary`; explicit no-commit instructions and repository restrictions still apply. Remote actions require separate direction.
 
 ## Completion evidence
 [Claim, actual observation/command/result, baseline comparison, limits.]
@@ -66,9 +66,14 @@ Read/test paths are evidence anchors; `Files.Modify` is the write envelope. Amen
 
 The lightweight owner resolves one final knowledge disposition: `none` completes without a writer; other approved dispositions use their `ks-*` owner and actual canonical/projection outcome. No heavy closure record or repeated approval is required for settled follow-up.
 
+Follow `rule-work-bundle-lifecycle-authority`: archive a completed standalone ordinary specification through `set-spec-status --id <id> --status archived` only when no active plan still consumes it; the archive script enforces this structural retention. Grouped ordinary specifications stay retained until `finalize-outline`. Do not delete plan files or canonical orchestration evidence as cleanup; archive movement belongs to scripts.
+
+Finish user-authorized finalization by persisting the scoped source/control-plane changes in their local repositories after archive movement and projection updates. Do not commit this ignored runtime plan, protected/local-only data or unrelated dirt. Report commit identities or a concrete limitation; do not ask again for local commit permission already supplied by finalization.
+
 ## Self-check
 
 - [ ] Authority and expected outcome are settled; writes and effects remain bounded.
 - [ ] One plan/packet carries the applicable method, essential checks, and stopping conditions.
 - [ ] Actual observations support the scoped claim and knowledge disposition.
+- [ ] Script-owned archive movement retained the completed plan and applicable canonical records; pending/grouped scope and historical evidence remain intact.
 - [ ] Grouped light work reused qualified context and supplied inline settlement, without a shadow full workflow or Git-clean acceptance gate.

@@ -21,10 +21,10 @@ SUPPORTED_FAMILIES = {
     "task-v3": ("task", "write-task"),
     "executor-result-v2": ("executor-result", "write-executor-result"),
     "implementation-review-v3": ("implementation-review", "write-implementation-review"),
-    "accepted-task-result-v2": ("accepted-task-result", "write-accepted-task-result"),
+    "accepted-task-result-v3": ("accepted-task-result", "write-accepted-task-result"),
     "final-workflow-review-v2": ("final-workflow-review", "write-final-workflow-review"),
 }
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v10.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
 
 
 def _placeholder(field: str) -> str:
@@ -73,9 +73,9 @@ def _structural_fields(family: str) -> set[str]:
     if family == "executor-result":
         from handoffs import STRUCTURAL_FIELDS
         return set(STRUCTURAL_FIELDS)
-    from review_runtime import CURRENT_STRUCTURAL_FIELDS
+    from review_runtime import CURRENT_STRUCTURAL_FIELDS, ACCEPTED_STRUCTURAL_FIELDS
     return (set(CURRENT_STRUCTURAL_FIELDS)
-            | ({"authority_identity"} if family == "accepted-task-result" else set())
+            | (set(ACCEPTED_STRUCTURAL_FIELDS) if family == "accepted-task-result" else set())
             | ({"stage_binding"} if family == "final-workflow-review" else set()))
 
 

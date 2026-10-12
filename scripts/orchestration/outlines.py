@@ -22,7 +22,7 @@ from artifact_store import (
 from core import now_date, rel, resolve_workspace_root
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v10.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
 FAMILY = "outline-specification"
 STRUCTURAL_INPUT_FIELDS = {
     "artifact_type", "schema_version", "id", "title", "purpose", "status",
@@ -205,6 +205,15 @@ def validate_specification_association(anchors: Mapping[str, Path], data: Mappin
         _fail("Outline specification project mismatch", code="outline.project-mismatch")
 
 
+def _require_no_active_specification_consumer(root: Path, specification_id: str) -> None:
+    policy = _policy("root-plan")
+    for item in _scan_candidates(CATALOG_PATH, policy, {"workspace_root": root}, ["active"]):
+        if isinstance(item["data"], dict) and item["data"].get("source_spec_id") == specification_id:
+            if "diagnostic" in item:
+                raise ArtifactError("Invalid active specification consumer", [item["diagnostic"]])
+            _fail("Cannot archive specification while an active plan consumes it", code="specification.active-plan")
+
+
 def require_archive_allowed(anchors: Mapping[str, Path], family: str, data: Mapping[str, Any], *, group_archive_id: str | None = None) -> None:
     """Location retention policy shared by old and current catalog callers."""
     if "workspace_root" not in anchors:
@@ -222,6 +231,8 @@ def require_archive_allowed(anchors: Mapping[str, Path], family: str, data: Mapp
     if not any(_has_specification_reference(item["data"]) for item in candidates):
         if group_archive_id is not None:
             _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
+        if family == "specification":
+            _require_no_active_specification_consumer(root, str(data["id"]))
         return
     if family == "specification":
         spec_id = str(data["id"])
@@ -255,6 +266,8 @@ def require_archive_allowed(anchors: Mapping[str, Path], family: str, data: Mapp
             _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
     elif group_archive_id is not None:
         _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
+    elif family == "specification":
+        _require_no_active_specification_consumer(root, spec_id)
 
 
 def read_outline(args: argparse.Namespace, identity: str | None = None) -> dict[str, Any]:
@@ -567,26 +580,8 @@ def _group_members(root: Path, outline: Mapping[str, Any], outline_record: Mappi
             raise ArtifactError("Invalid grouped plan", [item["diagnostic"]])
         plan_ids.add(item["data"]["id"])
         members.append({**item, "family": "root-plan"})
-    for family in ("phase", "task", "executor-result", "implementation-review", "accepted-task-result", "final-workflow-review"):
-        policy = _policy(family)
-        for plan_id in sorted(plan_ids):
-            scoped = copy.deepcopy(policy)
-            scoped["locator"]["template"] = policy["locator"]["template"].replace("{plan}", plan_id)
-            for item in _scan_candidates(CATALOG_PATH, scoped, anchors, policy["lifecycle"]["states"]):
-                if "diagnostic" in item:
-                    raise ArtifactError("Invalid grouped member", [item["diagnostic"]])
-                if item["data"]["plan_id"] != plan_id:
-                    _fail("Grouped member has a foreign plan binding", code="outline.group-membership")
-                members.append({**item, "family": family})
-    phases = {(item["data"]["plan_id"], item["data"]["id"]) for item in members if item["family"] == "phase"}
-    tasks = {(item["data"]["plan_id"], item["data"]["id"]) for item in members if item["family"] == "task"}
-    for item in members:
-        data = item["data"]
-        if item["family"] == "task" and (data["plan_id"], data["phase_id"]) not in phases:
-            _fail("Grouped task has no canonical parent phase", code="outline.group-membership")
-        if item["family"] in {"executor-result", "accepted-task-result", "implementation-review"} and data.get("task_id") is not None:
-            if (data["plan_id"], data["task_id"]) not in tasks:
-                _fail("Grouped record has no canonical parent task", code="outline.group-membership")
+    from artifact_store import plan_descendants
+    members.extend(plan_descendants(CATALOG_PATH, anchors, plan_ids))
     members.append({**outline_record, "family": FAMILY, "bindings": {}})
     return members
 

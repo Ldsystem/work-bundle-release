@@ -332,6 +332,9 @@ def test_unrelated_malformed_outline_does_not_block_ordinary_archive(tmp_path):
     stray = tmp_path / ".work-bundle/orchestration/outline/active/outline-stray.outline.md"
     stray.parent.mkdir(parents=True)
     stray.write_text("---\n[invalid\n---\n")
+    store.transition_artifact(OLD_CATALOG, "root-plan", {"workspace_root": tmp_path},
+                              identity="plan-stage5", current_state="active", target_state="archived",
+                              bindings={"source_spec": "spec-stage5"})
     result = store.transition_artifact(OLD_CATALOG, "specification", {"workspace_root": tmp_path},
                                       identity="spec-stage5", current_state="active", target_state="archived")
     assert Path(result["path"]).is_file()

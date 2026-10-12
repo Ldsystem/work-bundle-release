@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts/work-bundle'))
@@ -18,6 +19,11 @@ from platform_runtime import PathKind
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _toolkit_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('WB_WORK_BUNDLE_ROOT', str(ROOT))
 
 
 def _canary() -> str:
@@ -476,3 +482,203 @@ def test_dispatcher_lists_metadata_only_from_canonical_yaml(tmp_path: Path) -> N
     assert result.returncode == 0
     assert marker not in result.stdout + result.stderr
     assert 'synthetic' in result.stdout and 'passphrase' in result.stdout
+    assert json.loads(result.stdout) == [{
+        'id': 'synthetic', 'description': 'synthetic test only', 'severity': 'high',
+        'operation': 'read-only', 'kind': 'passphrase', 'targets': ['local'],
+    }]
+    assert not (tmp_path / '.work-bundle/credential-index.yaml').exists()
+
+
+def _index_workspace(root: Path) -> Path:
+    control = root / '.work-bundle'
+    control.mkdir()
+    metadata = {
+        'metadata_version': 4, 'authority': 'canonical',
+        'workspace': {'id': 'wb-synthetic', 'slug': 'synthetic', 'mode': 'single-repository'},
+        'control_plane': {'schema_version': 1, 'repository': {'remote': ''}, 'sync_policy': {'mode': 'manual'}},
+        'source_repositories': [{
+            'id': 'synthetic', 'role': 'source', 'default_branch': 'main',
+            'locator': {'type': 'local', 'value': '.'}, 'workspace_binding': {'type': 'root'},
+            'materialization': {'required': True}, 'operation_policy': 'inherit',
+        }],
+    }
+    (control / 'project.yaml').write_text(yaml.safe_dump(metadata), encoding='utf-8')
+    return control / 'credential-index.yaml'
+
+
+@pytest.mark.parametrize('kind', [
+    'password_file', 'username_password', 'ssh_private_key', 'passphrase',
+    'environment_reference', 'external_secret_reference',
+])
+def test_explicit_index_export_is_closed_and_excludes_all_private_fields(tmp_path: Path, kind: str) -> None:
+    marker = _canary()
+    fields = {
+        'password_file': {'path': marker},
+        'username_password': {'username': marker, 'password': marker},
+        'ssh_private_key': {'private_key_path': marker, 'passphrase': marker},
+        'passphrase': {'passphrase': marker},
+        'environment_reference': {'variable': marker},
+        'external_secret_reference': {'provider': marker, 'reference': marker},
+    }[kind]
+    store = _store(tmp_path, _yaml_entry(kind, fields))
+    index = _index_workspace(tmp_path)
+    (index.parent / '.gitignore').write_text('!credential-index.yaml\n# user text\n', encoding='utf-8')
+    before = store.read_bytes()
+    result = subprocess.run(
+        [sys.executable, 'scripts/wb.py', 'credential-list', '--workspace-root', str(tmp_path), '--export-index'],
+        cwd=ROOT, text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    document = yaml.safe_load(index.read_text(encoding='utf-8'))
+    assert set(document) == {'schema_version', 'workspace_id', 'generated_at', 'entries'}
+    assert document['schema_version'] == 1 and document['workspace_id'] == 'wb-synthetic'
+    assert document['generated_at'].endswith('Z')
+    assert document['entries'] == [{
+        'id': 'synthetic', 'severity': 'high', 'operation': 'read-only', 'credential_kind': kind,
+    }]
+    assert marker not in index.read_text() + result.stdout + result.stderr
+    assert 'synthetic test only' not in index.read_text() + result.stdout
+    assert store.read_bytes() == before
+    assert '# user text' in (index.parent / '.gitignore').read_text()
+    if os.name == 'posix':
+        assert index.stat().st_mode & 0o777 == 0o600
+    subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True, capture_output=True)
+    ignored = subprocess.run(['git', '-C', str(tmp_path), 'check-ignore', '-q', str(index)], check=False)
+    assert ignored.returncode == 0
+
+
+def test_explicit_empty_index_is_distinct_from_missing(tmp_path: Path) -> None:
+    index = _index_workspace(tmp_path)
+    _store(tmp_path, 'version: 1\ncredentials: []\n')
+    assert not index.exists()
+    result = credential_module.export_index(tmp_path)
+    assert result['entry_count'] == 0
+    assert yaml.safe_load(index.read_text())['entries'] == []
+
+
+@pytest.mark.parametrize('invalid', ['extra-field', 'duplicate-id', 'unknown-kind', 'bad-clock'])
+def test_invalid_index_projection_preserves_existing_index_and_ignore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, invalid: str,
+) -> None:
+    index = _index_workspace(tmp_path)
+    index.write_text('previous index\n')
+    index.chmod(0o600)
+    ignore = index.parent / '.gitignore'
+    ignore.write_text('# previous policy\n')
+    _store(tmp_path, 'version: 1\ncredentials: []\n')
+    projection = {
+        'schema_version': 1, 'workspace_id': 'wb-synthetic', 'generated_at': '2026-10-10T00:00:00Z',
+        'entries': [{'id': 'synthetic', 'severity': 'low', 'operation': 'read-only', 'credential_kind': 'passphrase'}],
+    }
+    if invalid == 'extra-field':
+        projection['entries'][0]['description'] = _canary()
+    elif invalid == 'duplicate-id':
+        projection['entries'].append(dict(projection['entries'][0]))
+    elif invalid == 'unknown-kind':
+        projection['entries'][0]['credential_kind'] = 'unsafe'
+    else:
+        projection['generated_at'] = '2026-99-99T00:00:00Z'
+    monkeypatch.setattr(credential_module, '_index_projection', lambda *args: projection)
+    with pytest.raises(CredentialError, match='WB_CREDENTIAL_INDEX_SCHEMA_INVALID'):
+        credential_module.export_index(tmp_path)
+    assert index.read_text() == 'previous index\n'
+    assert ignore.read_text() == '# previous policy\n'
+
+
+@pytest.mark.parametrize('kind', [PathKind.SYMLINK, PathKind.JUNCTION, PathKind.REPARSE])
+@pytest.mark.parametrize('component', ['.work-bundle', 'credential-index.yaml', '.gitignore', 'project.yaml'])
+def test_index_link_like_destinations_refuse_before_store_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: PathKind, component: str,
+) -> None:
+    index = _index_workspace(tmp_path)
+    original = credential_module.classify_path
+    target = index.parent if component == '.work-bundle' else index.parent / component
+    monkeypatch.setattr(credential_module, 'classify_path', lambda path: kind if Path(path) == target else original(path))
+    monkeypatch.setattr(credential_module, 'list_metadata', lambda *args: pytest.fail('protected store was read'))
+    with pytest.raises(CredentialError, match='WB_CREDENTIAL_INDEX_LINK_LIKE'):
+        credential_module.export_index(tmp_path)
+    assert not index.exists()
+
+
+def test_index_atomic_write_failure_restores_old_index_and_ignore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import control_plane
+    index = _index_workspace(tmp_path)
+    index.write_text('old index\n')
+    index.chmod(0o600)
+    ignore = index.parent / '.gitignore'
+    ignore.write_text('# old policy\n')
+    _store(tmp_path, 'version: 1\ncredentials: []\n')
+    original = control_plane._atomic_write
+    def failing_write(path: Path, text: str) -> bool:
+        if path == index:
+            raise OSError('synthetic failure')
+        return original(path, text)
+    monkeypatch.setattr(control_plane, '_atomic_write', failing_write)
+    with pytest.raises(CredentialError, match='WB_CREDENTIAL_INDEX_WRITE_FAILED'):
+        credential_module.export_index(tmp_path)
+    assert index.read_text() == 'old index\n'
+    assert ignore.read_text() == '# old policy\n'
+
+
+def test_index_export_refuses_tracked_destination_and_unsafe_permissions_before_store_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    index = _index_workspace(tmp_path)
+    index.write_text('tracked\n')
+    index.chmod(0o600)
+    subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True, capture_output=True)
+    subprocess.run(['git', '-C', str(tmp_path), 'add', str(index)], check=True, capture_output=True)
+    monkeypatch.setattr(credential_module, 'list_metadata', lambda *args: pytest.fail('protected store was read'))
+    with pytest.raises(CredentialError, match='WB_CREDENTIAL_INDEX_TRACKED'):
+        credential_module.export_index(tmp_path)
+    if os.name == 'posix':
+        index.chmod(0o644)
+        with pytest.raises(CredentialError, match='WB_CREDENTIAL_INDEX_FILE_MODE'):
+            credential_module.export_index(tmp_path)
+
+
+@pytest.mark.parametrize('malformed', ['unknown-field', 'non-scalar-enum'])
+def test_invalid_synthetic_store_export_has_safe_failure_and_no_partial_effect(
+    tmp_path: Path, malformed: str,
+) -> None:
+    marker = _canary()
+    text = _yaml_entry('passphrase', {'passphrase': marker})
+    if malformed == 'unknown-field':
+        text += '    unknown: ' + marker + '\n'
+    else:
+        text = text.replace('severity: high', 'severity: [high]')
+    store = _store(tmp_path, text)
+    index = _index_workspace(tmp_path)
+    index.write_text('old index\n')
+    index.chmod(0o600)
+    result = subprocess.run(
+        [sys.executable, 'scripts/wb.py', 'credential-list', '--workspace-root', str(tmp_path), '--export-index'],
+        cwd=ROOT, text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert set(payload) == {'status', 'failure_code'} and payload['status'] == 'blocked'
+    assert payload['failure_code'].startswith('WB_CREDENTIAL_')
+    assert marker not in result.stdout + result.stderr
+    assert result.stderr == ''
+    assert store.read_text() == text
+    assert index.read_text() == 'old index\n'
+    assert not (index.parent / '.gitignore').exists()
+
+
+def test_index_actual_symlink_and_hardlink_do_not_replace_external_data(tmp_path: Path) -> None:
+    index = _index_workspace(tmp_path)
+    external = tmp_path / 'outside-index'
+    external.write_text('outside data\n')
+    external.chmod(0o600)
+    index.symlink_to(external)
+    with pytest.raises(CredentialError, match='WB_CREDENTIAL_INDEX_LINK_LIKE'):
+        credential_module.export_index(tmp_path)
+    assert external.read_text() == 'outside data\n'
+    index.unlink()
+    os.link(external, index)
+    with pytest.raises(CredentialError, match='WB_CREDENTIAL_INDEX_DESTINATION_INVALID'):
+        credential_module.export_index(tmp_path)
+    assert external.read_text() == 'outside data\n'

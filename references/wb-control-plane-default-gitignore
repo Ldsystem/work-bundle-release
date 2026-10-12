@@ -1,6 +1,8 @@
 # WorkBundle portable control-plane local-only state
 git/
 runtime/
+credential-index.yaml
+.credential-index.yaml.*
 orchestration/execution-state/
 *.secret
 *.key

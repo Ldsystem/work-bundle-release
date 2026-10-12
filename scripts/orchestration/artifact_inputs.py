@@ -12,7 +12,7 @@ from artifact_store import (
     read_yaml_mapping,
 )
 
-SPEC_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+SPEC_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
 
 def _read_structured(path: Path) -> tuple[dict[str, Any], str]:
     raw = path.read_text(encoding="utf-8")

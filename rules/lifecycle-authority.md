@@ -4,6 +4,7 @@ applies_when:
   - an orchestration task result is accepted, released as a dependency, resumed, finalized, or archived
   - accepted execution authority or its freshness binding is validated for lifecycle progression
   - an accepted grouped stage is settled, reopened for amendment, or consumed by outline archive
+  - an agent finalizes or cleans up orchestration specifications, plans, evidence, or archive directories
 enforcement: must
 load: conditional
 requires: []
@@ -23,6 +24,9 @@ Keep accepted execution authority compact and scoped so later lifecycle consumer
 - Make dependency release, phase/plan progression, finalization, resume, and archive consume the compact accepted result plus any current harness observation required by freshness policy.
 - Invalidate acceptance only when a bound authority, source, scope, ownership, validation, review, commit/tree, or freshness identity materially changes.
 - Keep runtime files compact.
+- Retain specifications, plan trees and orchestration evidence after completion, stopping, deprecation or supersession. The controller declares closure; scripts resolve exact membership, preflight destinations, move records to archives without rewriting their bytes, and rebuild disposable indexes.
+- Use `finalize-reviewed-plan` for standalone specification/plan/evidence archive and `finalize-outline` for whole-group archive. Settled grouped stages remain retained until outline closure. A specification still used by another active plan remains active. Archive a completed lightweight task-plan file through `archive-task-plan`; archive any standalone ordinary specification through its lifecycle command.
+- Treat cleanup of temporary worktrees, builds and caches separately from retained workflow history. Archived records remain available; archival is not a later purge step or semantic acceptance of their content.
 - Distinguish settled-retained stage records from runnable tasks and archived records. Settlement releases bindings; it does not make active ordinary specifications/plans or product source immutable. Future roadmap and closure-only edits do not invalidate unaffected concrete acceptance.
 - When an earlier completion claim materially changes, reopen only its stage row as selected/closure null before bounded in-place amendment. Reassess its complete affected authority closure and refresh its full reference or inline light settlement; preserve unaffected siblings and accurate historical observations.
 - Renew only the exact resumed task's released binding under current controller-authorized repair scope, qualified authority, fresh ownership/workspace/baseline and normal safety checks. Do not revive old execution identity or renew siblings; an active foreign binding returns to its owner.
@@ -35,6 +39,7 @@ Keep accepted execution authority compact and scoped so later lifecycle consumer
 - Do not replay transient acceptance evidence after the compact accepted result exists.
 - Do not make status-only lifecycle progression or append-only evidence records create new plan authority, repeat acceptance, or rerun an otherwise current terminal validation.
 - Do not require old worktrees, revision copies, a new acceptance ledger or whole-roadmap requalification for settled-stage continuation, amendment or archive.
+- Do not delete specifications, plan files or orchestration evidence, including already-archived records, to clean the control plane. Do not manually move canonical records or lightweight plan files; use their script-owned archive operation.
 
 ## Validation
 

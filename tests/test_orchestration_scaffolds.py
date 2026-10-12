@@ -16,7 +16,7 @@ from test_orchestration_writer_repair import _case
 
 FAMILIES = (
     "specification-v1", "plan-v1", "phase-v2", "task-v3", "executor-result-v2",
-    "implementation-review-v3", "accepted-task-result-v2", "final-workflow-review-v2",
+    "implementation-review-v3", "accepted-task-result-v3", "final-workflow-review-v2",
 )
 
 
@@ -28,7 +28,7 @@ def _argv(family: str) -> list[str]:
         argv += ["--plan-id", "plan-stage5"]
     if family == "task-v3":
         argv += ["--phase-id", "phase-stage5", "--task-id", "task-new"]
-    if family in {"executor-result-v2", "implementation-review-v3", "accepted-task-result-v2"}:
+    if family in {"executor-result-v2", "implementation-review-v3", "accepted-task-result-v3"}:
         argv += ["--task-id", "task-stage5"]
     return argv
 

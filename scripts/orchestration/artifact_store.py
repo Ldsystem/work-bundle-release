@@ -659,6 +659,36 @@ def transition_artifact(
     return _result(policy, target, moved, moved_bindings, state=target_state, index_effect="not-rebuilt", partial_effect=False)
 
 
+def plan_descendants(
+    catalog_path: Path, anchors: Mapping[str, Path], plan_ids: set[str],
+) -> list[dict[str, Any]]:
+    """Resolve every canonical plan-owned record for retention, not acceptance."""
+    catalog = load_catalog(catalog_path)
+    members: list[dict[str, Any]] = []
+    for family in ("phase", "task", "executor-result", "implementation-review",
+                   "accepted-task-result", "final-workflow-review"):
+        policy = family_policy(catalog, family)
+        for plan_id in sorted(plan_ids):
+            scoped = copy.deepcopy(policy)
+            scoped["locator"]["template"] = policy["locator"]["template"].replace("{plan}", plan_id)
+            for item in _scan_candidates(catalog_path, scoped, anchors, policy["lifecycle"]["states"]):
+                if "diagnostic" in item:
+                    raise ArtifactError("Invalid plan archive member", [item["diagnostic"]])
+                if item["data"]["plan_id"] != plan_id:
+                    _fail("Archive member has a foreign plan binding")
+                members.append({**item, "family": family})
+    phases = {(item["data"]["plan_id"], item["data"]["id"]) for item in members if item["family"] == "phase"}
+    tasks = {(item["data"]["plan_id"], item["data"]["id"]) for item in members if item["family"] == "task"}
+    for item in members:
+        data = item["data"]
+        if item["family"] == "task" and (data["plan_id"], data["phase_id"]) not in phases:
+            _fail("Archive task has no canonical parent phase")
+        if item["family"] in {"executor-result", "accepted-task-result", "implementation-review"} and data.get("task_id") is not None:
+            if (data["plan_id"], data["task_id"]) not in tasks:
+                _fail("Archive record has no canonical parent task")
+    return members
+
+
 def _candidate_pattern(policy: Mapping[str, Any], state: str) -> str:
     template = str(policy["locator"]["template"])
     values = {name: "*" for name in policy["locator"]["variables"]}

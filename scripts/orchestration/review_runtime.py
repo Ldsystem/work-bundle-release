@@ -26,12 +26,17 @@ from review_identity import (
 )
 
 
-CURRENT_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+CURRENT_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
 CURRENT_FAMILIES = {"implementation-review", "accepted-task-result", "final-workflow-review"}
 CURRENT_STRUCTURAL_FIELDS = {
     "artifact_type", "schema_version", "id", "plan_id", "task_id",
     "target_sha256", "product_sha256", "knowledge_action", "date_created", "last_updated",
 }
+ACCEPTED_STRUCTURAL_FIELDS = {"authority_identity", "started_at", "accepted_at"}
+
+
+def _utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def plan_review_identity(root: Path, plan_path: Path, *, content: str | None = None) -> dict[str, Any]:
@@ -88,7 +93,7 @@ def _semantic_input(args: argparse.Namespace, family: str) -> dict[str, Any]:
     data = read_yaml_mapping(Path(str(args.content_file)))
     forbidden = set(CURRENT_STRUCTURAL_FIELDS)
     if family == "accepted-task-result":
-        forbidden.add("authority_identity")
+        forbidden.update(ACCEPTED_STRUCTURAL_FIELDS)
     if family == "final-workflow-review":
         forbidden.add("stage_binding")
     overrides = sorted(forbidden.intersection(data))
@@ -157,6 +162,18 @@ def _document(args: argparse.Namespace, family: str, data: Mapping[str, Any], *,
     }
     if family == "final-workflow-review":
         document.pop("task_id", None)
+    if family == "accepted-task-result":
+        previous = existing["data"] if existing else {}
+        if existing is not None and previous.get("product_identity") == data.get("product_identity"):
+            # Bookkeeping does not invent or advance an acceptance observation.
+            document["started_at"] = previous.get("started_at")
+            document["accepted_at"] = previous.get("accepted_at")
+        else:
+            from execution_context import task_binding_started_at
+            document["started_at"] = task_binding_started_at(
+                _workspace(args), str(args.plan_id), str(args.task_id)
+            )
+            document["accepted_at"] = _utc_now()
     return document
 
 
@@ -363,7 +380,7 @@ def validate_final_workflow_chain(
         if accepted["digest"] != reference.get("sha256"):
             raise SystemExit("Final workflow review accepted-result digest mismatch")
         accepted_data = accepted["data"]
-        if accepted_data.get("schema_version") == 2:
+        if accepted_data.get("schema_version") in {2, 3}:
             current_authority = canonical_task_authority_identity(
                 _workspace(args), str(args.plan_id), task_id, finalization=finalization,
             )

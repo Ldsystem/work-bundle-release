@@ -25,7 +25,7 @@ import review_identity  # noqa: E402
 import review_runtime  # noqa: E402
 
 
-CATALOG = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v9.yaml"
+CATALOG = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
 
 
 def _args(root: Path, **overrides: object) -> argparse.Namespace:
@@ -271,7 +271,7 @@ def _set_primary_dependencies(workspace: Path, dependencies: list[str]) -> None:
 
 def test_current_catalog_registers_exact_stage5_families_and_policies() -> None:
     catalog = load_catalog(CATALOG)
-    assert catalog["catalog_id"] == "artifact-family-catalog-v9"
+    assert catalog["catalog_id"] == "artifact-family-catalog-v11"
     for family in (
         "executor-result",
         "implementation-review",
@@ -294,8 +294,8 @@ def test_current_catalog_registers_exact_stage5_families_and_policies() -> None:
         "path": "implementation-review-v3.schema.json",
     }
     assert family_policy(catalog, "accepted-task-result")["schema"] == {
-        "id": "accepted-task-result-v2",
-        "path": "accepted-task-result-v2.schema.json",
+        "id": "accepted-task-result-v3",
+        "path": "accepted-task-result-v3.schema.json",
     }
 
 
@@ -473,7 +473,7 @@ def test_review_accepted_result_and_final_review_form_compact_current_chain(
     accepted_path = next(workspace.rglob("*.accepted-task-result.yaml"))
     accepted_digest = hashlib.sha256(accepted_path.read_bytes()).hexdigest()
     accepted_stored = yaml.safe_load(accepted_path.read_text(encoding="utf-8"))
-    assert accepted_stored["schema_version"] == 2
+    assert accepted_stored["schema_version"] == 3
     assert accepted_stored["authority_identity"] == _task_authority(workspace)
 
     final_input = _write_yaml(
@@ -1038,8 +1038,9 @@ def test_final_review_writer_rejects_stale_plan_tree_identity_before_write(
     assert not list(workspace.rglob("final-stale-plan.final-workflow-review.yaml"))
 
 
-def test_final_review_rejects_stale_v2_accepted_task_authority(
-    workspace: Path,
+@pytest.mark.parametrize("version", [2, 3])
+def test_final_review_rejects_stale_current_accepted_task_authority(
+    workspace: Path, version: int,
 ) -> None:
     _write_finalization_case(
         workspace, review_required=False, review_reference="none"
@@ -1050,7 +1051,7 @@ def test_final_review_rejects_stale_v2_accepted_task_authority(
         state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
     )
     accepted = dict(accepted_record["data"])
-    accepted["schema_version"] = 2
+    accepted["schema_version"] = version
     accepted["authority_identity"] = _task_authority(workspace)
     accepted_written = write_artifact(
         CATALOG, "accepted-task-result", anchors, accepted, state="active",
@@ -1084,8 +1085,9 @@ def test_final_review_rejects_stale_v2_accepted_task_authority(
         )
 
 
-def test_final_review_preserves_v2_acceptance_after_unrelated_specification_change(
-    workspace: Path,
+@pytest.mark.parametrize("version", [2, 3])
+def test_final_review_preserves_current_acceptance_after_unrelated_specification_change(
+    workspace: Path, version: int,
 ) -> None:
     _write_finalization_case(
         workspace, review_required=False, review_reference="none"
@@ -1096,7 +1098,7 @@ def test_final_review_preserves_v2_acceptance_after_unrelated_specification_chan
         state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
     )
     accepted = dict(accepted_record["data"])
-    accepted["schema_version"] = 2
+    accepted["schema_version"] = version
     accepted["authority_identity"] = _task_authority(workspace)
     accepted_written = write_artifact(
         CATALOG, "accepted-task-result", anchors, accepted, state="active",
@@ -1200,6 +1202,93 @@ def test_finalize_reviewed_plan_verifies_references_clean_git_and_archives(
     plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
     assert list((workspace / ".work-bundle/orchestration/plan/archived").rglob("*.plan.yaml"))
     assert list((workspace / ".work-bundle/orchestration/review/final/archived").rglob("*.final-workflow-review.yaml"))
+
+
+def test_finalizer_preserves_specification_and_all_plan_evidence(workspace: Path) -> None:
+    _write_finalization_case(workspace)
+    anchors = {"workspace_root": workspace}
+    original = read_artifact(CATALOG, "executor-result", anchors, identity="result-stage5",
+                             state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"})
+    earlier = {**original["data"], "id": "result-earlier-attempt"}
+    write_artifact(CATALOG, "executor-result", anchors, earlier, state="superseded",
+                   bindings={"plan": "plan-stage5", "task": "task-stage5"})
+    spec = read_artifact(CATALOG, "specification", anchors, identity="spec-stage5", state="active")
+    foreign = {**spec["data"], "id": "spec-pending-other"}
+    write_artifact(CATALOG, "specification", anchors, foreign, state="active", body=spec["body"])
+    root = workspace / ".work-bundle/orchestration"
+    before = {path.relative_to(root): path.read_bytes() for path in root.rglob("*")
+              if path.is_file() and path.suffix != ".jsonl"}
+
+    plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
+
+    for path, content in before.items():
+        if path.name == "spec-pending-other.spec.md":
+            target = root / path
+        else:
+            parts = list(path.parts)
+            parts = ["archived" if part in {"active", "superseded"} else part for part in parts]
+            target = root.joinpath(*parts)
+        assert target.is_file(), f"Missing retained archive: {target}"
+        assert target.read_bytes() == content
+    assert not (root / "spec/active/spec-stage5.spec.md").exists()
+
+
+def test_finalizer_keeps_spec_consumed_by_another_active_plan(workspace: Path) -> None:
+    _write_finalization_case(workspace)
+    anchors = {"workspace_root": workspace}
+    plan = read_artifact(CATALOG, "root-plan", anchors, identity="plan-stage5", state="active",
+                         bindings={"source_spec": "spec-stage5"})
+    write_artifact(CATALOG, "root-plan", anchors, {**plan["data"], "id": "plan-pending"},
+                   state="active", bindings={"source_spec": "spec-stage5"})
+    plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
+    assert Path(plan["path"]).exists() is False
+    assert (workspace / ".work-bundle/orchestration/spec/active/spec-stage5.spec.md").is_file()
+    assert (workspace / ".work-bundle/orchestration/plan/active/plan-pending.plan.yaml").is_file()
+
+
+def test_specification_archive_refuses_active_plan_before_movement(workspace: Path) -> None:
+    _write_finalization_case(workspace)
+    root = workspace / ".work-bundle/orchestration"
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    with pytest.raises(SystemExit, match="active plan consumes"):
+        artifact_store.transition_artifact(CATALOG, "specification", {"workspace_root": workspace},
+                                           identity="spec-stage5", current_state="active", target_state="archived")
+    assert all(path.read_bytes() == content for path, content in before.items())
+    plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
+    assert (root / "spec/archived/spec-stage5.spec.md").is_file()
+
+
+def test_finalizer_archive_collision_preserves_all_active_bytes(workspace: Path) -> None:
+    _write_finalization_case(workspace)
+    root = workspace / ".work-bundle/orchestration"
+    source = root / "spec/active/spec-stage5.spec.md"
+    target = root / "spec/archived/spec-stage5.spec.md"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(source.read_bytes())
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    with pytest.raises(SystemExit):
+        plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
+    assert all(path.read_bytes() == content for path, content in before.items())
+
+
+def test_archive_task_plan_moves_without_rewriting_and_refuses_collision(workspace: Path) -> None:
+    source = workspace / ".work-bundle/runtime/dev-plans/bounded.md"
+    source.parent.mkdir(parents=True)
+    content = b"# Settled work\n\nObserved result.\n"
+    source.write_bytes(content)
+    args = dispatcher.build_parser().parse_args(["archive-task-plan", "--path", str(source)])
+    args.func(args)
+    target = source.parent / "archived" / source.name
+    assert not source.exists()
+    assert target.read_bytes() == content
+    args.func(args)
+    source.write_bytes(b"A different pending plan\n")
+    with pytest.raises(SystemExit, match="destination already exists"):
+        args.func(args)
+    assert source.read_bytes() == b"A different pending plan\n"
+    assert target.read_bytes() == content
+    with pytest.raises(SystemExit, match="exact Markdown"):
+        plans.cmd_archive_task_plan(_args(workspace, path=str(workspace / "src/current.py")))
 
 
 def test_finalizer_rejects_plan_tree_change_after_final_review(
