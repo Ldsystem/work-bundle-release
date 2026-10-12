@@ -8,3 +8,14 @@ This repository is the WorkBundle toolkit source, not an installed workspace ent
 - Preserve unrelated source and user content. Do not rewrite another task's files or treat another task's source changes as accepted merely because it reports success.
 - Follow the applicable indexed toolkit, global user, and workspace rules for the operation. Resolve toolkit and registry paths through `~/.work-bundle/bootstrap.yaml`; locate a managed workspace from its `.work-bundle/project.yaml` and select the member repository before source work.
 - Never inspect or expose a workspace credential store. A credential requirement goes through `wb-credential-use` with a credential ID and non-secret context.
+
+## Agent-facing references
+
+Follow the indexed `agent-facing-reference-maintenance` rule when changing agent-facing functionality or instructions. Keep this local map current; update affected usage guidance in the same scoped work, without copying procedures here.
+
+- Built-in commands and artifact behavior: `scripts/` and `bin/`; their maintained contracts/catalogs under `references/`, applicable `rules/` bodies, and matching `skills/<name>/SKILL.md` procedures.
+- Rule authoring and discovery: `rules/index.yaml`, `rules/work-bundle/wb-create-rule.md`, `skills/wb-create-rule/SKILL.md`, and `references/wb-create-rule-validation.yaml`.
+- Built-in skill authoring: `skills/wb-create-skill/SKILL.md` and the affected skill's own references and registration.
+- Installed workspace awareness and placement: `references/assets/template/AGENTS.md` and the existing installation owners. This contributor file is not that template.
+
+Package-owned companions and discovery rules in other source repositories remain those repositories' responsibility; request changes from their owners rather than copying them into the toolkit.

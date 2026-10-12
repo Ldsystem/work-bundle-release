@@ -10,6 +10,15 @@ rules:
     enforcement: must
     load: conditional
     requires: []
+  - id: agent-facing-reference-maintenance
+    path: agent-facing-reference-maintenance.md
+    applies_when:
+      - an agent creates, changes or removes a capability exposed through agent tools, commands, skills or workflows
+      - an agent authors or changes a capability-discovery rule, companion skill or other agent usage instructions
+      - an agent creates or updates contributor AGENTS.md guidance for a project with agent-facing capabilities
+    enforcement: must
+    load: conditional
+    requires: []
   - id: ks-context-pack-policy
     path: keep-summarizing/ks-context-pack-policy.md
     applies_when:
