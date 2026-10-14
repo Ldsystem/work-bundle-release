@@ -161,6 +161,16 @@ rules:
     enforcement: must
     load: conditional
     requires: []
+  - id: pattern-first-composition
+    path: pattern-first-composition.md
+    applies_when:
+      - a user requests a software feature, implementation, repair, refactor or business-flow change in a WorkBundle workspace
+      - an agent designs, plans, implements or materially refactors software capabilities or business flows in a WorkBundle workspace
+      - an agent reviews development changes for capability boundaries, reuse, composition or architectural coherence
+    enforcement: must
+    load: conditional
+    requires:
+      - wb-truth-basis-evidence
   - id: rule-work-bundle-lifecycle-authority
     path: lifecycle-authority.md
     applies_when:
@@ -289,6 +299,7 @@ rules:
   - id: wb-truth-basis-evidence
     path: work-bundle/wb-truth-basis-evidence.md
     applies_when:
+      - a user requests investigation, design, implementation or correction of WorkBundle-guided project or workflow behavior
       - an agent begins source, repository, knowledge, or workflow investigation for WorkBundle-guided work
       - an agent plans, debugs, reviews, repairs, refactors, or implements a WorkBundle-guided change
     enforcement: must
