@@ -161,6 +161,62 @@ def test_catalog_has_separate_immutable_infrastructure_families() -> None:
     assert all(item["version"] == 1 for item in catalog["families"].values())
 
 
+@pytest.mark.parametrize("layout", ["root", "composite", "grouped", "escape", "overlap"])
+def test_current_layout_rejects_retired_bindings_but_historical_schema_remains_readable(layout: str) -> None:
+    infrastructure = load_infrastructure()
+    metadata = portable_metadata()
+    binding = metadata["source_repositories"][0]["workspace_binding"]
+    if layout == "root":
+        metadata = portable_metadata(mode="single-repository")
+    elif layout == "composite":
+        metadata["workspace"]["mode"] = "composite"
+        root = portable_metadata(mode="single-repository")["source_repositories"][0]
+        root["id"] = "root"
+        metadata["source_repositories"].append(root)
+        binding["path"] = "source"
+    else:
+        binding["path"] = {"grouped": "sources/source", "escape": "../source", "overlap": ".work-bundle"}[layout]
+    if layout != "escape":
+        infrastructure.validate_infrastructure_document(metadata, family="workspace-project-metadata")
+    with pytest.raises(infrastructure.InfrastructureError, match="current workspace layout") as failure:
+        infrastructure.validate_current_workspace_layout(metadata)
+    assert failure.value.code == "WB_WORKSPACE_LAYOUT_NONCANONICAL"
+
+
+def test_current_layout_allows_direct_sources_and_ignores_internal_and_runtime_trees(tmp_path: Path) -> None:
+    infrastructure = load_infrastructure()
+    config, workspace, member = write_context(tmp_path)
+    (member / "packages/nested").mkdir(parents=True)
+    (workspace / ".work-bundle/runtime/worktrees/execution/source").mkdir(parents=True)
+    infrastructure.resolve_anchor_context(workspace_root=workspace, project_root=member, config_root=config)
+
+
+@pytest.mark.parametrize("actual", ["container-git", "member-link", "control-link", "member-inherited-git", "control-source-common"])
+def test_current_layout_checks_actual_container_and_source_identity(tmp_path: Path, actual: str) -> None:
+    infrastructure = load_infrastructure()
+    config, workspace, member = write_context(tmp_path)
+    if actual == "container-git":
+        subprocess.run(["git", "init", "-q", str(workspace)], check=True)
+    elif actual == "member-link":
+        original = workspace / "elsewhere"
+        member.rename(original)
+        member.symlink_to(original, target_is_directory=True)
+    elif actual == "control-link":
+        control = workspace / ".work-bundle"
+        original = workspace / "control-original"
+        control.rename(original)
+        control.symlink_to(original, target_is_directory=True)
+    elif actual == "member-inherited-git":
+        member.joinpath(".git").rename(workspace / "hidden-source-git")
+        subprocess.run(["git", "init", "-q", str(workspace.parent)], check=True)
+    else:
+        control = workspace / ".work-bundle"
+        control.joinpath(".git").write_text(f"gitdir: {member / '.git'}\n")
+    with pytest.raises(infrastructure.InfrastructureError) as failure:
+        infrastructure.resolve_anchor_context(workspace_root=workspace, config_root=config)
+    assert failure.value.code == "WB_WORKSPACE_LAYOUT_NONCANONICAL"
+
+
 def test_maintained_yaml_equivalence_and_canonical_dump() -> None:
     infrastructure = load_infrastructure()
     inline = infrastructure.parse_yaml_mapping(

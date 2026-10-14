@@ -1,122 +1,42 @@
 id: migrate-to-multi-repository-contract
 status: current
-source_mode: single-repository
-target_mode: multi-repository
-required_inputs:
-  - source_project_root
-  - target_workspace_root
-  - workspace_slug
-  - repository_id
-  - repository_name
-  - working_branch
-  - base_ref
-optional_inputs:
-  - primary_git_origin
-  - additional_repository_origins
-workflow:
-  ordered_stages: [inspect, dry-run, apply]
-  apply_requires_explicit_authority: true
-  dirty_apply_requires_accepted_baseline_id: true
-  registry_publication_after_target_verification: true
-legacy_topology:
-  evidence_sources: [workspace-metadata, bootstrap-resolved-project-registry]
-  single_compatible: in-place-metadata-migration-allowed
-  multiple_repositories: multi-repository-migration-required
-  disagreement: block
-  force_override: forbidden
-  apply_requires_exact_proposal_id: true
+owner: migrate-control-plane
+ordinary_layout:
+  mode: multi-repository
+  workspace_root: nonsource-container
+  control_plane: .work-bundle
+  sources: distinct-direct-named-members
+explicit_inputs:
+  historical_container: metadata-v2-or-v3-upgrade
+  legacy_single: metadata-v2-v3-or-v4-source-equals-workspace
+  composite_grouped_or_other_invalid: refuse-separate-replication-authority
 proposal:
-  git_state:
-    source_repository: separate
-    nested_work_bundle: separate
-  accepted_baseline:
-    evidence_id: required-when-either-source-is-dirty
-    derived_from: [source-head, source-status, nested-head, nested-status]
-copy_policy:
-  include:
-    - .work-bundle
-    - managed-AGENTS-section
-  exclude:
-    - script
-    - credentials/credentials.yaml
-    - transient-caches
-    - unsafe-symlink-targets
-  preserve:
-    - knowledge-git-history
-    - orchestration-state
-    - project-rules
-    - unknown-files
-    - user-authored-AGENTS-content
-    - materially-required-permissions-and-timestamps
-  verification: file-type-content-and-digest
-source_preservation:
-  repository_unchanged: required
-  member_origin_unchanged: required
-  work_bundle_unchanged: required
-  branch_unchanged: required
-  working_tree_unchanged: required
-  registry_entry_unchanged_until_verified: required
-  credential_store_unchanged: required
-  forbidden_operations: [commit, clean, stash, reset, delete, deregister]
-target:
-  script_index_from_reference_template: required
-  empty_protected_credential_store: required
-  workspace_local_git_control: required
-  named_member_worktree: required
-  metadata_version: 3
+  command: migrate-control-plane
+  stages: [inspect, dry-run, exact-accepted-proposal-apply]
+  single_selectors: [member-name, source-owned-entry, retained-entry, execution-runtime-root]
+  facts: [source-root, member-root, moved-and-retained-ownership, workspace-id, repository-id, git-state, affected-runtime-bindings]
+  ambiguous_ownership: refuse
+  dry_run: no-filesystem-or-registry-effects
+  stale_proposal: refuse-before-movement
+single_conversion:
+  source: relocate-existing-git-or-manual-checkout-entries
+  target: same-workspace-container-with-one-direct-source-member
+  retained: [control-plane-store-and-history, workspace-resources, protected-credential-store]
+  preserve: [workspace-and-repository-ids, slug, head, refs, remotes, index, staged-and-unstaged-work, untracked-source, file-types-and-permissions, canonical-records-and-history, user-authored-AGENTS]
+  tracked_retained_resource: refuse-before-effects-no-auto-untracking
+  unsafe_active_binding_or_linked_git_or_lock: refuse-until-owner-settles
+  protected_values: never-read-copy-print-index-or-archive
+publication:
+  prerequisite: target-identity-and-current-layout-validated
+  scope: affected-portable-metadata-device-observations-and-managed-container-AGENTS-awareness
+  awareness: existing-owner-reconciliation-preserving-source-and-user-authored-text
+  false_valid_binding: forbidden
 failure:
-  transaction_record_scope: target-parent/.work-bundle-migration-transactions
-  record_outside_disposable_owned_paths: true
-  record_is_redacted: true
-  false_active_registry_entry: forbidden
-  retry_is_idempotent: true
-  rollback_scope: migration-owned-target-paths-only
-  publication_restore_scope: metadata-and-bootstrap-resolved-registry
-transaction:
-  stages: [copy-authority, workspace-resources, member-provision, final-verification, metadata-publication, registry-publication]
-  final_verification_before_publication:
-    required: [session-start-discovery, member-preflight, workspace-local-git-control, metadata-candidate, registry-candidate, source-preservation]
-  publication:
-    metadata_and_locator_registry: atomic-or-recoverable
-    before_after_digests: required
-    active_member_before_verification: forbidden
-  retry:
-    failed_transaction: repeatable-with-same-accepted-baseline
-    published_transaction: replay-complete-persisted-result-without-writes
-    stable_evidence: [transaction-id, transaction-context, member-binding, validation-results]
-member_provisioning:
-  internal_checkout_state: verified
-  public_success_state: published
-  public_success_requires: [workspace-local-checkout, metadata-member, registry-origin]
-  verified_retry: resume-publication
-  published_retry: replay-without-writes
-  unrelated_non_empty_target: collision
-  legacy_verified_without_record:
-    adoption_requires: [workspace-local-control, exact-origin, exact-repository-id, exact-branch, exact-base-head]
-    rollback_owned: false
-  cleanup:
-    allowed_state: recorded-unpublished-transaction-owned
-    published_member: forbidden
-    unrecorded_path: forbidden
-result:
-  redacted: true
-  required:
-    - source_and_target_roots
-    - copied_inventory_and_digests
-    - skipped_sensitive_and_transient_paths
-    - script_index_validation
-    - agents_merge_status
-    - provisioned_member_bindings
-    - metadata_and_registry_status
-    - source_preservation_checks
-    - transaction_status
-    - validation_results
-    - retry_or_rollback_instructions
-    - separate_source_and_work_bundle_git_state
-    - accepted_baseline_id
-    - validation_results
-    - retry_or_rollback_instructions
-  forbidden:
-    - credential_content
-    - credential_file_content
-    - raw_secret_path_when_sensitive
+  remedy: bounded-owned-inverse-moves-or-exact-partial-effect-report
+  retry: no-duplicate-checkout
+exclusions:
+  - no-composite-or-grouped-converter
+  - no-replacement-remote-clone-reset-stash-checkout-commit-or-history-rewrite
+  - no-bulk-canonical-record-rewrite
+  - no-live-migration-or-replication-without-exact-user-authority
+  - no-automatic-graph-certification-seeding-or-reindex

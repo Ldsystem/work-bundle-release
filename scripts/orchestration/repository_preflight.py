@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import subprocess
 from pathlib import Path
@@ -15,6 +16,14 @@ from core import _infrastructure, resolve_workspace_root
 
 STATUS_COMMAND = ["git", "status", "--porcelain=v1", "--untracked-files=all"]
 TASK_SCOPE_KEYS = ("target_files", "source_files", "references")
+
+
+def _codegraph_module():
+    path = Path(__file__).resolve().parents[1] / 'work-bundle/codegraph.py'
+    spec = importlib.util.spec_from_file_location('_preflight_codegraph', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _run_git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -130,13 +139,11 @@ def _v4_metadata_repository_entries(root: Path, text: str) -> list[dict[str, obj
             entry["project_root"] = project_root
             entry["path"] = project_root
         project_path = Path(project_root).expanduser().resolve() if project_root else None
-        codegraph_present = bool(project_path and (project_path / ".codegraph").is_dir())
-        entry["codegraph"] = {
-            "supported": codegraph_present,
-            "index_present": codegraph_present,
-            "status": "indexed" if codegraph_present else "not-indexed",
-            "reason": "" if codegraph_present else "no-index",
-        }
+        entry["codegraph"] = _codegraph_module().inspect_codegraph(project_path) if project_path else {
+            "supported": False, "index_present": False, "status": "not-indexed", "reason": "source-unmaterialized"}
+        stored_graph = binding.get('codegraph')
+        if isinstance(stored_graph, dict):
+            entry['codegraph']['last_preparation'] = stored_graph
         resolved.append(entry)
     return resolved
 
@@ -213,6 +220,8 @@ def resolve_target_repositories(
     repositories: Iterable[Path] = (),
 ) -> list[dict[str, object]]:
     """Resolve exact repository targets; task scope takes precedence over explicit selectors."""
+    if root.is_symlink():
+        raise SystemExit("WB_WORKSPACE_LAYOUT_NONCANONICAL")
     root = root.resolve()
     task_files = tuple(task_files)
     explicit = [(path, "explicit-repository") for path in repositories]
@@ -491,6 +500,7 @@ def inspect_repository_state(
                 "matched" if expected_head == actual_head else "stale"
             ) if device_observation and expected_head else ("missing" if device_observation else "not-applicable"),
             "codegraph": {
+                **codegraph_metadata,
                 "supported": bool(codegraph_metadata.get("supported")),
                 "index_present": bool(codegraph_metadata.get("index_present")),
                 "actual_index_present": codegraph_index_present,

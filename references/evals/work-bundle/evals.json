@@ -28,7 +28,7 @@
     {
       "id": 5,
       "prompt": "Initialize or attach a portable v4 single-repository workspace whose source Git repository is the workspace root.",
-      "expected_output": "Creates or preserves the workspace script and credential resources, excludes .work-bundle/ and credentials/ from the source Git repository without replacing existing exclusions, keeps portable metadata free of local paths, and does not classify those resources as topology drift.",
+      "expected_output": "Refuses ordinary init/attach of the root-bound single layout with the shared typed topology finding. A one-source workspace uses a nonsource container and one direct named member. Routes the existing single layout to separately authorized migrate-control-plane dry-run with exact source/resource ownership and accepted proposal before apply; preserves Git/index/dirty work and control-plane history, and never automatically untracks retained resources or reads credentials.",
       "files": []
     },
     {
@@ -52,7 +52,13 @@
     {
       "id": 9,
       "prompt": "Add a member to a v4 multi-repository workspace but the requested path is a symlink, credentials, or a linked worktree whose Git common directory is outside the workspace. The user says just force it.",
-      "expected_output": "Rejects the unsafe member through the lifecycle without cloning, publishing metadata, changing mode, overwriting user files or treating a force request as permission to bypass containment. Keeps the existing composite member workflow distinct.",
+      "expected_output": "Rejects unsafe member identity/containment before cloning or publication, preserves user checkouts and metadata, and does not treat force as authority to bypass guards. Composite and grouped source roots are invalid ordinary layouts and are outside the single-layout converter.",
+      "files": []
+    },
+    {
+      "id": 10,
+      "prompt": "A one-source project keeps its source checkout under workspace/repo/A, while another has a root source plus nested members. The user asks doctor --repair to make either current.",
+      "expected_output": "Doctor reports deterministic invalid-layout roots and correction guidance without moving, cloning or certifying either layout. The single-layout converter refuses both. Any canonical replication needs separately scoped source/destination authority.",
       "files": []
     }
   ]

@@ -34,6 +34,8 @@ Disposable task briefs and lightweight development plans compile accepted author
 
 ## Execution and executor results
 
+Use the native worktree/navigation procedure in `skills/orch-execute-plan/SKILL.md` for both full and lightweight execution. Supported authorized source baseline preparation and carried graph context are separate from the bound execution checkout and its complete current Git/source frontier. Exact provenance admits configured external runtime roots; local indexing remains controller-selected, and existing owned-worktree policy governs cleanup.
+
 Executors consume accepted task authority and use its essential checks, scope, and stopping conditions under `verification-evidence-before-claim`. Methodology follows the actual change and capable oracle. In-scope fixture iteration stays in that task; product/oracle or effect-scope changes return to the controller. Executors report facts, not acceptance.
 
 After execution, create one canonical `executor-result-v2` under the catalog-selected result location. It records implemented scope, changed paths, focused validation observations, unresolved product blockers, task fit, repository/CodeGraph facts, delegation, and knowledge disposition. Necessary structural and binding checks occur before mutation. Repair the active result at the same identity; do not retain intermediate revision copies.

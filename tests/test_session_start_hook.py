@@ -78,22 +78,24 @@ def _init_project(tmp_path: Path) -> tuple[Path, Path]:
     generated_config.rename(config_root)
     project = tmp_path / "project"
     project.mkdir()
-    git(project, "init", "-q", "-b", "main")
-    git(project, "config", "user.email", "test@example.com")
-    git(project, "config", "user.name", "Test")
+    source = tmp_path / "source-seed"
+    source.mkdir()
+    git(source, "init", "-q", "-b", "main")
+    git(source, "config", "user.email", "test@example.com")
+    git(source, "config", "user.name", "Test")
     remote = tmp_path / "project.git"
-    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
-    project.joinpath("README.md").write_text("demo\n", encoding="utf-8")
-    git(project, "add", "README.md")
-    git(project, "commit", "-q", "-m", "initial")
-    git(project, "remote", "add", "origin", str(remote))
-    git(project, "push", "-q", "-u", "origin", "main")
+    subprocess.run(["git", "init", "--bare", "-q", "-b", "main", str(remote)], check=True)
+    source.joinpath("README.md").write_text("demo\n", encoding="utf-8")
+    git(source, "add", "README.md")
+    git(source, "commit", "-q", "-m", "initial")
+    git(source, "remote", "add", "origin", str(remote))
+    git(source, "push", "-q", "-u", "origin", "main")
     init = run_wb(
         config_root,
         "init-workspace",
         str(project),
         "--mode",
-        "single-repository",
+        "multi-repository",
         "--slug",
         "demo",
         "--repository",
@@ -101,6 +103,8 @@ def _init_project(tmp_path: Path) -> tuple[Path, Path]:
         "--apply",
     )
     assert init.returncode == 0, init.stdout + init.stderr
+    attach = run_wb(config_root, "attach-workspace", str(project), "--materialize", "missing", "--apply")
+    assert attach.returncode == 0, attach.stdout + attach.stderr
     return config_root, project
 
 
@@ -376,7 +380,7 @@ def test_hook_tolerates_malformed_stdin(tmp_path: Path) -> None:
 
 def test_hook_started_in_deep_child_syncs_only_workspace_agents(tmp_path: Path) -> None:
     config_root, project = _init_project(tmp_path)
-    deep = project / "member-like" / "src" / "feature"
+    deep = project / "source" / "src" / "feature"
     deep.mkdir(parents=True)
 
     result = _run_hook(config_root, json.dumps({"cwd": str(deep)}), cwd=deep)
@@ -385,4 +389,5 @@ def test_hook_started_in_deep_child_syncs_only_workspace_agents(tmp_path: Path) 
     data = json.loads(result.stdout)
     assert data["project_root"] == str(project)
     assert data["agents_status"] == "unchanged"
+    assert not (project / "source" / "AGENTS.md").exists()
     assert not (deep / "AGENTS.md").exists()

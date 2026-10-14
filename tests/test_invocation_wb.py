@@ -61,11 +61,11 @@ def test_native_selection_and_original_output(tmp_path, argv, command, code):
 
 def test_native_parameters_preserve_choices_and_redact_paths(tmp_path):
     result, rows = run_wb(tmp_path, ["init-workspace", str(tmp_path / "target"), "--slug", "example",
-                                    "--mode", "single-repository", "--repository", "source=https://example.com/source.git",
+                                    "--mode", "multi-repository", "--repository", "source=https://example.com/source.git",
                                     "--dry-run"])
     assert result.returncode == 0, result.stderr
     parameters = json.loads(rows[0]["parameters_json"])
-    assert parameters["values"]["mode"] == "single-repository"
+    assert parameters["values"]["mode"] == "multi-repository"
     assert parameters["values"]["dry_run"] is True
     assert parameters["values"]["slug"] == "example"
     assert parameters["values"]["repository"] == "<redacted>"

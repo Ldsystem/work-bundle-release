@@ -7,8 +7,10 @@ from pathlib import Path
 import tempfile
 from typing import Callable
 
+from infrastructure import InfrastructureError, validate_current_workspace_layout
 
-MODES = frozenset({'single-repository', 'multi-repository'})
+
+MODES = frozenset({'multi-repository'})
 
 
 @dataclass(frozen=True)
@@ -20,8 +22,20 @@ class WorkspaceContext:
     def validate(self) -> None:
         if self.mode not in MODES:
             raise ValueError('WB_WORKSPACE_MODE_INVALID')
-        if self.mode == 'single-repository' and self.project_root and self.project_root.resolve() != self.workspace_root.resolve():
+        if self.project_root and (
+            self.project_root.is_symlink()
+            or self.project_root.resolve().parent != self.workspace_root.resolve()
+        ):
             raise ValueError('WB_WORKSPACE_ROOT_CONTRADICTION')
+        try:
+            validate_current_workspace_layout({
+                'workspace': {'mode': self.mode},
+                'source_repositories': [{'id': 'source', 'workspace_binding': {
+                    'type': 'member', 'name': self.project_root.name if self.project_root else 'source',
+                }}],
+            }, workspace_root=self.workspace_root)
+        except InfrastructureError as exc:
+            raise ValueError(exc.code) from exc
 
 
 class WorkspaceTransaction:

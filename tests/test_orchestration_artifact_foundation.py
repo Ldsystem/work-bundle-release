@@ -46,10 +46,11 @@ def isolated_workspace_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     workspace_id = "wb-artifact-foundation"
     control = tmp_path / ".work-bundle"
     control.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "source").mkdir()
     metadata = {
         "metadata_version": 4,
         "authority": "canonical",
-        "workspace": {"id": workspace_id, "slug": "artifact-foundation", "mode": "single-repository"},
+        "workspace": {"id": workspace_id, "slug": "artifact-foundation", "mode": "multi-repository"},
         "control_plane": {
             "schema_version": 1,
             "repository": {"remote": ""},
@@ -61,7 +62,7 @@ def isolated_workspace_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
                 "role": "source",
                 "locator": {"type": "manual", "value": "test-fixture"},
                 "default_branch": "main",
-                "workspace_binding": {"type": "root"},
+                "workspace_binding": {"type": "member", "name": "source"},
                 "materialization": {"required": True},
                 "operation_policy": "inherit",
             }
@@ -84,7 +85,7 @@ def isolated_workspace_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
                 "observed_control_plane_head": "",
                 "repositories": {
                     "source": {
-                        "project_root": str(tmp_path),
+                        "project_root": str(tmp_path / "source"),
                         "checkout_kind": "manual",
                         "observed_branch": "",
                         "observed_head": "",
@@ -553,7 +554,7 @@ def test_public_spec_dispatcher_paths_use_strict_shared_primitives(tmp_path: Pat
 
     def run(*arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [*base, *arguments, "--project-root", str(tmp_path)],
+            [*base, *arguments, "--project-root", str(tmp_path / "source")],
             cwd=REPO_ROOT,
             text=True,
             capture_output=True,

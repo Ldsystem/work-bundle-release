@@ -11,6 +11,9 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ORCHESTRATION = REPO_ROOT / "scripts" / "orchestration"
+loaded_core = sys.modules.get("core")
+if loaded_core is not None and Path(getattr(loaded_core, "__file__", "")).parent != ORCHESTRATION:
+    sys.modules.pop("core", None)
 sys.path.insert(0, str(ORCHESTRATION))
 
 from repository_preflight import (  # noqa: E402

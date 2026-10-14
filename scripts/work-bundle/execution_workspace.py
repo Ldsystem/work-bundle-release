@@ -575,6 +575,22 @@ def workspace_status(
     }
 
 
+def record_codegraph_observation(
+    runtime_root: Path, workspace_id: str, execution_id: str, repository_id: str,
+    *, observation: dict[str, object],
+) -> None:
+    """Update only navigation observations on the exact existing runtime owner."""
+    record = state_path(runtime_root, workspace_id, execution_id, repository_id)
+    state, identity = _read_record(record)
+    if (state['id'] != execution_id or state['repository_id'] != repository_id
+            or state.get('lifecycle_status', 'active') != 'active'
+            or Path(str(state['path'])).resolve() != Path(str(observation['root'])).resolve()
+            or not _identity_matches(state, identity)):
+        raise ExecutionWorkspaceError('WB_EXECUTION_GIT_IDENTITY_MISMATCH')
+    state['codegraph'] = observation
+    _write_state(record, state, identity)
+
+
 def _remove_empty_runtime_parents(record: Path, runtime_root: Path) -> None:
     runtime_root = runtime_root.resolve()
     for candidate in (record.parent, record.parent.parent, record.parent.parent.parent):
@@ -736,7 +752,7 @@ def cmd_execution_workspace(action: str, argv: list[str]) -> int:
         parser.add_argument("--workspace-id", required=True, observation_safe=True)
         parser.add_argument("--execution-id", required=True, observation_safe=True)
         parser.add_argument("--repository-id", required=True, observation_safe=True)
-        parser.add_argument("--branch")
+        parser.add_argument("--branch", help="Required for --kind worktree (the default); optional for --kind existing.")
         parser.add_argument("--created-for", required=True)
         parser.add_argument("--flow-id", observation_safe=True)
         parser.add_argument("--profile", default="default")

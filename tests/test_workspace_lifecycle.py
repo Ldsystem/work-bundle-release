@@ -41,6 +41,19 @@ def test_multi_repository_workspace_context_and_resources(tmp_path: Path) -> Non
         assert (tmp_path / 'credentials/credentials.yaml').stat().st_mode & 0o777 == 0o600
 
 
+def test_workspace_context_refuses_source_containers_and_nondirect_members(tmp_path: Path) -> None:
+    source = tmp_path / 'source'
+    seed(source)
+    WorkspaceContext(tmp_path, 'multi-repository', source).validate()
+    for context in (
+        WorkspaceContext(source, 'single-repository', source),
+        WorkspaceContext(source, 'multi-repository'),
+        WorkspaceContext(tmp_path, 'multi-repository', source / 'packages'),
+    ):
+        with pytest.raises(ValueError):
+            context.validate()
+
+
 def test_two_workspaces_have_independent_git_control(tmp_path: Path) -> None:
     origin = tmp_path / 'origin'
     seed(origin)

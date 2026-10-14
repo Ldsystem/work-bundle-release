@@ -857,6 +857,65 @@ def execution_binding_ownership(
     ).to_dict()
 
 
+def discard_uninstalled_execution_binding_registration(
+    store_root: str | Path,
+    *,
+    ownership: Mapping[str, Any],
+    owner: str,
+    target_kind: str,
+    binding_path: str | Path,
+) -> dict[str, Any]:
+    """Revert only the exact initial registration of an uninstalled task binding.
+
+    The caller owns the failed-installation/orphan decision. This operation
+    verifies its supplied snapshot, the actual canonical binding path, and the
+    two store-owned identity entries; it does not release active lifecycle work.
+    """
+    initial = _validate_ownership_shape(ownership)
+    _identifier(owner, "owner")
+    identity = initial["binding_id"].split(":")
+    if len(identity) != 3 or identity[0] != "binding" or identity[2] != owner:
+        raise CompletionProvenanceError("discard requires an exact task execution binding identity")
+    plan_id, task_id = identity[1:]
+    root = Path(store_root).expanduser().resolve()
+    actual_path = root.parent / "execution" / plan_id / task_id / "execution-binding.json"
+    if Path(binding_path).expanduser().resolve() != actual_path.resolve():
+        raise CompletionProvenanceError("discard requires the canonical task binding path")
+    if (
+        initial["target_kind"] != target_kind
+        or initial["state"] != "active"
+        or initial["original_owner"] != owner or initial["current_owner"] != owner
+        or initial["reason"] != "binding created"
+        or initial["repair_owner"] is not None or initial["rereview_owner"] is not None
+        or initial["releasable"] is not False or len(initial["history"]) != 1
+    ):
+        raise CompletionProvenanceError("discard requires unchanged initial ownership")
+    creation = initial["history"][0]
+    if any(creation[field] != value for field, value in (
+        ("from", "active"), ("to", "active"), ("owner", owner), ("reason", "binding created"),
+    )):
+        raise CompletionProvenanceError("discard requires only the initial creation transition")
+    store = ManagedProvenanceStore(root)
+    with store.locked():
+        if actual_path.exists() or contains_link_like_component(actual_path, anchor=root.parent):
+            raise CompletionProvenanceError("task binding may be installed; registration retained")
+        state = store._read_unlocked()
+        if state["bindings"].get(initial["binding_id"]) != initial:
+            raise CompletionProvenanceError("binding changed concurrently; registration retained")
+        registrations = {
+            initial["binding_id"]: "execution_binding",
+            creation["transition_id"]: "ownership_transition",
+        }
+        if any(state["identities"].get(key) != kind for key, kind in registrations.items()):
+            raise CompletionProvenanceError("initial registration identity kinds do not match")
+        del state["bindings"][initial["binding_id"]]
+        for key in registrations:
+            del state["identities"][key]
+        store._write_unlocked(state)
+    return {"binding_id": initial["binding_id"], "discarded": True,
+            "registration_ids": list(registrations)}
+
+
 def renew_execution_binding_ownership(
     store_root: str | Path,
     *,

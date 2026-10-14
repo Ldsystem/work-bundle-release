@@ -6,6 +6,7 @@ import subprocess
 from core import *
 
 from bootstrap_config import default_toolkit_root
+from codegraph import inspect_codegraph
 from workspace_resources import validate_script_index, _load_yaml
 from infrastructure import (
     InfrastructureError,
@@ -177,7 +178,7 @@ def _source_repository_state(project_root: Path, slug: str | None = None) -> dic
     git_repository = _is_git_repository(resolved)
     branch = _git_branch(resolved) if git_repository else ''
     head = _git_head(resolved) if git_repository else ''
-    codegraph_present = (resolved / '.codegraph').is_dir()
+    graph = inspect_codegraph(resolved)
     return {
         'id': _source_repository_id(repo_slug),
         'path': str(resolved),
@@ -202,15 +203,56 @@ def _source_repository_state(project_root: Path, slug: str | None = None) -> dic
         'operation_policy': 'inherit',
         'baseline_status': 'current' if git_repository and branch and head else ('unborn' if git_repository else 'not-git'),
         'codegraph': {
-            'supported': codegraph_present,
-            'index_present': codegraph_present,
-            'root': str(resolved),
-            'status': 'unknown' if codegraph_present else 'not-indexed',
+            **graph,
+            'capability_reason': graph['reason'],
             'synced_commit_id': '',
             'last_synced_at': '',
-            'reason': '' if codegraph_present else 'no-index',
+            'reason': '' if graph['index_present'] else 'no-index',
         },
     }
+
+
+def ensure_codegraph_excluded(project_root: Path) -> bool:
+    """Preserve authored ignores; append only local generated-state exclusions."""
+    root = project_root.resolve()
+    raw = subprocess.run(['git', '-C', str(root), 'rev-parse', '--path-format=absolute',
+                          '--git-path', 'info/exclude'], capture_output=True, text=True, check=True)
+    path = Path(raw.stdout.strip())
+    if any(part.is_symlink() for part in [path, *path.parents]):
+        raise ValueError('linked-git-exclude')
+    # Git owns ignore semantics. Preserve an authored explicit reinclusion;
+    # lower-precedence info/exclude cannot safely override it.
+    for candidate in ('.codegraph/', '.codegraph/codegraph.db', '.codegraph-local/', '.codegraph-local/codegraph.db'):
+        ignored = subprocess.run(['git', '-C', str(root), 'check-ignore', '-v', '--no-index', candidate],
+                                 capture_output=True, text=True, check=False)
+        rule = ignored.stdout.split('\t', 1)[0].rsplit(':', 1)[-1]
+        if rule.startswith('!'):
+            raise ValueError('authored-generated-reinclusion')
+    current = path.read_text() if path.exists() else ''
+    added = [pattern for pattern in ('.codegraph/', '.codegraph-*/') if pattern not in current.splitlines()]
+    if added:
+        atomic_write_text(path, current + ('\n' if current and not current.endswith('\n') else '') + '\n'.join(added) + '\n')
+    check = subprocess.run(['git', '-C', str(root), 'check-ignore', '.codegraph/codegraph.db'], capture_output=True, check=False)
+    if check.returncode:
+        if added:
+            atomic_write_text(path, current)
+        raise ValueError('generated-state-not-ignored')
+    return bool(added)
+
+
+def record_codegraph_observation(context, observation: dict) -> None:
+    """Publish only this member's graph observation, never refresh Git baselines."""
+    from infrastructure import join_workspace_binding, load_workspace_metadata, resolve_project_registry_path
+    path = resolve_project_registry_path(config_root=context.config_root)
+    document = load_project_registry(config_root=context.config_root)
+    metadata = load_workspace_metadata(context.workspace_root)
+    joined = join_workspace_binding(metadata, document, expected_workspace_root=context.workspace_root)
+    member = joined['repositories'][context.repository_id]
+    if Path(member['project_root']).resolve() != Path(observation['root']).resolve():
+        raise ValueError('graph-observation-root-mismatch')
+    document['device_bindings'][context.workspace_id]['repositories'][context.repository_id]['codegraph'] = observation
+    validate_infrastructure_document(document, family='project-registry')
+    atomic_write_text(path, dump_canonical_yaml(document))
 
 
 def _normalize_agents_template(text: str) -> str:
@@ -1243,7 +1285,11 @@ def cmd_register_project_command(args: list[str]) -> int:
     parser.add_argument("project_root")
     parser.add_argument("--name")
     parsed = parser.parse_args(args)
-    selected_root = Path(parsed.project_root).expanduser().resolve()
+    selected_root = Path(parsed.project_root).expanduser()
+    if selected_root.is_symlink():
+        out({'command': 'register-project', 'status': 'issues-found', 'failure_code': 'WB_WORKSPACE_LAYOUT_NONCANONICAL', 'changed_files': []})
+        return 1
+    selected_root = selected_root.resolve()
     try:
         context = resolve_anchor_context(
             workspace_root=selected_root if (selected_root / '.work-bundle/project.yaml').is_file() else None,
@@ -1379,7 +1425,11 @@ def cmd_doctor_project(args: list[str]) -> int:
     parser.add_argument('--force', action='store_true')
     parser.add_argument('--repair', action='store_true')
     parsed = parser.parse_args(args)
-    selected_root = Path(parsed.project_root).expanduser().resolve()
+    selected_root = Path(parsed.project_root).expanduser()
+    if selected_root.is_symlink():
+        from control_plane import cmd_doctor_workspace
+        return cmd_doctor_workspace([str(selected_root)], command_name="doctor-project")
+    selected_root = selected_root.resolve()
     try:
         context = resolve_anchor_context(
             workspace_root=selected_root if (selected_root / ".work-bundle/project.yaml").is_file() else None,
@@ -1387,7 +1437,7 @@ def cmd_doctor_project(args: list[str]) -> int:
             cwd=selected_root,
         )
     except InfrastructureError as exc:
-        out({'command': 'doctor-project', 'status': 'issues-found', 'failure_code': exc.code, 'changed_files': []})
+        out({'command': 'doctor-project', 'status': 'issues-found', 'failure_code': exc.code, 'diagnostics': [{'failure_code': exc.code, **exc.details}], 'changed_files': []})
         return 1
     workspace_root = context.workspace_root
     version = _yaml_scalar(read(workspace_root / ".work-bundle/project.yaml"), "metadata_version")

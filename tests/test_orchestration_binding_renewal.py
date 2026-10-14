@@ -28,6 +28,29 @@ PLAN, PHASE, TASK = "plan-stage4", "phase-stage4", "task-stage4"
 SCOPE = ["repo-main/src/current.py"]
 
 
+def test_bound_external_runtime_admitted_without_local_index(case):
+    binding = case['binding']
+    target = Path(binding['execution_path'])
+    assert case['root'] not in target.parents
+    assert not (target / '.codegraph').exists()
+    identity = canonical_task_authority_identity(case['root'], PLAN, TASK)
+    metadata = (case['root'] / '.work-bundle/project.yaml').read_bytes()
+    again = ec.create_or_load_task_execution_binding(
+        control_root=case['root'], plan_id=PLAN, task_id=TASK, workspace_id='wb-test',
+        execution_id='old', repository_id='repo-main', runtime_root=case['runtime'], write_scope=SCOPE)
+    assert again['execution_path'] == binding['execution_path']
+    assert again['baseline'] == binding['baseline']
+    # Navigation cache bytes are not task or portable control-plane authority.
+    exclude = Path(git(target, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'))
+    exclude.write_text(exclude.read_text() + '\n.codegraph/\n')
+    cache = target / '.codegraph'
+    cache.mkdir()
+    (cache / 'codegraph.db').write_text('synthetic disposable cache')
+    assert git(target, 'status', '--porcelain') == ''
+    assert canonical_task_authority_identity(case['root'], PLAN, TASK) == identity
+    assert (case['root'] / '.work-bundle/project.yaml').read_bytes() == metadata
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
@@ -286,3 +309,58 @@ def test_partial_workspace_effect_is_reported_without_fabricating_provenance(cas
     assert result["completed_operations"] == ["fresh-workspace-ownership"]
     assert ec._binding_path(case["root"], PLAN, TASK).read_bytes() == before
     assert store.path.read_bytes() == provenance_before
+
+
+def test_binding_overlap_refuses_before_ownership_registration(case):
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    before = store.path.read_bytes()
+    sibling_path = ec._binding_path(case["root"], PLAN, "task-sibling")
+    with pytest.raises(SystemExit, match="mutating sibling"):
+        ec.create_or_load_task_execution_binding(
+            control_root=case["root"], plan_id=PLAN, task_id="task-sibling",
+            workspace_id="wb-test", execution_id="old", repository_id="repo-main",
+            runtime_root=case["runtime"], write_scope=["repo-main/src/sibling.py"],
+        )
+    assert not sibling_path.exists()
+    assert store.path.read_bytes() == before
+
+
+def test_binding_persist_failure_rolls_back_exact_uninstalled_registration(case, monkeypatch):
+    case["prepare"]("sibling", "task-sibling")
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    before = store.path.read_bytes()
+    original = ec._persist_binding
+    def fail(*_args):
+        raise OSError("synthetic binding installation failed")
+    monkeypatch.setattr(ec, "_persist_binding", fail)
+    arguments = dict(control_root=case["root"], plan_id=PLAN, task_id="task-sibling",
+        workspace_id="wb-test", execution_id="sibling", repository_id="repo-main",
+        runtime_root=case["runtime"], write_scope=["repo-main/src/sibling.py"])
+    with pytest.raises(OSError, match="installation failed"):
+        ec.create_or_load_task_execution_binding(**arguments)
+    assert not ec._binding_path(case["root"], PLAN, "task-sibling").exists()
+    assert store.path.read_bytes() == before
+    monkeypatch.setattr(ec, "_persist_binding", original)
+    binding = ec.create_or_load_task_execution_binding(**arguments)
+    assert binding["ownership"]["state"] == "active"
+    assert ec.load_task_execution_binding(case["root"], PLAN, "task-sibling") == binding
+
+
+def test_binding_persist_failure_after_install_retains_truthful_partial_effect(case, monkeypatch):
+    case["prepare"]("sibling", "task-sibling")
+    original = ec._persist_binding
+    def installed_then_failed(binding, root):
+        original(binding, root)
+        raise OSError("synthetic post-install failure")
+    monkeypatch.setattr(ec, "_persist_binding", installed_then_failed)
+    with pytest.raises(SystemExit) as raised:
+        ec.create_or_load_task_execution_binding(
+            control_root=case["root"], plan_id=PLAN, task_id="task-sibling",
+            workspace_id="wb-test", execution_id="sibling", repository_id="repo-main",
+            runtime_root=case["runtime"], write_scope=["repo-main/src/sibling.py"],
+        )
+    result = json.loads(str(raised.value))
+    assert result["status"] == "partial"
+    assert result["binding_path_present"] is True
+    binding = ec.load_task_execution_binding(case["root"], PLAN, "task-sibling")
+    assert binding["ownership"]["state"] == "active"

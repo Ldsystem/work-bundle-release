@@ -11,6 +11,8 @@ Establish the five-field Truth Basis below after repository preflight. For a new
 
 Keep one execution-support file under `.work-bundle/runtime/dev-plans/`; do not import executor results, task-state or review-package machinery. At completion use `scripts/orch.py archive-task-plan --path <exact-workspace-relative-plan.md>` to retain that file under `runtime/dev-plans/archived/`, without new review/closure records. It remains outside semantic authority and version control. Choose one Method from `tdd`, `systematic-debugging`, `direct`, or `loop-coding` for the actual change. TDD applies only with a useful regression oracle; when selected, ground, verify intended RED, implement/verify GREEN, then refactor and recheck affected behavior.
 
+Use the same native worktree/navigation procedure described in `skills/orch-execute-plan/SKILL.md` when isolation is chosen. Collect/prepare a supported authorized source baseline once, carry its root/basis/query context, and inspect complete current bound-worktree/Git deltas. A local index is controller-selected, not required by this lightweight form; use existing provenance/status/terminal/owned-cleanup mechanics.
+
 ## Plan
 
 ```markdown

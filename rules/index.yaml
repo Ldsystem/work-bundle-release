@@ -2,11 +2,9 @@ rules:
   - id: agent-codegraph-first
     path: agent-codegraph-first.md
     applies_when:
-      - the targeted repository root contains `.codegraph/`
-      - task affects source-code files in that targeted repository that CodeGraph indexes with meaningful symbol or relation extraction
-      - task requires source-code browsing, inspection, review, planning, repair, refactor, migration, or editing
-      - task requires locating symbols, files, call chains, dependencies, module boundaries, implementation paths, or impact radius
-      - task is not limited to Markdown rules, skills, references, templates, documentation, or WorkBundle knowledge-only edits
+      - task investigates, plans, reviews, changes, or traces programming source or source templates in a selected repository
+      - task needs symbols, relationships, callers, dependencies, module boundaries, or impact context with meaningful CodeGraph extraction or bounded capability assessment
+      - task handles generated `.codegraph/` state, its current Git tracking, or its presence in repository Git history
     enforcement: must
     load: conditional
     requires: []
@@ -248,7 +246,7 @@ rules:
     path: work-bundle/wb-migrate-to-multi-repository.md
     applies_when:
       - a user requests creation of a metadata-v4 multi-repository workspace
-      - explicit historical metadata-v2 or metadata-v3 migration needs the current proposal-bound transaction
+      - explicit historical container metadata upgrade or legacy single-layout conversion, including metadata v4 single, needs the current proposal-bound transaction
       - a repository is added to an existing metadata-v4 workspace
       - a request names the retired single-to-multi topology producer and needs routing to its current v4 owner
     enforcement: must

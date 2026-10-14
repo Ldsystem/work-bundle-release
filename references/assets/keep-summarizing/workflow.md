@@ -5,26 +5,26 @@
 ```text
 <workspace-root>/
   AGENTS.md
-  script/index.yaml              # multi-repository mode only
-  credentials/credentials.yaml  # multi-repository mode only; excluded from knowledge access
+  script/index.yaml              # workspace utilities, separate from source members
+  credentials/credentials.yaml  # protected and excluded from knowledge access
   <member-project-root>/
   .work-bundle/
-  knowledge/
-    project.yaml
-    notes/
-      <lifecycle-stage>/<leaf perspective tree>
-    open-questions/
-    context-packs/
-    indexes/
-  orchestration/
-    docs/
-    spec/
-    plan/
-    result/
-    review/
+    knowledge/
+      project.yaml
+      notes/
+        <lifecycle-stage>/<leaf perspective tree>
+      open-questions/
+      context-packs/
+      indexes/
+    orchestration/
+      docs/
+      spec/
+      plan/
+      result/
+      review/
 ```
 
-`<workspace-root>/.work-bundle/knowledge/` is the default durable source of truth for one managed workspace. A nested member cwd resolves upward to the containing workspace; source inspection remains scoped to that member `project_root`. Single-repository mode remains current with `workspace_root == project_root`. Legacy knowledge roots are readable only when explicitly selected for migration or read-only intake.
+`<workspace-root>/.work-bundle/knowledge/` is the default durable source of truth for one managed workspace. A nested member cwd resolves upward to the containing workspace; source inspection remains scoped to that member `project_root`. The current workspace is a nonsource container with one or more direct named source members; root-bound single layout is explicit migration input. Legacy knowledge roots are readable only when explicitly selected for migration or read-only intake.
 Executor results and review artifacts live under `.work-bundle/orchestration/result/` and `.work-bundle/orchestration/review/`; they are not durable knowledge.
 
 ## V3 Lifecycle Authority Model
@@ -79,7 +79,7 @@ All implementation methods consume the same Truth Basis: purpose, as-is evidence
 
 For metadata v4, use `<workspace-root>/.work-bundle/project.yaml` as portable project/topology authority and use `device_bindings` in the bootstrap-resolved `project_registry` as device-local materialization and observation authority. Preserve project-metadata ownership of local checkout paths and observations only for explicit metadata-v3 reads and migrations. Use workspace-root `AGENTS.md`, initialized from `references/assets/template/AGENTS.md`, for WorkBundle runtime entry rules.
 
-In both workspace modes, reusable workspace utilities live under singular `<workspace-root>/script/` and are reusable only through `script/index.yaml`; toolkit plural `scripts/` remains separate. The protected credential store lives at `<workspace-root>/credentials/credentials.yaml` in both modes and remains local-only. Never read, index, embed, summarize, copy, or expose it. Credential-backed operations belong to `wb-credential-use`, and only credential IDs plus redacted metadata may cross agent-visible surfaces.
+In the workspace container, reusable workspace utilities live under singular `<workspace-root>/script/` and are reusable only through `script/index.yaml`; toolkit plural `scripts/` remains separate. The protected credential store lives at `<workspace-root>/credentials/credentials.yaml` and remains local-only. Never read, index, embed, summarize, copy, or expose it. Credential-backed operations belong to `wb-credential-use`, and only credential IDs plus redacted metadata may cross agent-visible surfaces.
 
 ## Structural-Value Test
 

@@ -28,6 +28,7 @@ from defects import (
 )
 from credential import CredentialError, export_index, list_metadata
 from execution_workspace import cmd_execution_workspace
+from codegraph import cmd_prepare_codegraph
 from control_plane import (
     cmd_add_workspace_member,
     cmd_attach_deferred_remote,
@@ -73,6 +74,7 @@ COMMAND_ALIASES = {
 def command_routes():
     """The authoritative native route table, including aliases and retired routes."""
     routes = {
+        'prepare-codegraph': cmd_prepare_codegraph,
         'migrate-work-bundle-config': cmd_migrate_work_bundle_config,
         'init-project': cmd_init_project,
         'initialize-project': cmd_init_project,

@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from test_control_plane_v4 import (
-    add_workspace_member_args, config_root, git, init_single_v4, make_remote, run_wb,
+    add_workspace_member_args, config_root, git, init_one_member_v4, make_remote, run_wb,
 )
 
 
@@ -193,7 +193,7 @@ def test_deferred_remote_attach_interruption_rolls_back_and_retry_converges(mult
 
 
 def test_deferred_remote_composite_attach_rejects_external_git_common_dir(tmp_path):
-    config, workspace, remote, _ = init_single_v4(tmp_path / "workspace")
+    config, workspace, remote, _ = init_one_member_v4(tmp_path / "workspace")
     proposal = json.loads(
         run_wb(config, *deferred_args(workspace, default_branch="main-local"), "--dry-run").stdout
     )

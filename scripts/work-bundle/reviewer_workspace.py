@@ -8,6 +8,7 @@ state. It checks only Git/source identity and reviewer independence.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import re
 import subprocess
 from pathlib import Path
@@ -72,6 +73,9 @@ def validate_current_candidate_and_independence(
     raw_manifest = target.get("manifest")
     if not isinstance(raw_manifest, list):
         raise ReviewerWorkspaceError("WB_REVIEW_CURRENT_TARGET_INVALID")
+    spec = importlib.util.spec_from_file_location('_review_codegraph', Path(__file__).with_name('codegraph.py'))
+    graph_policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(graph_policy)
     manifest: list[dict[str, str]] = []
     for raw in raw_manifest:
         if not isinstance(raw, Mapping):
@@ -87,6 +91,8 @@ def validate_current_candidate_and_independence(
         if relative.is_absolute() or not relative.parts or any(part in {"", ".", ".."} for part in relative.parts):
             raise ReviewerWorkspaceError("WB_REVIEW_CURRENT_TARGET_INVALID")
         name = relative.as_posix()
+        if graph_policy.is_generated_graph_path(name):
+            raise ReviewerWorkspaceError('WB_REVIEW_GENERATED_CODEGRAPH_PATH')
         if kind == "commit":
             candidate_commit = commit
             if state != "present":

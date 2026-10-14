@@ -5,7 +5,7 @@ This section identifies a WorkBundle workspace and its rule entry points. Keep u
 ## Locate authority
 
 - `work_bundle_config_root` is `~/.work-bundle/`. Read its `bootstrap.yaml` to resolve `work_bundle_root` (installed toolkit), `project_registry`, and `skill_registry`; do not infer registry paths.
-- Walk upward to the containing `workspace_root/.work-bundle/project.yaml`, including when starting in a member. `workspace_root` owns workspace metadata and rules; the selected member `project_root` owns source inspection and changes. In a single-repository workspace they are the same root. An origin locator is not a writable checkout.
+- Walk upward to the containing `workspace_root/.work-bundle/project.yaml`, including when starting in a member. `workspace_root` owns workspace metadata and rules; the selected member `project_root` owns source inspection and changes. A current workspace is a nonsource container with one or more direct named source members; historical root-bound single layout is explicit migration input. An origin locator is not a writable checkout.
 
 ## Load rules before substantive work
 
@@ -13,7 +13,7 @@ Read these enabled indexes before loading rule bodies or making a substantive so
 
 - Required toolkit: `$work_bundle_root/rules/index.yaml`. If absent, stop and report it.
 - Optional global user: `$work_bundle_config_root/rules/index.yaml`.
-- Optional project: `$workspace_root/.work-bundle/rules/index.yaml` (also `$project_root/.work-bundle/rules/index.yaml` only when both roots are equal).
+- Optional project: `$workspace_root/.work-bundle/rules/index.yaml`; source members do not own a second workspace rule anchor.
 
 An absent optional index means no rules in that scope. Resolve each indexed rule path relative to its own store. A duplicate rule ID across enabled scopes, missing `requires` dependency, or dependency cycle blocks rule loading; report the conflicting IDs, scopes, and paths. A missing selected rule body also blocks the affected operation. Never silently skip an applicable `must` rule.
 
@@ -24,6 +24,8 @@ For selected bodies already read in full, the agent may capture a disposable `ru
 The indexed `wb-truth-basis-evidence` rule applies to investigation, planning, debugging, review, and implementation. Discover it before the first substantive probe; minimal bootstrap to locate metadata and indexes is allowed. A worker with an accepted task packet consumes its carried Truth Basis and task-local obligations. It does not repeat controller-wide knowledge retrieval or reconstruct historical lineage. Controllers own scope, delegation, repair routing, continuation, and acceptance; reviewers give independent advice.
 
 Controllers assess all enabled index triggers and carry the selected rules, dependencies, and task-local loading obligations into accepted worker packets. Workers consume those carried obligations in their bound source scope; they do not repeat controller-wide trigger reconciliation. New task signals or index deltas return applicability reassessment to the responsible agent before continuation under reused bodies.
+
+For programming/source-template investigation, follow indexed `agent-codegraph-first` and `wb-project-context-preflight`: native baseline preparation, carried graph basis and actual execution-root deltas are distinct; an isolated task does not require its own index.
 
 ## Non-deferrable safety
 

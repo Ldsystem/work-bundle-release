@@ -345,6 +345,9 @@ def classify_registered_project(
         result['failure_code'] = 'WB_REGISTRY_LAYOUT_MISSING_WORKSPACE'
         return result
     metadata_path = workspace_root / '.work-bundle' / 'project.yaml'
+    if workspace_root.is_symlink() or metadata_path.parent.is_symlink() or metadata_path.is_symlink():
+        result.update({'classification': 'blocked', 'failure_code': 'WB_CONTROL_PLANE_PATH_LINKED'})
+        return result
     if not metadata_path.is_file():
         result['failure_code'] = 'WB_REGISTRY_LAYOUT_MISSING_WORKSPACE'
         return result
@@ -364,6 +367,15 @@ def classify_registered_project(
     if layout_version not in catalog.layout_supported:
         result['classification'] = 'unsupported'
         result['failure_code'] = 'WB_REGISTRY_LAYOUT_UNSUPPORTED_VERSION'
+        return result
+    from control_plane import ControlPlaneError, _migration_layout
+    try:
+        topology = _migration_layout(workspace_root.resolve(), parse_yaml_mapping(metadata_text, source=str(metadata_path)))
+    except (ControlPlaneError, InfrastructureError) as exc:
+        result.update({'classification': 'blocked', 'failure_code': exc.code, 'blockers': [{'code': exc.code, **exc.details}]})
+        return result
+    if topology == 'single':
+        result.update({'classification': 'conversion-required', 'failure_code': 'WB_CONTROL_PLANE_SINGLE_CONVERSION_REQUIRED', 'registry_layout_status': 'pending', 'blockers': [{'code': 'WB_CONTROL_PLANE_SINGLE_CONVERSION_REQUIRED', 'required_command': 'migrate-control-plane', 'workspace_root': str(workspace_root.resolve()), 'required_action': 'settle explicit entry ownership and accept the direct owner proposal'}]})
         return result
     path = migration_path(layout_version, catalog)
     if path is None:
@@ -410,6 +422,7 @@ def _classify_blockers(
         _proposal,
         _protected_tracked_paths,
         _source_tracks_control_plane,
+        _portable_failures,
     )
     for step in path:
         if step.step_id in {'layout-v2-to-v4', 'layout-v3-to-v4'}:
@@ -427,7 +440,10 @@ def _classify_blockers(
                     'required_command': 'migrate-control-plane',
                 })
             try:
-                _proposal(workspace_root, metadata_text)
+                proposed = _proposal(workspace_root, metadata_text)
+                failures = _portable_failures(str(proposed['rendered']), workspace_root)
+                if failures:
+                    raise ControlPlaneError(failures[0])
             except ControlPlaneError as exc:
                 blockers.append({
                     'code': exc.code,
@@ -525,7 +541,7 @@ def validate_layout_version(workspace_root: Path, expected_version: str) -> list
         return project_failures(inspect_project(workspace_root), strict=False)
     if actual == '4':
         from control_plane import _portable_failures
-        return _portable_failures(metadata_text)
+        return _portable_failures(metadata_text, workspace_root)
     if actual == '2':
         return ['WB_REGISTRY_LAYOUT_VERSION_NOT_TARGET']
     return ['WB_REGISTRY_LAYOUT_UNSUPPORTED_VERSION']
@@ -828,7 +844,7 @@ def migrate_registered_projects(
             )
             results.append(result)
             changed.extend(str(item) for item in result.get('changed_files') or [])
-        failed = [item for item in results if item.get('status') == 'failed']
+        failed = [item for item in results if item.get('status') in {'failed', 'conversion-required'}]
         payload['results'] = results
         payload['changed_files'] = sorted(set(changed))
         payload['status'] = 'issues-found' if failed else 'passed'

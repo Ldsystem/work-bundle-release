@@ -43,7 +43,7 @@ LEGACY_COMMAND_MIGRATIONS = {
 ROLE_NAMES = ['project-manager', 'solution-architect', 'domain-analyst', 'ui-designer', 'frontend-developer', 'backend-developer', 'database-engineer', 'qa-reviewer', 'devops-engineer']
 
 CLI_HELP_EPILOG = '''Canonical consolidated command surface:
-  init-workspace <workspace-root> --slug <slug> --repository <id=remote> --mode <single-repository|multi-repository> (--dry-run|--apply)
+  init-workspace <workspace-root> --slug <slug> --repository <id=remote> --mode multi-repository (--dry-run|--apply)
   show-project [--workspace-root <workspace-root> | --project-root <project-root>]
   validate-project <project-root> --dry-run
   doctor-project <project-root> [--repair] [--force]
@@ -54,7 +54,10 @@ CLI_HELP_EPILOG = '''Canonical consolidated command surface:
   doctor-workspace <workspace-root> [--repair]
   add-workspace-member <workspace-root> --repository-id <id> --remote <observed-url> --name <binding-name> --path <relative-path> --default-branch <branch> (--dry-run|--accepted-proposal-id <id> --apply)
   detach-workspace <workspace-root> --apply
+  prepare-codegraph --project-root <graph-root> [--runtime-root <root> --workspace-id <id> --execution-id <id> --repository-id <id>]
   execution-workspace-prepare --workspace-root <workspace-root> --source-repository <repo> ...
+  Workspace: nonsource container with one or more direct named source members.
+  Navigation: prepared source baseline + actual execution Git/source deltas; local index is controller-selected.
   execution-workspace-status --runtime-root <runtime-root> --workspace-id <id> ...
   execution-workspace-mark-terminal --runtime-root <runtime-root> --workspace-id <id> --status <integrated|discarded|retired> --evidence <reference>
   execution-workspace-cleanup-owned --runtime-root <runtime-root> --workspace-id <id> ...

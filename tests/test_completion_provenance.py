@@ -203,6 +203,61 @@ def test_kernel_ids_are_globally_unique_across_managed_store(tmp_path):
         reuse_observation(store, _request(observation_id="shared-id"), lambda: _result(), now=NOW)
 
 
+def test_uninstalled_registration_discard_preserves_unrelated_ownership(tmp_path):
+    store = ManagedProvenanceStore(tmp_path / ".work-bundle/runtime/completion-provenance")
+    unrelated = FailureOwnershipV1.create(store, "bind-unrelated", "local_project", "other")
+    reuse_observation(store, _request(), _result, now=NOW)
+    before = store.path.read_bytes()
+    ownership = completion_provenance.execution_binding_ownership(
+        store.root, binding_id="binding:plan-001:task-001", target_kind="isolated_worktree", owner="task-001")
+    path = tmp_path / ".work-bundle/runtime/execution/plan-001/task-001/execution-binding.json"
+    result = completion_provenance.discard_uninstalled_execution_binding_registration(
+        store.root, ownership=ownership, owner="task-001", target_kind="isolated_worktree", binding_path=path)
+    assert result["discarded"] is True
+    assert store.path.read_bytes() == before
+    assert resolve_completion_owner(store, unrelated.binding_id) == "other"
+    replacement = completion_provenance.execution_binding_ownership(
+        store.root, binding_id=ownership["binding_id"], target_kind="isolated_worktree", owner="task-001")
+    assert replacement["history"] != ownership["history"]
+
+
+@pytest.mark.parametrize("protected", ["installed", "link", "wrong_path", "wrong_owner", "wrong_kind", "repair", "history", "changed_snapshot", "wrong_registration"])
+def test_uninstalled_registration_discard_refuses_protected_or_changed_registration(tmp_path, protected):
+    store = ManagedProvenanceStore(tmp_path / ".work-bundle/runtime/completion-provenance")
+    binding = FailureOwnershipV1.create(store, "binding:plan-001:task-001", "isolated_worktree", "task-001")
+    ownership = binding.to_dict()
+    path = tmp_path / ".work-bundle/runtime/execution/plan-001/task-001/execution-binding.json"
+    owner, kind = "task-001", "isolated_worktree"
+    if protected in {"installed", "link"}:
+        path.parent.mkdir(parents=True)
+        if protected == "installed":
+            path.write_text(json.dumps({"ownership": ownership}), encoding="utf-8")
+        else:
+            path.symlink_to(path.parent / "absent-binding")
+    if protected == "wrong_path":
+        path = path.with_name("unrelated.json")
+    if protected == "wrong_owner":
+        owner = "other"
+    if protected == "wrong_kind":
+        kind = "git_backed"
+    if protected == "repair":
+        ownership = binding.record_failure("repairer", "repair underway").to_dict()
+    if protected == "history":
+        binding.mark_releasable("task-001")
+    if protected == "changed_snapshot":
+        ownership["reason"] = "changed snapshot"
+    if protected == "wrong_registration":
+        with store.locked():
+            state = store._read_unlocked()
+            state["identities"][ownership["history"][0]["transition_id"]] = "observation"
+            store._write_unlocked(state)
+    before = store.path.read_bytes()
+    with pytest.raises(CompletionProvenanceError):
+        completion_provenance.discard_uninstalled_execution_binding_registration(
+            store.root, ownership=ownership, owner=owner, target_kind=kind, binding_path=path)
+    assert store.path.read_bytes() == before
+
+
 def test_kernel_execution_context_creates_typed_binding_ownership(tmp_path, monkeypatch):
     # Unit-test ownership after the independently tested stage-gate boundary.
     monkeypatch.setattr(execution_context, "_find_plan", lambda *_: (tmp_path / "plan.md", {}))

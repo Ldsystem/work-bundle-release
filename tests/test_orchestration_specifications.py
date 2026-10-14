@@ -266,11 +266,11 @@ def test_current_public_entrypoint_writes_canonical_family(tmp_path: Path) -> No
     control.mkdir()
     (control / "project.yaml").write_text(
         "metadata_version: 4\nauthority: canonical\n"
-        f"workspace: {{id: {workspace_id}, slug: demo, mode: single-repository}}\n"
+        f"workspace: {{id: {workspace_id}, slug: demo, mode: multi-repository}}\n"
         "control_plane: {schema_version: 1, repository: {remote: ''}, sync_policy: {mode: manual}}\n"
         "source_repositories:\n"
         "  - id: source\n    role: source\n    locator: {type: manual, value: fixture}\n"
-        "    default_branch: main\n    workspace_binding: {type: root}\n"
+        "    default_branch: main\n    workspace_binding: {type: member, name: source}\n"
         "    materialization: {required: true}\n    operation_policy: inherit\n",
         encoding="utf-8",
     )
@@ -289,7 +289,7 @@ def test_current_public_entrypoint_writes_canonical_family(tmp_path: Path) -> No
         f"  {workspace_id}:\n    slug: demo\n    workspace_root: {tmp_path}\n"
         f"    control_plane_path: {control}\n    control_plane_remote: ''\n"
         "    observed_control_plane_head: ''\n    repositories:\n      source:\n"
-        f"        project_root: {tmp_path}\n        checkout_kind: manual\n"
+        f"        project_root: {tmp_path / 'source'}\n        checkout_kind: manual\n"
         "        observed_branch: ''\n        observed_head: ''\n        observed_at: '2026-09-19T00:00:00Z'\n        git_common_dir: ''\n",
         encoding="utf-8",
     )

@@ -60,8 +60,10 @@ def _group(root: Path, *, version: int = 1) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def outline_workspace(workspace: Path, monkeypatch) -> None:
-    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda _args: workspace)
+def outline_workspace(request: pytest.FixtureRequest, monkeypatch) -> None:
+    if "workspace" in request.fixturenames:
+        workspace = request.getfixturevalue("workspace")
+        monkeypatch.setattr(outlines, "resolve_workspace_root", lambda _args: workspace)
     monkeypatch.setattr(plans, "rel", lambda path, _args: str(path))
 
 

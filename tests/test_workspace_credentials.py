@@ -494,11 +494,12 @@ def _index_workspace(root: Path) -> Path:
     control.mkdir()
     metadata = {
         'metadata_version': 4, 'authority': 'canonical',
-        'workspace': {'id': 'wb-synthetic', 'slug': 'synthetic', 'mode': 'single-repository'},
+        'workspace': {'id': 'wb-synthetic', 'slug': 'synthetic', 'mode': 'multi-repository'},
         'control_plane': {'schema_version': 1, 'repository': {'remote': ''}, 'sync_policy': {'mode': 'manual'}},
         'source_repositories': [{
             'id': 'synthetic', 'role': 'source', 'default_branch': 'main',
-            'locator': {'type': 'local', 'value': '.'}, 'workspace_binding': {'type': 'root'},
+            'locator': {'type': 'local', 'value': 'synthetic'},
+            'workspace_binding': {'type': 'member', 'name': 'synthetic'},
             'materialization': {'required': True}, 'operation_policy': 'inherit',
         }],
     }

@@ -1051,12 +1051,6 @@ def create_or_load_task_execution_binding(
     state = loaded["execution_workspace_state"]
     identity = loaded["git_identity"]
     target_kind = "isolated_worktree" if state.get("kind") == "worktree" else "git_backed"
-    ownership = _completion_provenance_module().execution_binding_ownership(
-        control_root / ".work-bundle/runtime/completion-provenance",
-        binding_id=f"binding:{plan_id}:{task_id}",
-        target_kind=target_kind,
-        owner=task_id,
-    )
     binding = {
         "plan_id": plan_id,
         "task_id": task_id,
@@ -1070,12 +1064,33 @@ def create_or_load_task_execution_binding(
         "git_identity": identity,
         "write_scope": canonical_write_scope,
         "forbidden_scope": canonical_forbidden_scope,
-        "ownership": ownership,
         "mutating": True,
         "baseline": None,
     }
     _assert_no_overlapping_mutating_siblings(control_root, binding)
-    _persist_binding(binding, control_root)
+    provenance = _completion_provenance_module()
+    store_root = control_root / ".work-bundle/runtime/completion-provenance"
+    binding["ownership"] = provenance.execution_binding_ownership(
+        store_root, binding_id=f"binding:{plan_id}:{task_id}",
+        target_kind=target_kind, owner=task_id,
+    )
+    try:
+        _persist_binding(binding, control_root)
+    except (Exception, SystemExit) as error:
+        try:
+            provenance.discard_uninstalled_execution_binding_registration(
+                store_root, ownership=binding["ownership"], owner=task_id,
+                target_kind=target_kind, binding_path=path,
+            )
+        except (Exception, SystemExit) as rollback_error:
+            raise SystemExit(json.dumps({
+                "status": "partial", "code": "WB_BINDING_CREATION_PARTIAL_EFFECT",
+                "plan_id": plan_id, "task_id": task_id, "execution_id": execution_id,
+                "completed_operations": ["execution-binding-ownership"],
+                "binding_path_present": path.exists() or path.is_symlink(),
+                "error": str(error), "rollback_refusal": str(rollback_error),
+            }, sort_keys=True)) from error
+        raise
     return binding
 
 
@@ -2156,12 +2171,17 @@ def build_implementation_review_candidate(
     )
     if resolved.returncode or resolved.stdout.strip() != commit:
         raise SystemExit(f"Implementation candidate {label} is not a canonical Git commit")
+    graph_spec = importlib.util.spec_from_file_location('_candidate_codegraph', Path(__file__).resolve().parents[1] / 'work-bundle/codegraph.py')
+    graph_policy = importlib.util.module_from_spec(graph_spec)
+    graph_spec.loader.exec_module(graph_policy)
     normalized: list[str] = []
     for raw in changed_paths:
         path = Path(str(raw))
         if path.is_absolute() or not path.parts or any(part in {"", ".", ".."} for part in path.parts):
             raise SystemExit(f"Implementation candidate path is not canonical: {raw}")
         value = path.as_posix()
+        if graph_policy.is_generated_graph_path(value):
+            raise SystemExit(f'WB_REVIEW_GENERATED_CODEGRAPH_PATH: {value}')
         if value in normalized:
             raise SystemExit(f"Implementation candidate path is duplicated: {value}")
         normalized.append(value)

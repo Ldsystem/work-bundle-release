@@ -1,6 +1,6 @@
 ---
 name: wb-initialize-project
-description: Initialize, validate, doctor, or migrate single- and multi-repository WorkBundle workspaces through the current metadata-v4 control-plane commands. Use for workspace creation, attachment, registry/device binding, or explicit historical metadata migration.
+description: Initialize, validate, or doctor canonical WorkBundle containers with one or more direct source members, and explicitly migrate historical container metadata or legacy single layouts through current control-plane commands. Use for workspace creation, attachment, registry/device binding, or explicit historical metadata migration.
 ---
 
 # Initialize a WorkBundle Workspace
@@ -13,7 +13,7 @@ Use the public `scripts/wb.py` entrypoint. It owns its maintained YAML and JSON 
 - Treat `$workspace_root/.work-bundle/project.yaml` metadata v4 as portable project/topology authority for identity, repository topology, canonical remote, branch policy, and operation policy.
 - Treat the matching `device_bindings[workspace_id]` in the bootstrap-resolved project registry as local workspace/member path and observation authority.
 - Keep `work_bundle_config_root`, `workspace_root`, and each selected member `project_root` distinct. A member selector must join to the selected workspace by workspace and repository IDs; never infer authority from a locator path.
-- Use `script/index.yaml` for workspace utility discovery in both repository modes. Discovery does not authorize execution.
+- Use workspace-root `script/index.yaml` for utility discovery, separate from every source member. Discovery does not authorize execution.
 - Discover project rules from `$workspace_root/.work-bundle/rules/index.yaml`.
 - The root `rules/index.yaml` is legacy-only, so preserve it as a legacy artifact only during explicit migration.
 - Follow central `AGENTS.md` index-first discovery and exact-context selected-body reuse; accepted workers consume carried task-local obligations.
@@ -26,19 +26,19 @@ Create current workspaces with:
 The example uses the macOS/Linux `python3` launcher. On Windows, use `py -3.13` or a resolved `python` executable instead.
 
 ```text
-python3 scripts/wb.py init-workspace <workspace-root> --slug <slug> --repository <id=remote> --mode <single-repository|multi-repository> (--dry-run|--apply)
+python3 scripts/wb.py init-workspace <workspace-root> --slug <slug> --repository <id=remote> --mode multi-repository (--dry-run|--apply)
 ```
 
-Attach local materializations with `attach-workspace`, inspect with `show-project`, validate with `validate-project`, and diagnose with `doctor-workspace` or `doctor-project`. These operations consume the same schema-owned metadata-v4 and device-binding join.
+Attach local materializations with `attach-workspace`, inspect with `show-project`, validate with `validate-project`, and diagnose with `doctor-workspace` or `doctor-project`. These operations consume the same metadata-v4/device-binding join and shared current-layout admission. The root is a nonsource container; source members are distinct direct named children, including the one-source case. Root/single/composite/grouped/linked or escaping layouts fail, and doctor repair never converts them.
 
 `init-project` and `initialize-project` are retired and return `WB_CURRENT_INIT_COMMAND_RETIRED`; they must not create metadata v3 or act as producer aliases.
 
-Historical metadata v2/v3 is migration input only:
+Historical metadata and legacy single layout are explicit migration inputs only:
 
-- Use `migrate-control-plane <workspace-root> --dry-run` to produce one proposal for a single workspace.
+- Use `migrate-control-plane <workspace-root> --dry-run` for a legitimate historical container upgrade or legacy single-layout conversion, including v4 single. For single conversion supply settled `--member-name`, repeated `--source-owned-entry` and `--retained-entry` root entries, and any affected `--execution-runtime-root` selectors. The proposal names exact moved/retained ownership; ambiguity refuses rather than guessing.
 - Apply only with the exact accepted proposal ID; publish validated metadata v4 directly without installing an intermediate current v3.
-- Use `migrate-registered-projects` for the registry-wide v2/v3 path.
-- Preserve historical bytes/unknown portable fields where the migration contract allows them. Unsupported versions or ambiguous topology fail before mutation.
+- Use `migrate-registered-projects` for explicit registry selection through its existing accepted plan. It does not authorize a silent sweep or recreate current single mode.
+- Preserve historical bytes/unknown portable fields where the migration contract allows them. Unsupported versions, composite/grouped layouts, unsafe active bindings, collisions/links and tracked retained-resource conflicts fail before mutation. The single converter relocates Git/manual source entries while keeping the control plane/resources in place; it preserves refs/index/staged/unstaged/untracked work and control-plane history/records. No auto-untracking, replacement clone, credential copying or history rewrite.
 
 Agents do not edit the project registry directly and do not change an external repository's Git config. Supply semantic inputs such as `--repository <id=remote>` to the owning public transaction.
 
@@ -46,15 +46,14 @@ Agents do not edit the project registry directly and do not change an external r
 
 Validate schemas, workspace/member containment, branch policy, canonical remotes, device-binding joins, and effect-bearing inputs before writes. Publish project metadata and registry/device bindings atomically or through the existing recoverable transaction. Preserve unrelated registry entries, templates, rules, knowledge, orchestration artifacts, and user-authored AGENTS content.
 
-In both workspace modes, create or preserve `$workspace_root/script/index.yaml`.
-In both workspace modes, create or preserve `$workspace_root/credentials/credentials.yaml`; never read credential values.
+In the workspace container, create or preserve `$workspace_root/script/index.yaml` and the protected `$workspace_root/credentials/credentials.yaml`; never read credential values. Source-internal folders and exact runtime execution trees are not portable workspace members.
 
 Scripts report structural facts and failures only. The acting agent determines whether the created or migrated workspace fulfills the user's purpose; doctor success is not semantic acceptance.
 
 ## Self-check
 
 - Did ordinary creation emit only schema-valid metadata v4 and a matching device binding, with no local path or observation in portable metadata?
-- Are v2/v3 accepted only by explicit migration commands, with retired creation spellings refusing rather than writing legacy state?
+- Does creation use the canonical one-or-many direct-member container, with retired topology refusing? Are historical container upgrades and v2/v3/v4 single conversion admitted only explicitly, preserving source/control-plane state?
 - Did config, workspace, and selected member roots remain distinct, and did every member join by stable IDs without locator/path fallback?
 - Were maintained YAML/schema validation and all effect-bearing checks completed before atomic or recoverable mutation?
 - Did I preserve unrelated files and avoid credential values, Git staging/commit, utility execution, and semantic acceptance claims?

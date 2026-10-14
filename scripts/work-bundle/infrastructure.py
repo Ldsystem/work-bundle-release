@@ -356,6 +356,8 @@ def resolve_workspace_context(
     report_workspace(None)
     selected_project = Path(project_root).expanduser().resolve() if project_root is not None else None
     selected_workspace = Path(workspace_root).expanduser().resolve() if workspace_root is not None else None
+    if workspace_root is not None and Path(workspace_root).expanduser().is_symlink():
+        raise InfrastructureError("WB_WORKSPACE_LAYOUT_NONCANONICAL", "Invalid current workspace layout: linked container")
     current = Path(cwd).expanduser().resolve() if cwd is not None else Path.cwd().resolve()
     inferred = find_workspace_root(selected_project or current)
     if selected_workspace is None:
@@ -414,13 +416,102 @@ def resolve_workspace_context(
 
 
 def load_workspace_metadata(
-    workspace_root: str | Path, *, toolkit_root: str | Path | None = None
+    workspace_root: str | Path, *, toolkit_root: str | Path | None = None,
+    historical: bool = False,
 ) -> dict[str, Any]:
-    return load_infrastructure_document(
+    metadata = load_infrastructure_document(
         Path(workspace_root).expanduser().resolve() / ".work-bundle/project.yaml",
         family="workspace-project-metadata",
         toolkit_root=toolkit_root,
     )
+    if not historical:
+        validate_current_workspace_layout(metadata, workspace_root=workspace_root)
+    return metadata
+
+
+def validate_current_workspace_layout(
+    metadata: Mapping[str, Any], *, workspace_root: str | Path | None = None
+) -> None:
+    """Admit current containers separately from immutable historical schemas.
+
+    Only declared portable members are inspected. Package directories inside a
+    source and execution trees owned by runtime provenance are not members.
+    """
+    def refuse(reason: str, repository_id: str | None = None) -> None:
+        root = Path(workspace_root).expanduser() if workspace_root is not None else None
+        roots = []
+        for repository in metadata.get("source_repositories", []):
+            binding = repository.get("workspace_binding", {})
+            relative = "." if binding.get("type") == "root" else str(binding.get("path", binding.get("name", "")))
+            declared = root / relative if root is not None else Path(relative)
+            actual = ""
+            if root is not None and declared.is_dir():
+                observed = subprocess.run(["git", "-C", str(declared), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+                actual = observed.stdout.strip() if observed.returncode == 0 else ""
+            roots.append({"repository_id": str(repository.get("id", "")), "declared_root": str(declared), "actual_root": actual})
+        raise InfrastructureError(
+            "WB_WORKSPACE_LAYOUT_NONCANONICAL",
+            f"Invalid current workspace layout: {reason}",
+            details={"reason": reason, "declared_mode": metadata.get("workspace", {}).get("mode"), "workspace_root": str(root) if root is not None else None, "roots": roots, "required_command": "migrate-control-plane" if metadata.get("workspace", {}).get("mode") == "single-repository" else None, "required_action": "explicit legacy-single conversion" if metadata.get("workspace", {}).get("mode") == "single-repository" else "separately authorized canonical replication", **({"repository_id": repository_id} if repository_id else {})},
+        )
+
+    workspace = metadata.get("workspace", {})
+    repositories = metadata.get("source_repositories", [])
+    if workspace.get("mode") != "multi-repository" or not repositories:
+        refuse("a nonsource container with one or more direct source members is required")
+    names: set[str] = set()
+    paths: set[str] = set()
+    members: list[tuple[str, str]] = []
+    for repository in repositories:
+        repository_id = str(repository.get("id") or "")
+        binding = repository.get("workspace_binding", {})
+        name = binding.get("name")
+        path = binding.get("path", name)
+        for segment in (name, path):
+            if (
+                not isinstance(segment, str) or not segment
+                or segment in {".", "..", ".git", ".work-bundle", "script", "credentials", "AGENTS.md"}
+                or "/" in segment or "\\" in segment
+                or Path(segment).is_absolute()
+            ):
+                refuse("source names and paths must be direct nonreserved children", repository_id)
+        if binding.get("type") != "member" or name in names or path in paths:
+            refuse("source bindings must be unique named members", repository_id)
+        names.add(name)
+        paths.add(path)
+        members.append((repository_id, path))
+    if workspace_root is None:
+        return
+    raw_root = Path(workspace_root).expanduser()
+    if raw_root.is_symlink():
+        refuse("the container cannot be a symbolic link")
+    root = raw_root.resolve()
+    control = root / ".work-bundle"
+    if control.is_symlink():
+        refuse("the control plane cannot be a symbolic link")
+
+    def git_value(path: Path, *args: str) -> str:
+        if not path.is_dir():
+            return ""
+        result = subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, check=False)
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    if (root / ".git").exists() or git_value(root, "rev-parse", "--show-toplevel"):
+        refuse("the container must not be a source checkout")
+    control_common = git_value(control, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    control_top = git_value(control, "rev-parse", "--show-toplevel")
+    if control_top and Path(control_top).resolve() != control:
+        refuse("the control plane must have an independent Git identity")
+    for repository_id, segment in members:
+        member = root / segment
+        if member.is_symlink() or member.resolve().parent != root:
+            refuse("source members cannot be linked or escape the container", repository_id)
+        actual_top = git_value(member, "rev-parse", "--show-toplevel")
+        if actual_top and Path(actual_top).resolve() != member:
+            refuse("a member directory cannot inherit another checkout", repository_id)
+        common = git_value(member, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if common and control_common and Path(common).resolve() == Path(control_common).resolve():
+            refuse("source and control plane cannot share a Git common directory", repository_id)
 
 
 def _is_within(path: Path, root: Path) -> bool:
@@ -455,6 +546,7 @@ def join_workspace_binding(
             "The device binding slug contradicts portable workspace metadata",
         )
     actual_workspace = Path(str(binding.get("workspace_root", ""))).expanduser().resolve()
+    validate_current_workspace_layout(metadata, workspace_root=actual_workspace)
     if expected_workspace_root is not None and actual_workspace != Path(expected_workspace_root).expanduser().resolve():
         raise InfrastructureError(
             "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
@@ -471,7 +563,6 @@ def join_workspace_binding(
             "Device binding contains repositories absent from portable metadata",
         )
     normalized_repositories: dict[str, dict[str, Any]] = {}
-    mode = workspace.get("mode") if isinstance(workspace, Mapping) else None
     for repository in portable_repositories:
         repository_id = repository.get("id") if isinstance(repository, Mapping) else None
         local = bound_repositories.get(repository_id)
@@ -487,14 +578,12 @@ def join_workspace_binding(
                     f"No device binding exists for repository {repository_id!r}",
                 )
             continue
-        project_root = Path(str(local.get("project_root", ""))).expanduser().resolve()
+        raw_project_root = Path(str(local.get("project_root", ""))).expanduser()
+        if raw_project_root.is_symlink():
+            raise InfrastructureError("WB_WORKSPACE_LAYOUT_NONCANONICAL", "Invalid current workspace layout: linked device binding")
+        project_root = raw_project_root.resolve()
         portable_binding = repository.get("workspace_binding", {})
-        root_binding = portable_binding.get("type") == "root"
-        expected_project_root = (
-            actual_workspace
-            if root_binding or mode == "single-repository"
-            else (actual_workspace / str(portable_binding.get("path") or portable_binding.get("name") or "")).resolve()
-        )
+        expected_project_root = (actual_workspace / str(portable_binding.get("path") or portable_binding.get("name") or "")).resolve()
         if project_root != expected_project_root:
             raise InfrastructureError(
                 "WB_INFRASTRUCTURE_PROJECT_ROOT_ESCAPE",
@@ -567,6 +656,8 @@ def resolve_anchor_context(
     report_workspace(None)
     selected_project = Path(project_root).expanduser().resolve() if project_root is not None else None
     selected_workspace = Path(workspace_root).expanduser().resolve() if workspace_root is not None else None
+    if workspace_root is not None and Path(workspace_root).expanduser().is_symlink():
+        raise InfrastructureError("WB_WORKSPACE_LAYOUT_NONCANONICAL", "Invalid current workspace layout: linked container")
     current = Path(cwd).expanduser().resolve() if cwd is not None else Path.cwd().resolve()
     inferred = find_workspace_root(selected_project or current)
     if selected_workspace is None:

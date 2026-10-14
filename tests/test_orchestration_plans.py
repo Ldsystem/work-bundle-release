@@ -925,11 +925,11 @@ def test_public_entrypoint_writes_and_lists_canonical_plan_tree(tmp_path: Path) 
     control.mkdir()
     (control / "project.yaml").write_text(
         "metadata_version: 4\nauthority: canonical\n"
-        f"workspace: {{id: {workspace_id}, slug: stage4, mode: single-repository}}\n"
+        f"workspace: {{id: {workspace_id}, slug: stage4, mode: multi-repository}}\n"
         "control_plane: {schema_version: 1, repository: {remote: ''}, sync_policy: {mode: manual}}\n"
         "source_repositories:\n"
         "  - id: source\n    role: source\n    locator: {type: manual, value: fixture}\n"
-        "    default_branch: main\n    workspace_binding: {type: root}\n"
+        "    default_branch: main\n    workspace_binding: {type: member, name: source}\n"
         "    materialization: {required: true}\n    operation_policy: inherit\n",
         encoding="utf-8",
     )
@@ -948,7 +948,7 @@ def test_public_entrypoint_writes_and_lists_canonical_plan_tree(tmp_path: Path) 
         f"  {workspace_id}:\n    slug: stage4\n    workspace_root: {tmp_path}\n"
         f"    control_plane_path: {control}\n    control_plane_remote: ''\n"
         "    observed_control_plane_head: ''\n    repositories:\n      source:\n"
-        f"        project_root: {tmp_path}\n        checkout_kind: manual\n"
+        f"        project_root: {tmp_path / 'source'}\n        checkout_kind: manual\n"
         "        observed_branch: ''\n        observed_head: ''\n"
         "        observed_at: '2099-01-01T00:00:00Z'\n        git_common_dir: ''\n",
         encoding="utf-8",

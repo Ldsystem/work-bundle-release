@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -142,6 +143,9 @@ def project_block(slug: str, workspace: Path, repo_id: str, remote: str, extra: 
         REPO_ID=repo_id,
         REMOTE=remote,
     )
+    member = workspace / repo_id
+    if (member / ".git").is_dir():
+        rendered = rendered.replace(f"path: {workspace}\n", f"path: {member}\n")
     start = rendered.index("  - slug:")
     end = rendered.index("device_bindings:")
     block = rendered[start:end].rstrip()
@@ -172,7 +176,7 @@ def write_registry(config: Path, blocks: list[str], *, schema: str | None = None
 
 
 def prepare_workspace(
-    tmp_path: Path, name: str, layout: str, *, slug: str | None = None
+    tmp_path: Path, name: str, layout: str, *, slug: str | None = None, canonical: bool = True
 ) -> tuple[Path, Path, str, str]:
     workspace = tmp_path / name
     remote = tmp_path / f"{name}.git"
@@ -189,6 +193,24 @@ def prepare_workspace(
         SLUG=workspace_slug,
         WORKSPACE_ID=f"wb-{workspace_slug}",
     )
+    if canonical:
+        member = workspace / repo_id
+        member.mkdir()
+        for entry in (".git", ".gitignore", "README.md"):
+            (workspace / entry).rename(member / entry)
+        metadata = workspace / ".work-bundle/project.yaml"
+        document = yaml.safe_load(metadata.read_text())
+        version = document.get("metadata_version")
+        if version == 2:
+            document["project_root"] = str(member)
+        elif version == 3:
+            document.update({"workspace_mode": "multi-repository", "project_root": str(member)})
+            for repository in document["source_repositories"]:
+                repository.update({"project_root": str(member), "git_control_root": str(member / ".git"), "checkout_kind": "local-project"})
+        elif version == 4:
+            document["workspace"]["mode"] = "multi-repository"
+            document["source_repositories"][0]["workspace_binding"] = {"type": "member", "name": repo_id}
+        metadata.write_text(yaml.safe_dump(document), encoding="utf-8")
     return workspace, remote, head, repo_id
 
 
@@ -330,6 +352,32 @@ def test_already_current_registry_entry_is_noop(tmp_path: Path) -> None:
     assert result["changed_files"] == []
     assert registry.read_bytes() == before_registry
     assert (workspace / ".work-bundle/project.yaml").read_bytes() == before_metadata
+
+
+@pytest.mark.parametrize("layout", ["v2-project.yaml", "v3-single.yaml", "v4-single.yaml"])
+def test_registry_routes_legacy_single_to_exact_owner_without_snapshot(tmp_path: Path, monkeypatch, layout: str) -> None:
+    restore_work_bundle_import_boundary()
+    config = bootstrap_config(tmp_path)
+    workspace, remote, _, repository_id = prepare_workspace(tmp_path, "legacy-single", layout, canonical=False)
+    registry = write_registry(config, [project_block("legacy-single", workspace, repository_id, str(remote))])
+    before = registry.read_bytes(), (workspace / ".work-bundle/project.yaml").read_bytes(), (workspace / ".git/index").read_bytes()
+    monkeypatch.setenv("HOME", str(config.parent))
+    monkeypatch.setenv("USERPROFILE", str(config.parent))
+    monkeypatch.setenv("WB_WORK_BUNDLE_ROOT", str(REPO_ROOT))
+    import registry_layout
+    def forbidden_snapshot(*args, **kwargs):
+        raise AssertionError("single conversion must not snapshot/replay the workspace")
+    monkeypatch.setattr(registry_layout, "snapshot_workspace", forbidden_snapshot)
+    plan = migrate_registered_projects(dry_run=True, apply=False)
+    project = plan["projects"][0]
+    assert project["classification"] == "conversion-required"
+    assert project["blockers"][0]["required_command"] == "migrate-control-plane"
+    result = migrate_registered_projects(dry_run=False, apply=True, accepted_plan_id=plan["plan_id"])
+    assert result["status"] == "issues-found"
+    assert result["changed_files"] == []
+    assert registry.read_bytes() == before[0]
+    assert (workspace / ".work-bundle/project.yaml").read_bytes() == before[1]
+    assert (workspace / ".git/index").read_bytes() == before[2]
 
 
 def test_populated_device_bindings_do_not_reassign_project_roots(tmp_path: Path) -> None:
@@ -576,7 +624,7 @@ def test_blocked_multi_repository_v2(tmp_path: Path) -> None:
     assert proposed.returncode == 0, proposed.stdout + proposed.stderr
     project = payload(proposed)["projects"][0]
     assert project["classification"] == "blocked"
-    assert project["failure_code"] == "WB_CONTROL_PLANE_SINGLE_REPOSITORY_COUNT_INVALID"
+    assert project["failure_code"] == "WB_WORKSPACE_LAYOUT_NONCANONICAL"
 
 
 def test_validation_failure_after_transformation_restores_state(tmp_path: Path, monkeypatch) -> None:

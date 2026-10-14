@@ -160,6 +160,43 @@ def test_prepare_records_provenance_status_and_cleanup_owned(tmp_path: Path) -> 
     assert workspace.is_dir()
 
 
+def test_prepare_does_not_copy_or_initialize_graph_and_observation_preserves_identity(tmp_path: Path) -> None:
+    from execution_workspace import load_state, record_codegraph_observation
+    source = tmp_path / 'source'
+    seed_repository(source)
+    (source / '.codegraph').mkdir()
+    (source / '.codegraph/codegraph.db').write_text('source-local cache')
+    runtime = tmp_path / 'runtime'
+    prepared = prepare_worktree(source, workspace_id='workspace-1', execution_id='exec-1',
+        repository_id='repo-1', branch='work/exec-1', created_for='task', runtime_root=runtime)
+    target = Path(prepared['execution_workspace_state']['path'])
+    assert not (target / '.codegraph').exists()
+    before = load_state(runtime, 'workspace-1', 'exec-1', 'repo-1')
+    record_codegraph_observation(runtime, 'workspace-1', 'exec-1', 'repo-1',
+        observation={'root': str(target), 'operation': 'skipped', 'reason': 'no-index'})
+    after = load_state(runtime, 'workspace-1', 'exec-1', 'repo-1')
+    assert before['git_identity'] == after['git_identity']
+    assert {key: value for key, value in after['execution_workspace_state'].items() if key != 'codegraph'} == before['execution_workspace_state']
+    assert (source / '.codegraph/codegraph.db').read_text() == 'source-local cache'
+    with pytest.raises(ExecutionWorkspaceError):
+        record_codegraph_observation(runtime, 'workspace-1', 'exec-1', 'repo-1', observation={'root': str(source)})
+
+
+def test_prepare_help_explains_conditional_branch_and_missing_branch_has_no_effect(tmp_path: Path) -> None:
+    import execution_workspace as ew
+    with pytest.raises(SystemExit) as help_exit:
+        ew.cmd_execution_workspace('prepare', ['--help'])
+    assert help_exit.value.code == 0
+    # Actual parser refusal precedes hydration/worktree/record creation.
+    source = tmp_path / 'source'
+    seed_repository(source)
+    runtime = tmp_path / 'runtime'
+    assert ew.cmd_execution_workspace('prepare', ['--source-repository', str(source),
+        '--workspace-root', str(tmp_path), '--workspace-id', 'w', '--execution-id', 'e',
+        '--repository-id', 'r', '--created-for', 'task', '--runtime-root', str(runtime)]) == 1
+    assert not runtime.exists()
+
+
 def test_prepare_rejects_target_collision_without_mutation(tmp_path: Path) -> None:
     source = tmp_path / "source"
     runtime = tmp_path / "runtime"

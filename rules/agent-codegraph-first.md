@@ -1,64 +1,51 @@
 ---
 id: agent-codegraph-first
 applies_when:
-  - the targeted repository root contains `.codegraph/`
-  - task affects source-code files in that targeted repository that CodeGraph indexes with meaningful symbol or relation extraction
-  - task requires source-code browsing, inspection, review, planning, repair, refactor, migration, or editing
-  - task requires locating symbols, files, call chains, dependencies, module boundaries, implementation paths, or impact radius
-  - task is not limited to Markdown rules, skills, references, templates, documentation, or WorkBundle knowledge-only edits
+  - task investigates, plans, reviews, changes, or traces programming source or source templates in a selected repository
+  - task needs symbols, relationships, callers, dependencies, module boundaries, or impact context with meaningful CodeGraph extraction or bounded capability assessment
+  - task handles generated `.codegraph/` state, its current Git tracking, or its presence in repository Git history
 enforcement: must
 load: conditional
 requires: []
 ---
 
-# CodeGraph-First Codebase Exploration
+# CodeGraph-First Source Exploration
 
 ## Purpose
 
-Require agents to establish graph-based structural context before broad source browsing or code edits when CodeGraph is available for an existing repository.
+Use available supported structural context efficiently while keeping the queried graph root and actual execution checkout distinct.
 
 ## Must
 
-- Use CodeGraph before broad file browsing, grep-heavy exploration, repeated manual reading, or code edits in an indexed repository.
-- When the targeted repository root contains `.codegraph/` and CodeGraph is available, run `codegraph sync <repo-root>` after applicable repository preflight and before graph-derived source inspection, delegation context preparation, or editing.
-- If `codegraph sync <repo-root>` fails and strict graph gating is not explicitly required, record `sync-failed` and continue only through bounded fallback using direct file reads or text search.
-- Query CodeGraph for the relevant symbol, feature, module, package, or architectural area before direct file reading.
-- Use returned graph context to identify the minimum set of files that require direct reading.
-- Read only the files needed to verify behavior, contracts, and implementation details after graph context is known.
-- Use CodeGraph to locate relevant files, packages, classes, functions, methods, interfaces, and configuration entry points.
-- Use CodeGraph to trace caller and callee relationships, dependency direction, module boundaries, and impact radius.
-- Check CodeGraph before changing public APIs, shared utilities, schemas, DTOs, handlers, services, repositories, jobs, configuration, lifecycle hooks, data models, persistence objects, or cross-module contracts.
-- Compare intended changes against existing architecture and determine whether a similar implementation already exists.
-- Prepare a compact graph-derived context bundle before delegating implementation to another agent.
-- Validate that proposed changes touch the correct layer and do not bypass existing abstractions.
-- Use text search only after CodeGraph cannot locate the target or when exact literals, logs, SQL fragments, route strings, property keys, error messages, environment variables, or comments are required.
-- Edit only after the structural path and expected impact radius are known.
-- For any non-trivial change, record the CodeGraph query or explored symbol or module, relevant upstream callers or entry points, relevant downstream callees or dependencies, files selected for direct reading, and expected impact radius.
-- Before finishing, verify that the final change still matches the graph-derived context.
-- When changing indexed source in a CodeGraph-enabled repository, run a post-change `codegraph sync <repo-root>` before final graph impact validation and completion.
-- Re-check impact through CodeGraph before completion when an edit changes public behavior, public signatures, module boundaries, or dependency direction.
+- Resolve the selected repository and permitted effects through repository preflight. Use the maintained distribution/version/language profile in `references/codegraph-compatibility-v1.yaml`; directory presence is readiness evidence, not capability.
+- For supported programming/source-template investigation in an authorized baseline checkout, ensure a current graph through `scripts/wb.py prepare-codegraph --project-root <baseline-root>`, then query relevant symbols/relationships before broad source browsing. A missing marker alone is not an exemption. Reuse current preparation and query context while its relevant basis remains applicable.
+- Carry the actual baseline graph root, known commit/current-state basis, query scope and useful relationships into the existing task context. Account explicitly for dirty/divergent baseline content; later live source queries describe their then-current basis.
+- Workers consume carried context and inspect their actual bound execution checkout: committed comparison to the named base, staged/unstaged changes, relevant untracked paths, renames/deletions, and complete affected implementation/callers/interfaces/dependencies/tests. Expand only the material frontier. A missing baseline edge does not establish absence of a worktree-only caller.
+- Keep a valid baseline/delta execution path usable without a local graph marker. The controller selects local indexing when bounded current-source inspection cannot reliably answer the structural question or sustained work justifies its cost; no score, diff-size threshold or workflow form decides this.
+- For selected local preparation, use `prepare-codegraph --project-root <execution-root> --runtime-root <runtime-root> --workspace-id <id> --execution-id <id> --repository-id <id>`. Refresh after relevant edits and query that root explicitly before relying on its graph. Worktree preparation itself does no indexing.
+- Use graph-derived context to select the smallest useful direct-read frontier. Text search may verify exact literals or cover a concrete graph limitation; inspect current source rather than changed lines alone.
+- Report actual distribution/version, coverage/readiness, graph root, preparation operation/result and concrete limitations separately from execution-root/Git identity. Unknown version/config, unsupported/file-only coverage, missing tool, denied scope, lock, timeout or parser failure permits bounded fallback unless the task expressly requires that graph feature.
+- Keep generated graph state ignored and outside candidate manifests, task/control-plane authority, staging and commits. Preserve authored exclusions and refuse tracked conflicts. Existing owned-worktree terminal/integration/cleanliness policy owns cleanup.
+- The controller owns Git exclusion of generated `.codegraph/` state. If it is already tracked or present in repository Git history, the controller must explicitly ask the user whether to keep it or clean it, stating the exact proposed cleanup effects and scope. Perform only the untracking, deletion, history rewriting or push of rewritten history explicitly authorized in that decision; do not infer those effects from a generic cleanup answer. A keep choice preserves existing user-owned state and does not override preparation's tracked-conflict refusal. Authored `codegraph.json` remains normal source configuration.
 
 ## Must Not
 
-- Do not start with large-scale recursive file reading, broad grep, glob scanning, or random source browsing when CodeGraph is available.
-- Do not edit a symbol, public API, shared utility, lifecycle hook, data model, persistence object, or cross-module contract without first checking its relationships and downstream usage through CodeGraph.
-- Do not treat lexical search results as sufficient evidence for architectural decisions when graph context is available.
-- Do not skip CodeGraph unless CodeGraph is unavailable, returns an explicit tool or runtime error, the target is outside the indexed repository, the task concerns non-code files that CodeGraph does not index meaningfully, or the task requires exact text matching.
-- Do not skip CodeGraph silently; state the reason briefly in working notes or the final handoff when falling back.
-- Do not run `codegraph sync`, require CodeGraph use, or initialize CodeGraph for a repository root that lacks `.codegraph/`; record no-index fallback instead.
-- Do not treat a successful sync as a replacement for repository preflight or as permission to accept unexplained source mutations.
+- Do not prepare or query a graph solely for Markdown guidance, generic YAML file tracking or durable knowledge; generated-state Git handling applies independently.
+- Do not initialize or synchronize unowned/frozen roots, recursively index workspace/config roots, include credentials or unrelated members, install/upgrade tools, or create hooks, client configuration or services implicitly.
+- Do not silently skip an available relevant graph, present the source graph as current worktree truth, or force a local index merely because isolation lacks a marker.
+- Do not copy live graph directories, shared database handles, WAL/SHM state, links, locks or processes into a worktree. Seeding is outside the default path and requires separately scoped evidence and authority.
+- Do not make graph success, file/diff counts, tests or an index into semantic acceptance. Controller judgment owns adequacy, scope and review; optional navigation failure does not block unrelated core work.
+- Do not repeat preparation/query work solely because another task begins, or stop another operation's process by a stale PID.
 
 ## Validation
 
-- Confirm CodeGraph was skipped with reason `no-index` when the repository root lacked `.codegraph/`.
-- Confirm `codegraph sync <repo-root>` was run before graph-derived source exploration or edits when the repository has `.codegraph/` and CodeGraph was available, or confirm `sync-failed` fallback evidence was recorded.
-- Confirm CodeGraph was queried before broad source exploration or edits when the repository has `.codegraph/` and CodeGraph MCP or CLI access.
-- Confirm direct file reads were selected from graph context rather than from unbounded browsing.
-- Confirm text search, when used, was secondary or was justified by exact literal matching needs.
-- Confirm non-trivial change evidence records the query or symbol, upstream callers or entry points, downstream dependencies, selected files, and expected impact radius.
-- Confirm indexed source changes ran post-change `codegraph sync <repo-root>` before final graph impact validation, or recorded an explicit fallback or not-applicable reason.
-- Confirm public behavior, signature, module boundary, or dependency-direction changes were re-checked through CodeGraph before completion.
+- Confirm preparation/query evidence belongs to the declared graph root and basis; source drift is accounted for.
+- Confirm the actual execution frontier includes relevant unfinished and newly added relationships, with complete current source inspected.
+- Confirm unsupported/unavailable/denied preparation reports a concrete bounded fallback, while supported authorized marker absence uses the preparation owner.
+- Confirm local indexing was controller-selected, effects/exclusions stayed bounded, and cache changes did not enter product/task/control-plane authority.
+- Confirm generated state with current or historical Git presence received the user's explicit keep-or-clean decision before cleanup, with each cleanup effect inside its approved scope; authored configuration was not treated as generated state.
+- Reuse observations while their relevant source/oracle/basis remains current; recheck changed public relationships through the selected current graph or the documented capable fallback.
 
 ## On Violation
 
-Stop broad exploration or editing, run the required `codegraph sync <repo-root>` and CodeGraph query when applicable, record the structural context and impact radius, and then continue from the minimum verified file set. If CodeGraph cannot be used or sync fails, record the concrete fallback reason before continuing; if `.codegraph/` is absent, do not initialize CodeGraph and proceed only with no-index fallback evidence.
+Stop the affected ungrounded exploration or unauthorized graph effect, resolve the root/basis/scope conflict, and resume through native preparation or the concrete bounded fallback. Preserve unrelated work and return material adequacy or authority gaps to the controller.

@@ -23,7 +23,7 @@ Ensure project registration and lookup preserve the versioned authority split be
 - Treat metadata-v4 `device_bindings` in that same registry as device-local authority for materialized workspace/control-plane paths, member `project_root` paths, checkout kinds, and checkout/control-plane observations.
 - Treat metadata-v4 `$workspace_root/.work-bundle/project.yaml` as portable project/topology authority and forbid device-local paths or observations there.
 - Admit metadata v2/v3 only through explicit migration commands; ordinary registry consumers require metadata v4.
-- Register every initialized single- or multi-repository workspace to `projects.yaml` under an explicit new or existing workspace slug, and create or update the corresponding workspace metadata.
+- Register every initialized canonical workspace container to `projects.yaml` under an explicit new or existing workspace slug, with one or more direct source members and corresponding workspace metadata.
 - When changing portable topology, update its durable authorities through an atomic or recoverable workflow; when attaching metadata v4, publish only the device-local binding after all materializations validate.
 - Describe registry, device-binding, portable metadata-v4, and historical migration-input roles without collapsing them into one working-state model.
 - Preserve metadata v2/v3 locator entries as explicit migration input, preserve unknown portable fields, and publish validated v4 directly after target verification.
@@ -43,7 +43,7 @@ Ensure project registration and lookup preserve the versioned authority split be
 
 - Inspect the command or workflow and verify registry paths are resolved through bootstrap.
 - Verify all locator and device-binding IO uses only the bootstrap-resolved `project_registry`.
-- Verify initialized workspaces have both a registry entry and a matching `$workspace_root/.work-bundle/project.yaml`; `project_root` is that metadata anchor only when it equals `workspace_root` in single-repository mode.
+- Verify initialized workspaces have both a registry entry and matching `$workspace_root/.work-bundle/project.yaml`; the workspace is the metadata anchor and each distinct direct member `project_root` owns source scope.
 - Verify metadata-v4 portable repositories remain path-free while matching device bindings contain local materialization and observation fields.
 - Verify metadata-v2/v3 local fields are admitted only by explicit migration commands and are never ordinary current reads.
 

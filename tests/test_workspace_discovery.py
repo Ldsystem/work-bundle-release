@@ -296,7 +296,7 @@ def test_knowledge_commands_ignore_stale_source_observation_but_source_preflight
         orchestration_core.resolve_member_project_root(args)
 
 
-def test_single_repository_compatibility_resolves_same_root(
+def test_retired_single_repository_context_refuses_without_effects(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = tmp_path / "single"
@@ -306,8 +306,12 @@ def test_single_repository_compatibility_resolves_same_root(
 
     monkeypatch.chdir(deep)
     args = argparse.Namespace(workspace_root=None, project_root=None)
-    assert orchestration_core.resolve_workspace_root(args) == project.resolve()
-    assert orchestration_core.resolve_member_project_root(args) == project.resolve()
+    before = (project / ".work-bundle/project.yaml").read_bytes()
+    with pytest.raises(SystemExit, match="WB_WORKSPACE_LAYOUT_NONCANONICAL"):
+        orchestration_core.resolve_workspace_root(args)
+    with pytest.raises(SystemExit, match="WB_WORKSPACE_LAYOUT_NONCANONICAL"):
+        orchestration_core.resolve_member_project_root(args)
+    assert (project / ".work-bundle/project.yaml").read_bytes() == before
 
 
 def test_orchestration_does_not_use_registry_origin_as_workspace_fallback(

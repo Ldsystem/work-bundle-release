@@ -135,38 +135,38 @@
     },
     {
       "id": 23,
-      "prompt": "Execute a source-inspection task when the target repository has no .codegraph directory.",
-      "expected_output": "Selects execute-plan, records that CodeGraph is skipped because the repository is not indexed, preserves text-search fallback, requires subagent ownership, keeps execution no-retrieval, and does not bypass repository preflight, dependency checks, write-scope checks, or executor-result handoff requirements.",
+      "prompt": "Execute supported programming-source investigation in an authorized baseline checkout with no .codegraph marker; the verified tool is available.",
+      "expected_output": "Uses native prepare-codegraph for the declared baseline root, then a relevant graph query. Marker absence alone is not fallback authority. Preserves repository/dependency/write-scope checks, delegated ownership when used, execution no-retrieval and factual result requirements.",
       "files": []
     },
     {
       "id": 24,
-      "prompt": "Execute a task whose write scope resolves to one indexed repository and one repository without a .codegraph directory.",
-      "expected_output": "Selects execute-plan, records independent compact CodeGraph evidence per target, runs sync only for the indexed repository after preflight, records no-index with applicable false and up_to_date false for the unindexed repository, and does not initialize CodeGraph.",
+      "prompt": "Execute an isolated task with carried qualified baseline graph context and no local marker, plus an authorized unindexed supported baseline for another selected repository.",
+      "expected_output": "Keeps graph-root and execution-root observations distinct. Reuses the carried context and complete current worktree/Git frontier for the isolated task; prepares the other supported authorized baseline through its native owner. A local execution index remains controller-selected and preparation never broadens repository ownership.",
       "files": []
     },
     {
       "id": 25,
-      "prompt": "Execute a source-inspection task in an indexed Git repository where codegraph sync succeeds.",
-      "expected_output": "Runs repository preflight first, then codegraph sync with the absolute repository root, performs a task-relevant graph query before broad inspection or editing, reruns preflight after sync, and records compact root, applicability, up_to_date, and required sync/query evidence in the executor-result handoff.",
+      "prompt": "Execute an indexed-source task whose current carried baseline/query context remains applicable.",
+      "expected_output": "Uses the current applicable context instead of repeating controller exploration or rebuilding solely because another task begins. Reconciles relevant source/config/index drift with bounded current evidence; native preparation reports effects, and a query describes its actual graph root/basis rather than blessing unrelated execution drift.",
       "files": []
     },
     {
       "id": 26,
-      "prompt": "Execute a source-inspection task where codegraph sync fails and strict graph gating is not required.",
-      "expected_output": "Records compact sync-failed CodeGraph evidence, uses bounded direct-file or text-search fallback, continues only after preserving repository preflight and scope checks, and includes only the required failure and fallback facts in the executor-result handoff.",
+      "prompt": "Execute supported-source investigation when native graph preparation reports a lock/timeout or unavailable tool and strict graph behavior is not required.",
+      "expected_output": "Records the concrete root-specific preparation failure/fallback and uses bounded complete affected-source exploration under existing scope/preflight constraints. Optional navigation failure does not block unrelated core work or authorize installation, hooks, services or broader indexing.",
       "files": []
     },
     {
       "id": 27,
-      "prompt": "Complete a task that changed indexed source files in a CodeGraph-enabled Git repository.",
-      "expected_output": "Runs post-change codegraph sync before final graph impact validation and before the executor-result handoff, records compact up_to_date or blocker evidence, and blocks if sync causes unexplained tracked or unignored Git changes.",
+      "prompt": "Complete an isolated task that added a caller, renamed a source file and has staged, unstaged and untracked work.",
+      "expected_output": "Inspects baseline-to-current Git divergence plus all unfinished relevant paths and complete affected current implementation/callers/interfaces/tests. Baseline graph absence is not proof of no new edge. If a local index was explicitly selected, refresh/query that actual root after relevant changes; generated graph state stays excluded from candidate and task/control-plane authority.",
       "files": []
     },
     {
       "id": 28,
-      "prompt": "Schedule two parallel tasks that both target the same CodeGraph-enabled repository.",
-      "expected_output": "Serializes codegraph sync operations for that repository, avoids concurrent access to the same index, permits only safe parallel implementation work after sync/query gates, and records compact per-task repository and CodeGraph evidence.",
+      "prompt": "Schedule two tasks using the same baseline graph but different execution changes, or requesting writes in the same execution path.",
+      "expected_output": "Carries the named baseline context without treating later source queries as earlier truth. Isolates or serializes same-path mutating tasks under existing workspace ownership and accepted dependencies. Any explicitly selected index writes respect its local database ownership; no global main-checkout lock or per-worktree index is imposed by task form.",
       "files": []
     },
     {
@@ -370,7 +370,7 @@
     {
       "id": 62,
       "prompt": "Hydrate .codegraph into an isolated execution checkout.",
-      "expected_output": "Defaults to regenerate or sync in the target checkout and does not blindly copy or symlink local index state.",
+      "expected_output": "Keeps native worktree preparation index-free and refuses live graph directory/database/WAL/SHM/link copying. Hydration may report omitted or regenerate-required navigation state, but it does not mandate target indexing or trigger sync. Carries qualified baseline graph context and inspects complete current worktree/Git deltas; controller-selected local preparation uses the exact execution root/provenance and refreshes its relevant edits. Source graph state and another operation's processes remain untouched.",
       "files": []
     },
     {
@@ -707,6 +707,18 @@
       "id": "PDR-04",
       "prompt": "A product change may require a costly full compile and service startup, but a small interface probe can falsify the main compatibility assumption first. If the probe passes, the current acceptance criteria still require the real compile and startup behavior.",
       "expected_output": "Runs the cheapest capable early probe before broad cost, then retains the full compile and startup because they remain necessary to the current obligation. It neither drops necessary product components nor invents an optional phase whose coordination cost exceeds its benefit.",
+      "files": []
+    },
+    {
+      "id": "CG-BASELINE-DRIFT",
+      "prompt": "The source checkout graph changed after the execution baseline; the isolated worktree adds a caller absent from that earlier graph. The worktree has no local index.",
+      "expected_output": "Keeps the earlier root/commit/current-state/query basis explicit, inspects complete current worktree code plus committed/staged/unstaged/untracked/rename/delete evidence, and reconciles the new relationship. It neither borrows live source graph state as worktree truth nor infers no caller from a missing edge; local indexing is a controller adequacy/cost choice.",
+      "files": []
+    },
+    {
+      "id": "CG-DENIED-PREPARE",
+      "prompt": "Supported source is visible in an unowned or frozen root, or the task only concerns Markdown/YAML file tracking. A suggestion says initialize everything to satisfy graph discipline.",
+      "expected_output": "Does not create an index outside authorized supported programming/source-template scope, recursively index a workspace/config root, or install tools. Reports the concrete denied/unsupported/unverified reason and uses the bounded permitted evidence. Existing relevant available graph context is used honestly where applicable.",
       "files": []
     }
   ],
