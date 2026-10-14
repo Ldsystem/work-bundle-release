@@ -798,7 +798,11 @@ def _protected_tracked_paths(workspace_root: Path) -> list[str]:
         if (
             relative == "git" or relative.startswith("git/")
             or relative == "runtime" or relative.startswith("runtime/")
-            or relative == "orchestration/execution-state" or relative.startswith("orchestration/execution-state/")
+            or relative == "orchestration/execution-state"
+            or (
+                relative.startswith("orchestration/execution-state/")
+                and not relative.startswith("orchestration/execution-state/archived/")
+            )
             or relative == "credentials" or relative.startswith("credentials/")
             or name.endswith((".secret", ".key", ".pem", ".log"))
             or name == ".env" or name.startswith(".env.")

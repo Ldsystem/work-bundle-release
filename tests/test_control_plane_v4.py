@@ -23,7 +23,7 @@ if loaded_core_path is not None and WORK_BUNDLE_SCRIPTS not in loaded_core_path.
     sys.modules.pop("core", None)
 sys.path.insert(0, str(WORK_BUNDLE_SCRIPTS))
 from workspace_resources import CREDENTIAL_TEMPLATE, SCRIPT_INDEX_TEMPLATE, _load_yaml
-from control_plane import ControlPlaneError
+from control_plane import ControlPlaneError, _protected_tracked_paths
 from project import project_failures
 
 
@@ -1343,6 +1343,82 @@ def test_migration_rejects_tracked_protected_control_plane_paths(tmp_path: Path)
     blocked = run_wb(config, "migrate-control-plane", str(workspace), "--dry-run")
     assert blocked.returncode == 1
     assert json.loads(blocked.stdout)["failure_code"] == "WB_CONTROL_PLANE_PROTECTED_PATH_TRACKED"
+
+
+@pytest.mark.parametrize("control_is_root", [True, False])
+def test_protected_tracking_distinguishes_retained_history_from_live_state(
+    tmp_path: Path, control_is_root: bool
+) -> None:
+    workspace = tmp_path / "workspace"
+    control = workspace / ".work-bundle"
+    control.mkdir(parents=True)
+    top = control if control_is_root else workspace
+    subprocess.run(["git", "init", "-q", "-b", "main", str(top)], check=True)
+    retained = [
+        "orchestration/execution-state/archived/baseline.json",
+        "orchestration/execution-state/archived/note.md",
+    ]
+    protected = [
+        "orchestration/execution-state/live.json",
+        "orchestration/execution-state/active/baseline.json",
+        "orchestration/execution-state/archived-copy/baseline.json",
+        "orchestration/execution-state/archived/unsafe.secret",
+        "orchestration/execution-state/archived/unsafe.key",
+        "orchestration/execution-state/archived/unsafe.pem",
+        "orchestration/execution-state/archived/unsafe.log",
+        "orchestration/execution-state/archived/.env",
+        "runtime/archived/baseline.json",
+        "git/archived/state.json",
+        "credentials/archived/synthetic.yaml",
+    ]
+    for relative in retained + protected:
+        target = control / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"synthetic fixture\n")
+        git(top, "add", "-f", str(target))
+    assert _protected_tracked_paths(workspace) == sorted(protected)
+    assert all((control / relative).read_bytes() == b"synthetic fixture\n" for relative in retained)
+
+
+def test_attach_refreshes_observation_while_preserving_tracked_archived_history(tmp_path: Path) -> None:
+    remote, _, _ = make_remote(tmp_path / "remote", "source")
+    workspace, portable = portable_multi_workspace(tmp_path / "fixture", [("source-main", remote)])
+    config = config_root(tmp_path / "attached-config")
+    control = workspace / ".work-bundle"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(control)], check=True)
+    git(control, "config", "user.email", "test@example.com")
+    git(control, "config", "user.name", "Test")
+    relative = "orchestration/execution-state/archived/baseline.json"
+    retained = control / relative
+    retained.parent.mkdir(parents=True, exist_ok=True)
+    retained.write_bytes(b'{"historical":true}\n')
+    before = retained.read_bytes()
+    git(control, "add", "-f", relative)
+    git(control, "commit", "-q", "-m", "retain historical baseline")
+    control_head = git(control, "rev-parse", "HEAD")
+    attached = run_wb(config, "attach-workspace", str(workspace), "--materialize", "missing", "--apply")
+    assert attached.returncode == 0, attached.stdout + attached.stderr
+    source = workspace / "source-main"
+    git(source, "config", "user.email", "test@example.com")
+    git(source, "config", "user.name", "Test")
+    (source / "README.md").write_text("new accepted source\n", encoding="utf-8")
+    git(source, "add", "README.md")
+    git(source, "commit", "-q", "-m", "accepted source change")
+    head = git(source, "rev-parse", "HEAD")
+    registry = config / "registry/projects.yaml"
+    registry_before = registry.read_bytes()
+    preview = run_wb(config, "attach-workspace", str(workspace), "--materialize", "none", "--dry-run")
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    assert registry.read_bytes() == registry_before
+    refreshed = run_wb(config, "attach-workspace", str(workspace), "--materialize", "none", "--apply")
+    assert refreshed.returncode == 0, refreshed.stdout + refreshed.stderr
+    workspace_id = yaml.safe_load(portable)["workspace"]["id"]
+    observed = yaml.safe_load(registry.read_text(encoding="utf-8"))["device_bindings"][workspace_id]
+    assert observed["repositories"]["source-main"]["observed_head"] == head
+    assert retained.read_bytes() == before
+    assert git(control, "rev-parse", "HEAD") == control_head
+    assert git(control, "ls-files", relative) == relative
+    assert (control / "project.yaml").read_bytes() == portable
 
 
 def test_orchestration_blocks_when_current_local_head_outgrows_device_observation(tmp_path: Path) -> None:
