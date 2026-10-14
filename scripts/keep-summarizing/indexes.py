@@ -124,6 +124,15 @@ def open_question_files(root: Path) -> list[Path]:
 def v3_note_issues(root: Path, path: Path, fm: dict[str, object]) -> list[str]:
     rel = path.relative_to(root).as_posix()
     issues: list[str] = []
+    version = fm.get("schema_version", 1)
+    if type(version) is not int or version not in {1, 2}:
+        issues.append(f"unsupported schema_version: {rel}")
+    elif version == 2:
+        from references import validate_note_schema
+        try:
+            validate_note_schema(fm)
+        except ValueError as exc:
+            issues.append(f"{exc}: {rel}")
     for key in ["id", "title", "lifecycle_stage", "perspective", "status", "source_type"]:
         if key not in fm:
             issues.append(f"missing {key}: {rel}")
@@ -372,6 +381,7 @@ def rebuild_indexes(root: Path, project: str) -> dict[str, object]:
         include = sensitivity not in config["exclude_sensitivity"]
         doc = {
             "id": fm.get("id", rel),
+            "schema_version": fm.get("schema_version", 1),
             "path": rel,
             "title": fm.get("title", path.stem),
             "lifecycle_stage": fm.get("lifecycle_stage", ""),
@@ -383,6 +393,7 @@ def rebuild_indexes(root: Path, project: str) -> dict[str, object]:
             "include": include,
             "updated_at": fm.get("updated_at", ""),
             "tags": fm.get("tags", []),
+            "evidence": fm.get("evidence", []),
             "body": strip_non_retrieval_sections(body),
             "sqlite_include": rel.startswith("notes/"),
         }

@@ -15,7 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "keep-summarizing"
 
 @pytest.fixture
 def modules():
-    names = ("core", "indexes", "transactions", "notes", "questions", "dispatcher")
+    names = ("core", "indexes", "references", "doctor", "transactions", "notes", "questions", "dispatcher")
     previous = {name: sys.modules.pop(name, None) for name in names}
     sys.path.insert(0, str(SCRIPTS))
     try:
@@ -66,6 +66,7 @@ def note_request(title="Example", status="draft"):
         "path": f"notes/development-design/architecture/decisions/{title.lower()}.md",
         "expected_digest": None,
         "record": {
+            "schema_version": 2,
             "id": f"note-{title.lower()}", "title": title,
             "lifecycle_stage": "development_design",
             "perspective": "development-design/architecture/decisions",
@@ -236,7 +237,7 @@ def test_note_lifecycle_effect_replaces_only_named_record(modules, local_project
     replacement_bytes = replacement_path.read_bytes()
     request.update(effect=effect, expected_digest=digest(path))
     request["record"]["status"] = status
-    request["record"]["evidence"] = [{"type": "source_note", "path": replacement["path"], "relation": "confirms"}]
+    request["record"]["evidence"] = [{"type": "source_note", "id": replacement["record"]["id"], "relation": "confirms"}]
     if effect != "transition":
         request["record"]["superseded_by"] = [replacement["record"]["id"]]
     result = local_projections.mutate_record(tmp_path, "fixture", request)

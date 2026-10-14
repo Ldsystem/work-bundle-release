@@ -157,6 +157,7 @@ LIFECYCLE_PATH_SEGMENTS = {
 PATH_SEGMENT_LIFECYCLES = {value: key for key, value in LIFECYCLE_PATH_SEGMENTS.items()}
 SOURCE_TYPES = {"discussion", "tender_doc", "investigation_note", "design_doc", "bid_doc", "source_code", "handoff", "plan_review", "deployment_record", "delivery_record", "runtime_observation"}
 EVIDENCE_TYPES = {"specification", "plan", "handoff", "plan_review", "source_code", "deployment_record", "delivery_record", "runtime_observation", "source_note"}
+FILE_EVIDENCE_TYPES = {"source_code", "deployment_record", "delivery_record", "runtime_observation"}
 EVIDENCE_RELATIONS = {"confirms", "implements", "derives_from", "validates", "supersedes", "observes"}
 AUTHORITY_STATUSES = {"confirmed", "implemented", "current"}
 NON_AUTHORITY_STATUSES = {"draft", "proposed", "superseded", "deprecated", "rejected"}

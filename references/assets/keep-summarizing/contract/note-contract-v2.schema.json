@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "note-contract-v2",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "title",
+    "lifecycle_stage",
+    "perspective",
+    "status",
+    "source_type",
+    "summary",
+    "tags",
+    "created_at",
+    "updated_at",
+    "evidence",
+    "related_notes",
+    "supersedes",
+    "superseded_by",
+    "owner",
+    "visibility",
+    "sensitivity",
+    "embedding"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "lifecycle_stage": {
+      "type": "string",
+      "minLength": 1
+    },
+    "perspective": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "related_notes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "supersedes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "superseded_by": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "owner": {
+      "const": "keep-summarizing"
+    },
+    "visibility": {
+      "const": "private"
+    },
+    "sensitivity": {
+      "enum": [
+        "normal",
+        "confidential",
+        "secret"
+      ]
+    },
+    "embedding": {
+      "type": "object",
+      "required": [
+        "include",
+        "chunk_strategy"
+      ],
+      "properties": {
+        "include": {
+          "type": "boolean"
+        },
+        "chunk_strategy": {
+          "const": "heading"
+        }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "type",
+        "refs"
+      ],
+      "properties": {
+        "type": {
+          "const": "curated"
+        },
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "evidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "id",
+            "relation"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "minLength": 1
+            },
+            "relation": {
+              "enum": [
+                "confirms",
+                "implements",
+                "derives_from",
+                "validates",
+                "supersedes",
+                "observes"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+            },
+            "bindings": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "path",
+            "relation"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "specification",
+                "plan",
+                "handoff",
+                "plan_review",
+                "source_code",
+                "deployment_record",
+                "delivery_record",
+                "runtime_observation",
+                "source_note"
+              ]
+            },
+            "relation": {
+              "enum": [
+                "confirms",
+                "implements",
+                "derives_from",
+                "validates",
+                "supersedes",
+                "observes"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

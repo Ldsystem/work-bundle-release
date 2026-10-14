@@ -1,6 +1,7 @@
 from core import *
 from core import _anchor_context
 from indexes import markdown_files, open_question_files, v3_note_issues
+from references import requires_reference_migration
 
 def cmd_doctor(args: argparse.Namespace) -> None:
     root = project_dir(args.project, args)
@@ -20,6 +21,10 @@ def cmd_doctor(args: argparse.Namespace) -> None:
             if key not in fm:
                 issues.append(f"missing {key}: {path.relative_to(root)}")
         issues.extend(v3_note_issues(root, path, fm))
+        if path.relative_to(root).parts[0] == "notes":
+            for index, reference in enumerate(fm.get("evidence", []) if isinstance(fm.get("evidence"), list) else []):
+                if requires_reference_migration(reference, root):
+                    issues.append(f"migration-required: {path.relative_to(root).as_posix()} evidence[{index}]; use selected migrate-references with current digest")
         nid = str(fm.get("id", ""))
         if nid in ids:
             issues.append(f"duplicate id {nid}: {ids[nid]} and {path.relative_to(root)}")

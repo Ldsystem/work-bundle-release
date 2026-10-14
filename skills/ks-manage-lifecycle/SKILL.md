@@ -36,6 +36,7 @@ Content change without status change (`ks-write-knowledge`).
 1. Complete the shared workflow's agent decision preconditions, then choose the exact target status, evidence, and replacement links per **Lifecycle Constraints (skill-owned)**. Existing explicit transition intent needs no repeated permission request.
 2. Prepare one complete `kind: note` request with `effect: transition`, `supersede`, or `deprecate`, exact canonical `path`, current `expected_digest`, complete target `record`, and `body`. Supersession/deprecation uses `superseded_by` references to already-existing replacement notes; identity, perspective, and creation date remain unchanged.
 3. Invoke `python3 scripts/ks.py mutate-knowledge --project <slug> --request-file <request.yaml>`; optional `--dry-run` previews the one-record effect. The script checks mechanics and atomically replaces only that record; do not directly change front matter, move files, or patch indexes.
+    Follow the [v2 reference contract](../../references/assets/keep-summarizing/contract/note-contract-v2.md) for evidence added/replaced during a transition. Existing unchanged references need no unrelated repair; orchestration archival resolves typed IDs without rewriting the note.
 4. Report `old_status`, `status`, `canonical_status`, and `projection_status`. Consume successful rebuild evidence; for stale projections preserve the valid record and use the returned existing rebuild command.
 
 ## Return
@@ -78,4 +79,5 @@ Durable knowledge boundary: follow `ks-knowledge-boundary` (`rules/keep-summariz
 - [ ] The agent settled value, relevance, authority, conflicts, sensitivity, evidence, and lifecycle intent before mutation.
 - [ ] Exactly one note and current digest drive the request; replacement/evidence links are explicit and existing.
 - [ ] The command applied the declared transition with no transcript, ad hoc file move, or second canonical-record effect.
+- [ ] Changed evidence uses exact artifact/note identities, not mutable artifact paths.
 - [ ] A stale projection is reported independently of the valid canonical record and semantic decision.

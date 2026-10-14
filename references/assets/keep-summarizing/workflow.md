@@ -115,6 +115,10 @@ Apply `ks-persistence-gate` before persistence. The responsible agent decides st
 
 ### Declared record transaction
 
+Current note writes use [note-contract-v2.md](contract/note-contract-v2.md) and emit `schema_version: 2`; absent-version notes remain historical v1 on read. Orchestration evidence uses exact catalog `type:id` plus required locator namespace bindings, and `source_note` uses a note ID. Paths belong only to genuine source/file evidence. Add, replace or remove references by supplying the complete resulting evidence array to the same transaction. Only new/replaced targets require availability; exact unchanged unavailable or legacy references may survive an unrelated scoped edit. Do not rewrite typed references after archival.
+
+An explicitly selected historical note can be converted through `scripts/ks.py migrate-references --project <slug> --note <knowledge-relative-path> --expected-digest sha256:<current-bytes> [--dry-run]`. Conversion is all-or-unchanged per note, uses parsed catalog identity, preserves content/status and reports bounded unresolved entries; do not patch canonical files, guess IDs or sweep unrelated notes.
+
 For a note or accepted open question, author a YAML/JSON request containing exactly:
 
 ```yaml
@@ -326,6 +330,7 @@ Every curated note should start with front matter:
 
 ```yaml
 ---
+schema_version: 2
 id: ks-architecture-module-boundaries
 title: Module Boundaries
 lifecycle_stage: development_design
@@ -345,6 +350,9 @@ source:
   type: curated
   refs: []
 evidence: []
+related_notes: []
+supersedes: []
+superseded_by: []
 embedding:
   include: true
   chunk_strategy: heading

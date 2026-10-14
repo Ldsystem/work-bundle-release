@@ -1,6 +1,6 @@
 ---
 name: ks-doctor
-description: 'Run read-only keep-summarizing skill and rule boundary diagnostics.'
+description: 'Run read-only keep-summarizing boundary diagnostics or explicitly selected knowledge-store diagnostics, including legacy identity-reference migration findings.'
 ---
 
 # ks-doctor
@@ -14,6 +14,8 @@ Run read-only keep-summarizing skill and rule boundary diagnostics.
 Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
 
 This skill is read-only and must not repair, rewrite, delete, archive, or generate keep-summarizing artifacts.
+
+For an explicitly selected knowledge-store diagnosis, run `scripts/ks.py doctor --project <slug>` with the supported root selector. Native `migration-required` findings and non-success mean the diagnosed identity-reference store is not yet migrated, not that note meaning, a workflow or GUI reading is rejected. Genuine file paths and an absent historical version alone are not migration findings. Report the affected note/evidence entry and selected `migrate-references` option; do not apply it without separate authorized repair intent, guess identity or force unrelated edits to migrate. The shared [v2 contract](../../references/assets/keep-summarizing/contract/note-contract-v2.md) defines references and conversion.
 
 ## Keep-Summarizing Audit Scope
 

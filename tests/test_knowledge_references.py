@@ -1,0 +1,351 @@
+"""Native reference behavior; isolated canonical artifacts, no live stores."""
+import copy
+import importlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from test_knowledge_transactions import modules, local_projections, note_request, write_existing, digest, snapshot
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def create_artifact(refs, workspace, family="specification", plan="plan-one"):
+    if family == "specification":
+        data = {"artifact_type": family, "schema_version": 1, "id": "spec-one", "title": "One",
+                "status": "verified", "project": "fixture", "date_created": "2026-10-13", "last_updated": "2026-10-13",
+                "purpose": "Reference behavior", "component": "fixture", "version": "1", "source_knowledge": [],
+                "related_handoffs": [], "tags": [], "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"}}
+        bindings = {}
+    else:
+        data = {"artifact_type": "task", "schema_version": 3, "id": "task-one", "plan_id": plan, "phase_id": "phase-one",
+                "name": "One", "status": "planned", "order": 1, "task_type": "implementation", "date_created": "2026-10-13",
+                "last_updated": "2026-10-13", "source_ids": ["REQ-001"],
+                "source_obligations": [{"source_id": "REQ-001", "semantic": "Exact reference"}],
+                "truth_basis": {"purpose": "Test", "as_is_evidence": ["Fixture"], "decision_authority": ["Fixture"],
+                                "expected_delta": ["Reference"], "conflict_status": "clear"},
+                "depends_on": [], "source_files": [], "target_files": ["example.py"], "target_symbols": ["example"],
+                "interfaces": {"external_targets": []}, "steps": ["Test"],
+                "validation": [{"id": "VAL-001", "kind": "process", "process": {"argv": ["python", "-V"],
+                               "repository_id": "source", "working_directory": ".", "timeout_seconds": 10}}],
+                "evidence_capability": {"result": "mapped", "reason": "Fixture", "invariants": []},
+                "completion_criteria": ["Test"], "methodology": {"primary": "tdd"},
+                "executor_profile": {"capability": "judgment", "context_mode": "compiled-brief", "review_capability": "judgment"},
+                "acceptance_review": {"required": True}, "allocated_rules": [], "allocated_skills": [], "handoff_contract": "executor-result-v2"}
+        bindings = {"plan": plan, "phase": "phase-one"}
+    code = "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from artifact_store import write_artifact;print(json.dumps(write_artifact(Path(sys.argv[2]),sys.argv[3],{'workspace_root':Path(sys.argv[4])},json.loads(sys.argv[5]),state='active',bindings=json.loads(sys.argv[6]),body='Reference fixture',rebuild=False)))"
+    if family != "specification":
+        code = code.replace("body='Reference fixture'", "body=None")
+    observed = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/orchestration"), str(refs.CATALOG_PATH), family,
+                               str(workspace), json.dumps(data), json.dumps(bindings)], check=True, capture_output=True, text=True)
+    return json.loads(observed.stdout)
+
+
+def archive_native(refs, workspace, family, identity, bindings):
+    # Separate interpreter preserves the orchestration owner's module namespace.
+    code = "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from artifact_store import transition_artifact;transition_artifact(Path(sys.argv[2]),sys.argv[3],{'workspace_root':Path(sys.argv[4])},identity=sys.argv[5],current_state='active',target_state='archived',bindings=json.loads(sys.argv[6]))"
+    subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/orchestration"), str(refs.CATALOG_PATH), family,
+                    str(workspace), identity, json.dumps(bindings)], check=True, capture_output=True, text=True)
+
+
+def test_archive_changes_resolution_not_note_bytes(modules, local_projections, tmp_path):
+    refs = modules["references"]
+    knowledge = tmp_path / ".work-bundle/knowledge"
+    create_artifact(refs, tmp_path)
+    create_artifact(refs, tmp_path, "task")
+    request = note_request()
+    request["record"]["evidence"] = [{"type": "specification", "id": "spec-one", "relation": "confirms"},
+        {"type": "task", "id": "task-one", "bindings": {"plan": "plan-one", "phase": "phase-one"}, "relation": "implements"}]
+    local_projections.mutate_record(knowledge, "fixture", request)
+    note = knowledge / request["path"]
+    before = note.read_bytes()
+    for reference in request["record"]["evidence"]:
+        assert refs.resolve_reference(knowledge, reference)["resolved"]["state"] == "active"
+        archive_native(refs, tmp_path, reference["type"], reference["id"], reference.get("bindings", {}))
+        assert refs.resolve_reference(knowledge, reference)["resolved"]["state"] == "archived"
+    assert note.read_bytes() == before
+
+
+def test_namespace_duplicates_and_unrelated_malformed_sibling(modules, tmp_path):
+    refs = modules["references"]
+    knowledge = tmp_path / ".work-bundle/knowledge"
+    first = create_artifact(refs, tmp_path, "task")
+    create_artifact(refs, tmp_path, "task", "plan-two")
+    reference = {"type": "task", "id": "task-one", "relation": "validates", "bindings": {"plan": "plan-one", "phase": "phase-one"}}
+    sibling = Path(first["path"]).with_name("task-bad.task.yaml")
+    sibling.write_text("id: [broken")
+    assert refs.resolve_reference(knowledge, reference)["status"] == "resolved"
+    assert refs.resolve_reference(knowledge, {**reference, "bindings": {"plan": "plan-two", "phase": "phase-one"}})["status"] == "resolved"
+    assert refs.resolve_reference(knowledge, {**reference, "bindings": {"plan": "plan-one"}})["status"] == "invalid"
+    wrong = copy.deepcopy(reference)
+    wrong["bindings"]["phase"] = "phase-other"
+    assert refs.resolve_reference(knowledge, wrong)["status"] == "missing"
+    duplicate = Path(first["path"].replace("/active/", "/archived/"))
+    duplicate.parent.mkdir(parents=True)
+    duplicate.write_bytes(Path(first["path"]).read_bytes())
+    assert refs.resolve_reference(knowledge, reference)["status"] == "ambiguous"
+
+
+def test_migration_is_selected_atomic_and_dry_run_is_inert(modules, local_projections, tmp_path):
+    refs = modules["references"]
+    knowledge = tmp_path / ".work-bundle/knowledge"
+    artifact = create_artifact(refs, tmp_path)
+    source = tmp_path / "source.py"
+    source.write_text("print('example')\n")
+    request = note_request()
+    request["record"].pop("schema_version")
+    request["record"]["evidence"] = [
+        {"type": "specification", "path": Path(artifact["path"]).relative_to(tmp_path).as_posix(), "relation": "confirms"},
+        {"type": "source_code", "path": "source.py", "relation": "implements"}]
+    path = write_existing(knowledge, request)
+    before = snapshot(tmp_path)
+    observed = local_projections.migrate_note_references(knowledge, "fixture", request["path"], digest(path), dry_run=True)
+    assert observed["unresolved"] == [] and snapshot(tmp_path) == before
+    request["record"]["evidence"].append({"type": "plan", "path": "absent.yaml", "relation": "validates"})
+    write_existing(knowledge, request)
+    before = snapshot(tmp_path)
+    blocked = local_projections.migrate_note_references(knowledge, "fixture", request["path"], digest(path))
+    assert blocked["canonical_status"] == "unchanged" and blocked["unresolved_count"] == 1
+    assert len(blocked["convertible"]) == 1 and snapshot(tmp_path) == before
+    request["record"]["evidence"].pop()
+    write_existing(knowledge, request)
+    result = local_projections.migrate_note_references(knowledge, "fixture", request["path"], digest(path))
+    assert result["canonical_status"] == "replaced"
+    record, body = modules["core"].read_front_matter(path)
+    assert record == {**request["record"], "schema_version": 2, "evidence": [
+        {"type": "specification", "id": "spec-one", "relation": "confirms"}, request["record"]["evidence"][1]]}
+    assert body.strip() == request["body"].strip()
+
+
+def test_source_note_selected_conversion_refuses_duplicate_identity(modules, local_projections, tmp_path):
+    target = note_request("Target")
+    target["record"].pop("schema_version")
+    target_path = write_existing(tmp_path, target)
+    request = note_request()
+    request["record"].pop("schema_version")
+    request["record"]["evidence"] = [{"type": "source_note", "path": target["path"], "relation": "derives_from"}]
+    path = write_existing(tmp_path, request)
+    second = target_path.with_name("duplicate.md")
+    second.write_bytes(target_path.read_bytes())
+    before = snapshot(tmp_path)
+    result = local_projections.migrate_note_references(tmp_path, "fixture", request["path"], digest(path))
+    assert result["unresolved"][0]["code"] == "KS_REFERENCE_DUPLICATE" and snapshot(tmp_path) == before
+    second.unlink()
+    result = local_projections.migrate_note_references(tmp_path, "fixture", request["path"], digest(path))
+    assert result["canonical_status"] == "replaced"
+    assert modules["core"].read_front_matter(path)[0]["evidence"] == [{"type": "source_note", "id": target["record"]["id"], "relation": "derives_from"}]
+
+
+def test_native_doctor_migration_finding_is_read_only_and_clears(modules, local_projections, tmp_path, monkeypatch, capsys):
+    doctor = importlib.import_module("doctor")
+    # Isolate unrelated toolkit documentation/anchor checks, not the diagnostic.
+    toolkit = tmp_path / "toolkit"
+    toolkit.mkdir()
+    monkeypatch.setattr(doctor, "skill_root", lambda: toolkit)
+    monkeypatch.setattr(doctor, "_anchor_context", lambda **kwargs: None)
+    root = tmp_path / "knowledge"
+    root.mkdir()
+    (root / "project.yaml").write_text("statuses: [draft, current, confirmed, implemented, superseded, deprecated, rejected, proposed]\n")
+    target = note_request("Target")
+    target["record"].pop("schema_version")
+    write_existing(root, target)
+    request = note_request()
+    request["record"].pop("schema_version")
+    request["record"]["evidence"] = [{"type": "source_note", "path": target["path"], "relation": "derives_from"},
+        {"type": "source_code", "path": "file.py", "relation": "implements"}]
+    (root / "file.py").write_text("pass\n")
+    path = write_existing(root, request)
+    args = modules["dispatcher"].build_parser().parse_args(["doctor", "--project", "fixture", "--knowledge-root", str(root)])
+    before = snapshot(tmp_path)
+    with pytest.raises(SystemExit) as error:
+        doctor.cmd_doctor(args)
+    assert error.value.code == 1
+    output = capsys.readouterr().out
+    assert "migration-required:" in output and "evidence[0]" in output and "evidence[1]" not in output
+    assert snapshot(tmp_path) == before
+    local_projections.migrate_note_references(root, "fixture", request["path"], digest(path))
+    capsys.readouterr()
+    try:
+        doctor.cmd_doctor(args)
+    except SystemExit:
+        pass  # Other existing projection diagnostics do not affect this claim.
+    assert "migration-required:" not in capsys.readouterr().out
+
+
+def test_selected_migration_route_is_dry_run_and_rejects_protected_selector_before_read(modules, tmp_path, capsys, monkeypatch):
+    request = note_request()
+    request["record"].pop("schema_version")
+    path = write_existing(tmp_path, request)
+    before = snapshot(tmp_path)
+    args = modules["dispatcher"].build_parser().parse_args([
+        "migrate-references", "--project", "fixture", "--knowledge-root", str(tmp_path),
+        "--note", request["path"], "--expected-digest", digest(path), "--dry-run"])
+    args.func(args)
+    observed = json.loads(capsys.readouterr().out)
+    assert observed["dry_run"] and observed["canonical_status"] == "unchanged" and snapshot(tmp_path) == before
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail("protected selector must not be read"))
+    with pytest.raises(modules["transactions"].KnowledgeError, match="invalid selected note path"):
+        modules["transactions"].migrate_note_references(tmp_path, "fixture", "credentials/credentials.yaml", "unavailable")
+
+
+def test_genuine_orchestration_runtime_file_is_not_identity_evidence(modules, local_projections, tmp_path, monkeypatch, capsys):
+    root = tmp_path / ".work-bundle/knowledge"
+    root.mkdir(parents=True)
+    (root / "project.yaml").write_text("statuses: [draft, current, confirmed, implemented, superseded, deprecated, rejected, proposed]\n")
+    runtime_path = ".work-bundle/orchestration/qa/logs/run.log"
+    log = tmp_path / runtime_path
+    log.parent.mkdir(parents=True)
+    log.write_text("Observed process exited normally.\n")
+    request = note_request()
+    reference = {"type": "runtime_observation", "path": runtime_path, "relation": "observes"}
+    request["record"]["evidence"] = [reference]
+    result = local_projections.mutate_record(root, "fixture", request)
+    assert result["canonical_status"] == "replaced"
+    assert modules["references"].requires_reference_migration(reference) is False
+    assert modules["references"].convert_legacy_reference(root, reference) == (reference, None)
+    doctor = modules["doctor"]
+    toolkit = tmp_path / "toolkit"
+    toolkit.mkdir()
+    monkeypatch.setattr(doctor, "skill_root", lambda: toolkit)
+    monkeypatch.setattr(doctor, "_anchor_context", lambda **kwargs: None)
+    before = snapshot(tmp_path)
+    args = modules["dispatcher"].build_parser().parse_args(["doctor", "--project", "fixture", "--knowledge-root", str(root)])
+    try:
+        doctor.cmd_doctor(args)
+    except SystemExit:
+        pass
+    assert "migration-required:" not in capsys.readouterr().out
+    assert snapshot(tmp_path) == before
+
+
+def test_note_directory_is_not_a_blanket_identity_boundary(modules, local_projections, tmp_path):
+    root = tmp_path / ".work-bundle/knowledge"
+    file_path = ".work-bundle/knowledge/notes/development-design/architecture/decisions/run.log"
+    log = tmp_path / file_path
+    log.parent.mkdir(parents=True)
+    log.write_text("A genuine process observation.\n")
+    reference = {"type": "runtime_observation", "path": file_path, "relation": "observes"}
+    request = note_request()
+    request["record"]["evidence"] = [reference]
+    assert local_projections.mutate_record(root, "fixture", request)["canonical_status"] == "replaced"
+    assert not modules["references"].requires_reference_migration(reference, root)
+    assert modules["references"].convert_legacy_reference(root, reference) == (reference, None)
+    target = note_request("Target")
+    target_path = write_existing(root, target)
+    disguised = {"type": "source_code", "path": target_path.relative_to(tmp_path).as_posix(), "relation": "implements"}
+    assert modules["references"].requires_reference_migration(disguised, root)
+    with pytest.raises(ValueError, match="KS_REFERENCE_FILE_INVALID"):
+        modules["references"].validate_new_reference(root, disguised)
+    assert modules["references"].convert_legacy_reference(root, disguised) == (
+        {"type": "source_note", "id": target["record"]["id"], "relation": "implements"}, None)
+
+
+def test_malformed_source_note_target_and_sibling_are_bounded(modules, local_projections, tmp_path):
+    target = note_request("Target")
+    target_path = write_existing(tmp_path, target)
+    malformed = target_path.with_name("malformed.md")
+    malformed.write_text("---\nid: [broken\n---\nBody\n")
+    reference = {"type": "source_note", "id": target["record"]["id"], "relation": "confirms"}
+    before = snapshot(tmp_path)
+    assert modules["references"].resolve_reference(tmp_path, reference)["status"] == "resolved"
+    assert snapshot(tmp_path) == before
+    request = note_request()
+    request["record"].pop("schema_version")
+    request["record"]["evidence"] = [{"type": "source_note", "path": malformed.relative_to(tmp_path).as_posix(), "relation": "confirms"}]
+    path = write_existing(tmp_path, request)
+    before = snapshot(tmp_path)
+    result = local_projections.migrate_note_references(tmp_path, "fixture", request["path"], digest(path))
+    assert result["unresolved"] == [{"index": 0, "code": "KS_REFERENCE_TARGET"}]
+    assert result["canonical_status"] == "unchanged" and snapshot(tmp_path) == before
+    target_path.write_bytes(malformed.read_bytes())
+    before = snapshot(tmp_path)
+    assert modules["references"].resolve_reference(tmp_path, reference)["status"] in {"missing", "invalid"}
+    assert snapshot(tmp_path) == before
+
+
+def test_unsupported_existing_note_version_is_not_silently_updated(modules, local_projections, tmp_path):
+    request = note_request()
+    old = copy.deepcopy(request)
+    old["record"]["schema_version"] = 99
+    path = write_existing(tmp_path, old)
+    request.update(effect="update", expected_digest=digest(path), body="Replacement prose.\n")
+    before = snapshot(tmp_path)
+    with pytest.raises(modules["transactions"].KnowledgeError, match="unsupported.*version"):
+        local_projections.mutate_record(tmp_path, "fixture", request)
+    assert snapshot(tmp_path) == before
+
+
+def test_supported_explicit_v1_note_updates_to_current_writer_version(modules, local_projections, tmp_path):
+    request = note_request()
+    old = copy.deepcopy(request)
+    old["record"]["schema_version"] = 1
+    path = write_existing(tmp_path, old)
+    request.update(effect="update", expected_digest=digest(path), body="A bounded correction.\n")
+    assert local_projections.mutate_record(tmp_path, "fixture", request)["canonical_status"] == "replaced"
+    record, body = modules["core"].read_front_matter(path)
+    assert record["schema_version"] == 2 and record["id"] == old["record"]["id"] and body == request["body"]
+
+
+@pytest.mark.parametrize("evidence", [
+    {"type": "source_code", "path": "credentials/credentials.yaml", "relation": "observes"},
+    {"type": "source_code", "path": "../outside.py", "relation": "observes"},
+    {"type": "source_code", "path": ".work-bundle/orchestration/spec/active/spec-one.spec.md", "relation": "observes"},
+    {"type": "specification", "id": "spec-missing", "relation": "confirms"},
+])
+def test_new_invalid_references_refuse_before_effect(modules, tmp_path, evidence):
+    request = note_request()
+    request["record"]["evidence"] = [evidence]
+    before = snapshot(tmp_path)
+    with pytest.raises(modules["transactions"].KnowledgeError):
+        modules["transactions"].mutate_record(tmp_path, "fixture", request)
+    assert snapshot(tmp_path) == before
+
+
+def test_current_writer_emits_v2(modules, local_projections, tmp_path):
+    request = note_request()
+    request["record"].pop("schema_version")
+    local_projections.mutate_record(tmp_path, "fixture", request)
+    assert modules["core"].read_front_matter(tmp_path / request["path"])[0]["schema_version"] == 2
+
+
+def test_note_id_reference_and_new_legacy_path_refusal(modules, local_projections, tmp_path):
+    target = note_request("Target")
+    write_existing(tmp_path, target)
+    request = note_request()
+    request["record"]["evidence"] = [{"type": "source_note", "id": "note-target", "relation": "confirms"}]
+    local_projections.mutate_record(tmp_path, "fixture", request)
+    other = note_request("Other")
+    other["record"]["evidence"] = [{"type": "source_note", "path": target["path"], "relation": "confirms"}]
+    before = snapshot(tmp_path)
+    with pytest.raises(modules["transactions"].KnowledgeError):
+        local_projections.mutate_record(tmp_path, "fixture", other)
+    assert snapshot(tmp_path) == before
+
+
+def test_prose_and_removal_keep_unavailable_unchanged_refs(modules, local_projections, tmp_path):
+    request = note_request()
+    request["record"].pop("schema_version")
+    request["record"]["evidence"] = [
+        {"type": "specification", "path": "missing.spec.md", "relation": "confirms"},
+        {"type": "source_note", "id": "note-missing", "relation": "derives_from"},
+    ]
+    path = write_existing(tmp_path, request)
+    request.update(effect="update", expected_digest=digest(path), body="A scoped prose correction.\n")
+    local_projections.mutate_record(tmp_path, "fixture", request)
+    request.update(expected_digest=digest(path))
+    request["record"]["evidence"].pop()
+    local_projections.mutate_record(tmp_path, "fixture", request)
+    assert modules["core"].read_front_matter(path)[0]["evidence"] == request["record"]["evidence"]
+
+
+@pytest.mark.parametrize("version", [1, 3, True, "2"])
+def test_writer_refuses_unknown_or_old_explicit_version(modules, tmp_path, version):
+    request = note_request()
+    request["record"]["schema_version"] = version
+    with pytest.raises(modules["transactions"].KnowledgeError):
+        modules["transactions"].mutate_record(tmp_path, "fixture", request)
+    assert snapshot(tmp_path) == {}

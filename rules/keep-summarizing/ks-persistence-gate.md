@@ -20,6 +20,7 @@ requires: []
 - Resolve the managed knowledge root and persistence authorization through `ks-knowledge-boundary` and the selected skill. An explicitly approved workflow follow-up already supplies write intent within its scope; do not require redundant permission at the mutation boundary.
 - For notes and accepted open questions, supply the exact single-record request to `scripts/ks.py mutate-knowledge`. The command validates request shape, identity/path/perspective, current state, transition, expected digest, collisions, declared evidence/links, and staged serialization before atomic canonical replacement.
 - Keep only effect-driving content, front matter, target path, declared effect, and expected digest in the request. Keep internal reasoning outside it.
+- Use the current v2 note contract: orchestration evidence is catalog `type:id` with required namespace bindings; note evidence uses a canonical note ID, and paths belong only to genuine source/file evidence. Reference edits use the complete resulting array through the native transaction. Exact retained unavailable/legacy references do not require unrelated repair, but cannot be newly authored. For explicitly selected historical conversion, use native `migrate-references`; unresolved targets leave that whole note unchanged. Archive movement never requires rewriting typed evidence.
 - Context packs retain their specialized procedure under `ks-context-pack-policy`; the record transaction does not add a context-pack kind.
 
 ## Must Not

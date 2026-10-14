@@ -55,6 +55,7 @@ The user explicitly requests persistence, gave a strong persist signal, or the a
 10. Decide structural value, relevance, authority, conflict disposition, sensitivity meaning, lifecycle intent, and evidence sufficiency before requesting persistence. Existing explicit persistence or approved workflow follow-up supplies intent within its scope; ask only for unresolved decisions.
 11. Prepare the complete one-record `create` or `update` request from the shared workflow: `effect`, `kind: note`, canonical knowledge-relative `path`, `expected_digest`, complete `record` front matter, and exact Markdown `body`. Use `null` digest for an absent create target; otherwise use `sha256:<digest>` of current canonical bytes. An update preserves identity, perspective, and status; a status change belongs to `ks-manage-lifecycle`.
 12. Invoke `python3 scripts/ks.py mutate-knowledge --project <slug> --request-file <request.yaml>`; use `--dry-run` when an effect preview is useful. Do not perform ad hoc canonical file or index mutations.
+    Use the [current note reference contract](../../references/assets/keep-summarizing/contract/note-contract-v2.md): catalog family/ID/bindings for artifacts, note ID for `source_note`, protected paths only for genuine files. Add/alter/remove means the complete resulting evidence array. For an explicitly selected legacy conversion use native `migrate-references`, not path patching; unresolved conversion leaves the entire note unchanged.
 13. Consume the actual canonical and projection outcomes. A successful rebuild needs no duplicate index run; if `canonical_status: replaced` and `projection_status: stale`, preserve the record and report/regenerate the index using the returned rebuild command.
 
 Apply loaded Runtime Rules:
@@ -69,7 +70,7 @@ Operational rules (skill-owned):
 
 - preserve required front matter; one concept per note
 - prefer updating existing notes over duplicates
-- cite source paths when material exists
+- cite stable artifact/note identities; paths only for genuine source/files
 
 ## Stop Conditions
 
@@ -130,4 +131,5 @@ Durable knowledge boundary: follow `ks-knowledge-boundary` (`rules/keep-summariz
 - [ ] Agent decisions and authorized intent are settled; no internal reasoning is serialized into the request.
 - [ ] The request names one exact record, complete content/front matter, effect, path, and current digest.
 - [ ] The declared command performed the mutation; no direct canonical edit or manual index patch was used.
+- [ ] New/changed evidence uses the current identity contract; unchanged unavailable evidence does not trigger unrelated repair, and archival needs no typed-reference rewrite.
 - [ ] Canonical replacement and derived projection status are reported separately, without a semantic verdict from command success.

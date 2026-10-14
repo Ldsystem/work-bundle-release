@@ -1,4 +1,5 @@
 ---
+schema_version: 2
 id: ks-perspective-title
 title: Note Title
 lifecycle_stage: development_design
@@ -14,7 +15,7 @@ sensitivity: normal
 tags: []
 evidence:
   - type: specification
-    path: .work-bundle/orchestration/spec/active/example.md
+    id: spec-example
     relation: confirms
 related_notes: []
 supersedes: []
@@ -41,6 +42,7 @@ Write the durable point in one short paragraph.
 ## Evidence Notes
 
 - Keep status-changing evidence in front matter. Body evidence may explain rationale only.
+- Use the current `note-contract-v2.md` reference contract; archival does not require rewriting typed evidence.
 
 ## Related Notes
 
