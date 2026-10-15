@@ -1,10 +1,14 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: Run the full suite on every platform
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,6 +23,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       WB_CI_SOURCE_ROOT: ${{ github.workspace }}
+      WB_CI_PROFILE: ${{ (matrix.os == 'ubuntu-latest' || inputs.full_matrix) && 'full' || 'native' }}
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +80,6 @@ jobs:
           "USERPROFILE=$isolatedHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           python "$env:WB_CI_SOURCE_ROOT/bin/install.py" --perspectives bundled
           python "$env:WB_CI_SOURCE_ROOT/bin/install.py" --perspectives bundled
-          python "$env:WB_CI_SOURCE_ROOT/bin/work-bundle-skill" validate
           @'
           from pathlib import Path
 
@@ -91,20 +95,13 @@ jobs:
         run: |
           python "$env:WB_CI_SOURCE_ROOT/scripts/wb.py" --help
           python "$env:WB_CI_SOURCE_ROOT/scripts/orch.py" --help
-          python -m pytest -q `
-            "$env:WB_CI_SOURCE_ROOT/tests/test_platform_runtime.py" `
-            "$env:WB_CI_SOURCE_ROOT/tests/test_installation.py" `
-            "$env:WB_CI_SOURCE_ROOT/tests/test_skill_activation.py" `
-            "$env:WB_CI_SOURCE_ROOT/tests/test_workspace_credentials.py" `
-            "$env:WB_CI_SOURCE_ROOT/tests/test_ci_release_gate.py" `
-            "$env:WB_CI_SOURCE_ROOT/tests/test_public_runtime_hydration.py"
 
       - name: Run canonical release gate (POSIX)
         if: runner.os != 'Windows'
         shell: bash
-        run: python "$WB_CI_SOURCE_ROOT/bin/work-bundle-ci"
+        run: python "$WB_CI_SOURCE_ROOT/bin/work-bundle-ci" --profile "$WB_CI_PROFILE"
 
       - name: Run canonical release gate (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: python "$env:WB_CI_SOURCE_ROOT/bin/work-bundle-ci"
+        run: python "$env:WB_CI_SOURCE_ROOT/bin/work-bundle-ci" --profile "$env:WB_CI_PROFILE"

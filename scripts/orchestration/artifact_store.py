@@ -163,11 +163,14 @@ def _raise_schema(policy: Mapping[str, Any], errors: Any) -> None:
         raise ArtifactError(message, [diagnostic])
 
 
-class _MaintainedLoader(yaml.SafeLoader):
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _MaintainedLoader(_SafeLoader):
     """Safe maintained YAML with date-like orchestration scalars kept as text."""
 
 
-_MaintainedLoader.yaml_implicit_resolvers = copy.deepcopy(yaml.SafeLoader.yaml_implicit_resolvers)
+_MaintainedLoader.yaml_implicit_resolvers = copy.deepcopy(_SafeLoader.yaml_implicit_resolvers)
 for _key, _resolvers in list(_MaintainedLoader.yaml_implicit_resolvers.items()):
     _MaintainedLoader.yaml_implicit_resolvers[_key] = [
         resolver for resolver in _resolvers if resolver[0] != "tag:yaml.org,2002:timestamp"

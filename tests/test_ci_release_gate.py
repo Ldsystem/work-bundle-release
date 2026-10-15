@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import yaml
+import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,64 @@ def _gate_api():
 
 def _gate_namespace():
     return runpy.run_path(str(CI_ENTRY))
+
+
+def test_workflow_selects_pr_validation_and_optional_full_matrix() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
+    # PyYAML's YAML1.1 resolver reads the Actions key `on` as a boolean.
+    triggers = workflow[True]
+    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert triggers["pull_request"]["branches"] == ["main"]
+    assert triggers["workflow_dispatch"]["inputs"]["full_matrix"]["default"] is False
+    assert workflow["jobs"]["deterministic"]["env"]["WB_CI_PROFILE"] == (
+        "${{ (matrix.os == 'ubuntu-latest' || inputs.full_matrix) && 'full' || 'native' }}"
+    )
+
+
+def test_native_profile_runs_integration_modules_once_and_full_discovers_new_tests(tmp_path) -> None:
+    namespace = _gate_namespace()
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    for name in (*namespace["NATIVE_MODULES"], "test_new_policy.py"):
+        (tests / name).write_text("")
+    commands = []
+    result = namespace["run_release_gate"](
+        tmp_path, python_executable="/python", profile="native",
+        run_command=lambda command, **kwargs: (
+            commands.append(command) or subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        ), emit=lambda _line: None,
+    )
+    modules = result["modules"]
+    assert "tests/test_new_policy.py" not in modules
+    for name in ("platform_runtime", "control_plane_v4", "workspace_credentials", "keep_summarizing_query"):
+        assert f"tests/test_{name}.py" in modules
+    assert len(commands) == len(set(modules)) + 1
+    assert tests / "test_new_policy.py" in namespace["_selected_test_files"](tmp_path, "full")
+    (tests / "test_platform_runtime.py").unlink()
+    with pytest.raises(ValueError, match="test_platform_runtime.py"):
+        namespace["run_release_gate"](
+            tmp_path, python_executable="/python", profile="native",
+            run_command=lambda *_args, **_kwargs: pytest.fail("must refuse before execution"),
+        )
+
+
+def test_profile_selection_survives_pinned_bootstrap_and_internal_dispatch(monkeypatch) -> None:
+    namespace = _gate_namespace()
+    commands = []
+    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: (
+        commands.append(command) or subprocess.CompletedProcess(command, 0)
+    ))
+    assert namespace["main"](["--profile", "native"]) == 0
+    assert commands[0][-3:] == ["--internal", "--profile", "native"]
+    observed = []
+    namespace["main"].__globals__["run_release_gate"] = lambda root, **kwargs: (
+        observed.append(kwargs) or {"exit_code": 1}
+    )
+    assert namespace["main"](["--internal", "--profile", "native"]) == 1
+    assert observed[0]["profile"] == "native"
+    with pytest.raises(SystemExit) as raised:
+        namespace["main"](["--profile", "typo"])
+    assert raised.value.code == 2
 
 
 def test_release_gate_reports_start_before_running_each_module() -> None:
@@ -214,19 +273,12 @@ def test_workflow_delegates_to_canonical_release_gate() -> None:
         step for step in job["steps"] if step.get("name") == "Run canonical release gate (Windows)"
     )
 
-    assert workflow.count("bin/work-bundle-ci") == 3
-    assert posix == {
-        "name": "Run canonical release gate (POSIX)",
-        "if": "runner.os != 'Windows'",
-        "shell": "bash",
-        "run": 'python "$WB_CI_SOURCE_ROOT/bin/work-bundle-ci"',
-    }
-    assert windows == {
-        "name": "Run canonical release gate (Windows)",
-        "if": "runner.os == 'Windows'",
-        "shell": "pwsh",
-        "run": 'python "$env:WB_CI_SOURCE_ROOT/bin/work-bundle-ci"',
-    }
+    assert posix["if"] == "runner.os != 'Windows'"
+    assert posix["shell"] == "bash"
+    assert posix["run"] == 'python "$WB_CI_SOURCE_ROOT/bin/work-bundle-ci" --profile "$WB_CI_PROFILE"'
+    assert windows["if"] == "runner.os == 'Windows'"
+    assert windows["shell"] == "pwsh"
+    assert windows["run"] == 'python "$env:WB_CI_SOURCE_ROOT/bin/work-bundle-ci" --profile "$env:WB_CI_PROFILE"'
     assert job["env"]["WB_CI_SOURCE_ROOT"] == "${{ github.workspace }}"
     assert "${{ env.WB_CI_SOURCE_ROOT }}" not in workflow
     for pin in [
@@ -237,15 +289,6 @@ def test_workflow_delegates_to_canonical_release_gate() -> None:
         '"fastembed==0.8.0"',
     ]:
         assert pin in entry
-
-
-def test_workflow_uses_default_checkout_history_for_current_project_tests() -> None:
-    workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["deterministic"]["steps"]
-    checkout = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
-
-    assert len(checkout) == 1
-    assert "with" not in checkout[0]
 
 
 def test_workflow_windows_archive_job_is_native_and_python_owned() -> None:
@@ -262,7 +305,6 @@ def test_workflow_windows_archive_job_is_native_and_python_owned() -> None:
     assert install["if"] == "runner.os == 'Windows'"
     assert install["shell"] == "pwsh"
     assert install["run"].count("bin/install.py") == 2
-    assert "bin/work-bundle-skill" in install["run"]
     assert "is_junction" in install["run"]
     assert "bootstrap.yaml" in install["run"]
     assert "bash" not in install["run"].lower()

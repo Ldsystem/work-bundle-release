@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import stat
@@ -318,6 +319,31 @@ def test_maintained_yaml_and_markdown_readers_preserve_equivalent_structure(tmp_
     malformed.write_text("id: [unterminated\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="Invalid YAML"):
         read_yaml_mapping(malformed)
+
+
+@pytest.mark.parametrize("accelerated", [False, True])
+def test_safe_yaml_backend_preserves_artifact_scalars_and_rejects_unsafe_input(monkeypatch, accelerated):
+    if accelerated and not hasattr(yaml, "CSafeLoader"):
+        pytest.skip("LibYAML is unavailable")
+    if not accelerated:
+        monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
+    spec = importlib.util.spec_from_file_location("artifact_reader_test", ORCH_ROOT / "artifact_store.py")
+    reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reader)
+    value = reader.parse_yaml_mapping(
+        "date: 2026-10-15\nflag: true\ncount: 2\nempty: null\n"
+        "first: &item {name: café}\nsecond: *item\ntext: |\n  first line\n  second line\n"
+    )
+    assert value == {
+        "date": "2026-10-15", "flag": True, "count": 2, "empty": None,
+        "first": {"name": "café"}, "second": {"name": "café"},
+        "text": "first line\nsecond line\n",
+    }
+    for invalid in ("value: !!python/object/apply:os.system ['unsafe']", "value: [unterminated"):
+        with pytest.raises(reader.ArtifactError) as failure:
+            reader.parse_yaml_mapping(invalid)
+        assert failure.value.diagnostic["code"] == "parse.yaml"
+        assert "unsafe" not in str(failure.value)
 
 
 def test_generic_store_validates_location_bindings_atomicity_and_lifecycle(tmp_path: Path) -> None:

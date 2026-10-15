@@ -20,3 +20,7 @@ Follow the indexed `agent-facing-reference-maintenance` rule when changing agent
 - Installed workspace awareness and placement: `references/assets/template/AGENTS.md` and the existing installation owners. This contributor file is not that template.
 
 Package-owned companions and discovery rules in other source repositories remain those repositories' responsibility; request changes from their owners rather than copying them into the toolkit.
+
+## Validation
+
+`python bin/work-bundle-ci` runs the full discovered suite in the pinned runtime, one process per module, and validates skills. `--profile native` runs the native filesystem, Git/workspace, installation, CLI, locking, credentials and extension integration modules listed in that command; update that selection when adding a platform seam. Module durations are observations, not timing gates. CI runs the full suite on Linux and native integration on macOS/Windows for PRs targeting main. Manual dispatch can select the full matrix for changes with broader platform risk. Repository administration owns enforcement of PR-only merges to main.
