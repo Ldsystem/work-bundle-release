@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only target repository resolution and cleanliness inspection."""
+"""Repository inspection with bounded workspace-entry instruction maintenance."""
 
 from __future__ import annotations
 
@@ -588,4 +588,12 @@ def cmd_repository_preflight(args: argparse.Namespace) -> None:
         referenced_files=(Path(path) for path in args.reference),
         repositories=(Path(path) for path in args.repository),
     )
-    print(json.dumps(repository_preflight(targets, _load_baselines(args.accepted_baseline)), ensure_ascii=False, sort_keys=True))
+    baselines = _load_baselines(args.accepted_baseline)
+    bootstrap = _infrastructure.load_bootstrap()
+    template = Path(bootstrap["work_bundle_root"]) / _infrastructure.AGENTS_TEMPLATE_PATH
+    if not template.is_file():
+        raise SystemExit("WB_REFERENCE_ASSET_MISSING")
+    agents_sync = _infrastructure.sync_workspace_agents(root, template.read_text(encoding="utf-8"))
+    result = repository_preflight(targets, baselines)
+    result["repository_preflight"]["agents_sync"] = agents_sync
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))

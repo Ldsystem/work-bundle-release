@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from contextvars import ContextVar
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -298,6 +299,61 @@ def atomic_write_bytes(path: str | Path, content: bytes) -> None:
                 temporary.unlink()
             except OSError:
                 pass
+
+
+AGENTS_TEMPLATE_PATH = 'references/assets/template/AGENTS.md'
+
+
+def validate_agents_sync_paths(workspace_root: Path) -> None:
+    for path in (workspace_root, workspace_root / '.work-bundle', workspace_root / 'AGENTS.md', workspace_root / '.work-bundle/project.yaml'):
+        if path.is_symlink() or (path.exists() and path.name in ('AGENTS.md', 'project.yaml') and not path.is_file()):
+            raise InfrastructureError('WB_AGENTS_SYNC_PATH_UNSAFE', 'Managed AGENTS destination must be a regular workspace-local file.')
+
+
+def sync_workspace_agents(workspace_root: Path, template: str, *, dry_run: bool = False) -> dict[str, Any]:
+    """Compare actual content, validate both payloads, then publish bounded freshness effects."""
+    agents_path = workspace_root / 'AGENTS.md'
+    metadata_path = workspace_root / '.work-bundle/project.yaml'
+    validate_agents_sync_paths(workspace_root)
+    document = load_workspace_metadata(workspace_root)
+    template = template.replace('\r\n', '\n').replace('\r', '\n').rstrip('\n') + '\n'
+    checksum = hashlib.sha256(template.encode('utf-8')).hexdigest()
+    agents_before = agents_path.read_bytes() if agents_path.is_file() else None
+    stored = document.get('agents_sync')
+    stored = stored if isinstance(stored, Mapping) else {}
+    metadata_changed = any(stored.get(key) != value for key, value in {
+        'managed_section': 'workspace-agents', 'template_path': AGENTS_TEMPLATE_PATH,
+        'template_checksum_sha256': checksum, 'status': 'current',
+    }.items())
+    if metadata_changed:
+        from datetime import datetime, timezone
+        document['agents_sync'] = {
+            'managed_section': 'workspace-agents', 'template_path': AGENTS_TEMPLATE_PATH,
+            'template_checksum_sha256': checksum, 'status': 'current',
+            'last_synced_at': datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z'),
+        }
+    validated = validate_infrastructure_document(document, family='workspace-project-metadata')
+    metadata_rendered = dump_canonical_yaml(validated)
+    agents_changed = template.encode('utf-8') != agents_before
+    changed = ([str(agents_path)] if agents_changed else []) + ([str(metadata_path)] if metadata_changed else [])
+    if not dry_run:
+        if agents_changed:
+            atomic_write_bytes(agents_path, template.encode('utf-8'))
+        if metadata_changed:
+            try:
+                atomic_write_text(metadata_path, metadata_rendered)
+            except InfrastructureError:
+                if agents_changed:
+                    if agents_before is None:
+                        agents_path.unlink(missing_ok=True)
+                    else:
+                        atomic_write_bytes(agents_path, agents_before)
+                raise
+    return {
+        'agents_status': ('created' if agents_before is None else 'updated') if agents_changed else 'unchanged',
+        'template_checksum_sha256': checksum, 'changed_files': sorted(changed),
+        'warnings': [], 'failures': [], 'dry_run': dry_run,
+    }
 
 
 def resolve_config_root(config_root: str | Path | None = None) -> Path:

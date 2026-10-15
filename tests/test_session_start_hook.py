@@ -123,6 +123,108 @@ def _run_hook(config_root: Path, stdin: str, cwd: Path) -> subprocess.CompletedP
     )
 
 
+def run_preflight(config_root: Path, project: Path) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["HOME"] = str(config_root.parent)
+    env["USERPROFILE"] = str(config_root.parent)
+    return subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts/orch.py"), "repository-preflight",
+         "--project-root", str(project / "source")],
+        cwd=REPO_ROOT, env=env, check=False, capture_output=True, text=True,
+    )
+
+
+def test_doctor_observes_actual_managed_content_and_repairs_freshness(tmp_path: Path) -> None:
+    config, project = _init_project(tmp_path)
+    agents = project / "AGENTS.md"
+    current = agents.read_text(encoding="utf-8")
+    agents.write_text("user prefix\n" + current.replace("# WorkBundle managed workspace", "# stale awareness") + "\nuser suffix\n", encoding="utf-8")
+    before = agents.read_bytes()
+    metadata = project / ".work-bundle/project.yaml"
+    metadata_before = metadata.read_bytes()
+
+    observed = run_wb(config, "doctor-project", str(project / "source"))
+    data = json.loads(observed.stdout)
+    assert observed.returncode == 1, observed.stdout + observed.stderr
+    assert data["agents_sync"]["agents_status"] == "updated"
+    assert agents.read_bytes() == before
+    assert metadata.read_bytes() == metadata_before
+
+    repaired = run_wb(config, "doctor-project", str(project / "source"), "--repair")
+    assert repaired.returncode == 0, repaired.stdout + repaired.stderr
+    rendered = agents.read_text(encoding="utf-8")
+    assert rendered == current
+    assert str(agents) in json.loads(repaired.stdout)["changed_files"]
+    assert not (project / "source/AGENTS.md").exists()
+    assert run_wb(config, "doctor-workspace", str(project)).returncode == 0
+
+
+def test_preflight_refreshes_workspace_awareness_without_baseline_changes(tmp_path: Path) -> None:
+    config, project = _init_project(tmp_path)
+    agents = project / "AGENTS.md"
+    current = agents.read_text(encoding="utf-8")
+    agents.write_text("user prefix\n" + current.replace("# WorkBundle managed workspace", "# stale awareness"), encoding="utf-8")
+    registry = config / "registry/projects.yaml"
+    registry_before = registry.read_bytes()
+
+    result = run_preflight(config, project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    data = json.loads(result.stdout)["repository_preflight"]
+    assert data["agents_sync"]["agents_status"] == "updated"
+    assert agents.read_text(encoding="utf-8") == current
+    assert registry.read_bytes() == registry_before
+    assert not (project / "source/AGENTS.md").exists()
+    before = (agents.read_bytes(), (project / ".work-bundle/project.yaml").read_bytes())
+    repeated = run_preflight(config, project)
+    assert repeated.returncode == 0, repeated.stdout + repeated.stderr
+    assert json.loads(repeated.stdout)["repository_preflight"]["agents_sync"]["changed_files"] == []
+    assert before == (agents.read_bytes(), (project / ".work-bundle/project.yaml").read_bytes())
+
+
+def test_doctor_keeps_current_awareness_valid_when_only_sync_metadata_is_stale(tmp_path: Path) -> None:
+    config, project = _init_project(tmp_path)
+    agents = project / "AGENTS.md"
+    metadata = project / ".work-bundle/project.yaml"
+    document = yaml.safe_load(metadata.read_text(encoding="utf-8"))
+    document["agents_sync"]["status"] = "stale"
+    metadata.write_text(yaml.safe_dump(document), encoding="utf-8")
+    before = (agents.read_bytes(), metadata.read_bytes())
+    observed = run_wb(config, "doctor-workspace", str(project))
+    assert observed.returncode == 0, observed.stdout + observed.stderr
+    data = json.loads(observed.stdout)["agents_sync"]
+    assert data["agents_status"] == "unchanged"
+    assert data["changed_files"] == [str(metadata)]
+    assert (agents.read_bytes(), metadata.read_bytes()) == before
+    refreshed = run_preflight(config, project)
+    assert refreshed.returncode == 0, refreshed.stdout + refreshed.stderr
+    assert json.loads(refreshed.stdout)["repository_preflight"]["agents_sync"]["changed_files"] == [str(metadata)]
+    assert agents.read_bytes() == before[0]
+
+
+@pytest.mark.parametrize("surface", ["session-start", "doctor-workspace", "preflight"])
+def test_awareness_sync_refuses_linked_destination_before_writes(tmp_path: Path, surface: str) -> None:
+    config, project = _init_project(tmp_path)
+    agents = project / "AGENTS.md"
+    outside = tmp_path / "outside.md"
+    outside.write_text("unowned\n", encoding="utf-8")
+    agents.unlink()
+    try:
+        agents.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlink creation unavailable")
+    metadata = project / ".work-bundle/project.yaml"
+    metadata_before = metadata.read_bytes()
+    if surface == "preflight":
+        result = run_preflight(config, project)
+    elif surface == "session-start":
+        result = run_wb(config, surface, "--project-root", str(project), "--json")
+    else:
+        result = run_wb(config, surface, str(project), "--repair")
+    assert "WB_AGENTS_SYNC_PATH_UNSAFE" in result.stdout + result.stderr
+    assert outside.read_text(encoding="utf-8") == "unowned\n"
+    assert metadata.read_bytes() == metadata_before
+
+
 def test_session_start_initialized_project_is_idempotent(tmp_path: Path) -> None:
     config_root, project = _init_project(tmp_path)
 
@@ -209,7 +311,7 @@ def test_session_start_unregistered_project_skips_and_preserves_agents(tmp_path:
     assert (project / "AGENTS.md").read_text(encoding="utf-8") == agents_before
 
 
-def test_session_start_appends_missing_wrapper_and_preserves_user_content(tmp_path: Path) -> None:
+def test_session_start_refreshes_workspace_file_from_template(tmp_path: Path) -> None:
     config_root, project = _init_project(tmp_path)
     agents_path = project / "AGENTS.md"
     agents_path.write_text("# Project Agents\nkeep this\n", encoding="utf-8")
@@ -221,14 +323,15 @@ def test_session_start_appends_missing_wrapper_and_preserves_user_content(tmp_pa
     assert data["status"] == "issues-found"
     assert data["agents_status"] == "updated"
     assert str(agents_path) in data["changed_files"]
-    assert text.startswith("# Project Agents\nkeep this\n\n")
-    assert text.count("# Work Bundle RULE START") == 1
+    assert text == (REPO_ROOT / "references/assets/template/AGENTS.md").read_text(encoding="utf-8")
     assert data["project_agents_checksum"].startswith("sha256:")
 
 
-def test_session_start_replaces_only_managed_section_and_uses_installed_template(tmp_path: Path) -> None:
+def test_session_start_replaces_workspace_file_and_preserves_member_instructions(tmp_path: Path) -> None:
     config_root, project = _init_project(tmp_path)
     agents_path = project / "AGENTS.md"
+    member_agents = project / "source/AGENTS.md"
+    member_agents.write_text("# Source contributor instructions\n", encoding="utf-8")
     before = "# User instructions\n\nKeep these exact spaces:  \n\n"
     after = "\n## More user instructions\nPreserve this text.\n\n"
     agents_path.write_text(
@@ -246,12 +349,9 @@ def test_session_start_replaces_only_managed_section_and_uses_installed_template
     rendered = agents_path.read_text(encoding="utf-8")
     template = (REPO_ROOT / "references/assets/template/AGENTS.md").read_text(encoding="utf-8")
     contributor = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    assert rendered.startswith(before)
-    assert rendered.endswith(after)
-    assert rendered.count("# Work Bundle RULE START") == 1
-    assert template in rendered
+    assert rendered == template
     assert contributor not in rendered
-    assert "old managed content" not in rendered
+    assert member_agents.read_text(encoding="utf-8") == "# Source contributor instructions\n"
 
 
 def test_session_start_repairs_stale_metadata_without_rewriting_agents(tmp_path: Path) -> None:
@@ -318,26 +418,38 @@ def test_agents_sync_owner_rejects_invalid_v4_before_any_write(
     project_module = load_work_bundle_project_module()
 
     with pytest.raises(project_module.InfrastructureError) as caught:
-        project_module.sync_agents_managed_section(project)
+        project_module.sync_project_agents(project)
 
     assert caught.value.code == "WB_INFRASTRUCTURE_SCHEMA_INVALID"
     assert agents_path.read_bytes() == agents_before
     assert metadata_path.read_bytes() == metadata_before
 
 
-def test_session_start_wraps_legacy_template(tmp_path: Path) -> None:
-    config_root, project = _init_project(tmp_path)
-    agents_path = project / "AGENTS.md"
-    agents_path.write_text((REPO_ROOT / "references/assets/template/AGENTS.md").read_text(encoding="utf-8"), encoding="utf-8")
 
-    result = run_wb(config_root, "session-start", "--project-root", str(project), "--json")
-    assert result.returncode == 0, result.stdout + result.stderr
-    data = json.loads(result.stdout)
-    text = agents_path.read_text(encoding="utf-8")
-    assert data["agents_status"] == "updated"
-    assert "legacy-template-wrapped" in data["warnings"]
-    assert text.count("# Work Bundle RULE START") == 1
-    assert text.startswith("# ========================\n# Work Bundle RULE START")
+
+def test_agents_sync_restores_awareness_if_metadata_publication_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config, project = _init_project(tmp_path)
+    monkeypatch.setenv("HOME", str(config.parent))
+    monkeypatch.setenv("USERPROFILE", str(config.parent))
+    project_module = load_work_bundle_project_module()
+    import infrastructure
+    agents = project / "AGENTS.md"
+    metadata = project / ".work-bundle/project.yaml"
+    agents.write_bytes(b"stale workspace awareness\n")
+    document = yaml.safe_load(metadata.read_text(encoding="utf-8"))
+    document["agents_sync"]["status"] = "stale"
+    metadata.write_text(yaml.safe_dump(document), encoding="utf-8")
+    before = (agents.read_bytes(), metadata.read_bytes())
+
+    def refuse_metadata(*_args, **_kwargs):
+        raise infrastructure.InfrastructureError("WB_INFRASTRUCTURE_ATOMIC_WRITE_FAILED", "synthetic write failure")
+
+    monkeypatch.setattr(infrastructure, "atomic_write_text", refuse_metadata)
+    with pytest.raises(infrastructure.InfrastructureError, match="synthetic write failure"):
+        project_module.sync_project_agents(project)
+    assert (agents.read_bytes(), metadata.read_bytes()) == before
 
 
 def test_session_start_skips_invalid_project_metadata_with_migration_warning(tmp_path: Path) -> None:

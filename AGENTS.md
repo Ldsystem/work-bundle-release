@@ -1,6 +1,6 @@
 # WorkBundle toolkit contributors
 
-This repository is the WorkBundle toolkit source, not an installed workspace entry point. The installed managed `AGENTS.md` section comes only from `references/assets/template/AGENTS.md`.
+This repository is the WorkBundle toolkit source, not an installed workspace entry point. The script-managed workspace `AGENTS.md` file comes only from `references/assets/template/AGENTS.md`; workspace-scoped rules belong in `.work-bundle/rules/`.
 
 - Keep changes small and in the existing owner. Remove obsolete paths when replacing behavior; do not add speculative compatibility or recovery layers.
 - Ground meaning in the user purpose and accepted decisions. Current code, tests, indexes, and helper output are evidence, not semantic authority. Agents judge product correctness and acceptance; scripts and schemas enforce declared mechanics.

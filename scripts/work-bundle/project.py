@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import subprocess
 
 from core import *
@@ -15,6 +14,7 @@ from infrastructure import (
     load_project_registry,
     parse_yaml_mapping,
     resolve_anchor_context,
+    sync_workspace_agents,
     validate_infrastructure_document,
 )
 
@@ -23,18 +23,6 @@ DIAG_REFERENCE_ASSET_MISSING = 'WB_REFERENCE_ASSET_MISSING'
 INIT_TREE_MANIFEST = 'references/wb-initialize-project-default-work-bundle-tree.yaml'
 INIT_WORK_BUNDLE_GITIGNORE = 'references/wb-initialize-project-default-work-bundle-gitignore'
 INIT_AGENTS_TEMPLATE = 'references/assets/template/AGENTS.md'
-AGENTS_SYNC_MANAGED_SECTION = 'work-bundle-rule'
-AGENTS_SYNC_TEMPLATE_PATH = INIT_AGENTS_TEMPLATE
-AGENTS_RULE_START_MARKER = '\n'.join([
-    '# ========================',
-    '# Work Bundle RULE START',
-    '# ========================',
-])
-AGENTS_RULE_END_MARKER = '\n'.join([
-    '# ========================',
-    '# Work Bundle RULE END',
-    '# ========================',
-])
 PROJECT_METADATA_V3_REQUIRED_FIELDS = [
     'metadata_version',
     'authority',
@@ -263,76 +251,6 @@ def _agents_template_text() -> str:
     return _normalize_agents_template(_require_reference_text(INIT_AGENTS_TEMPLATE))
 
 
-def _agents_template_checksum(template_text: str | None = None) -> str:
-    text = template_text if template_text is not None else _agents_template_text()
-    return hashlib.sha256(text.encode('utf-8')).hexdigest()
-
-
-def _render_agents_managed_block(template_text: str | None = None) -> str:
-    body = template_text if template_text is not None else _agents_template_text()
-    return f'{AGENTS_RULE_START_MARKER}\n{body}{AGENTS_RULE_END_MARKER}\n'
-
-
-def _managed_agents_sections(text: str) -> list[tuple[int, int, str]]:
-    sections: list[tuple[int, int, str]] = []
-    search_from = 0
-    while True:
-        start = text.find(AGENTS_RULE_START_MARKER, search_from)
-        if start < 0:
-            break
-        body_start = start + len(AGENTS_RULE_START_MARKER)
-        if text.startswith('\n', body_start):
-            body_start += 1
-        end_marker_start = text.find(AGENTS_RULE_END_MARKER, body_start)
-        if end_marker_start < 0:
-            break
-        body = text[body_start:end_marker_start]
-        end = end_marker_start + len(AGENTS_RULE_END_MARKER)
-        if text.startswith('\n', end):
-            end += 1
-        sections.append((start, end, body))
-        search_from = end
-    return sections
-
-
-def _replace_managed_agents_sections(text: str, block: str) -> str:
-    sections = _managed_agents_sections(text)
-    if not sections:
-        return text
-    rendered: list[str] = []
-    previous = 0
-    for index, (start, end, _) in enumerate(sections):
-        rendered.append(text[previous:start])
-        if index == 0:
-            rendered.append(block)
-        previous = end
-    rendered.append(text[previous:])
-    return ''.join(rendered)
-
-
-def _append_managed_agents_section(text: str, block: str) -> str:
-    if not text:
-        return block
-    return text.rstrip('\n') + '\n\n' + block
-
-
-def _replace_legacy_agents_template(text: str, template_text: str, block: str) -> tuple[str, bool]:
-    if _normalize_agents_template(text) == template_text:
-        return block, True
-    legacy_body = template_text.rstrip('\n')
-    start = text.find(legacy_body)
-    if start < 0:
-        return text, False
-    before = text[:start].rstrip('\n')
-    after = text[start + len(legacy_body):].lstrip('\n')
-    parts = []
-    if before:
-        parts.append(before)
-    parts.append(block.rstrip('\n'))
-    if after.strip():
-        parts.append(after.rstrip('\n'))
-    return '\n\n'.join(parts).rstrip('\n') + '\n', True
-
 
 def _yaml_block_bounds(lines: list[str], key: str) -> tuple[int, int] | None:
     prefix = f'{key}:'
@@ -370,25 +288,6 @@ def _metadata_agents_checksum(path: Path) -> str:
     return str(agents_sync.get('template_checksum_sha256') or '')
 
 
-def _update_project_agents_sync(project_root: Path, checksum: str, status: str) -> bool:
-    path = project_root / '.work-bundle/project.yaml'
-    document = _validated_workspace_metadata(path)
-    document['agents_sync'] = {
-        'managed_section': AGENTS_SYNC_MANAGED_SECTION,
-        'template_path': AGENTS_SYNC_TEMPLATE_PATH,
-        'template_checksum_sha256': checksum,
-        'last_synced_at': utc_now_rfc3339(),
-        'status': status,
-    }
-    validated = validate_infrastructure_document(
-        document,
-        family='workspace-project-metadata',
-    )
-    rendered = dump_canonical_yaml(validated)
-    if read(path) == rendered:
-        return False
-    atomic_write_text(path, rendered)
-    return True
 
 
 def _yaml_scalar(text: str, key: str) -> str:
@@ -611,62 +510,8 @@ def _workspace_metadata_failures(project_root: Path, metadata_text: str) -> list
     return failures
 
 
-def sync_agents_managed_section(project_root: Path, dry_run: bool = False, force: bool = False) -> dict[str, object]:
-    agents_path = project_root / 'AGENTS.md'
-    metadata_path = project_root / '.work-bundle/project.yaml'
-    template_text = _agents_template_text()
-    checksum = _agents_template_checksum(template_text)
-    block = _render_agents_managed_block(template_text)
-    existing = read(agents_path)
-    sections = _managed_agents_sections(existing)
-    changed_files: list[str] = []
-    warnings: list[str] = []
-    failures: list[str] = []
-
-    if not existing:
-        next_text = block
-        agents_status = 'created'
-    elif not sections:
-        next_text, converted_legacy = _replace_legacy_agents_template(existing, template_text, block)
-        if converted_legacy:
-            warnings.append('legacy-template-wrapped')
-        else:
-            next_text = _append_managed_agents_section(existing, block)
-        agents_status = 'updated'
-    else:
-        section_current = len(sections) == 1 and _normalize_agents_template(sections[0][2]) == template_text
-        metadata_current = _metadata_agents_checksum(metadata_path) == checksum
-        if section_current and metadata_current and not force:
-            next_text = existing
-            agents_status = 'unchanged'
-        else:
-            next_text = _replace_managed_agents_sections(existing, block)
-            agents_status = 'updated'
-        if len(sections) > 1:
-            warnings.append('multiple-managed-sections-consolidated')
-
-    agents_changed = next_text != existing
-    if existing and not agents_changed:
-        agents_status = 'unchanged'
-    metadata_changed = _metadata_agents_checksum(metadata_path) != checksum
-    if agents_changed:
-        changed_files.append(str(agents_path))
-    if metadata_changed:
-        changed_files.append(str(metadata_path))
-    if not dry_run:
-        if agents_changed:
-            write(agents_path, next_text)
-        if metadata_changed:
-            _update_project_agents_sync(project_root, checksum, 'current')
-
-    return {
-        'agents_status': agents_status,
-        'template_checksum_sha256': checksum,
-        'changed_files': sorted(set(changed_files)),
-        'warnings': warnings,
-        'failures': failures,
-        'dry_run': dry_run,
-    }
+def sync_project_agents(project_root: Path, dry_run: bool = False) -> dict[str, object]:
+    return sync_workspace_agents(project_root, _agents_template_text(), dry_run=dry_run)
 
 
 def _has_ignore(lines: list[str], wanted: str) -> bool:
@@ -1229,12 +1074,13 @@ def cmd_session_start(args: list[str]) -> int:
         return 0
 
     try:
-        agents_result = sync_agents_managed_section(project_root, dry_run=parsed.dry_run)
-    except ReferenceAssetError as exc:
+        agents_result = sync_project_agents(project_root, dry_run=parsed.dry_run)
+    except (ReferenceAssetError, InfrastructureError) as exc:
         data['status'] = 'issues-found'
         data['failures'] = [exc.code]
-        data['missing_reference'] = exc.path
-        warnings.append(_session_start_warning('reference asset missing', project_root))
+        if isinstance(exc, ReferenceAssetError):
+            data['missing_reference'] = exc.path
+        warnings.append(exc.code)
         data['warnings'] = warnings
         if parsed.json:
             out(data)

@@ -1321,7 +1321,7 @@ def test_attach_reconstructs_distinct_device_binding_without_portable_diff(tmp_p
     assert credential.is_file()
     assert_mode_if_supported(credential, 0o600)
     agents = (workspace_b / "AGENTS.md").read_text(encoding="utf-8")
-    assert agents.count("# Work Bundle RULE START") == 1
+    assert agents == (REPO_ROOT / "references/assets/template/AGENTS.md").read_text(encoding="utf-8")
 
 
 def test_attach_adopts_only_matching_remote_and_detach_is_local_only(tmp_path: Path) -> None:
@@ -1491,38 +1491,6 @@ def test_multi_attach_remote_conflict_rolls_back_only_created_members(tmp_path: 
     assert "device_bindings:" not in (config / "registry/projects.yaml").read_text(encoding="utf-8")
 
 
-def test_multi_attach_late_validation_failure_rolls_back_created_members(tmp_path: Path) -> None:
-    remote_a, _, _ = make_remote(tmp_path / "remote-a", "repo-a")
-    remote_b, _, _ = make_remote(tmp_path / "remote-b", "repo-b")
-    workspace, metadata_before = portable_multi_workspace(
-        tmp_path / "portable", [("repo-a", remote_a), ("repo-b", remote_b)]
-    )
-    config = config_root(tmp_path / "device-config")
-    fake_toolkit = tmp_path / "fake-toolkit"
-    template = fake_toolkit / "references/assets/template/AGENTS.md"
-    template.parent.mkdir(parents=True)
-    template.write_text(
-        "# ========================\n# Work Bundle RULE START\n# ========================\n"
-        "nested invalid section\n"
-        "# ========================\n# Work Bundle RULE END\n# ========================\n",
-        encoding="utf-8",
-    )
-    bootstrap = config / "bootstrap.yaml"
-    bootstrap.write_text(
-        bootstrap.read_text(encoding="utf-8").replace(str(REPO_ROOT), str(fake_toolkit)),
-        encoding="utf-8",
-    )
-
-    attached = run_wb(config, "attach-workspace", str(workspace), "--materialize", "missing", "--apply")
-
-    assert attached.returncode == 1
-    data = json.loads(attached.stdout)
-    assert data["failure_code"] == "WB_CONTROL_PLANE_AGENTS_SYNC_INVALID"
-    assert not (workspace / "repo-a").exists()
-    assert not (workspace / "repo-b").exists()
-    assert (workspace / ".work-bundle/project.yaml").read_bytes() == metadata_before
-    assert (workspace / ".work-bundle/knowledge/notes/control-marker.md").is_file()
-    assert "device_bindings:" not in (config / "registry/projects.yaml").read_text(encoding="utf-8")
 
 
 def test_multi_attach_registry_publication_failure_rolls_back_created_members(tmp_path: Path) -> None:
@@ -2278,7 +2246,7 @@ def test_attach_and_doctor_report_wrong_branch_and_dirty_checkout_not_ready(tmp_
     assert doctor_data["execution_readiness"]["status"] == "not-ready"
 
 
-def test_attach_converges_duplicate_agents_sections(tmp_path: Path) -> None:
+def test_attach_refreshes_whole_workspace_awareness(tmp_path: Path) -> None:
     config_a = config_root(tmp_path / "config-a")
     workspace_a, _, _ = make_v3_workspace(tmp_path / "fixture")
     migrate(config_a, workspace_a)
@@ -2292,8 +2260,7 @@ def test_attach_converges_duplicate_agents_sections(tmp_path: Path) -> None:
     attached = run_wb(config_b, "attach-workspace", str(workspace_b), "--materialize", "missing", "--apply")
     assert attached.returncode == 0, attached.stdout + attached.stderr
     agents = (workspace_b / "AGENTS.md").read_text(encoding="utf-8")
-    assert agents.count("# Work Bundle RULE START") == 1
-    assert all(value in agents for value in ("user-before", "user-middle", "user-after"))
+    assert agents == template
 
 
 def init_one_member_v4(

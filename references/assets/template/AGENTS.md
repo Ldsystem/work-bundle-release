@@ -1,6 +1,6 @@
 # WorkBundle managed workspace
 
-This section identifies a WorkBundle workspace and its rule entry points. Keep user text outside the managed markers intact.
+This file identifies a WorkBundle workspace and its rule entry points. Workspace-scoped rules belong in `.work-bundle/rules/`; do not hand-edit this script-managed `AGENTS.md`. WorkBundle commands own its refresh; source repositories own their separate contributor `AGENTS.md` files.
 
 ## Locate authority
 

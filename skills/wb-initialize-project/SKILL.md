@@ -44,7 +44,9 @@ Agents do not edit the project registry directly and do not change an external r
 
 ## Mutation boundary
 
-Validate schemas, workspace/member containment, branch policy, canonical remotes, device-binding joins, and effect-bearing inputs before writes. Publish project metadata and registry/device bindings atomically or through the existing recoverable transaction. Preserve unrelated registry entries, templates, rules, knowledge, orchestration artifacts, and user-authored AGENTS content.
+Validate schemas, workspace/member containment, branch policy, canonical remotes, device-binding joins, and effect-bearing inputs before writes. Publish project metadata and registry/device bindings atomically or through the existing recoverable transaction. Preserve unrelated registry entries, templates, rules, knowledge, orchestration artifacts, and source-member contributor instructions.
+
+The workspace-root `AGENTS.md` is wholly generated from the installed template. Put workspace rules in `.work-bundle/rules/`, not hand-written additions to that file. SessionStart and native repository preflight refresh it when stale; doctor inspects freshness read-only and `--repair` refreshes it. Consume reported changes and re-read refreshed awareness before continuing; freshness is not semantic acceptance.
 
 In the workspace container, create or preserve `$workspace_root/script/index.yaml` and the protected `$workspace_root/credentials/credentials.yaml`; never read credential values. Source-internal folders and exact runtime execution trees are not portable workspace members.
 
@@ -57,6 +59,7 @@ Scripts report structural facts and failures only. The acting agent determines w
 - Did config, workspace, and selected member roots remain distinct, and did every member join by stable IDs without locator/path fallback?
 - Were maintained YAML/schema validation and all effect-bearing checks completed before atomic or recoverable mutation?
 - Did I preserve unrelated files and avoid credential values, Git staging/commit, utility execution, and semantic acceptance claims?
+- Did workspace awareness refresh through its script owner while member instructions and workspace rule bodies remained intact?
 
 ## Runtime rules
 

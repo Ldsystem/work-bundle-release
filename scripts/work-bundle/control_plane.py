@@ -37,6 +37,8 @@ from infrastructure import (
     parse_yaml_mapping,
     validate_infrastructure_document,
     validate_current_workspace_layout,
+    sync_workspace_agents,
+    validate_agents_sync_paths,
 )
 from invocation_observation import report_workspace
 
@@ -44,8 +46,6 @@ from invocation_observation import report_workspace
 VERSION = "4"
 LOCAL_ONLY_GITIGNORE_REFERENCE = Path("references/wb-control-plane-default-gitignore")
 AGENTS_TEMPLATE_REFERENCE = Path("references/assets/template/AGENTS.md")
-AGENTS_START = "# ========================\n# Work Bundle RULE START\n# ========================"
-AGENTS_END = "# ========================\n# Work Bundle RULE END\n# ========================"
 LOCAL_V3_KEYS = {
     "workspace_root",
     "workspace_mode",
@@ -135,7 +135,7 @@ def _agents_contract_block() -> str:
     checksum = hashlib.sha256(_agents_template().encode("utf-8")).hexdigest()
     return "\n".join([
         "agents_sync:",
-        "  managed_section: work-bundle-rule",
+        "  managed_section: workspace-agents",
         "  template_path: references/assets/template/AGENTS.md",
         f'  template_checksum_sha256: "{checksum}"',
         "  status: current",
@@ -143,44 +143,15 @@ def _agents_contract_block() -> str:
 
 
 def _render_synced_agents(workspace_root: Path) -> str:
-    template = _agents_template()
-    managed = f"{AGENTS_START}\n{template}{AGENTS_END}\n"
-    path = workspace_root / "AGENTS.md"
-    current = read(path)
-    spans: list[tuple[int, int]] = []
-    cursor = 0
-    while True:
-        start = current.find(AGENTS_START, cursor)
-        if start < 0:
-            break
-        end_start = current.find(AGENTS_END, start + len(AGENTS_START))
-        if end_start < 0:
-            break
-        end = end_start + len(AGENTS_END)
-        if current.startswith("\n", end):
-            end += 1
-        spans.append((start, end))
-        cursor = end
-    if spans:
-        pieces: list[str] = []
-        previous = 0
-        for index, (start, end) in enumerate(spans):
-            pieces.append(current[previous:start])
-            if index == 0:
-                pieces.append(managed)
-            previous = end
-        pieces.append(current[previous:])
-        rendered = "".join(pieces)
-    elif current:
-        rendered = current.rstrip("\n") + "\n\n" + managed
-    else:
-        rendered = managed
-    return rendered
+    try:
+        validate_agents_sync_paths(workspace_root)
+    except InfrastructureError as exc:
+        raise ControlPlaneError(exc.code) from exc
+    return _agents_template()
 
 
 def _sync_agents(workspace_root: Path) -> list[str]:
-    path = workspace_root / "AGENTS.md"
-    return [str(path)] if _atomic_write(path, _render_synced_agents(workspace_root)) else []
+    return sync_workspace_agents(workspace_root, _agents_template())["changed_files"]
 
 
 def _repository_execution_issues(path: Path, expected_branch: str, repository_id: str) -> list[str]:
@@ -890,6 +861,7 @@ def _single_conversion_proposal(
         raise ControlPlaneError("WB_CONTROL_PLANE_MEMBER_PATH_INVALID")
     rendered_document["workspace"]["mode"] = "multi-repository"
     repository["workspace_binding"] = {"type": "member", "name": name}
+    rendered_document["agents_sync"] = parse_yaml_mapping(_agents_contract_block(), source="AGENTS sync metadata")["agents_sync"]
     validate_current_workspace_layout(rendered_document)
     rendered = dump_canonical_yaml(rendered_document)
     member = workspace_root / name
@@ -1683,6 +1655,7 @@ def apply_historical_layout_to_v4(
         metadata_path: str(proposal["rendered"]),
         gitignore: gitignore_text,
         registry: registry_text,
+        workspace_root / "AGENTS.md": _render_synced_agents(workspace_root),
     }
     changed_files = _atomic_publish(payloads)
     return {
@@ -2238,6 +2211,10 @@ def _attach(
     *,
     create_script_index: bool = True,
 ) -> tuple[dict[str, object], int]:
+    try:
+        validate_agents_sync_paths(workspace_root)
+    except InfrastructureError as exc:
+        raise ControlPlaneError(exc.code) from exc
     metadata_path = workspace_root / ".work-bundle/project.yaml"
     text = read(metadata_path)
     failures = _portable_failures(text, workspace_root)
@@ -2293,6 +2270,7 @@ def _attach(
     owned_member_paths: list[Path] = []
     agents_path = workspace_root / "AGENTS.md"
     agents_before = agents_path.read_bytes() if agents_path.is_file() else None
+    metadata_before = metadata_path.read_bytes()
 
     def rollback_attach() -> None:
         for owned_path in reversed(owned_member_paths):
@@ -2311,6 +2289,8 @@ def _attach(
         else:
             agents_path.parent.mkdir(parents=True, exist_ok=True)
             agents_path.write_bytes(agents_before)
+        if metadata_path.read_bytes() != metadata_before:
+            atomic_write_bytes(metadata_path, metadata_before)
     try:
         for repository in repositories:
             repository_id = str(repository.get("id") or "")
@@ -2467,7 +2447,7 @@ def _attach(
             if not (workspace_root / relative).is_file()
         )
         agents_text = read(workspace_root / "AGENTS.md")
-        if agents_text.count(AGENTS_START) != 1 or agents_text.count(AGENTS_END) != 1:
+        if agents_text != _agents_template():
             final_failures.append("WB_CONTROL_PLANE_AGENTS_SYNC_INVALID")
         if _protected_tracked_paths(workspace_root):
             final_failures.append("WB_CONTROL_PLANE_PROTECTED_PATH_TRACKED")
@@ -2539,6 +2519,8 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
     bindings = _registry_bindings()
     binding = bindings.get(workspace_id)
     local_failures: list[str] = []
+    changed_files: list[str] = []
+    agents_sync: dict[str, object] = {}
     if not portable_failures and binding:
         try:
             join_workspace_binding(
@@ -2551,13 +2533,14 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
                 diagnostics.append({"failure_code": exc.code, **exc.details})
     if parsed.repair and not portable_failures and not local_failures:
         try:
-            _, code = _attach(
+            repaired, code = _attach(
                 workspace_root,
                 "none",
                 {},
                 True,
                 create_script_index=False,
             )
+            changed_files.extend(repaired.get("changed_files", []))
         except ControlPlaneError as exc:
             local_failures.append(exc.code)
             code = 1
@@ -2572,6 +2555,13 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
         local_failures.append("WB_CONTROL_PLANE_BINDING_MISSING")
     elif not matching_root:
         local_failures.append("WB_CONTROL_PLANE_BINDING_ROOT_MISMATCH")
+    if not portable_failures and not local_failures:
+        try:
+            agents_sync = sync_workspace_agents(workspace_root, _agents_template(), dry_run=True)
+            if agents_sync["agents_status"] != "unchanged":
+                local_failures.append("WB_AGENTS_SYNC_STALE")
+        except (ControlPlaneError, InfrastructureError) as exc:
+            local_failures.append(exc.code)
     repositories = binding.get("repositories") if isinstance(binding, dict) else {}
     local_repositories = repositories if isinstance(repositories, dict) else {}
     missing_required: list[str] = []
@@ -2656,6 +2646,8 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
                 "execution_readiness_failures": missing_required,
             },
             "repair": parsed.repair,
+            "agents_sync": agents_sync,
+            "changed_files": sorted(set(changed_files)),
             "diagnostics": diagnostics,
         }
     )
