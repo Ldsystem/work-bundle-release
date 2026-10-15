@@ -60,7 +60,7 @@ def record_path(root: Path, kind: str, relative: object, record: dict) -> Path:
     return path
 
 
-def validate_record(root: Path, path: Path, kind: str, record: dict, body: str) -> None:
+def validate_record(root: Path, path: Path, kind: str, record: dict, body: str, *, old: dict | None = None) -> None:
     fields = NOTE_FIELDS if kind == "note" else QUESTION_FIELDS
     require(fields <= record.keys() and set(record) <= fields | ({"source", "schema_version"} if kind == "note" else set()),
             "KS_INVALID_RECORD", "complete contract front matter is required; unknown fields are not accepted")
@@ -75,7 +75,10 @@ def validate_record(root: Path, path: Path, kind: str, record: dict, body: str) 
             raise KnowledgeError("KS_INVALID_RECORD", f"{key} must be an ISO date") from exc
     require(record["updated_at"] >= record["created_at"], "KS_INVALID_RECORD", "updated_at must not precede created_at")
     try:
-        validate_leaf_perspective(record["perspective"])
+        if old is not None and old.get("perspective") == record["perspective"] and record["perspective"] in readable_perspectives(root):
+            pass  # Existing writers permit retaining historical fields on replacement.
+        else:
+            validate_leaf_perspective(record["perspective"], root)
     except SystemExit as exc:
         raise KnowledgeError("KS_INVALID_RECORD", str(exc)) from exc
     require(isinstance(body, str) and bool(body.strip()), "KS_INVALID_RECORD", "body must be nonempty Markdown")
@@ -88,7 +91,8 @@ def validate_record(root: Path, path: Path, kind: str, record: dict, body: str) 
             validate_note_schema(record)
         except ValueError as exc:
             raise KnowledgeError("KS_INVALID_RECORD", str(exc)) from exc
-        require(not v3_note_issues(root, path, record), "KS_INVALID_RECORD", "; ".join(v3_note_issues(root, path, record)))
+        issues = v3_note_issues(root, path, record)
+        require(not issues, "KS_INVALID_RECORD", "; ".join(issues))
         require(record["status"] in project_config(root)["statuses"], "KS_INVALID_RECORD", "status is outside project configuration")
         require(record["owner"] == "keep-summarizing" and record["visibility"] == "private"
                 and isinstance(record["sensitivity"], str) and record["sensitivity"] in DEFAULT_SENSITIVITIES,
@@ -225,7 +229,7 @@ def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = Fa
                 "KS_INVALID_RECORD", "current writes require schema_version 2")
         record = copy.deepcopy(record)
         record["schema_version"] = 2
-    validate_record(root, path, kind, record, body)
+    validate_record(root, path, kind, record, body, old=old)
     validate_effect(effect, kind, old, record)
     catalog = canonical_catalog(root)
     require(not any(candidate != path for candidate in catalog.get(record["id"], [])), "KS_COLLISION", "record id already exists at another path")
@@ -283,8 +287,9 @@ def cmd_mutate_knowledge(args: argparse.Namespace, *, kind: str | None = None, e
         require(effects is None or (isinstance(request.get("effect"), str) and request["effect"] in effects),
                 "KS_INVALID_REQUEST", "command does not own this effect")
         result = mutate_record(project_dir(args.project, args), args.project, request, dry_run=args.dry_run)
-    except (KnowledgeError, yaml.YAMLError, ValueError, OSError) as exc:
-        print(json.dumps({"code": getattr(exc, "code", "KS_INVALID_REQUEST"), "error": str(exc), "canonical_status": "unchanged"}, ensure_ascii=False))
+    except (KnowledgeError, PerspectiveCatalogError, yaml.YAMLError, ValueError, OSError) as exc:
+        print(json.dumps({"code": getattr(exc, "code", "KS_INVALID_REQUEST"), "error": str(exc), "canonical_status": "unchanged",
+                          **({"details": exc.details} if isinstance(exc, PerspectiveCatalogError) else {})}, ensure_ascii=False))
         raise SystemExit(2) from exc
     print(json.dumps(result, ensure_ascii=False))
     if result["projection_status"] == "stale":
@@ -331,8 +336,9 @@ def cmd_migrate_references(args: argparse.Namespace) -> None:
     try:
         result = migrate_note_references(project_dir(args.project, args), args.project, args.note,
                                         args.expected_digest, dry_run=args.dry_run)
-    except (KnowledgeError, yaml.YAMLError, ValueError, OSError) as exc:
-        print(json.dumps({"code": getattr(exc, "code", "KS_INVALID_REQUEST"), "error": str(exc), "canonical_status": "unchanged"}))
+    except (KnowledgeError, PerspectiveCatalogError, yaml.YAMLError, ValueError, OSError) as exc:
+        print(json.dumps({"code": getattr(exc, "code", "KS_INVALID_REQUEST"), "error": str(exc), "canonical_status": "unchanged",
+                          **({"details": exc.details} if isinstance(exc, PerspectiveCatalogError) else {})}))
         raise SystemExit(2) from exc
     print(json.dumps(result, ensure_ascii=False))
     if result.get("unresolved_count") or result["projection_status"] == "stale":

@@ -138,17 +138,18 @@ def v3_note_issues(root: Path, path: Path, fm: dict[str, object]) -> list[str]:
             issues.append(f"missing {key}: {rel}")
     lifecycle_stage = str(fm.get("lifecycle_stage", ""))
     perspective = str(fm.get("perspective", ""))
+    current_leaves = perspective_catalog(root).leaves
     status = str(fm.get("status", ""))
     source_type = str(fm.get("source_type", ""))
     if lifecycle_stage and lifecycle_stage not in LIFECYCLE_PATH_SEGMENTS:
         issues.append(f"invalid lifecycle_stage {lifecycle_stage}: {rel}")
-    if perspective and perspective not in V3_LEAF_PERSPECTIVES and perspective not in LEAF_PERSPECTIVES:
+    if perspective and perspective not in current_leaves | V3_LEAF_PERSPECTIVES | LEAF_PERSPECTIVES:
         issues.append(f"invalid perspective {perspective}: {rel}")
-    if lifecycle_stage and perspective and perspective in V3_LEAF_PERSPECTIVES:
+    if lifecycle_stage and perspective and perspective in current_leaves | V3_LEAF_PERSPECTIVES:
         expected_segment = lifecycle_to_path_segment(lifecycle_stage)
         if not perspective.startswith(f"{expected_segment}/"):
             issues.append(f"lifecycle/perspective mismatch: {rel}")
-        if rel.startswith("notes/") and f"notes/{perspective}/" not in rel:
+        if rel.startswith("notes/") and path.parent.relative_to(root).as_posix() != f"notes/{perspective}":
             issues.append(f"perspective/path mismatch: {rel}")
     if status and status not in DEFAULT_STATUSES:
         issues.append(f"invalid status {status}: {rel}")
@@ -359,6 +360,7 @@ def build_vector_index_status(root: Path, chunks: list[dict[str, object]], proje
 
 
 def rebuild_indexes(root: Path, project: str) -> dict[str, object]:
+    perspective_catalog(root)  # Validate bound authority, never filter discovered records.
     config = project_config(root)
     indexes = root / "indexes"
     indexes.mkdir(parents=True, exist_ok=True)
@@ -442,6 +444,7 @@ def cmd_index(args: argparse.Namespace) -> None:
 
 
 def build_open_question_index(root: Path, project: str) -> list[dict[str, object]]:
+    perspective_catalog(root)
     indexes = root / "indexes"
     indexes.mkdir(parents=True, exist_ok=True)
     open_questions = root / "open-questions"

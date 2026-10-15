@@ -55,6 +55,39 @@ _infrastructure = _infrastructure_module()
 from invocation_observation import report_failure, report_workspace
 
 
+def _perspectives_module():
+    """Import the shared catalog owner without colliding with knowledge modules."""
+    directory = Path(__file__).resolve().parents[1] / "work-bundle"
+    name = "work_bundle_perspectives"
+    existing = sys.modules.get(name)
+    if existing is not None:
+        if Path(str(getattr(existing, "__file__", ""))).resolve() != directory / "perspectives.py":
+            raise ImportError("work_bundle_perspectives module collision")
+        return existing
+    infrastructure = sys.modules.get("infrastructure")
+    if infrastructure is not None and Path(str(getattr(infrastructure, "__file__", ""))).resolve() != directory / "infrastructure.py":
+        raise ImportError("infrastructure module collision")
+    spec = importlib.util.spec_from_file_location(name, directory / "perspectives.py")
+    if spec is None or spec.loader is None:
+        raise ImportError("cannot load perspective catalog owner")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    sys.path.insert(0, str(directory))
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    finally:
+        sys.path.remove(str(directory))
+    return module
+
+
+_perspectives = _perspectives_module()
+PerspectiveCatalogError = _perspectives.InfrastructureError
+
+# Historical, pre-lifecycle paths: read/migration compatibility, never authoring
+# authority. Keep the imported name for existing explicit migration consumers.
 LEAF_PERSPECTIVES = {
     "background/domain-concepts",
     "background/business-context",
@@ -134,7 +167,6 @@ LEGACY_PERSPECTIVES = {
     "patterns",
     "glossary",
 }
-ALL_PERSPECTIVES = LEAF_PERSPECTIVES | LEGACY_PERSPECTIVES
 QUESTION_STATUSES = {"open", "resolved", "superseded"}
 DEFAULT_GIT_COMMANDS = {"status", "diff", "log", "add", "commit", "branch", "tag", "restore"}
 DEFAULT_STATUSES = {"draft", "proposed", "confirmed", "implemented", "current", "superseded", "deprecated", "rejected"}
@@ -143,18 +175,8 @@ DEFAULT_EXCLUDE_STATUS = {"draft", "proposed", "superseded", "deprecated", "reje
 DEFAULT_EXCLUDE_SENSITIVITY = {"confidential", "secret"}
 PROTECTED_GIT_PATTERNS = (("reset", "--hard"), ("push", "--force"), ("push", "-f"), ("branch", "-D"), ("branch", "-d"))
 
-LIFECYCLE_PATH_SEGMENTS = {
-    "tender": "tender",
-    "investigation": "investigation",
-    "customer_design": "customer-design",
-    "bidding": "bidding",
-    "development_design": "development-design",
-    "implementation": "implementation",
-    "deployment": "deployment",
-    "go_live_delivery": "go-live-delivery",
-    "operation": "operation",
-}
-PATH_SEGMENT_LIFECYCLES = {value: key for key, value in LIFECYCLE_PATH_SEGMENTS.items()}
+LIFECYCLE_PATH_SEGMENTS = _perspectives.LIFECYCLE_PATH_SEGMENTS
+PATH_SEGMENT_LIFECYCLES = _perspectives.PATH_SEGMENT_LIFECYCLES
 SOURCE_TYPES = {"discussion", "tender_doc", "investigation_note", "design_doc", "bid_doc", "source_code", "handoff", "plan_review", "deployment_record", "delivery_record", "runtime_observation"}
 EVIDENCE_TYPES = {"specification", "plan", "handoff", "plan_review", "source_code", "deployment_record", "delivery_record", "runtime_observation", "source_note"}
 FILE_EVIDENCE_TYPES = {"source_code", "deployment_record", "delivery_record", "runtime_observation"}
@@ -184,18 +206,9 @@ FORBIDDEN_SCRIPT_SEMANTIC_FIELDS = {
 VECTOR_INDEX_STATUS_FILE = "vector-index-status.json"
 VECTOR_INDEX_ARTIFACT_FILE = "vector-index.jsonl"
 
-V3_PERSPECTIVES_BY_LIFECYCLE = {
-    "tender": {"background", "requirements", "constraints", "deliverables", "glossary"},
-    "investigation": {"scope-of-work", "user-portrait", "business-boundary", "process-flow", "performance-requirement", "integration-landscape", "risks", "constraints"},
-    "customer_design": {"business-boundary", "process-flow", "functional-modules", "user-flow", "ui-prototype", "acceptance-criteria", "non-goals"},
-    "bidding": {"committed-scope", "exclusions", "deliverables", "milestones", "assumptions", "risks"},
-    "development_design": {"architecture/system-boundary", "architecture/component-boundary", "architecture/dependency-direction", "architecture/source-of-truth", "architecture/decisions", "architecture/patterns", "workflow/process-flow", "workflow/data-flow", "workflow/state-lifecycle", "workflow/control-flow", "data/data-model", "data/schema", "data/identifiers", "data/relationships", "data/lineage", "data/migration", "interfaces/api-contract", "interfaces/event-contract", "interfaces/file-contract", "interfaces/error-contract", "interfaces/compatibility", "implementation/backend", "implementation/frontend", "implementation/database", "implementation/cache", "implementation/async-messaging", "quality/requirements", "quality/validation", "quality/testing-strategy", "quality/edge-cases", "quality/performance", "quality/observability"},
-    "implementation": {"implemented-features", "reusable-functions", "module-structure", "code-structure", "coding-rules", "tests", "known-limitations", "implementation-decisions"},
-    "deployment": {"topology", "configuration", "packaging", "migration", "backup-restore", "resource-limits", "rollout-rollback", "startup-shutdown", "security-permission"},
-    "go_live_delivery": {"acceptance-result", "delivery-scope", "handover", "training", "final-exclusions", "support-boundary", "production-cutover"},
-    "operation": {"runtime-observation", "troubleshooting", "incidents", "performance", "maintenance", "optimization", "security-audit"},
-}
-V3_LEAF_PERSPECTIVES = {f"{LIFECYCLE_PATH_SEGMENTS[lifecycle]}/{leaf}" for lifecycle, leaves in V3_PERSPECTIVES_BY_LIFECYCLE.items() for leaf in leaves}
+# Historical v3 classification imports this name. Derive it from the one
+# structured software snapshot rather than maintaining a second current tree.
+V3_LEAF_PERSPECTIVES = _perspectives.resolve_catalog_selection("bundled", "software-development").catalog.leaves
 
 
 def skill_root() -> Path:
@@ -427,11 +440,24 @@ def project_config(root: Path) -> dict[str, object]:
     return config
 
 
-def validate_leaf_perspective(perspective: str) -> None:
-    if perspective in LEAF_PERSPECTIVES or perspective in V3_LEAF_PERSPECTIVES:
+def perspective_catalog(root: Path):
+    """Resolve workspace authority; standalone historical stores use the default."""
+    workspace = _infrastructure.find_workspace_root(root)
+    if workspace is not None:
+        return _perspectives.resolve_workspace_catalog(workspace, toolkit_root=skill_root())
+    return _perspectives.resolve_catalog_selection("bundled", "software-development", toolkit_root=skill_root()).catalog
+
+
+def readable_perspectives(root: Path) -> frozenset[str]:
+    """Historical records remain readable without granting new create permission."""
+    return perspective_catalog(root).leaves | LEAF_PERSPECTIVES | V3_LEAF_PERSPECTIVES
+
+
+def validate_leaf_perspective(perspective: str, root: Path) -> None:
+    if perspective in perspective_catalog(root).leaves:
         return
-    if perspective in LEGACY_PERSPECTIVES:
-        raise SystemExit(f"Legacy broad perspective is read-only/migration-only for new writes: {perspective}")
+    if perspective in LEGACY_PERSPECTIVES or perspective in LEAF_PERSPECTIVES or perspective in V3_LEAF_PERSPECTIVES:
+        raise SystemExit(f"Historical perspective is read-only/migration-only for new writes: {perspective}")
     raise SystemExit(f"Invalid perspective: {perspective}")
 
 

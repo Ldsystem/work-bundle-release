@@ -5,6 +5,7 @@ from references import requires_reference_migration
 
 def cmd_doctor(args: argparse.Namespace) -> None:
     root = project_dir(args.project, args)
+    leaves = readable_perspectives(root)
     config = project_config(root)
     issues = []
     if (skill_root() / "knowledge").exists():
@@ -33,9 +34,9 @@ def cmd_doctor(args: argparse.Namespace) -> None:
         perspective = fm.get("perspective")
         if perspective in LEGACY_PERSPECTIVES:
             issues.append(f"legacy broad perspective used in curated note: {path.relative_to(root)}")
-        elif perspective and perspective not in LEAF_PERSPECTIVES and perspective not in V3_LEAF_PERSPECTIVES:
+        elif perspective and perspective not in leaves:
             issues.append(f"invalid perspective {perspective}: {path.relative_to(root)}")
-        if perspective and perspective in LEAF_PERSPECTIVES and f"notes/{perspective}/" not in path.relative_to(root).as_posix():
+        if perspective and perspective in leaves and path.relative_to(root).parts[0] == "notes" and path.parent.relative_to(root).as_posix() != f"notes/{perspective}":
             issues.append(f"perspective/path mismatch: {path.relative_to(root)}")
         status = str(fm.get("status", ""))
         if status and status not in config["statuses"]:
@@ -57,9 +58,9 @@ def cmd_doctor(args: argparse.Namespace) -> None:
         perspective = fm.get("perspective")
         if perspective in LEGACY_PERSPECTIVES:
             issues.append(f"legacy broad perspective used in open question: {path.relative_to(root)}")
-        elif perspective and perspective not in LEAF_PERSPECTIVES and perspective not in V3_LEAF_PERSPECTIVES:
+        elif perspective and perspective not in leaves:
             issues.append(f"invalid open-question perspective {perspective}: {path.relative_to(root)}")
-        if perspective and f"open-questions/{perspective}/" not in path.relative_to(root).as_posix():
+        if perspective and path.parent.relative_to(root).as_posix() != f"open-questions/{perspective}":
             issues.append(f"open-question perspective/path mismatch: {path.relative_to(root)}")
     for path in sorted(markdown_files(root) + open_question_files(root)):
         for target in re.findall(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)", path.read_text(encoding="utf-8")):

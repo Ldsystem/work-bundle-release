@@ -135,7 +135,8 @@ def resolve_reference(knowledge: Path, reference: dict, *, catalog_path: Path = 
         try:
             validate_note_schema({**data, "schema_version": 2})
             from indexes import v3_note_issues
-            if v3_note_issues(knowledge, path, data):
+            from transactions import record_path
+            if record_path(knowledge, "note", path.relative_to(knowledge).as_posix(), data) != path or v3_note_issues(knowledge, path, data):
                 return result("invalid", "KS_REFERENCE_TARGET")
         except ValueError:
             return result("invalid", "KS_REFERENCE_TARGET")

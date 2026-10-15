@@ -5,9 +5,10 @@ from registry import upsert_registry_project
 
 def cmd_init(args: argparse.Namespace) -> None:
     root = project_dir(args.project, args)
+    leaves = perspective_catalog(root).leaves
     root.mkdir(parents=True, exist_ok=True)
     for directory in [
-        *[f"notes/{perspective}" for perspective in sorted(LEAF_PERSPECTIVES)],
+        *[f"notes/{perspective}" for perspective in sorted(leaves)],
         "open-questions",
         "context-packs",
         "directives",
@@ -16,14 +17,14 @@ def cmd_init(args: argparse.Namespace) -> None:
         ".keep-summarizing/cache/embeddings",
     ]:
         (root / directory).mkdir(parents=True, exist_ok=True)
-    for perspective in sorted(LEAF_PERSPECTIVES):
+    for perspective in sorted(leaves):
         (root / "open-questions" / perspective).mkdir(parents=True, exist_ok=True)
     if not (root / "project.yaml").exists():
         write_project_yaml(root, args.project, args.source)
     _, mode = resolve_knowledge_base(args)
     if mode == "legacy" and not (root / ".git").exists():
         subprocess.run(["git", "init"], cwd=root, check=True)
-    cmd_index(argparse.Namespace(project=args.project, project_root=getattr(args, "project_root", None), knowledge_root=getattr(args, "knowledge_root", None), cwd=getattr(args, "cwd", None)))
+    cmd_index(argparse.Namespace(project=args.project, workspace_root=getattr(args, "workspace_root", None), project_root=getattr(args, "project_root", None), knowledge_root=getattr(args, "knowledge_root", None), cwd=getattr(args, "cwd", None)))
     project_root = Path(getattr(args, "project_root", "") or root.parent.parent).resolve()
     upsert_registry_project(args.project, project_root, args, name=args.project, sources=[args.source] if args.source else [str(project_root)])
     print(str(root))

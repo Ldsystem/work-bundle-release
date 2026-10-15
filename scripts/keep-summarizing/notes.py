@@ -55,11 +55,17 @@ def source_points(text: str) -> list[dict[str, str]]:
 
 
 def cmd_breakdown_design(args: argparse.Namespace) -> None:
-    text = Path(args.input).read_text(encoding="utf-8")
+    root = project_dir(args.project, args)
+    leaves = perspective_catalog(root).leaves
     default_parts = "development-design/architecture/decisions,development-design/workflow/data-flow,development-design/workflow/process-flow,development-design/architecture/patterns"
+    if not args.parts and not set(default_parts.split(",")) <= leaves:
+        raise SystemExit("This catalog requires explicit agent-selected leaves in --parts.")
     parts = [part.strip() for part in (args.parts or default_parts).split(",") if part.strip()]
+    if not parts:
+        raise SystemExit("Supply explicit agent-selected leaves in --parts.")
     for part in parts:
-        validate_leaf_perspective(part)
+        validate_leaf_perspective(part, root)
+    text = Path(args.input).read_text(encoding="utf-8")
     points = source_points(text)
     if not points:
         raise SystemExit("No meaningful source points found.")

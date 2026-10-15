@@ -4,7 +4,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from core import RETRIEVAL_POLICY_HINTS, _infrastructure
+from core import RETRIEVAL_POLICY_HINTS, PerspectiveCatalogError, _infrastructure
+import json
 from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
 from doctor import cmd_doctor
 from git_ops import cmd_git
@@ -23,6 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_resolution_args(command: argparse.ArgumentParser) -> None:
+        command.add_argument("--workspace-root")
         command.add_argument("--project-root")
         command.add_argument("--knowledge-root")
         command.add_argument("--cwd")
@@ -90,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     breakdown = sub.add_parser("breakdown-design")
     breakdown.add_argument("--project", required=True, observation_safe=True)
     breakdown.add_argument("--input", required=True)
-    breakdown.add_argument("--parts")
+    breakdown.add_argument("--parts", help="Comma-separated agent-selected catalog leaves; required when the software scaffold is absent")
     breakdown.add_argument("--language", default="same-as-source")
     add_resolution_args(breakdown)
     breakdown.set_defaults(func=cmd_breakdown_design)
@@ -140,12 +142,16 @@ def main() -> int:
     args = parser.parse_args()
     if observation_active():
         report_workspace(None)
-        if not any(getattr(args, name, None) for name in ("project_root", "cwd", "knowledge_root")):
+        if not any(getattr(args, name, None) for name in ("workspace_root", "project_root", "cwd", "knowledge_root")):
             try:
                 report_workspace(_infrastructure.find_workspace_root(Path.cwd()))
             except Exception:
                 pass
-    args.func(args)
+    try:
+        args.func(args)
+    except PerspectiveCatalogError as exc:
+        print(json.dumps({"code": exc.code, "error": str(exc), "details": exc.details}, ensure_ascii=False))
+        return 2
     return 0
 
 

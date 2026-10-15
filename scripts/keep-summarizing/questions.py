@@ -18,9 +18,10 @@ def load_open_question_registry(root: Path) -> list[dict[str, object]]:
 def cmd_list_questions(args: argparse.Namespace) -> None:
     if args.status and args.status not in QUESTION_STATUSES:
         raise SystemExit(f"Invalid open-question status: {args.status}")
-    if args.perspective and args.perspective not in ALL_PERSPECTIVES:
-        raise SystemExit(f"Invalid perspective: {args.perspective}")
     root = project_dir(args.project, args)
+    leaves = readable_perspectives(root)
+    if args.perspective and args.perspective not in leaves | LEGACY_PERSPECTIVES:
+        raise SystemExit(f"Invalid perspective: {args.perspective}")
     rows = load_open_question_registry(root)
     for row in rows:
         if args.status and row.get("status") != args.status:
