@@ -257,5 +257,3 @@ def test_agents_sync_restores_awareness_if_metadata_publication_fails(
     with pytest.raises(infrastructure.InfrastructureError, match="synthetic write failure"):
         project_module.sync_project_agents(project)
     assert (agents.read_bytes(), metadata.read_bytes()) == before
-
-

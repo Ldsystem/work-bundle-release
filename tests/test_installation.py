@@ -175,5 +175,3 @@ def test_destination_rejects_raw_parent_traversal(tmp_path: Path) -> None:
 
     with pytest.raises(installer.InstallError, match="parent traversal"):
         installer._validate_destination(raw_target, allow_file=True)
-
-
