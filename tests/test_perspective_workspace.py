@@ -97,6 +97,16 @@ def test_local_edit_preserves_provenance_and_updates_traversal_without_touching_
     assert catalog_path(workspace).read_bytes() == saved
 
 
+def test_description_only_edit_does_not_qualify_unrelated_record_front_matter(tmp_path):
+    _, workspace, _ = initialize(tmp_path)
+    note = record(workspace, "operation/runtime-observation")
+    note.write_text("Unrelated malformed legacy note stays unchanged.\n")
+    data = resolve_workspace_catalog(workspace).to_data()
+    data["description"] = "A local description"
+    assert mutate_workspace_catalog(workspace, "update", data=data)["write_effect"] == "applied"
+    assert note.read_text() == "Unrelated malformed legacy note stays unchanged.\n"
+
+
 @pytest.mark.parametrize("family,status", [("notes", "superseded"), ("notes", "deprecated"), ("open-questions", "resolved"), ("open-questions", "cancelled")])
 def test_removing_referenced_leaf_refuses_with_exact_canonical_paths(tmp_path, family, status):
     _, workspace, _ = initialize(tmp_path)

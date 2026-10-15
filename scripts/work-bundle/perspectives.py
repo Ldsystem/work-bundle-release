@@ -350,6 +350,8 @@ def _record_references(root: Path) -> list[dict[str, str]]:
 
 
 def _check_references(root: Path, previous: PerspectiveCatalog, candidate: PerspectiveCatalog, *, replacement=False) -> None:
+    if not replacement and previous.leaves <= candidate.leaves:
+        return  # Descriptive/additive edits cannot orphan a previously allowed leaf.
     conflicts = [reference for reference in _record_references(root)
                  if reference["perspective"] not in candidate.leaves
                  and (replacement or reference["perspective"] in previous.leaves)]
