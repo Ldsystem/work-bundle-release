@@ -571,6 +571,8 @@ def _emit(result: Mapping[str, Any], format: str) -> None:
         from core import out
         out(result)
     elif "nodes" in result:
+        if "source" in result:
+            print(f'catalog: {result["source"]}:{result["id"]} ({result["version"]}) {result["catalog_path"]}')
         for node in result["nodes"]:
             print(f'{node["path"]} [{node["kind"]}] {node["label"]}: {node["description"]}')
         if result["next_offset"] is not None:
@@ -605,14 +607,19 @@ def cmd_perspective_read(command: str, argv: list[str]) -> int:
                 if not args.source or not args.id or args.workspace_root:
                     _fail("SELECTOR_INVALID", "Use exact source and ID together, or a workspace selector.")
                 catalog = resolve_catalog_selection(args.source, args.id, args.config_root).catalog
+                origin = {"source": args.source}
             else:
                 workspace = Path(args.workspace_root) if args.workspace_root else find_workspace_root(Path.cwd())
                 if workspace is None:
                     _fail("WORKSPACE_REQUIRED", "Specify a workspace or exact source and ID.")
                 catalog = resolve_workspace_catalog(workspace)
+                binding = load_workspace_metadata(workspace).get("perspective_catalog")
+                origin = ({"source": "workspace", "imported_from": binding["imported_from"]}
+                          if binding is not None else {"source": "bundled"})
                 from invocation_observation import report_workspace
                 report_workspace(workspace)
             result = query_catalog(catalog, args.path, mode=args.mode, limit=args.limit, offset=args.offset)
+            result.update(origin, catalog_path=str(catalog.path))
         _emit(result, args.format)
         return 0
     except InfrastructureError as exc:

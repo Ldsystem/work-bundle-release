@@ -40,6 +40,23 @@ def laboratory():
     }
 
 
+def test_native_query_reports_effective_source_without_confusing_import_provenance(tmp_path, capsys):
+    p = load_perspectives()
+    assert p.cmd_perspective_read("perspective-query", ["--source", "bundled", "--id", "software-development"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["source"] == "bundled"
+    assert "imported_from" not in result
+    assert result["catalog_path"].endswith("perspective/software-development.yaml")
+    root = workspace(tmp_path, binding=binding())
+    write_yaml(root / p.SELECTION_PATH, laboratory())
+    assert p.cmd_perspective_read("perspective-query", ["--workspace-root", str(root)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["source"] == "workspace"
+    assert result["imported_from"] == binding()["imported_from"]
+    assert result["catalog_path"] == str(root / p.SELECTION_PATH)
+    assert result["id"] == "laboratory-research"
+
+
 def test_non_software_catalog_preserves_exact_tree():
     p = load_perspectives()
     data = laboratory()
