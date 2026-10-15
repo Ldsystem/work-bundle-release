@@ -1,0 +1,422 @@
+schema_version: 1
+id: software-development
+name: Software Development
+description: Lifecycle-aware software project knowledge.
+version: '1'
+nodes:
+  - path: tender
+    kind: branch
+    label: "Tender"
+    description: "opportunity/tender inputs before project discovery; weak authority unless confirmed later"
+  - path: tender/background
+    kind: leaf
+    label: "Background"
+    description: "customer/domain/commercial context from tender material"
+  - path: tender/requirements
+    kind: leaf
+    label: "Requirements"
+    description: "tender-stated requirements"
+  - path: tender/constraints
+    kind: leaf
+    label: "Constraints"
+    description: "tender-stated restrictions"
+  - path: tender/deliverables
+    kind: leaf
+    label: "Deliverables"
+    description: "requested deliverables and submission items"
+  - path: tender/glossary
+    kind: leaf
+    label: "Glossary"
+    description: "tender terminology"
+  - path: investigation
+    kind: branch
+    label: "Investigation"
+    description: "discovery findings: what exists, who uses it, what must be clarified"
+  - path: investigation/scope-of-work
+    kind: leaf
+    label: "Scope Of Work"
+    description: "discovered work scope and project boundary"
+  - path: investigation/user-portrait
+    kind: leaf
+    label: "User Portrait"
+    description: "user roles, user groups, operator/customer profile"
+  - path: investigation/business-boundary
+    kind: leaf
+    label: "Business Boundary"
+    description: "business scope, exclusions, responsibility boundary"
+  - path: investigation/process-flow
+    kind: leaf
+    label: "Process Flow"
+    description: "current/as-is process or discovered target process"
+  - path: investigation/performance-requirement
+    kind: leaf
+    label: "Performance Requirement"
+    description: "latency, throughput, scale, resource, retention needs"
+  - path: investigation/integration-landscape
+    kind: leaf
+    label: "Integration Landscape"
+    description: "existing systems, devices, data sources, external dependencies"
+  - path: investigation/risks
+    kind: leaf
+    label: "Risks"
+    description: "discovered uncertainty, delivery risk, technical/business risk"
+  - path: investigation/constraints
+    kind: leaf
+    label: "Constraints"
+    description: "discovered constraints not necessarily from tender"
+  - path: customer-design
+    kind: branch
+    label: "Customer Design"
+    description: "customer-facing design artifacts; not customer-biased authority"
+  - path: customer-design/business-boundary
+    kind: leaf
+    label: "Business Boundary"
+    description: "agreed customer-visible business boundary and exclusions"
+  - path: customer-design/process-flow
+    kind: leaf
+    label: "Process Flow"
+    description: "customer-readable target business process"
+  - path: customer-design/functional-modules
+    kind: leaf
+    label: "Functional Modules"
+    description: "modules/features described by business role and customer value"
+  - path: customer-design/user-flow
+    kind: leaf
+    label: "User Flow"
+    description: "user/operator interaction path without implementation detail"
+  - path: customer-design/ui-prototype
+    kind: leaf
+    label: "Ui Prototype"
+    description: "wireframe, prototype, layout intent, visual interaction sketch"
+  - path: customer-design/acceptance-criteria
+    kind: leaf
+    label: "Acceptance Criteria"
+    description: "customer-facing acceptance intent and validation conditions"
+  - path: customer-design/non-goals
+    kind: leaf
+    label: "Non Goals"
+    description: "explicitly excluded customer-facing scope"
+  - path: bidding
+    kind: branch
+    label: "Bidding"
+    description: "bid/contract-facing commitments; commercial authority, not implementation design"
+  - path: bidding/committed-scope
+    kind: leaf
+    label: "Committed Scope"
+    description: "scope promised in bid or contract response"
+  - path: bidding/exclusions
+    kind: leaf
+    label: "Exclusions"
+    description: "explicit exclusions and non-commitments"
+  - path: bidding/deliverables
+    kind: leaf
+    label: "Deliverables"
+    description: "committed deliverables"
+  - path: bidding/milestones
+    kind: leaf
+    label: "Milestones"
+    description: "committed schedule/milestone points"
+  - path: bidding/assumptions
+    kind: leaf
+    label: "Assumptions"
+    description: "bid assumptions that need confirmation before implementation authority"
+  - path: bidding/risks
+    kind: leaf
+    label: "Risks"
+    description: "bid/delivery risks and caveats"
+  - path: development-design
+    kind: branch
+    label: "Development Design"
+    description: "engineering design prepared for implementation; primary source for specs/plans"
+  - path: development-design/architecture
+    kind: branch
+    label: "Architecture"
+    description: "system-level structure and engineering boundaries"
+  - path: development-design/architecture/system-boundary
+    kind: leaf
+    label: "System Boundary"
+    description: "system scope, external boundary, ownership"
+  - path: development-design/architecture/component-boundary
+    kind: leaf
+    label: "Component Boundary"
+    description: "component responsibility and separation"
+  - path: development-design/architecture/dependency-direction
+    kind: leaf
+    label: "Dependency Direction"
+    description: "allowed/forbidden dependencies"
+  - path: development-design/architecture/source-of-truth
+    kind: leaf
+    label: "Source Of Truth"
+    description: "canonical source and ownership rules"
+  - path: development-design/architecture/decisions
+    kind: leaf
+    label: "Decisions"
+    description: "accepted engineering decisions"
+  - path: development-design/architecture/patterns
+    kind: leaf
+    label: "Patterns"
+    description: "reusable design/implementation patterns"
+  - path: development-design/workflow
+    kind: branch
+    label: "Workflow"
+    description: "engineering workflow/control/data movement design"
+  - path: development-design/workflow/process-flow
+    kind: leaf
+    label: "Process Flow"
+    description: "target workflow as designed for implementation"
+  - path: development-design/workflow/data-flow
+    kind: leaf
+    label: "Data Flow"
+    description: "data movement, transformation, persistence, cache"
+  - path: development-design/workflow/state-lifecycle
+    kind: leaf
+    label: "State Lifecycle"
+    description: "states, transitions, lifecycle rules"
+  - path: development-design/workflow/control-flow
+    kind: leaf
+    label: "Control Flow"
+    description: "execution/orchestration flow"
+  - path: development-design/data
+    kind: branch
+    label: "Data"
+    description: "logical/physical data design before implementation proof"
+  - path: development-design/data/data-model
+    kind: leaf
+    label: "Data Model"
+    description: "entities, lifecycle fields, domain objects"
+  - path: development-design/data/schema
+    kind: leaf
+    label: "Schema"
+    description: "table/column/json/measurement/tag design"
+  - path: development-design/data/identifiers
+    kind: leaf
+    label: "Identifiers"
+    description: "keys, natural IDs, compound IDs, idempotency keys"
+  - path: development-design/data/relationships
+    kind: leaf
+    label: "Relationships"
+    description: "cardinality, ownership, references"
+  - path: development-design/data/lineage
+    kind: leaf
+    label: "Lineage"
+    description: "derivation and traceability rules"
+  - path: development-design/data/migration
+    kind: leaf
+    label: "Migration"
+    description: "migration/backfill/rollback design"
+  - path: development-design/interfaces
+    kind: branch
+    label: "Interfaces"
+    description: "contracts between systems/modules/agents"
+  - path: development-design/interfaces/api-contract
+    kind: leaf
+    label: "Api Contract"
+    description: "HTTP/RPC/service DTO contract"
+  - path: development-design/interfaces/event-contract
+    kind: leaf
+    label: "Event Contract"
+    description: "event/message payload and compatibility"
+  - path: development-design/interfaces/file-contract
+    kind: leaf
+    label: "File Contract"
+    description: "import/export file shape"
+  - path: development-design/interfaces/error-contract
+    kind: leaf
+    label: "Error Contract"
+    description: "error schema, code, exception mapping"
+  - path: development-design/interfaces/compatibility
+    kind: leaf
+    label: "Compatibility"
+    description: "compatibility across APIs/events/files/data"
+  - path: development-design/implementation
+    kind: branch
+    label: "Implementation"
+    description: "implementation approach design, not yet verified source behavior"
+  - path: development-design/implementation/backend
+    kind: leaf
+    label: "Backend"
+    description: "backend implementation design rules"
+  - path: development-design/implementation/frontend
+    kind: leaf
+    label: "Frontend"
+    description: "frontend implementation design rules"
+  - path: development-design/implementation/database
+    kind: leaf
+    label: "Database"
+    description: "database implementation design rules"
+  - path: development-design/implementation/cache
+    kind: leaf
+    label: "Cache"
+    description: "cache implementation design rules"
+  - path: development-design/implementation/async-messaging
+    kind: leaf
+    label: "Async Messaging"
+    description: "async/event processing design rules"
+  - path: development-design/quality
+    kind: branch
+    label: "Quality"
+    description: "quality gates and validation design"
+  - path: development-design/quality/requirements
+    kind: leaf
+    label: "Requirements"
+    description: "engineering quality requirements"
+  - path: development-design/quality/validation
+    kind: leaf
+    label: "Validation"
+    description: "invariants and data/domain validation"
+  - path: development-design/quality/testing-strategy
+    kind: leaf
+    label: "Testing Strategy"
+    description: "test levels, gates, ownership"
+  - path: development-design/quality/edge-cases
+    kind: leaf
+    label: "Edge Cases"
+    description: "boundary/failure cases to handle"
+  - path: development-design/quality/performance
+    kind: leaf
+    label: "Performance"
+    description: "expected bottlenecks, target performance, tradeoffs"
+  - path: development-design/quality/observability
+    kind: leaf
+    label: "Observability"
+    description: "logging, metrics, tracing, health design"
+  - path: implementation
+    kind: branch
+    label: "Implementation"
+    description: "implementation result verified from code, handoff, review, or tests"
+  - path: implementation/implemented-features
+    kind: leaf
+    label: "Implemented Features"
+    description: "actual completed feature behavior"
+  - path: implementation/reusable-functions
+    kind: leaf
+    label: "Reusable Functions"
+    description: "reusable utilities/helpers and actual behavior"
+  - path: implementation/module-structure
+    kind: leaf
+    label: "Module Structure"
+    description: "actual module/package/component structure"
+  - path: implementation/code-structure
+    kind: leaf
+    label: "Code Structure"
+    description: "actual file/class/function layout and ownership"
+  - path: implementation/coding-rules
+    kind: leaf
+    label: "Coding Rules"
+    description: "implemented/enforced coding conventions"
+  - path: implementation/tests
+    kind: leaf
+    label: "Tests"
+    description: "actual test coverage and test behavior"
+  - path: implementation/known-limitations
+    kind: leaf
+    label: "Known Limitations"
+    description: "known implementation limits or unresolved technical debt"
+  - path: implementation/implementation-decisions
+    kind: leaf
+    label: "Implementation Decisions"
+    description: "decisions discovered or finalized during implementation"
+  - path: deployment
+    kind: branch
+    label: "Deployment"
+    description: "deployment/environment facts and rollout mechanics"
+  - path: deployment/topology
+    kind: leaf
+    label: "Topology"
+    description: "deployed topology and runtime layout"
+  - path: deployment/configuration
+    kind: leaf
+    label: "Configuration"
+    description: "env vars, config files, defaults, profiles"
+  - path: deployment/packaging
+    kind: leaf
+    label: "Packaging"
+    description: "package/build/container/runtime artifacts"
+  - path: deployment/migration
+    kind: leaf
+    label: "Migration"
+    description: "deployment migration/backfill/rollback operations"
+  - path: deployment/backup-restore
+    kind: leaf
+    label: "Backup Restore"
+    description: "backup, restore, retention, verification"
+  - path: deployment/resource-limits
+    kind: leaf
+    label: "Resource Limits"
+    description: "CPU, memory, disk, network assumptions"
+  - path: deployment/rollout-rollback
+    kind: leaf
+    label: "Rollout Rollback"
+    description: "rollout and rollback procedures"
+  - path: deployment/startup-shutdown
+    kind: leaf
+    label: "Startup Shutdown"
+    description: "startup order, supervision, keepalive, recovery"
+  - path: deployment/security-permission
+    kind: leaf
+    label: "Security Permission"
+    description: "runtime authn/authz, roles, secrets, audit"
+  - path: go-live-delivery
+    kind: branch
+    label: "Go Live Delivery"
+    description: "final delivery, acceptance, handover, and cutover records"
+  - path: go-live-delivery/acceptance-result
+    kind: leaf
+    label: "Acceptance Result"
+    description: "acceptance outcome and final validation result"
+  - path: go-live-delivery/delivery-scope
+    kind: leaf
+    label: "Delivery Scope"
+    description: "actually delivered scope"
+  - path: go-live-delivery/handover
+    kind: leaf
+    label: "Handover"
+    description: "handover material and responsibility transfer"
+  - path: go-live-delivery/training
+    kind: leaf
+    label: "Training"
+    description: "training material and training records"
+  - path: go-live-delivery/final-exclusions
+    kind: leaf
+    label: "Final Exclusions"
+    description: "exclusions confirmed at delivery"
+  - path: go-live-delivery/support-boundary
+    kind: leaf
+    label: "Support Boundary"
+    description: "support responsibility and maintenance boundary"
+  - path: go-live-delivery/production-cutover
+    kind: leaf
+    label: "Production Cutover"
+    description: "cutover action and production activation record"
+  - path: operation
+    kind: branch
+    label: "Operation"
+    description: "production/runtime observations and maintenance knowledge"
+  - path: operation/runtime-observation
+    kind: leaf
+    label: "Runtime Observation"
+    description: "observed production/runtime facts"
+  - path: operation/troubleshooting
+    kind: leaf
+    label: "Troubleshooting"
+    description: "diagnosis steps, commands, known fixes"
+  - path: operation/incidents
+    kind: leaf
+    label: "Incidents"
+    description: "incident records and conclusions"
+  - path: operation/performance
+    kind: leaf
+    label: "Performance"
+    description: "measured performance and optimization results"
+  - path: operation/maintenance
+    kind: leaf
+    label: "Maintenance"
+    description: "recurring maintenance procedures"
+  - path: operation/optimization
+    kind: leaf
+    label: "Optimization"
+    description: "accepted runtime optimization conclusions"
+  - path: operation/security-audit
+    kind: leaf
+    label: "Security Audit"
+    description: "audit findings and security operation facts"

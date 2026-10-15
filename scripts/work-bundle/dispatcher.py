@@ -41,6 +41,7 @@ from control_plane import (
     cmd_publish_control_plane,
 )
 from registry_layout import cmd_migrate_registered_projects
+from perspectives import cmd_perspective_read
 
 
 def _load_evaluation_identity():
@@ -74,6 +75,8 @@ COMMAND_ALIASES = {
 def command_routes():
     """The authoritative native route table, including aliases and retired routes."""
     routes = {
+        'perspective-list': lambda args: cmd_perspective_read('perspective-list', args),
+        'perspective-query': lambda args: cmd_perspective_read('perspective-query', args),
         'prepare-codegraph': cmd_prepare_codegraph,
         'migrate-work-bundle-config': cmd_migrate_work_bundle_config,
         'init-project': cmd_init_project,

@@ -194,12 +194,28 @@ def validate_infrastructure_document(
         jsonschema.Draft202012Validator(schema).validate(data)
     except (jsonschema.SchemaError, jsonschema.ValidationError) as exc:
         path = "/".join(str(part) for part in getattr(exc, "absolute_path", ()))
+        if family.startswith("perspective-"):
+            keyword = "schema" if isinstance(exc, jsonschema.SchemaError) else exc.validator
+            raise InfrastructureError(
+                "WB_INFRASTRUCTURE_SCHEMA_INVALID",
+                f"{family} failed structural validation{f' at {path}' if path else ''} ({keyword}).",
+                details={"family": family, "path": path, "keyword": keyword},
+            ) from None
         raise InfrastructureError(
             "WB_INFRASTRUCTURE_SCHEMA_INVALID",
             f"{family} failed structural validation{f' at {path}' if path else ''}: {exc.message}",
             details={"family": family, "path": path},
         ) from exc
     if family == "workspace-project-metadata":
+        if "perspective_catalog" in data:
+            selection = validate_infrastructure_document(
+                data["perspective_catalog"], family="perspective-selection", toolkit_root=toolkit_root
+            )
+            if selection["id"] != selection["imported_from"]["id"]:
+                raise InfrastructureError(
+                    "WB_PERSPECTIVE_BINDING_ID_MISMATCH",
+                    "Binding and import provenance must identify the same catalog.",
+                )
         repositories = data.get("source_repositories", [])
         if isinstance(repositories, list):
             _require_unique_strings(repositories, "id", family=family)
@@ -236,6 +252,14 @@ def validate_infrastructure_document(
         projects = data.get("projects", [])
         if isinstance(projects, list):
             _require_unique_strings(projects, "slug", family=family)
+    elif family == "bootstrap-config":
+        validate_infrastructure_document(
+            {
+                "perspective_registry": data.get("perspective_registry", CONFIG_ROOT_TOKEN + "/perspective/registry"),
+                "perspective_overrides": data.get("perspective_overrides", CONFIG_ROOT_TOKEN + "/perspective/override"),
+            },
+            family="perspective-discovery", toolkit_root=toolkit_root,
+        )
     return deepcopy(dict(data))
 
 

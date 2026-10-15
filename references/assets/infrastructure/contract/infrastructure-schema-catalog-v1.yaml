@@ -12,3 +12,19 @@ families:
     version: 1
     representation: yaml
     schema: workspace-project-metadata-v4.schema.json
+  perspective-catalog:
+    version: 1
+    representation: yaml
+    schema: perspective-catalog-v1.schema.json
+  perspective-registry:
+    version: 1
+    representation: yaml
+    schema: perspective-registry-v1.schema.json
+  perspective-discovery:
+    version: 1
+    representation: yaml
+    schema: perspective-discovery-v1.schema.json
+  perspective-selection:
+    version: 1
+    representation: yaml
+    schema: perspective-selection-v1.schema.json
