@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from core import *
 from indexes import open_question_files, rebuild_indexes, v3_note_issues
-from references import validate_note_schema, validate_new_reference, convert_legacy_reference, protected_file
+from references import validate_note_schema, validate_new_reference, convert_legacy_reference, protected_file, workspace_root
 
 EFFECTS = {"create", "update", "transition", "supersede", "deprecate", "resolve-open-question"}
 REQUEST_FIELDS = {"effect", "kind", "path", "expected_digest", "record", "body"}
@@ -60,7 +60,7 @@ def record_path(root: Path, kind: str, relative: object, record: dict) -> Path:
     return path
 
 
-def validate_record(root: Path, path: Path, kind: str, record: dict, body: str, *, old: dict | None = None) -> None:
+def validate_record(root: Path, path: Path, kind: str, record: dict, body: str, *, old: dict | None = None, catalog=None) -> None:
     fields = NOTE_FIELDS if kind == "note" else QUESTION_FIELDS
     require(fields <= record.keys() and set(record) <= fields | ({"source", "schema_version"} if kind == "note" else set()),
             "KS_INVALID_RECORD", "complete contract front matter is required; unknown fields are not accepted")
@@ -77,6 +77,8 @@ def validate_record(root: Path, path: Path, kind: str, record: dict, body: str, 
     try:
         if old is not None and old.get("perspective") == record["perspective"] and record["perspective"] in readable_perspectives(root):
             pass  # Existing writers permit retaining historical fields on replacement.
+        elif catalog is not None:
+            require(record["perspective"] in catalog.leaves, "KS_INVALID_RECORD", "target must be a current catalog leaf")
         else:
             validate_leaf_perspective(record["perspective"], root)
     except SystemExit as exc:
@@ -88,10 +90,11 @@ def validate_record(root: Path, path: Path, kind: str, record: dict, body: str, 
                 "KS_INVALID_RECORD", f"{key} must be a list of strings")
     if kind == "note":
         try:
-            validate_note_schema(record)
+            if record.get("schema_version", 1) == 2:
+                validate_note_schema(record)
         except ValueError as exc:
             raise KnowledgeError("KS_INVALID_RECORD", str(exc)) from exc
-        issues = v3_note_issues(root, path, record)
+        issues = v3_note_issues(root, path, record, catalog=catalog)
         require(not issues, "KS_INVALID_RECORD", "; ".join(issues))
         require(record["status"] in project_config(root)["statuses"], "KS_INVALID_RECORD", "status is outside project configuration")
         require(record["owner"] == "keep-summarizing" and record["visibility"] == "private"
@@ -136,13 +139,21 @@ def canonical_catalog(root: Path) -> dict[str, list[Path]]:
     return catalog
 
 
-def validate_links(root: Path, path: Path, kind: str, record: dict, body: str, catalog: dict, old: dict | None = None) -> None:
+def validate_links(root: Path, path: Path, kind: str, record: dict, body: str, catalog: dict, old: dict | None = None,
+                   *, future=None, affected=None) -> None:
+    future = future or {}
     def note_reference(value: str) -> None:
+        if affected is not None and (not isinstance(value, str) or not value.startswith("notes/")
+                                     or (root / value).resolve() not in affected):
+            return
         matches = catalog.get(value, [])
         if not matches and value.startswith("notes/"):
             candidate = root / value
-            if ".." not in Path(value).parts and is_relative_to(candidate, root) and candidate.is_file():
-                linked, _ = read_front_matter(candidate)
+            if ".." not in Path(value).parts and is_relative_to(candidate, root) and (
+                    candidate in future or candidate.is_file()):
+                proposed = future.get(candidate)
+                require(candidate not in future or proposed is not None, "KS_INVALID_LINK", f"removed note reference: {value}")
+                linked = proposed[0] if proposed is not None else read_front_matter(candidate)[0]
                 matches = catalog.get(linked.get("id"), [])
                 require(matches == [candidate], "KS_INVALID_LINK", f"noncanonical note reference: {value}")
         require(len(matches) == 1 and matches[0] != path
@@ -151,11 +162,23 @@ def validate_links(root: Path, path: Path, kind: str, record: dict, body: str, c
 
     keys = ("related_notes", "supersedes", "superseded_by") if kind == "note" else ("source_note_ids",)
     for key in keys:
-        for value in record[key]:
+        values = record.get(key, [])
+        if affected is not None and not isinstance(values, list):
+            continue
+        for value in values:
             note_reference(value)
-    if kind == "open-question" and record["resolved_by_note_id"]:
+    if kind == "open-question" and record.get("resolved_by_note_id"):
         note_reference(record["resolved_by_note_id"])
-    if kind == "note":
+    if kind == "note" and future:
+        for evidence in record.get("evidence", []):
+            if not isinstance(evidence, dict) or not isinstance(evidence.get("path"), str):
+                continue
+            value = evidence["path"]
+            anchor = root if evidence.get("type") == "source_note" and value.startswith("notes/") else workspace_root(root)
+            target = (anchor / value).resolve()
+            require(target not in future or future[target] is not None,
+                    "KS_INVALID_LINK", "removed evidence target requires an explicit equivalent ID reference: " + value)
+    if kind == "note" and affected is None:
         retained = list((old or {}).get("evidence", []))
         for evidence in record["evidence"]:
             if evidence in retained:
@@ -170,7 +193,10 @@ def validate_links(root: Path, path: Path, kind: str, record: dict, body: str, c
             continue
         target = target.removeprefix("<").removesuffix(">")
         linked = path.parent / target
-        require(is_relative_to(linked, root) and (linked.resolve() == path.resolve() or linked.is_file()),
+        if affected is not None and linked.resolve() not in affected:
+            continue
+        exists = future[linked.resolve()] is not None if linked.resolve() in future else linked.is_file()
+        require(is_relative_to(linked, root) and (linked.resolve() == path.resolve() or exists),
                 "KS_INVALID_LINK", f"broken or escaping Markdown link: {target}")
 
 

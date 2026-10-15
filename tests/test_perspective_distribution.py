@@ -235,8 +235,11 @@ def test_existing_other_origin_is_not_repurposed(tmp_path, monkeypatch, registry
     apply(module, effects)
     old = git(destination, "rev-parse", "HEAD")
     git(destination, "remote", "set-url", "origin", "https://example.invalid/other")
+    effects, _ = plan(module, tmp_path, monkeypatch, registry)
+    assert not any(isinstance(effect, module.PerspectiveRegistryEffect) for effect in effects.effects)
+    assert any("checkout preserved" in notice for notice in effects.notices)
     with pytest.raises(module.InstallError, match="origin differs"):
-        plan(module, tmp_path, monkeypatch, registry)
+        plan(module, tmp_path, monkeypatch, registry, "--perspectives", "registry")
     assert git(destination, "rev-parse", "HEAD") == old
 
 

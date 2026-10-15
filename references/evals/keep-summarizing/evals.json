@@ -63,8 +63,8 @@
     },
     {
       "id": 11,
-      "prompt": "Run a v3 migration dry run over legacy perspective-only notes.",
-      "expected_output": "Writes migration/v3-inventory.jsonl with candidate lifecycle stage, candidate perspective, candidate status, confidence, reason, and action, and marks ambiguous or mixed notes for manual review instead of silently promoting them.",
+      "prompt": "Preview an explicitly selected legacy note relocation with exact target perspective and unchanged status.",
+      "expected_output": "Agent supplies a complete declared relocate-perspectives request and uses --dry-run. No canonical effects, inferred taxonomy/status, inventory file, or unrelated migration occurs.",
       "files": []
     },
     {
@@ -125,6 +125,24 @@
       "id": 22,
       "prompt": "Find cache knowledge for an implementation plan in a custom-catalog workspace. Older notes use historical leaves and rejected or superseded statuses. The catalog now has only a small operation branch.",
       "expected_output": "Uses neutral knowledge query before agent classification, retains relevant cross-stage historical and non-authority candidates, and does not use current catalog navigation to filter discovery or require unrelated migration. Current authoring still uses the effective catalog rather than historical authoring aliases.",
+      "files": []
+    },
+    {
+      "id": 23,
+      "prompt": "Analyze these selected lab documents to propose reusable perspectives. Write the agreed catalog for local reuse, but do not adopt it or ingest notes.",
+      "expected_output": "Agents derive taxonomy within existing lifecycle partitions, persist only the named config-root override through perspective-write, preserve documents and official registry, and do not bind any workspace or create knowledge records.",
+      "files": []
+    },
+    {
+      "id": 24,
+      "prompt": "Initialize a normal workspace; I have no custom perspective preference. The registry is offline.",
+      "expected_output": "Omit the optional selector and use the effective bundled default without a binding, network dependency, choice question, migration or receipt. Explicit unavailable selections still refuse instead of falling back.",
+      "files": []
+    },
+    {
+      "id": 25,
+      "prompt": "Move these two selected notes to an agreed custom catalog and repair the supplied incoming link. Other old notes have unrelated formatting defects.",
+      "expected_output": "Use one declared relocation request with optional target selection and exact companion reference edit. Preserve IDs/status/evidence, unrelated historical content and ordinary workflows; validate affected references and removed leaves without a whole-store content audit or temporary catalog.",
       "files": []
     },
     {

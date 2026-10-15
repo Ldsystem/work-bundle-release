@@ -1,6 +1,6 @@
 ---
 name: ks-breakdown-design
-description: 'Decompose a supplied design file into perspective-aligned note candidates in plan-only, draft-notes, or authorized apply-updates mode. Excludes existing-note lookup and reader-facing reports.'
+description: 'Propose local perspective catalogs from selected documents or decompose a supplied design into perspective-aligned note candidates. Excludes existing-note lookup and reader-facing reports.'
 ---
 
 # ks-breakdown-design
@@ -47,6 +47,16 @@ The user only wants to find existing knowledge (`ks-what-is-helpful`) or generat
 
 ## Workflow
 
+For a requested custom catalog, analyze the selected documents for reusable
+classification needs, distinguish durable themes from incidental headings, and
+propose branches, leaves and descriptions within existing lifecycle partitions.
+Agents judge fit and unresolved meaning; do not use scores or script classifiers.
+Use the placement guide's native `perspective-write` procedure for agreed local
+reuse. It writes only a named config-root override, never the official registry.
+Catalog authoring does not select a workspace catalog, ingest documents, or
+promote notes. Stop after the requested result; ordinary decomposition below
+does not require authoring a catalog.
+
 1. Read the full design file before proposing a breakdown.
 2. Query relevant branches/leaves of the effective workspace catalog through the shared workflow; use their descriptions for mapping.
 3. Identify design intent even if headings are weak, duplicated, or missing.
@@ -89,6 +99,9 @@ Apply loaded Runtime Rules per **Workflow** pointer list.
 - persistence plan; suggested script commands when applying
 - waiting status and next actions when not applying immediately
 - written or updated note paths and index status when persistence was safe
+
+For catalog-only work return its proposed or written override ID/path and any
+unresolved classification question; do not manufacture a note coverage report.
 
 ## Runtime Rules
 
@@ -136,6 +149,13 @@ Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is ne
 ## Additional References
 
 - `$work_bundle_root/references/assets/keep-summarizing/perspectives.md`
+
+## Self-check
+
+- Did I distinguish catalog authoring from note decomposition or ingestion?
+- For requested reusable taxonomy, did agents choose meaning while the native writer touched only its config-root override?
+- Did I preserve original documents, current lifecycle rules and unrelated records, without implicit workspace selection or official-registry writes?
+- Did ordinary decomposition remain usable without catalog creation or migration?
 
 ## Boundary
 

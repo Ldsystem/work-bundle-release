@@ -22,6 +22,7 @@ requires: []
 - Keep only effect-driving content, front matter, target path, declared effect, and expected digest in the request. Keep internal reasoning outside it.
 - Use the current v2 note contract: orchestration evidence is catalog `type:id` with required namespace bindings; note evidence uses a canonical note ID, and paths belong only to genuine source/file evidence. Reference edits use the complete resulting array through the native transaction. Exact retained unavailable/legacy references do not require unrelated repair, but cannot be newly authored. For explicitly selected historical conversion, use native `migrate-references`; unresolved targets leave that whole note unchanged. Archive movement never requires rewriting typed evidence.
 - Context packs retain their specialized procedure under `ks-context-pack-policy`; the record transaction does not add a context-pack kind.
+- Explicit classification relocation uses the existing selected-relocation owner with complete agent-declared mappings and necessary reference edits. It preserves identity/status/evidence, publishes optional selection and record effects together, and never authorizes inferred mappings or unrelated record migration. Ordinary updates and historical reads acquire no new prerequisite.
 
 ## Must Not
 

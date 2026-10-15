@@ -40,8 +40,17 @@ def test_initialization_copies_full_catalog_and_portable_binding(tmp_path, count
     assert not any((workspace / f"source-{number}").exists() for number in range(count))
 
 
-@pytest.mark.parametrize("choice", [[], ["--perspective-source", "bundled", "--perspective-id", "missing"]])
-def test_missing_or_invalid_choice_has_no_initialization_effect(tmp_path, choice):
+def test_omitted_choice_initializes_without_binding_or_catalog_copy(tmp_path):
+    config, workspace, result = initialize(tmp_path, choice=[])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "perspective_catalog" not in yaml.safe_load((workspace / ".work-bundle/project.yaml").read_text())
+    assert not catalog_path(workspace).exists()
+    assert resolve_workspace_catalog(workspace).id == "software-development"
+    assert not (config / "perspective/registry").exists()
+
+
+@pytest.mark.parametrize("choice", [["--perspective-source", "bundled", "--perspective-id", "missing"], ["--perspective-source", "bundled"]])
+def test_invalid_explicit_choice_has_no_initialization_effect(tmp_path, choice):
     config, workspace, result = initialize(tmp_path, choice=choice)
     assert result.returncode == 1
     assert json.loads(result.stdout)["changed_files"] == []
@@ -318,14 +327,16 @@ def test_initialization_publication_failure_restores_metadata_catalog_and_device
     assert not (workspace / "source").exists()
 
 
-def test_reference_discovery_refuses_nested_links_before_update(tmp_path):
+def test_reference_discovery_refuses_nested_links_before_leaf_removal(tmp_path):
     _, workspace, _ = initialize(tmp_path)
     linked = workspace / ".work-bundle/knowledge/notes/linked"
     external = tmp_path / "external-records"
     external.mkdir()
     linked.symlink_to(external, target_is_directory=True)
     data = resolve_workspace_catalog(workspace).to_data()
-    data["description"] = "A local edit"
+    leaf = next(path for path in resolve_workspace_catalog(workspace).leaves
+                if len(resolve_workspace_catalog(workspace).children[path.rpartition("/")[0]]) > 1)
+    data["nodes"] = [node for node in data["nodes"] if node["path"] != leaf]
     before = catalog_path(workspace).read_bytes()
     with pytest.raises(InfrastructureError) as refusal:
         mutate_workspace_catalog(workspace, "update", data=data)

@@ -26,7 +26,7 @@ Create current workspaces with:
 The example uses the macOS/Linux `python3` launcher. On Windows, use `py -3.13` or a resolved `python` executable instead.
 
 ```text
-python3 "$work_bundle_root/scripts/wb.py" init-workspace <workspace-root> --slug <slug> --repository <id=remote> --mode multi-repository --perspective-source <bundled|registry|override> --perspective-id <catalog-id> (--dry-run|--apply)
+python3 "$work_bundle_root/scripts/wb.py" init-workspace <workspace-root> --slug <slug> --repository <id=remote> --mode multi-repository [--perspective-source <bundled|registry|override> --perspective-id <catalog-id>] (--dry-run|--apply)
 ```
 
 Attach local materializations with `attach-workspace`, inspect with `show-project`, validate with `validate-project`, and diagnose with `doctor-workspace` or `doctor-project`. These operations consume the same metadata-v4/device-binding join and shared current-layout admission. The root is a nonsource container; source members are distinct direct named children, including the one-source case. Root/single/composite/grouped/linked or escaping layouts fail, and doctor repair never converts them.
@@ -35,19 +35,14 @@ Attach local materializations with `attach-workspace`, inspect with `show-projec
 
 ### Perspective choice
 
-Before a new initialization, present the bundled software-development default
-and concise named available choices from
-`python3 "$work_bundle_root/scripts/wb.py" perspective-list --limit 20 --offset 0`.
-Choices include exact source, ID, name, description and version. Ask the user to
-choose only when a choice is absent; honor an already explicit source/ID without
-asking again. The noninteractive init transaction requires
-`--perspective-source bundled|registry|override --perspective-id ID`, including
-the one-source case. Missing/invalid choice leaves authoritative initialization
-state unchanged and does not provision source repositories. Explicit registry
-selection fails if unavailable; identify bundled/software-development separately
-as the offline choice rather than silently switching sources.
+Omit both selectors for an unbound workspace using the bundled software-development
+default when knowledge tools need it. No choice question, registry lookup or
+migration is required. For a requested customization, use `perspective-list`
+to show concise named choices, or the placement guide's document-informed local
+authoring procedure. Ask only when intent is unresolved. Honor an explicit source/ID;
+partial or invalid selectors refuse before effects and never substitute a default.
 
-Initialization copies the complete selected catalog to
+Explicit selection copies the complete selected catalog to
 `.work-bundle/perspective/catalog.yaml` and records its workspace-relative binding
 and import provenance in portable metadata through the same staged transaction.
 Track/recover this control-plane data with metadata. Bound attachment uses that
@@ -92,7 +87,7 @@ Scripts report structural facts and failures only. The acting agent determines w
 - Were maintained YAML/schema validation and all effect-bearing checks completed before atomic or recoverable mutation?
 - Did I preserve unrelated files and avoid credential values, Git staging/commit, utility execution, and semantic acceptance claims?
 - Did workspace awareness refresh through its script owner while member instructions and workspace rule bodies remained intact?
-- Did new creation consume the user's exact catalog choice and preserve a self-contained local copy, while bound attach and unbound existing reads required no new choice or automatic adoption?
+- Did omitted selection stay unbound/default and explicit selection preserve its self-contained local copy, without another choice question or automatic adoption?
 
 ## Runtime rules
 

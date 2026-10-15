@@ -73,19 +73,20 @@ python3 scripts/wb.py perspective-replace --workspace-root <workspace-root> --so
 python3 scripts/wb.py perspective-export --workspace-root <workspace-root>
 ```
 
-Listing returns concise source/ID/name/description/version choices. Ask for a
-new initialization choice only if absent; explicit `--perspective-source
-bundled|registry|override --perspective-id ID` is required for one or many source
-members. Missing/invalid selection leaves initialization unchanged without source
-provisioning. An explicitly unavailable registry selection refuses; it never
+Listing returns concise source/ID/name/description/version choices. Omit both
+init selectors for the unbound offline default; ask only for unresolved intent.
+Explicit `--perspective-source bundled|registry|override --perspective-id ID`
+selects a full workspace copy. Invalid or partial selection leaves initialization
+unchanged without source provisioning. An unavailable explicit registry selection refuses; it never
 switches to bundled. Query modes return only exact nodes, immediate children, or
 the requested subtree; page with `next_offset` and `--limit` (1–256).
 Results identify effective source, `catalog_path`, ID and version; bound copies
 report `source: workspace` and separate `imported_from` provenance. Text output
 includes a concise source/catalog header.
 
-The full selected catalog is tracked control-plane data at
-`.work-bundle/perspective/catalog.yaml`, with portable metadata binding and
+Omit both init selectors for an unbound workspace using the bundled default
+without a choice question. Explicit selection creates tracked control-plane
+data at `.work-bundle/perspective/catalog.yaml`, with portable metadata binding and
 separate original import provenance. Bound attach/recovery reads it offline
 without a registry or prompt; missing/invalid bound content fails without
 fallback. Existing unbound current workspaces use the bundled default without
@@ -94,6 +95,13 @@ to bundled/software-development; a named adoption supplies `--source` and
 `--id`. Update retains identity/import provenance; replacement checks all
 managed note/watchpoint references before joint publication. Neither relocates
 records or changes lifecycle/acceptance policy.
+
+Author independent config-root overrides using `perspective-write --operation
+create|update --input <catalog.yaml>`; update requires
+`--expected-digest sha256:<current-bytes>`. Destination is derived from the ID,
+not a caller-provided registry path. Document-informed authoring and the selected
+`ks.py relocate-perspectives` mapping contract are described in
+`references/perspective-catalog-v1.md`. Neither changes ordinary orchestration.
 
 Export creates an independent full override under the bootstrap-resolved
 `perspective_overrides` locator (default config-root `perspective/override/`).

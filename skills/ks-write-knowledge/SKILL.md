@@ -74,6 +74,12 @@ Operational rules (skill-owned):
 
 ## Stop Conditions
 
+For an explicitly requested perspective relocation, use the placement guide's
+`ks.py relocate-perspectives` request instead of changing perspective through
+an ordinary update or hand-moving files. Supply exact mappings and any required
+companion reference edits; optional catalog selection publishes with those moves.
+This does not promote notes or require unrelated historical migration.
+
 Return `Waiting for your direction` instead of writing when:
 
 - project resolution fails

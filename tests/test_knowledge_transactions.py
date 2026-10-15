@@ -15,7 +15,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "keep-summarizing"
 
 @pytest.fixture
 def modules():
-    names = ("core", "indexes", "references", "doctor", "transactions", "notes", "questions", "dispatcher")
+    names = ("core", "indexes", "references", "doctor", "transactions", "notes", "questions", "project", "migration", "dispatcher")
     previous = {name: sys.modules.pop(name, None) for name in names}
     sys.path.insert(0, str(SCRIPTS))
     try:

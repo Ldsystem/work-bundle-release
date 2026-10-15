@@ -21,7 +21,7 @@ OBSERVATION = "operation/experimental-observation"
 
 @pytest.fixture
 def modules(monkeypatch):
-    names = ("core", "indexes", "references", "doctor", "transactions", "notes", "questions", "project", "dispatcher")
+    names = ("core", "indexes", "references", "doctor", "transactions", "notes", "questions", "project", "migration", "dispatcher")
     previous = {name: sys.modules.pop(name, None) for name in names}
     monkeypatch.syspath_prepend(str(ROOT / "scripts/keep-summarizing"))
     try:

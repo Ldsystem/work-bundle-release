@@ -41,6 +41,13 @@ or acceptance. Note/watchpoint writes remain declared single-record
 `mutate-knowledge` requests; consume canonical and projection outcomes separately
 and recover stale indexes only through the returned owning command.
 
+For an explicitly selected classification change, use `relocate-perspectives
+--project <slug> --workspace-root <workspace> --request-file <request.yaml>
+[--dry-run]`. The closed mapping request and optional joint catalog selection
+are documented in `references/perspective-catalog-v1.md`. Preserve IDs/status,
+unselected historical records and ordinary writer behavior; canonical effects
+and the subsequent once-only index rebuild are separate outcomes.
+
 ## Private invocation observations
 
 The public `ks.py` wrapper records one best-effort local invocation after its managed runtime is ready, including after a runtime re-exec. Native parsing supplies the selected command spelling, including new routes or aliases; `__no_command__` means top-level help or no command, and `__unknown__` means selection failed. A known command remains known when its arguments fail. Set `WORK_BUNDLE_INVOCATION_LOG=0` to disable recording. Store failures are silent and preserve native output, dispatch, returns, and exceptions.

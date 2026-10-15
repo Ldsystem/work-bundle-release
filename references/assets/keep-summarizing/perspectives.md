@@ -60,10 +60,10 @@ for agent classification under the shared workflow.
 ## Catalog choice and local changes
 
 Use `perspective-list` for concise source/ID/name/description/version choices.
-New initialization requires exact `--perspective-source bundled|registry|override`
-and `--perspective-id ID`; ask for a choice only when absent. Explicit registry
-selection refuses if unavailable; the separately named bundled default is usable
-offline.
+New initialization may omit both selectors: it stays unbound and uses the bundled
+default offline, without a choice question. Explicit `--perspective-source
+bundled|registry|override --perspective-id ID` copies/binds that exact choice;
+invalid or partial selection refuses without fallback.
 
 ```sh
 python3 "$work_bundle_root/scripts/wb.py" perspective-list --limit 20 --offset 0
@@ -86,6 +86,40 @@ Export creates an independent full catalog under the bootstrap-resolved override
 root, default `~/.work-bundle/perspective/override/<id>/catalog.yaml`. Conflicting
 overwrite requires `--replace-override <id>`. Export does not push or modify an
 upstream registry, and local edits do not change other workspaces.
+
+## Author a reusable local catalog
+
+When requested, analyze selected documents for reusable classification needs.
+Agents propose cohesive branches, leaves and descriptions within existing
+lifecycle roots, resolve taxonomy uncertainty and preserve source documents.
+Supply the complete catalog schema through:
+
+```sh
+python3 "$work_bundle_root/scripts/wb.py" perspective-write --operation create --input <catalog.yaml>
+python3 "$work_bundle_root/scripts/wb.py" perspective-write --operation update --input <catalog.yaml> --expected-digest sha256:<current-bytes>
+```
+
+The destination derives from ID under config-root overrides, default
+`~/.work-bundle/perspective/override/<id>/catalog.yaml`. Create requires absence;
+update requires exact current content. This never writes the official registry,
+bundled snapshot or workspace. Authoring does not select a catalog, ingest
+documents or promote notes; ordinary knowledge work needs none of those steps.
+
+## Relocate selected records
+
+For an authorized classification change use `ks.py relocate-perspectives
+--project <slug> --workspace-root <workspace-root> --request-file <request.yaml>
+[--dry-run]` through the resolved toolkit. The request shape is in
+`$work_bundle_root/references/perspective-catalog-v1.md`.
+Agents supply exact mappings and companion reference edits; scripts validate
+and publish declared effects. IDs, status, creation dates, evidence and content
+remain; normal update timestamps and explicit link destinations may change.
+Include equivalent path-to-ID evidence edits for records whose targets move.
+Optional target selection publishes with moves, not an intermediate catalog.
+Unselected historical records retain read/update support; inspect affected
+links and removed-leaf usage only. Dry-run writes nothing. Index failure retains
+canonical effects and reports the existing rebuild command. No per-record
+approval, inventory, automatic promotion or workflow-wide migration gate.
 
 ## Record contracts
 

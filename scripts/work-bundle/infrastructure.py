@@ -6,6 +6,7 @@ from copy import deepcopy
 from contextvars import ContextVar
 from dataclasses import dataclass
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -55,6 +56,71 @@ class InfrastructureError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.details = dict(details or {})
+
+
+def perspective_module():
+    """Share the catalog owner across the independently loaded CLI namespaces."""
+    directory = Path(__file__).resolve().parent
+    name = "work_bundle_perspectives"
+    existing = sys.modules.get(name)
+    if existing is not None:
+        if Path(str(getattr(existing, "__file__", ""))).resolve() != directory / "perspectives.py":
+            raise ImportError("work_bundle_perspectives module collision")
+        return existing
+    infrastructure = sys.modules.get("infrastructure")
+    if infrastructure is not None and Path(str(getattr(infrastructure, "__file__", ""))).resolve() != directory / "infrastructure.py":
+        raise ImportError("infrastructure module collision")
+    spec = importlib.util.spec_from_file_location(name, directory / "perspectives.py")
+    if spec is None or spec.loader is None:
+        raise ImportError("perspectives module loader unavailable")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    sys.path.insert(0, str(directory))
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    finally:
+        sys.path.remove(str(directory))
+    return module
+
+
+def atomic_publish(payloads: Mapping[Path, str], *, deletions=(), writer=None) -> list[str]:
+    """Publish declared file effects with the existing bounded inverse on failure."""
+    paths = [*payloads, *deletions]
+    if len(set(paths)) != len(paths):
+        raise InfrastructureError("WB_CONTROL_PLANE_TRANSACTION_CONFLICT", "Write and remove paths overlap.")
+    before = {path: path.read_bytes() if path.is_file() else None for path in paths}
+    changed = []
+    try:
+        for path, text in payloads.items():
+            if writer is not None:
+                applied = writer(path, text)
+            else:
+                applied = before[path] != text.encode("utf-8")
+                if applied:
+                    atomic_write_text(path, text)
+            if applied:
+                changed.append(str(path))
+        for path in deletions:
+            path.unlink()
+            changed.append(str(path))
+    except BaseException as exc:
+        failures = []
+        for path, value in before.items():
+            try:
+                if value is None:
+                    path.unlink(missing_ok=True)
+                elif not path.is_file() or path.read_bytes() != value:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    atomic_write_bytes(path, value)
+            except BaseException:
+                failures.append(str(path))
+        code = "WB_CONTROL_PLANE_TRANSACTION_RECOVERY_REQUIRED" if failures else "WB_CONTROL_PLANE_TRANSACTION_FAILED"
+        raise InfrastructureError(code, "File publication failed.",
+                                  details={"rollback_failures": failures, "cause": type(exc).__name__}) from exc
+    return changed
 
 
 @dataclass(frozen=True)

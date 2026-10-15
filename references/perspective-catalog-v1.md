@@ -101,6 +101,54 @@ Reads of bound workspaces use local authority without registry access. Missing o
 invalid bound content fails. Existing unbound current workspaces read the bundled
 default without adoption, metadata writes or local catalog copying.
 
+## Local authoring and selected relocation
+
+New initialization may omit both selectors using the existing unbound default.
+Doctor and repository preflight share catalog resolution; catalog selection
+and record migration are not ordinary orchestration prerequisites.
+
+`wb.py perspective-write --operation create|update --input <complete-catalog>`
+owns only `<perspective_overrides>/<id>/catalog.yaml`. Create requires absence;
+update requires `--expected-digest sha256:<current-bytes>`. These are independent
+user overrides, never edits of the official registry. Agents own document
+analysis and taxonomy choices.
+
+`ks.py relocate-perspectives --project <slug> --workspace-root <workspace>
+--request-file <request.yaml> [--dry-run]` accepts one closed request:
+
+```yaml
+schema_version: 1
+catalog: null  # or {source: override, id: laboratory-research}
+moves:
+  - kind: note  # or open-question
+    source: notes/<old-leaf>/<slug>.md
+    expected_digest: sha256:<source-bytes>
+    path: notes/<new-leaf>/<slug>.md
+    record: {}  # complete resulting existing note/watchpoint front matter
+    body: <complete Markdown body>
+references: []  # same kind/path/expected_digest/record/body, without source
+```
+
+Paths are knowledge-relative. Use existing note/watchpoint contracts, not another
+canonical artifact or receipt. Optional exact selection prepares the ordinary
+workspace copy/binding jointly; otherwise use the current effective catalog.
+Moves preserve ID, creation date, state, evidence and other content metadata.
+Only classification/lifecycle path, update timestamp and explicit link destinations
+may change. Companion entries edit reference fields/link destinations/timestamps
+at the same path. Evidence paths to moving records must be explicitly replaced
+by equivalent identity references in those entries; their targets and relations
+remain unchanged. Supported historical versions can remain. Do not infer targets,
+promote maturity or ingest raw documents through relocation.
+
+Before effects check selected bytes/identity, paths/collisions, target leaves and
+lifecycle, affected references, and removed-leaf usage. Preserve unrelated
+historical readability; do not requalify unrelated bodies or links. Shared file
+publication writes targets, removes selected old paths and applies any binding,
+keeping each ID once. Validation refusal writes nothing. Publication failure
+restores prior state or reports existing rollback recovery. Rebuild indexes once;
+projection failure retains canonical effects and reports the existing rebuild
+command. No temporary catalog, inventory, heuristic classifier or new gate.
+
 ## Read-only commands and shared helpers
 
 ```sh

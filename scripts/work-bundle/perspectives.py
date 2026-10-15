@@ -214,11 +214,12 @@ def _toolkit(toolkit_root: str | Path | None) -> Path:
     return Path(toolkit_root).expanduser().resolve() if toolkit_root is not None else Path(__file__).resolve().parents[2]
 
 
-def resolve_workspace_catalog(workspace_root: str | Path, *, toolkit_root: str | Path | None = None) -> PerspectiveCatalog:
+def resolve_workspace_catalog(workspace_root: str | Path, *, toolkit_root: str | Path | None = None,
+                              metadata: Mapping[str, Any] | None = None) -> PerspectiveCatalog:
     """Resolve local portable authority, or the explicit compatibility default when unbound."""
     root = Path(workspace_root).expanduser().absolute()
     _contained(root, ".work-bundle/project.yaml")
-    metadata = load_workspace_metadata(root, toolkit_root=toolkit_root)
+    metadata = load_workspace_metadata(root, toolkit_root=toolkit_root) if metadata is None else metadata
     if "perspective_catalog" not in metadata:
         return load_catalog(_contained(_toolkit(toolkit_root), BUNDLED_CATALOG.as_posix()), toolkit_root=toolkit_root)
     binding = validate_selection(metadata["perspective_catalog"], toolkit_root=toolkit_root)
@@ -380,6 +381,68 @@ def _catalog_payload(catalog: PerspectiveCatalog, *, toolkit_root=None) -> str:
         _fail("INPUT_TOO_LARGE", "Serialized catalog exceeds the bounded input size.")
     validate_catalog(_parse(text.encode("utf-8"), Path(SELECTION_PATH)), toolkit_root=toolkit_root)
     return text
+
+
+def write_override(data, *, operation, expected_digest=None, config_root=None, toolkit_root=None):
+    """Create/update one named config-root override; never mutate an import."""
+    from infrastructure import atomic_publish
+    catalog = PerspectiveCatalog.from_data(data, toolkit_root=toolkit_root)
+    overrides = resolve_discovery_paths(config_root=config_root, toolkit_root=toolkit_root)["perspective_overrides"]
+    target = _contained(overrides, catalog.id + "/catalog.yaml")
+    before = _read_bytes(target) if target.exists() else None
+    if operation == "create":
+        if before is not None or expected_digest is not None:
+            _fail("OVERRIDE_CONFLICT", "Create requires an absent named override and no digest.")
+    elif operation == "update":
+        if before is None or expected_digest != "sha256:" + hashlib.sha256(before).hexdigest():
+            _fail("CURRENT_STATE_CHANGED", "Update requires the named override's current digest.")
+    else:
+        _fail("OPERATION_INVALID", "Use create or update.")
+    text = _catalog_payload(catalog, toolkit_root=toolkit_root)
+    if (_read_bytes(target) if target.exists() else None) != before:
+        _fail("CURRENT_STATE_CHANGED", "Override changed before publication.")
+    changed = atomic_publish({target: text})
+    return {"write_effect": "applied" if changed else "unchanged", "changed_files": changed,
+            "id": catalog.id, "version": catalog.version, "path": str(target)}
+
+
+def selection_writes(workspace_root, selection, *, toolkit_root=None):
+    """Prepare the existing local-copy/binding effects for a joint publication."""
+    from infrastructure import validate_current_workspace_layout
+    root = Path(workspace_root).absolute()
+    metadata_path = _contained(root, ".work-bundle/project.yaml")
+    before = {metadata_path: _read_bytes(metadata_path)}
+    metadata = load_workspace_metadata(root, toolkit_root=toolkit_root)
+    validate_current_workspace_layout(metadata, workspace_root=root)
+    resolve_workspace_catalog(root, toolkit_root=toolkit_root)
+    target = _contained(root, SELECTION_PATH)
+    if "perspective_catalog" not in metadata and target.exists():
+        _fail("DESTINATION_CONFLICT", "Unbound catalog destination already exists.")
+    before[target] = _read_bytes(target) if target.exists() else None
+    metadata["perspective_catalog"] = selection.binding()
+    rendered = _with_selection(before[metadata_path].decode("utf-8"), metadata, selection.binding())
+    validate_infrastructure_document(parse_yaml_mapping(rendered, source=str(metadata_path)),
+                                     family="workspace-project-metadata", toolkit_root=toolkit_root)
+    return {target: selection_payload(selection, toolkit_root=toolkit_root), metadata_path: rendered}, before
+
+
+def cmd_perspective_write(argv):
+    parser = WBArgumentParser(prog="wb.py perspective-write")
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--operation", choices=("create", "update"), required=True)
+    parser.add_argument("--expected-digest")
+    parser.add_argument("--config-root")
+    args = parser.parse_args(argv)
+    from core import out
+    try:
+        result = write_override(load_catalog(args.input).to_data(), operation=args.operation,
+                                expected_digest=args.expected_digest, config_root=args.config_root)
+        out(result)
+        return 0
+    except InfrastructureError as exc:
+        out({"write_effect": "recovery-required" if exc.code.endswith("RECOVERY_REQUIRED") else "unchanged",
+             "failure_code": exc.code, "message": str(exc), "details": exc.details})
+        return 1
 
 
 def mutate_workspace_catalog(workspace_root: str | Path, operation: str, *, data=None,

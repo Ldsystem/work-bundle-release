@@ -417,8 +417,13 @@ def _plan_perspective_registry(args, config_root: Path) -> tuple[PerspectiveRegi
     path, kind = _validate_destination(path, allow_file=False)
     action = "updated" if args.refresh_perspectives and kind is PathKind.ORDINARY else "created"
     if kind is PathKind.ORDINARY:
-        _checkout_registry(path, remote=PERSPECTIVE_REGISTRY_REMOTE,
-                           reference=PERSPECTIVE_REGISTRY_REF, refresh=args.refresh_perspectives)
+        try:
+            _checkout_registry(path, remote=PERSPECTIVE_REGISTRY_REMOTE,
+                               reference=PERSPECTIVE_REGISTRY_REF, refresh=args.refresh_perspectives)
+        except InstallError:
+            if required:
+                raise
+            return None, "perspective registry unavailable: existing checkout preserved; bundled default remains available"
         if not args.refresh_perspectives:
             action = "skipped"
     return PerspectiveRegistryEffect(path, action, required, PERSPECTIVE_REGISTRY_REMOTE), None
@@ -426,13 +431,13 @@ def _plan_perspective_registry(args, config_root: Path) -> tuple[PerspectiveRegi
 
 def _apply_perspective_registry(effect: PerspectiveRegistryEffect, summary: Summary) -> None:
     _validate_destination(effect.path, allow_file=False)
-    if effect.action == "skipped":
-        _checkout_registry(effect.path, remote=effect.remote, reference=effect.reference, refresh=False)
-        summary.record("skipped", effect.path)
-        return
     # Temporary clone stays in the destination's filesystem; only a completely
     # validated candidate can be promoted. It never shares workspace authority.
     try:
+        if effect.action == "skipped":
+            _checkout_registry(effect.path, remote=effect.remote, reference=effect.reference, refresh=False)
+            summary.record("skipped", effect.path)
+            return
         with tempfile.TemporaryDirectory(prefix=".registry-", dir=effect.path.parent) as temporary:
             candidate = Path(temporary) / "checkout"
             _registry_git("clone", "--single-branch", "--branch", effect.reference,

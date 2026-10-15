@@ -121,7 +121,7 @@ def open_question_files(root: Path) -> list[Path]:
     return sorted(path for path in base.glob("**/*.md") if path.is_file() and path.name != "index.md")
 
 
-def v3_note_issues(root: Path, path: Path, fm: dict[str, object]) -> list[str]:
+def v3_note_issues(root: Path, path: Path, fm: dict[str, object], *, catalog=None) -> list[str]:
     rel = path.relative_to(root).as_posix()
     issues: list[str] = []
     version = fm.get("schema_version", 1)
@@ -138,7 +138,7 @@ def v3_note_issues(root: Path, path: Path, fm: dict[str, object]) -> list[str]:
             issues.append(f"missing {key}: {rel}")
     lifecycle_stage = str(fm.get("lifecycle_stage", ""))
     perspective = str(fm.get("perspective", ""))
-    current_leaves = perspective_catalog(root).leaves
+    current_leaves = (catalog or perspective_catalog(root)).leaves
     status = str(fm.get("status", ""))
     source_type = str(fm.get("source_type", ""))
     if lifecycle_stage and lifecycle_stage not in LIFECYCLE_PATH_SEGMENTS:

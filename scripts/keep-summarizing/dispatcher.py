@@ -10,7 +10,7 @@ from invocation_observation import ObservedArgumentParser, observation_active, r
 from doctor import cmd_doctor
 from git_ops import cmd_git
 from indexes import cmd_index, cmd_index_open_questions
-from migration import cmd_migrate_v3
+from migration import cmd_relocate_perspectives
 from notes import cmd_breakdown_design, cmd_output, cmd_write_note
 from project import cmd_init, cmd_resolve
 from query import cmd_query
@@ -115,11 +115,10 @@ def build_parser() -> argparse.ArgumentParser:
     resolve_question = sub.add_parser("resolve-question")
     add_mutation_args(resolve_question)
     resolve_question.set_defaults(func=cmd_resolve_question)
-    migrate_v3 = sub.add_parser("migrate-v3")
-    migrate_v3.add_argument("--project", required=True, observation_safe=True)
-    migrate_v3.add_argument("--dry-run", action="store_true")
-    add_resolution_args(migrate_v3)
-    migrate_v3.set_defaults(func=cmd_migrate_v3)
+    relocate = sub.add_parser("relocate-perspectives", help="Apply exact selected record moves and declared reference edits")
+    add_mutation_args(relocate)
+    relocate.add_argument("--config-root")
+    relocate.set_defaults(func=cmd_relocate_perspectives)
     register = sub.add_parser("register-project")
     register.add_argument("--project", required=True, observation_safe=True)
     register.add_argument("--project-root", required=True)

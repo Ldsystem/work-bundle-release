@@ -19,6 +19,11 @@ For an explicitly selected knowledge-store diagnosis, run `python3 "$work_bundle
 
 ## Keep-Summarizing Audit Scope
 
+Workspace doctor and repository preflight share catalog resolution: an absent
+binding uses the default; invalid/missing bound data reports the concrete fault.
+A perspective relocation recommendation is distinct from identity-reference
+conversion and remains an explicit selected operation, never a whole-store gate.
+
 Perform a read-only keep-summarizing boundary audit across:
 
 - all `skills/ks-*/SKILL.md` (excluding self when needed for circular checks);

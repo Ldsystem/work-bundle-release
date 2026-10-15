@@ -213,7 +213,7 @@ def test_knowledge_migration_command_is_public() -> None:
         check=False,
     )
     assert help_result.returncode == 0, help_result.stderr
-    assert "migrate-v3" in help_result.stdout
+    assert "relocate-perspectives" in help_result.stdout
 
 
 def test_evaluation_observation_exclusions_use_current_result_and_review_stores() -> None:

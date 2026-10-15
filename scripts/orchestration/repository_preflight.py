@@ -582,6 +582,13 @@ def _load_baselines(path: str | None) -> dict[str, list[str]]:
 
 def cmd_repository_preflight(args: argparse.Namespace) -> None:
     root = resolve_workspace_root(args)
+    catalogs = _infrastructure.perspective_module()
+    try:
+        catalogs.resolve_workspace_catalog(root)
+    except catalogs.InfrastructureError as exc:
+        print(json.dumps({"repository_preflight": {"status": "blocked", "failure_code": exc.code,
+                         "message": str(exc), "details": exc.details}}, ensure_ascii=False))
+        raise SystemExit(1) from exc
     targets = resolve_target_repositories(
         root,
         task_files=((Path(path) if Path(path).is_absolute() else root / path).resolve() for path in args.task_file),

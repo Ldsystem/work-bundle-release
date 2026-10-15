@@ -46,6 +46,13 @@ override export, use the placement guide and
 `$work_bundle_root/references/perspective-catalog-v1.md`. Those operations require
 the corresponding authorized intent and never write upstream automatically.
 
+Custom document-informed catalogs belong only in config-root overrides, never
+the official registry. Catalog authoring, selection, document ingestion and
+selected relocation are distinct intents, not prerequisites for ordinary work.
+The placement guide owns the native authoring/relocation procedure. That
+declared-mapping operation is the explicit exception to the single-record
+mutation boundary below; it does not add workflow gates or change note status.
+
 ## Workspace Knowledge Layout
 
 ```text

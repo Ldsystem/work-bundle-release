@@ -56,31 +56,7 @@ from invocation_observation import report_failure, report_workspace
 
 
 def _perspectives_module():
-    """Import the shared catalog owner without colliding with knowledge modules."""
-    directory = Path(__file__).resolve().parents[1] / "work-bundle"
-    name = "work_bundle_perspectives"
-    existing = sys.modules.get(name)
-    if existing is not None:
-        if Path(str(getattr(existing, "__file__", ""))).resolve() != directory / "perspectives.py":
-            raise ImportError("work_bundle_perspectives module collision")
-        return existing
-    infrastructure = sys.modules.get("infrastructure")
-    if infrastructure is not None and Path(str(getattr(infrastructure, "__file__", ""))).resolve() != directory / "infrastructure.py":
-        raise ImportError("infrastructure module collision")
-    spec = importlib.util.spec_from_file_location(name, directory / "perspectives.py")
-    if spec is None or spec.loader is None:
-        raise ImportError("cannot load perspective catalog owner")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    sys.path.insert(0, str(directory))
-    try:
-        spec.loader.exec_module(module)
-    except BaseException:
-        sys.modules.pop(name, None)
-        raise
-    finally:
-        sys.path.remove(str(directory))
-    return module
+    return _infrastructure.perspective_module()
 
 
 _perspectives = _perspectives_module()

@@ -32,6 +32,7 @@ from infrastructure import (
     InfrastructureError,
     atomic_write_bytes,
     atomic_write_text,
+    atomic_publish,
     dump_canonical_yaml,
     join_workspace_binding,
     parse_yaml_mapping,
@@ -1000,33 +1001,10 @@ def _atomic_write(path: Path, text: str) -> bool:
 
 
 def _atomic_publish(payloads: dict[Path, str]) -> list[str]:
-    before = {path: path.read_bytes() if path.is_file() else None for path in payloads}
-    changed: list[str] = []
     try:
-        for path, text in payloads.items():
-            if _atomic_write(path, text):
-                changed.append(str(path))
-    except BaseException as exc:
-        rollback_failures: list[str] = []
-        for path, value in before.items():
-            try:
-                if value is None:
-                    if path.exists():
-                        path.unlink(missing_ok=True)
-                else:
-                    if path.is_file() and path.read_bytes() == value:
-                        continue
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    atomic_write_bytes(path, value)
-            except BaseException:
-                rollback_failures.append(str(path))
-        if rollback_failures:
-            raise ControlPlaneError(
-                "WB_CONTROL_PLANE_TRANSACTION_RECOVERY_REQUIRED",
-                {"rollback_failures": rollback_failures},
-            )
-        raise ControlPlaneError("WB_CONTROL_PLANE_TRANSACTION_FAILED", {"cause": type(exc).__name__}) from exc
-    return changed
+        return atomic_publish(payloads, writer=_atomic_write)
+    except InfrastructureError as exc:
+        raise ControlPlaneError(exc.code, exc.details) from exc
 
 
 def _protected_tracked_paths(workspace_root: Path) -> list[str]:
@@ -1138,10 +1116,10 @@ def _portable_failures(text: str, workspace_root: Path | None = None, *, diagnos
         )
         validate_current_workspace_layout(document, workspace_root=workspace_root)
         if "perspective_catalog" in document:
-            from perspectives import validate_selection, load_catalog, _contained
+            from perspectives import validate_selection, resolve_workspace_catalog
             binding = validate_selection(document["perspective_catalog"])
             if catalog is None and workspace_root is not None:
-                catalog = load_catalog(_contained(workspace_root, binding["path"]))
+                catalog = resolve_workspace_catalog(workspace_root, metadata=document)
             if catalog is not None and catalog.id != binding["id"]:
                 raise InfrastructureError("WB_PERSPECTIVE_BINDING_ID_MISMATCH", "Workspace catalog identity differs from binding.")
     except InfrastructureError as exc:
@@ -1261,7 +1239,7 @@ def cmd_init_workspace(args: list[str]) -> int:
     parser.add_argument("--mode", choices=["single-repository", "multi-repository"], default="multi-repository")
     parser.add_argument("--repository", action="append", default=[], metavar="ID=REMOTE")
     parser.add_argument("--optional-repository", action="append", default=[], metavar="ID=REMOTE")
-    parser.add_argument("--perspective-source", choices=["registry", "override", "bundled"], help="Exact catalog origin; required for new workspaces.")
+    parser.add_argument("--perspective-source", choices=["registry", "override", "bundled"], help="Optional exact origin; omit both selectors for the offline default without a binding.")
     parser.add_argument("--perspective-id", help="Exact catalog ID; use bundled/software-development for the offline default.")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
@@ -1283,18 +1261,20 @@ def cmd_init_workspace(args: list[str]) -> int:
         if not repositories or len({str(item["id"]) for item in repositories}) != len(repositories):
             raise ControlPlaneError("WB_CONTROL_PLANE_REPOSITORIES_MISSING" if not repositories else "WB_CONTROL_PLANE_REPOSITORY_SPEC_INVALID")
         rendered, workspace_id = _render_new_v4_for_mode(parsed.slug, repositories, parsed.mode)
-        from perspectives import resolve_catalog_selection, selection_payload, list_catalogs
-        if not parsed.perspective_source or not parsed.perspective_id:
-            raise ControlPlaneError("WB_PERSPECTIVE_SELECTION_REQUIRED", {"choices": list_catalogs()})
-        selection = resolve_catalog_selection(parsed.perspective_source, parsed.perspective_id)
-        catalog_text = selection_payload(selection)
-        catalog_path = workspace_root / selection.binding()["path"]
-        from perspectives import _contained
-        _contained(workspace_root, selection.binding()["path"])
-        if catalog_path.exists():
-            raise ControlPlaneError("WB_PERSPECTIVE_DESTINATION_CONFLICT", {"path": str(catalog_path)})
-        rendered += dump_canonical_yaml({"perspective_catalog": selection.binding()})
-        failures = _portable_failures(rendered, workspace_root, catalog=selection.catalog)
+        from perspectives import resolve_catalog_selection, selection_payload, _contained
+        selection = None
+        catalog_writes = {}
+        if parsed.perspective_source is not None or parsed.perspective_id is not None:
+            if not parsed.perspective_source or not parsed.perspective_id:
+                raise ControlPlaneError("WB_PERSPECTIVE_SELECTOR_INVALID")
+            selection = resolve_catalog_selection(parsed.perspective_source, parsed.perspective_id)
+            catalog_text = selection_payload(selection)
+            catalog_path = _contained(workspace_root, selection.binding()["path"])
+            if catalog_path.exists():
+                raise ControlPlaneError("WB_PERSPECTIVE_DESTINATION_CONFLICT", {"path": str(catalog_path)})
+            catalog_writes[catalog_path] = catalog_text
+            rendered += dump_canonical_yaml({"perspective_catalog": selection.binding()})
+        failures = _portable_failures(rendered, workspace_root, catalog=selection.catalog if selection else None)
         if failures:
             raise ControlPlaneError(failures[0])
         gitignore_text = _merged_local_only_gitignore(read(workspace_root / ".work-bundle/.gitignore"))
@@ -1343,7 +1323,7 @@ def cmd_init_workspace(args: list[str]) -> int:
         return 1
     payloads = {
         metadata: rendered,
-        catalog_path: catalog_text,
+        **catalog_writes,
         control / ".gitignore": gitignore_text,
         registry: registry_text,
         workspace_root / "AGENTS.md": _render_synced_agents(workspace_root),
