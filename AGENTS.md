@@ -14,6 +14,7 @@ This repository is the WorkBundle toolkit source, not an installed workspace ent
 Follow the indexed `agent-facing-reference-maintenance` rule when changing agent-facing functionality or instructions. Keep this local map current; update affected usage guidance in the same scoped work, without copying procedures here.
 
 - Built-in commands and artifact behavior: `scripts/` and `bin/`; their maintained contracts/catalogs under `references/`, applicable `rules/` bodies, and matching `skills/<name>/SKILL.md` procedures.
+- Execution-path choice and all-path completion: `rules/execution-path-selection.md` and `rules/verification-evidence-before-claim.md`; use the existing `ks-*` owners for approved durable knowledge.
 - Rule authoring and discovery: `rules/index.yaml`, `rules/work-bundle/wb-create-rule.md`, `skills/wb-create-rule/SKILL.md`, and `references/wb-create-rule-validation.yaml`.
 - Built-in skill authoring: `skills/wb-create-skill/SKILL.md` and the affected skill's own references and registration.
 - Workspace topology/migration and execution: `skills/wb-initialize-project/SKILL.md`, `skills/wb-migrate-to-multi-repository/SKILL.md`, and `skills/orch-execute-plan/SKILL.md`. Canonical containers have direct source members; graph preparation/profile and baseline/delta policy are discoverable through `rules/agent-codegraph-first.md` and `references/codegraph-compatibility-v1.yaml`.
