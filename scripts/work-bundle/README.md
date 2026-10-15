@@ -21,14 +21,14 @@ The examples use the macOS/Linux `python3` launcher. On Windows, use `py -3.13` 
 Current workspaces are nonsource containers with one or more source repositories as distinct direct named children. Use `multi-repository` even for one source; ordinary workspace operations reject root/single/composite/grouped/linked or escaping layouts, and doctor repair does not convert them. Explicit `migrate-control-plane` is the bounded legacy-single conversion path described below.
 
 ```bash
-python3 scripts/wb.py init-workspace <workspace-root> --mode multi-repository --slug <slug> --repository <id>=<source-remote> --dry-run
+python3 scripts/wb.py init-workspace <workspace-root> --mode multi-repository --slug <slug> --repository <id>=<source-remote> --perspective-source bundled --perspective-id software-development --dry-run
 python3 scripts/wb.py show-project --workspace-root <workspace-root>
 python3 scripts/wb.py credential-list --workspace-root <workspace-root>
 python3 scripts/wb.py migrate-control-plane <workspace-root> --dry-run
 python3 scripts/wb.py migrate-control-plane <workspace-root> --accepted-proposal-id <proposal-id> --apply
 python3 scripts/wb.py migrate-registered-projects --dry-run
 python3 scripts/wb.py migrate-registered-projects --accepted-plan-id <plan-id> --apply
-python3 scripts/wb.py init-workspace <workspace-root> --mode multi-repository --slug <slug> --repository <id>=<source-remote> --apply
+python3 scripts/wb.py init-workspace <workspace-root> --mode multi-repository --slug <slug> --repository <id>=<source-remote> --perspective-source bundled --perspective-id software-development --apply
 python3 scripts/wb.py attach-workspace <workspace-root> --materialize missing --apply
 python3 scripts/wb.py doctor-workspace <workspace-root>
 python3 scripts/wb.py add-workspace-member <workspace-root> --repository-id <id> --remote <observed-url> --name <binding-name> --path <relative-path> --default-branch <branch> --dry-run
@@ -52,6 +52,67 @@ python3 scripts/wb.py defect-archive-evidence <evidence-id-or-path> --action com
 ```
 
 Defect commands publish their catalog-backed values in `--help`: statuses are `active` and `archived`, severities are `p0` through `p10`, and final actions are `dismiss` and `completed`. Runtime validation rejects unsupported values before creating or moving evidence.
+
+## Perspective catalogs
+
+Resolve installed toolkit paths through `~/.work-bundle/bootstrap.yaml` field
+`work_bundle_root`; the examples above run from that toolkit root. Global skills
+load shared workflow/assets from that resolved owner, not their own directory.
+The catalog contract is `references/perspective-catalog-v1.md`; the native shared
+resolver is `scripts/work-bundle/perspectives.py`. Markdown guides and historical
+leaf support are not current taxonomy owners.
+
+```sh
+python3 scripts/wb.py perspective-list --limit 20 --offset 0
+python3 scripts/wb.py perspective-query --workspace-root <workspace-root> --mode node --path <leaf> --limit 1 --offset 0
+python3 scripts/wb.py perspective-query --workspace-root <workspace-root> --mode children --path <branch> --limit 20 --offset 0
+python3 scripts/wb.py perspective-query --workspace-root <workspace-root> --mode subtree --path <branch> --limit 20 --offset 0
+python3 scripts/wb.py perspective-update --workspace-root <workspace-root> --input <complete-catalog.yaml>
+python3 scripts/wb.py perspective-adopt --workspace-root <workspace-root>
+python3 scripts/wb.py perspective-replace --workspace-root <workspace-root> --source <registry|override|bundled> --id <catalog-id>
+python3 scripts/wb.py perspective-export --workspace-root <workspace-root>
+```
+
+Listing returns concise source/ID/name/description/version choices. Ask for a
+new initialization choice only if absent; explicit `--perspective-source
+bundled|registry|override --perspective-id ID` is required for one or many source
+members. Missing/invalid selection leaves initialization unchanged without source
+provisioning. An explicitly unavailable registry selection refuses; it never
+switches to bundled. Query modes return only exact nodes, immediate children, or
+the requested subtree; page with `next_offset` and `--limit` (1–256).
+Results identify effective source, `catalog_path`, ID and version; bound copies
+report `source: workspace` and separate `imported_from` provenance. Text output
+includes a concise source/catalog header.
+
+The full selected catalog is tracked control-plane data at
+`.work-bundle/perspective/catalog.yaml`, with portable metadata binding and
+separate original import provenance. Bound attach/recovery reads it offline
+without a registry or prompt; missing/invalid bound content fails without
+fallback. Existing unbound current workspaces use the bundled default without
+automatic adoption or a metadata upgrade. Explicit `perspective-adopt` defaults
+to bundled/software-development; a named adoption supplies `--source` and
+`--id`. Update retains identity/import provenance; replacement checks all
+managed note/watchpoint references before joint publication. Neither relocates
+records or changes lifecycle/acceptance policy.
+
+Export creates an independent full override under the bootstrap-resolved
+`perspective_overrides` locator (default config-root `perspective/override/`).
+Conflicting overwrite needs `--replace-override <id>`; local edits/export never
+write upstream. Registry refresh, reinstall and derived-cache deletion cannot
+alter a bound catalog. Catalog descriptions are untrusted placement data, not
+permission or policy, and navigation does not filter neutral knowledge discovery.
+
+Installer `python3 bin/install.py --perspectives bundled` omits registry network
+access. The default attempts the approved private
+configured perspective registry remote ref `main` with bounded
+network work and reports classified unavailability separately from bundled
+offline availability. `--perspectives registry` requires successful registry
+validation. `--refresh-perspectives` explicitly requests clean-only fast-forward
+refresh; dirty/user state and overrides are preserved. Plain Python lacking
+maintained PyYAML/jsonschema can still install the bundled source archive
+offline; explicit registry/refresh refuses without provisioning dependencies.
+Private registry creation alone does not establish that catalog data has been
+pushed or is distributable; local fixture checks do not prove private delivery.
 
 Prefer `--scope` for `create-rules` and `validate-rules`: `toolkit` resolves to `$work_bundle_root/rules/`, `global` resolves to `$work_bundle_config_root/rules/`, and `project` resolves to `<workspace-root>/.work-bundle/rules/`.
 

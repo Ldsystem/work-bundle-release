@@ -82,6 +82,7 @@ rules:
     path: keep-summarizing/ks-perspective-routing.md
     applies_when:
       - a durable knowledge note or accepted open question needs canonical path, leaf perspective, or ownership selection
+      - an agent selects or changes a workspace perspective catalog or its local placement descriptions
     enforcement: must
     load: conditional
     requires: []

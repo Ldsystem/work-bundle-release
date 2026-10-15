@@ -11,7 +11,7 @@ Persist user-confirmed future-work watchpoints as accepted open questions.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -36,7 +36,7 @@ Speculative questions the user has not accepted.
 
 ## Required inputs
 
-- Question text and perspective.
+- Question text and a true leaf in the effective workspace catalog.
 - Trigger terms for future matching.
 - User confirmation when the question was agent-proposed.
 
@@ -46,7 +46,7 @@ Speculative questions the user has not accepted.
 2. Apply open-question policy per loaded `ks-open-question-policy`.
 3. Complete watchpoint front matter per **Open Question Constraints (skill-owned)**.
 4. Complete the shared workflow's agent decision preconditions. Prepare one `effect: create`, `kind: open-question` request with absent canonical knowledge-relative `path`, `expected_digest: null`, complete `record` front matter, and exact Markdown `body`; initial status is `open` and unresolved fields are explicit nulls.
-5. Invoke `python3 scripts/ks.py mutate-knowledge --project <slug> --request-file <request.yaml>` with optional `--dry-run`. Do not directly create the watchpoint or patch the registry. Consume the returned canonical/projection outcomes and existing stale-projection rebuild command.
+5. Invoke `python3 "$work_bundle_root/scripts/ks.py" mutate-knowledge --project <slug> --workspace-root <workspace-root> --request-file <request.yaml>` with optional `--dry-run`. Do not directly create the watchpoint or patch the registry. Consume the returned canonical/projection outcomes and existing stale-projection rebuild command.
 
 ## Strict Rules
 
@@ -90,7 +90,7 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Boundary
 

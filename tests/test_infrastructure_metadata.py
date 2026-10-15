@@ -157,6 +157,10 @@ def test_catalog_has_separate_immutable_infrastructure_families() -> None:
         "bootstrap-config",
         "workspace-project-metadata",
         "project-registry",
+        "perspective-catalog",
+        "perspective-registry",
+        "perspective-discovery",
+        "perspective-selection",
     }
     assert all(item["version"] == 1 for item in catalog["families"].values())
 

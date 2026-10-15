@@ -11,7 +11,7 @@ Write or update atomic durable knowledge notes after all persistence gates pass.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -39,14 +39,14 @@ The user explicitly requests persistence, gave a strong persist signal, or the a
 - Target perspective path and title.
 - Note content or source to extract from.
 - Lifecycle status when not `current`.
-- `references/assets/keep-summarizing/perspectives.md` for leaf perspective validation.
+- Effective workspace catalog and the selected leaf's description; use the shared workflow's bounded query.
 
 ## Workflow
 
 1. Run `ks-guard-scope` checks. Stop on any failure.
 2. Apply the Mandatory Persistence Gate from `workflow.md` and `ks-persistence-gate`.
-3. Read `references/assets/keep-summarizing/perspectives.md` for leaf path validation.
-4. Validate target is a specific leaf perspective, not a broad container.
+3. Query the effective workspace catalog for the candidate leaf and, when needed, its bounded children/subtree through the shared workflow. The placement guide explains usage, not the allowed taxonomy.
+4. For current authoring, validate that the target is a true leaf, not a branch. An unrelated update to an existing historical record may retain its unchanged perspective/lifecycle fields only where the existing writer permits it; this does not authorize new historical-path notes or require migration.
 5. Validate granularity: one durable question per note.
 6. Check duplicates or conflicts through the approved query surface using neutral artifact, feature, functionality, component, file, API, schema, workflow, or explicit-name anchors. Do not browse JSONL indexes as the exploration path; JSONL remains a derived compatibility index.
 7. Resolve authority before overwriting, replacing, or deprecating a conflicting `current` note; ask only when that decision is not already explicitly authorized.
@@ -54,8 +54,8 @@ The user explicitly requests persistence, gave a strong persist signal, or the a
 9. If source is implementation- or interface-shaped but contains stable domain semantics, extract into domain/workflow/data/validation/source-of-truth notes first.
 10. Decide structural value, relevance, authority, conflict disposition, sensitivity meaning, lifecycle intent, and evidence sufficiency before requesting persistence. Existing explicit persistence or approved workflow follow-up supplies intent within its scope; ask only for unresolved decisions.
 11. Prepare the complete one-record `create` or `update` request from the shared workflow: `effect`, `kind: note`, canonical knowledge-relative `path`, `expected_digest`, complete `record` front matter, and exact Markdown `body`. Use `null` digest for an absent create target; otherwise use `sha256:<digest>` of current canonical bytes. An update preserves identity, perspective, and status; a status change belongs to `ks-manage-lifecycle`.
-12. Invoke `python3 scripts/ks.py mutate-knowledge --project <slug> --request-file <request.yaml>`; use `--dry-run` when an effect preview is useful. Do not perform ad hoc canonical file or index mutations.
-    Use the [current note reference contract](../../references/assets/keep-summarizing/contract/note-contract-v2.md): catalog family/ID/bindings for artifacts, note ID for `source_note`, protected paths only for genuine files. Add/alter/remove means the complete resulting evidence array. For an explicitly selected legacy conversion use native `migrate-references`, not path patching; unresolved conversion leaves the entire note unchanged.
+12. Invoke `python3 "$work_bundle_root/scripts/ks.py" mutate-knowledge --project <slug> --workspace-root <workspace-root> --request-file <request.yaml>`; use `--dry-run` when an effect preview is useful. Do not perform ad hoc canonical file or index mutations.
+    Use the current note reference contract (`$work_bundle_root/references/assets/keep-summarizing/contract/note-contract-v2.md`): catalog family/ID/bindings for artifacts, note ID for `source_note`, protected paths only for genuine files. Add/alter/remove means the complete resulting evidence array. For an explicitly selected legacy conversion use native `migrate-references`, not path patching; unresolved conversion leaves the entire note unchanged.
 13. Consume the actual canonical and projection outcomes. A successful rebuild needs no duplicate index run; if `canonical_status: replaced` and `projection_status: stale`, preserve the record and report/regenerate the index using the returned rebuild command.
 
 Apply loaded Runtime Rules:
@@ -77,7 +77,7 @@ Operational rules (skill-owned):
 Return `Waiting for your direction` instead of writing when:
 
 - project resolution fails
-- target perspective is broad or missing
+- a current authoring target is a branch or absent from the effective catalog, or bound catalog resolution fails
 - lifecycle status is unclear
 - source contradicts or duplicates a `current` note without resolution
 - implementation-shaped material contains domain rules but no semantic target is selected
@@ -116,11 +116,11 @@ Return `Waiting for your direction` instead of writing when:
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Additional References
 
-- `references/assets/keep-summarizing/perspectives.md`
+- `$work_bundle_root/references/assets/keep-summarizing/perspectives.md`
 
 ## Boundary
 

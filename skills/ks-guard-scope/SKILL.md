@@ -11,7 +11,7 @@ Enforce knowledge write scope, sensitivity, and safety boundaries.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -75,8 +75,8 @@ When registry data is used:
 | --- | --- | --- |
 | Knowledge root | Selected project resolves to `.work-bundle/knowledge/` or an explicitly selected external legacy root for migration/read-only intake | Selected root is invalid or unresolved |
 | Target path scope | Target path is inside the selected knowledge repo | Target is under `.work-bundle/orchestration/` or outside the selected knowledge repo |
-| Note path | Target is under `notes/<lifecycle-stage>/<leaf-perspective>/` | Wrong path, broad perspective, or missing perspective |
-| Open-question path | Target is under `open-questions/<lifecycle-stage>/<leaf-perspective>/` | Wrong path, broad perspective, or missing perspective |
+| Note path | Current authoring targets a true leaf in the effective workspace catalog under `notes/<full-leaf-path>/`; permitted unrelated historical updates retain existing fields | Wrong path, branch, missing current leaf, or invalid bound catalog |
+| Open-question path | Current authoring targets a true leaf in the effective workspace catalog under `open-questions/<full-leaf-path>/`; existing historical update roles remain supported | Wrong path, branch, missing current leaf, or invalid bound catalog |
 | Knowledge root write | — | Write would create Markdown at the knowledge root |
 | Git scope | Git command is allowlisted per `ks-git-authority` in the selected knowledge repo | Git requested outside the selected knowledge repo |
 | Note metadata | Note has `visibility` and `sensitivity` per `ks-sensitivity-filter` | Missing or invalid metadata |
@@ -88,11 +88,11 @@ When registry data is used:
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Additional References
 
-- `references/assets/keep-summarizing/perspectives.md`
+- `$work_bundle_root/references/assets/keep-summarizing/perspectives.md`
 
 ## Boundary
 

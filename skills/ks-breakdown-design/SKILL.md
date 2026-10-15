@@ -11,7 +11,7 @@ Decompose design files into perspective-aligned durable knowledge notes.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -43,12 +43,12 @@ The user only wants to find existing knowledge (`ks-what-is-helpful`) or generat
 - `granularity`: chapter, section, or atomic-note
 - `preserve_original_order`
 - `include_traceability`
-- `perspective_reference`: always `references/assets/keep-summarizing/perspectives.md`
+- `perspective_reference`: effective workspace catalog via the shared workflow's native bounded queries
 
 ## Workflow
 
 1. Read the full design file before proposing a breakdown.
-2. Read `references/assets/keep-summarizing/perspectives.md` as the mapping contract.
+2. Query relevant branches/leaves of the effective workspace catalog through the shared workflow; use their descriptions for mapping.
 3. Identify design intent even if headings are weak, duplicated, or missing.
 4. Separate durable conclusions from brainstorming, rejected options, and non-persisted open questions.
 5. Infer themes and group by requested `desired_parts`.
@@ -66,6 +66,11 @@ Apply loaded Runtime Rules:
 - Off-switches: follow `ks-off-switches`
 
 Use scripts only after the breakdown plan exists and persistence is approved.
+
+The native `breakdown-design` helper accepts `--parts <comma-separated-leaf-paths>`.
+When the selected catalog lacks software scaffold defaults, supply explicitly
+selected existing leaves through `--parts`; do not infer substitutes or add
+software leaves. Scaffolding does not authorize canonical record persistence.
 
 ## Strict Coverage Rules
 
@@ -126,11 +131,11 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Additional References
 
-- `references/assets/keep-summarizing/perspectives.md`
+- `$work_bundle_root/references/assets/keep-summarizing/perspectives.md`
 
 ## Boundary
 

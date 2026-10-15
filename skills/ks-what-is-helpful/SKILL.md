@@ -11,7 +11,7 @@ Retrieve useful durable project knowledge for a concrete task without writing kn
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -64,9 +64,9 @@ Run the directive workflow in **Retrieval Workflow (skill-owned)**.
 
 ## Retrieval Workflow (skill-owned)
 
-1. **Clarify the ask** — restate goal and success criteria; infer likely leaf perspectives from `references/assets/keep-summarizing/perspectives.md`.
+1. **Clarify the ask** — restate goal and success criteria. Catalog navigation may explain a candidate's placement after discovery; it must not restrict retrieval to current leaves, lifecycle stages, or statuses. Historical candidates retain their read/discovery roles.
 2. **Form neutral anchors** — derive query terms from the requested artifact, feature, functionality, component, file, API, schema, workflow, or explicit name. Do not add lifecycle stage, perspective, status, support/oppose, maturity, or policy words unless those words are the subject being changed.
-3. **Hybrid candidate matching** — use the approved query surface (`scripts/ks.py query --project <slug> --query <neutral-query> --include-background`) to collect mechanical candidates from SQLite FTS, vector index status, and any bounded expansion that the script exposes. Do not browse JSONL indexes as the exploration surface, and do not pre-exclude by lifecycle stage, status, policy target, vector distance, or FTS rank.
+3. **Hybrid candidate matching** — use the approved query surface (`"$work_bundle_root/scripts/ks.py" query --project <slug> --workspace-root <workspace-root> --query <neutral-query> --include-background`) to collect mechanical candidates from SQLite FTS, vector index status, and any bounded expansion that the script exposes. Do not browse JSONL indexes as the exploration surface, and do not pre-exclude by lifecycle stage, status, policy target, vector distance, or FTS rank.
 4. **Minimum necessary loading** — use script output, `project.yaml`, and targeted candidate bodies only as needed; follow loaded `ks-context-pack-policy` for context-pack handling. JSONL registries remain maintained derived indexes, not broad agent reading material.
 5. **Validate candidates** — read bodies that may materially affect the task; drop weak mechanical matches; flag domain rules trapped in implementation notes as extraction gaps.
 6. **Classify and rank** — apply loaded `ks-note-state-authority`; agents classify relevance, authority, polarity, materiality, blocker status, actionability, and specificity. Treat script scores, policy hints, vector status, and trace fields as retrieval mechanics only.
@@ -78,9 +78,9 @@ Run the directive workflow in **Retrieval Workflow (skill-owned)**.
 
 When called by orchestration or when the caller provides a retrieval policy:
 
-1. Resolve the project; rebuild `indexes/knowledge.sqlite` with `scripts/ks.py index --project <slug>` if stale.
+1. Resolve the project; rebuild `indexes/knowledge.sqlite` with `"$work_bundle_root/scripts/ks.py" index --project <slug> --workspace-root <workspace-root>` if stale.
 2. Build a neutral query from artifact, feature, functionality, component, file, API, schema, workflow, or explicit-name anchors. A retrieval policy is caller intent for later classification, not a discovery-stage filter.
-3. Run `scripts/ks.py query --project <slug> --target <retrieval-policy> --query <neutral-query> --include-background` when a policy is supplied, or omit `--target` in standard discovery. Treat `--target` as `policy_hint`; do not use it to hide discovery candidates.
+3. Run `"$work_bundle_root/scripts/ks.py" query --project <slug> --workspace-root <workspace-root> --target <retrieval-policy> --query <neutral-query> --include-background` when a policy is supplied, or omit `--target` in standard discovery. Treat `--target` as `policy_hint`; do not use it to hide discovery candidates.
 4. Use the script output only as mechanical candidate and trace evidence: anchors, source paths, lifecycle/status metadata, FTS rank, vector status or distance, fusion rank, and bounded-expansion paths when present. Scripts must not decide semantic relevance, authority, polarity, conflict, materiality, truth confidence, or blocker status.
 5. Apply visibility, sensitivity, and scope filters; load bodies only for material candidates.
 6. Classify candidates per loaded `ks-note-state-authority` into authority, candidate, background, blocked, supporting, opposing, constraining, irrelevant-with-reason, or watch context as applicable. Agents own this classification; users resolve material conflicts that cannot distinguish stale knowledge from changed intent.
@@ -111,7 +111,7 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Boundary
 

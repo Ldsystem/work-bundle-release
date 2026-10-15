@@ -11,7 +11,7 @@ Resolve, update, split, or keep accepted open-question watchpoints.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -36,8 +36,8 @@ No matching open question exists (use `ks-track-open-questions` to create one).
 1. Apply open-question policy per loaded `ks-open-question-policy`.
 2. Complete the shared workflow's agent decision preconditions and resolve the intended effect per **Resolution Constraints (skill-owned)**. Honor an explicit authorized answer/update without repeating the choice menu.
 3. Prepare a complete `kind: open-question` request with `effect: resolve-open-question` for `open` to `resolved`, or `effect: update` for content at the same status. Include exact `path`, current `expected_digest`, complete `record`, and `body`; declared resolution date/summary and optional existing note link belong in front matter.
-    `source_note_ids` and `resolved_by_note_id` use canonical note IDs, not locations. If separately authorized closure writes a durable note, its evidence follows the shared [v2 reference contract](../../references/assets/keep-summarizing/contract/note-contract-v2.md); orchestration archival does not require a note-path reconciliation.
-4. Invoke `python3 scripts/ks.py mutate-knowledge --project <slug> --request-file <request.yaml>` with optional `--dry-run`. Do not patch watchpoint YAML/Markdown or the registry directly. Report canonical and projection outcomes; use the returned existing rebuild command only when needed.
+    `source_note_ids` and `resolved_by_note_id` use canonical note IDs, not locations. If separately authorized closure writes a durable note, its evidence follows the shared v2 reference contract (`$work_bundle_root/references/assets/keep-summarizing/contract/note-contract-v2.md`); orchestration archival does not require a note-path reconciliation.
+4. Invoke `python3 "$work_bundle_root/scripts/ks.py" mutate-knowledge --project <slug> --workspace-root <workspace-root> --request-file <request.yaml>` with optional `--dry-run`. Do not patch watchpoint YAML/Markdown or the registry directly. Report canonical and projection outcomes; use the returned existing rebuild command only when needed.
 
 ## Return
 
@@ -91,7 +91,7 @@ Recommended: 1 when the answer is accepted and stable.
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Boundary
 

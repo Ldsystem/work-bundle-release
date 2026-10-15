@@ -11,11 +11,11 @@ Run read-only keep-summarizing skill and rule boundary diagnostics.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 This skill is read-only and must not repair, rewrite, delete, archive, or generate keep-summarizing artifacts.
 
-For an explicitly selected knowledge-store diagnosis, run `scripts/ks.py doctor --project <slug>` with the supported root selector. Native `migration-required` findings and non-success mean the diagnosed identity-reference store is not yet migrated, not that note meaning, a workflow or GUI reading is rejected. Genuine file paths and an absent historical version alone are not migration findings. Report the affected note/evidence entry and selected `migrate-references` option; do not apply it without separate authorized repair intent, guess identity or force unrelated edits to migrate. The shared [v2 contract](../../references/assets/keep-summarizing/contract/note-contract-v2.md) defines references and conversion.
+For an explicitly selected knowledge-store diagnosis, run `python3 "$work_bundle_root/scripts/ks.py" doctor --project <slug> --workspace-root <workspace-root>` with the supported root selector. Native `migration-required` findings mean the diagnosed identity-reference store is not yet migrated, not that note meaning, a workflow or GUI reading is rejected. Report other failures by their actual code: missing/invalid bound catalog data must not be replaced by a default or reported as reference migration. Genuine file paths and an absent historical version alone are not migration findings. Report the affected note/evidence entry and selected `migrate-references` option; do not apply it without separate authorized repair intent, guess identity or force unrelated edits to migrate. The shared v2 contract (`$work_bundle_root/references/assets/keep-summarizing/contract/note-contract-v2.md`) defines references and conversion.
 
 ## Keep-Summarizing Audit Scope
 
@@ -83,7 +83,7 @@ Diagnose keep-summarizing skill and rule boundary integrity without mutating pro
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Boundary
 

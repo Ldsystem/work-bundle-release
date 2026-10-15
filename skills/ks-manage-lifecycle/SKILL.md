@@ -11,7 +11,7 @@ Change durable note lifecycle status using valid evidence.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -35,8 +35,8 @@ Content change without status change (`ks-write-knowledge`).
 
 1. Complete the shared workflow's agent decision preconditions, then choose the exact target status, evidence, and replacement links per **Lifecycle Constraints (skill-owned)**. Existing explicit transition intent needs no repeated permission request.
 2. Prepare one complete `kind: note` request with `effect: transition`, `supersede`, or `deprecate`, exact canonical `path`, current `expected_digest`, complete target `record`, and `body`. Supersession/deprecation uses `superseded_by` references to already-existing replacement notes; identity, perspective, and creation date remain unchanged.
-3. Invoke `python3 scripts/ks.py mutate-knowledge --project <slug> --request-file <request.yaml>`; optional `--dry-run` previews the one-record effect. The script checks mechanics and atomically replaces only that record; do not directly change front matter, move files, or patch indexes.
-    Follow the [v2 reference contract](../../references/assets/keep-summarizing/contract/note-contract-v2.md) for evidence added/replaced during a transition. Existing unchanged references need no unrelated repair; orchestration archival resolves typed IDs without rewriting the note.
+3. Invoke `python3 "$work_bundle_root/scripts/ks.py" mutate-knowledge --project <slug> --workspace-root <workspace-root> --request-file <request.yaml>`; optional `--dry-run` previews the one-record effect. The script checks mechanics and atomically replaces only that record; do not directly change front matter, move files, or patch indexes.
+    Follow the v2 reference contract (`$work_bundle_root/references/assets/keep-summarizing/contract/note-contract-v2.md`) for evidence added/replaced during a transition. Existing unchanged references need no unrelated repair; orchestration archival resolves typed IDs without rewriting the note.
 4. Report `old_status`, `status`, `canonical_status`, and `projection_status`. Consume successful rebuild evidence; for stale projections preserve the valid record and use the returned existing rebuild command.
 
 ## Return
@@ -64,11 +64,11 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Additional References
 
-- `references/assets/keep-summarizing/perspectives.md`
+- `$work_bundle_root/references/assets/keep-summarizing/perspectives.md`
 
 ## Boundary
 

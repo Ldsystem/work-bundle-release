@@ -11,7 +11,7 @@ Extract durable candidate points from mixed source material before persistence.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -38,7 +38,7 @@ The user only wants to find existing knowledge (`ks-what-is-helpful`) or already
 
 - Source material (conversation, PR, design excerpt).
 - Optional: project slug and scope.
-- `references/assets/keep-summarizing/perspectives.md` for granularity and leaf perspective mapping.
+- Effective workspace catalog for leaf mapping; the shared placement guide explains usage.
 
 ## Workflow
 
@@ -47,7 +47,7 @@ Run extraction per **Extraction Constraints (skill-owned)**.
 Apply loaded Runtime Rules:
 
 - Structural-value gate: follow `ks-structural-value`
-- Perspective fit, leaf path, granularity, and domain routing: follow `ks-perspective-routing` and perspective mapping from `references/assets/keep-summarizing/perspectives.md`
+- Perspective fit, leaf path, granularity, and domain routing: follow `ks-perspective-routing` with the effective workspace catalog
 - Sensitivity exclusions: follow `ks-sensitivity-filter`
 - Persistence gates and off-switches: follow `ks-persistence-gate` and `ks-off-switches`
 - Context-pack handling: follow `ks-context-pack-policy` and workflow decomposition steps in **Extraction Constraints (skill-owned)**
@@ -84,7 +84,7 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 ### Session extraction ordering
 
 1. Apply the structural-value test from `workflow.md` and `ks-structural-value`.
-2. Read `references/assets/keep-summarizing/perspectives.md` before proposing targets.
+2. Query relevant nodes of the effective workspace catalog through the shared workflow before proposing targets.
 3. Separate durable from temporary material.
 4. Split durable findings into atomic units: one durable question per note candidate.
 5. Assign each point to the most specific leaf perspective path.
@@ -122,7 +122,7 @@ Also return:
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Boundary
 

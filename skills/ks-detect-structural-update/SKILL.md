@@ -11,7 +11,7 @@ Decide whether material passes the structural-value gate for durable knowledge.
 
 ## Workflow Reference
 
-Use `references/assets/keep-summarizing/workflow.md` as the shared workflow authority.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
 
 ## Intent
 
@@ -35,12 +35,12 @@ The user already gave a strong persist signal and details are clear (`write-know
 
 - Candidate knowledge or change description.
 - Source context.
-- Candidate target perspective path from `references/assets/keep-summarizing/perspectives.md`.
+- Candidate target leaf path from the effective workspace catalog.
 
 ## Workflow
 
 1. Run the structural-value test from `workflow.md` and `ks-structural-value`.
-2. Read `references/assets/keep-summarizing/perspectives.md` and verify perspective fit before deciding.
+2. Query the relevant effective-catalog nodes through the shared workflow and judge perspective fit before deciding.
 3. Apply perspective routing, granularity, and domain-semantics checks per loaded `ks-perspective-routing`.
 4. Check for duplicate durable facts already stored in another perspective per loaded `ks-perspective-routing`.
 5. Treat context-pack material as a source to decompose, not as canonical durable knowledge.
@@ -83,7 +83,7 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 
 ## Scripts
 
-Use `scripts/ks.py` when deterministic helper behavior is needed.
+Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
 
 ## Boundary
 
