@@ -4,13 +4,10 @@
 from __future__ import annotations
 
 import argparse
-from copy import deepcopy
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path, PureWindowsPath
-import re
-import shlex
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -28,8 +25,6 @@ from scripts.platform_runtime import (  # noqa: E402
 )
 
 
-MARKER = "work-bundle-session-start"
-HOOK_SCRIPT_NAME = "work-bundle-session-start.py"
 PERSPECTIVE_REGISTRY_REMOTE = ""
 PERSPECTIVE_REGISTRY_REF = "main"
 REGISTRY_GIT_TIMEOUT = 30
@@ -157,161 +152,6 @@ def _file_effect(path: Path, content: bytes, *, force: bool) -> FileEffect:
     else:
         action = "skipped"
     return FileEffect(path=lexical, content=content, action=action)
-
-
-def _hook_command(hook_script: Path) -> str:
-    arguments = [sys.executable, str(hook_script)]
-    return subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
-
-
-def _command_token_name(token: str) -> str:
-    stripped = token.strip('"\'')
-    return PureWindowsPath(stripped).name if "\\" in stripped else Path(stripped).name
-
-
-def _is_legacy_hook_command(command: object) -> bool:
-    if not isinstance(command, str):
-        return False
-    try:
-        tokens = shlex.split(command, posix=os.name != "nt")
-    except ValueError:
-        return False
-    if len(tokens) == 1:
-        return _command_token_name(tokens[0]) == HOOK_SCRIPT_NAME
-    if len(tokens) != 2 or _command_token_name(tokens[1]) != HOOK_SCRIPT_NAME:
-        return False
-    interpreter = _command_token_name(tokens[0]).lower()
-    return bool(re.fullmatch(r"(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?", interpreter))
-
-
-def _is_owned(value: object) -> bool:
-    if not isinstance(value, dict):
-        return False
-    return (
-        value.get("id") == MARKER
-        or value.get("name") == MARKER
-        or _is_legacy_hook_command(value.get("command"))
-    )
-
-
-def _owned_locations(session_hooks: list[Any]) -> list[tuple[int, int | None]]:
-    locations: list[tuple[int, int | None]] = []
-    for outer_index, outer in enumerate(session_hooks):
-        if _is_owned(outer):
-            locations.append((outer_index, None))
-        elif isinstance(outer, dict) and isinstance(outer.get("hooks"), list):
-            for inner_index, hook in enumerate(outer["hooks"]):
-                if _is_owned(hook):
-                    locations.append((outer_index, inner_index))
-    return locations
-
-
-def _deduplicate_owned(session_hooks: list[Any], keep: tuple[int, int | None]) -> None:
-    for outer_index in range(len(session_hooks) - 1, -1, -1):
-        outer = session_hooks[outer_index]
-        if _is_owned(outer):
-            if (outer_index, None) != keep:
-                del session_hooks[outer_index]
-            continue
-        if not isinstance(outer, dict) or not isinstance(outer.get("hooks"), list):
-            continue
-        hooks = outer["hooks"]
-        for inner_index in range(len(hooks) - 1, -1, -1):
-            if _is_owned(hooks[inner_index]) and (outer_index, inner_index) != keep:
-                del hooks[inner_index]
-
-
-def _merge_hook(data: dict[str, Any], *, agent: str, command: str) -> dict[str, Any]:
-    merged = deepcopy(data)
-    hooks = merged.setdefault("hooks", {})
-    if not isinstance(hooks, dict):
-        raise InstallError("expected object at hooks")
-    session_hooks = hooks.setdefault("SessionStart", [])
-    if not isinstance(session_hooks, list):
-        raise InstallError("expected array at hooks.SessionStart")
-
-    codex_hook = {
-        "id": MARKER,
-        "type": "command",
-        "command": command,
-        "statusMessage": "Syncing WorkBundle rules",
-    }
-    codex_entry = {"matcher": "startup|resume", "hooks": [codex_hook]}
-    claude_hook = {"type": "command", "command": command, "name": MARKER}
-    locations = _owned_locations(session_hooks)
-    if not locations:
-        session_hooks.append(codex_entry if agent == "codex" else {"hooks": [claude_hook]})
-        return merged
-
-    outer_index, inner_index = locations[0]
-    if agent == "codex":
-        if inner_index is None:
-            session_hooks[outer_index] = codex_entry
-            keep = (outer_index, 0)
-        else:
-            matcher_entry = session_hooks[outer_index]
-            matcher_entry["matcher"] = "startup|resume"
-            matcher_entry["hooks"][inner_index] = codex_hook
-            keep = (outer_index, inner_index)
-    else:
-        if inner_index is None:
-            session_hooks[outer_index] = {"hooks": [claude_hook]}
-            keep = (outer_index, 0)
-        else:
-            session_hooks[outer_index]["hooks"][inner_index] = claude_hook
-            keep = (outer_index, inner_index)
-    _deduplicate_owned(session_hooks, keep)
-    return merged
-
-
-def _load_json_object(path: Path) -> tuple[Path, dict[str, Any]]:
-    lexical, kind = _validate_destination(path, allow_file=True)
-    if kind is PathKind.MISSING:
-        return lexical, {}
-    try:
-        value = json.loads(lexical.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise InstallError(f"invalid JSON in {lexical}: {error}") from error
-    except OSError as error:
-        raise InstallError(f"cannot read hook configuration {lexical}: {error}") from error
-    if not isinstance(value, dict):
-        raise InstallError(f"expected JSON object in {lexical}")
-    return lexical, value
-
-
-def _hook_effect(path: Path, *, agent: str, command: str, force: bool) -> FileEffect:
-    lexical, current = _load_json_object(path)
-    merged = _merge_hook(current, agent=agent, command=command)
-    content = (json.dumps(merged, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    effect = _file_effect(lexical, content, force=True)
-    if current == merged and not force:
-        return FileEffect(path=lexical, content=content, action="skipped")
-    return effect
-
-
-def _config_path(agent: str, scope: str, *, home: Path, project_root: Path) -> Path:
-    if agent == "codex":
-        return (home if scope == "user" else project_root) / ".codex" / "hooks.json"
-    if agent == "claude":
-        return (home if scope == "user" else project_root) / ".claude" / "settings.json"
-    raise InstallError(f"unsupported hook agent: {agent}")
-
-
-def _plan_hook(
-    *,
-    agent: str,
-    scope: str,
-    home: Path,
-    project_root: Path,
-    config: Path | None,
-    force: bool,
-) -> tuple[FileEffect, str | None]:
-    hook_script = ROOT / "bin" / "work-bundle-session-start.py"
-    _require_readable_file(hook_script, "hook script")
-    path = config or _config_path(agent, scope, home=home, project_root=project_root)
-    effect = _hook_effect(path, agent=agent, command=_hook_command(hook_script), force=force)
-    notice = "Codex may require /hooks review or trust before command hooks run." if agent == "codex" else None
-    return effect, notice
 
 
 def _run_skill_preview(home: Path, *, force: bool) -> SkillEffect:
@@ -468,52 +308,11 @@ def _apply_perspective_registry(effect: PerspectiveRegistryEffect, summary: Summ
         print(message)
 
 
-def _selected_hooks() -> list[tuple[str, str]]:
-    selections: list[tuple[str, str]] = []
-    while True:
-        agent = input("Select hook adapter: [1] codex [2] claude [q] quit: ").strip().lower()
-        if agent in {"q", "quit", "exit"}:
-            return selections
-        if agent in {"1", "codex"}:
-            agent = "codex"
-        elif agent in {"2", "claude"}:
-            agent = "claude"
-        else:
-            print("invalid adapter")
-            continue
-        scope = input("Select config scope: [1] user [2] project [q] cancel: ").strip().lower()
-        if scope in {"q", "quit", "exit"}:
-            continue
-        if scope in {"1", "user"}:
-            scope = "user"
-        elif scope in {"2", "project"}:
-            scope = "project"
-        else:
-            print("invalid scope")
-            continue
-        selections.append((agent, scope))
-
-
 def build_effect_plan(args: argparse.Namespace) -> EffectPlan:
     _require_python()
     home = Path.home()
-    project_root = _lexical_absolute(Path(getattr(args, "project_root", None) or Path.cwd()).expanduser())
     effects: list[Effect] = []
     notices: list[str] = []
-
-    if args.command == "register-hook":
-        effect, notice = _plan_hook(
-            agent=args.agent,
-            scope=args.scope,
-            home=home,
-            project_root=project_root,
-            config=Path(args.config).expanduser() if args.config else None,
-            force=args.force,
-        )
-        effects.append(effect)
-        if notice:
-            notices.append(notice)
-        return EffectPlan(tuple(effects), tuple(notices))
 
     config_root = home / ".work-bundle"
     registry_root = config_root / "registry"
@@ -532,32 +331,6 @@ def build_effect_plan(args: argparse.Namespace) -> EffectPlan:
     )
     effects.append(_run_skill_preview(home, force=args.force))
 
-    hook_targets: list[tuple[str, str]] = []
-    if args.hooks == "select":
-        hook_targets = _selected_hooks()
-    elif args.hooks == "auto":
-        candidates = [
-            ("codex", "user", home / ".codex"),
-            ("codex", "project", project_root / ".codex"),
-            ("claude", "user", home / ".claude"),
-            ("claude", "project", project_root / ".claude"),
-        ]
-        hook_targets = [(agent, scope) for agent, scope, root in candidates if root.is_dir()]
-        if not hook_targets:
-            notices.append("no Codex or Claude config roots found for hook auto mode")
-
-    for agent, scope in hook_targets:
-        effect, notice = _plan_hook(
-            agent=agent,
-            scope=scope,
-            home=home,
-            project_root=project_root,
-            config=None,
-            force=args.force,
-        )
-        effects.append(effect)
-        if notice:
-            notices.append(notice)
     registry_effect, notice = _plan_perspective_registry(args, config_root)
     if registry_effect is not None:
         effects.append(_directory_effect(registry_effect.path.parent))
@@ -627,35 +400,19 @@ def apply_effect_plan(plan: EffectPlan, *, dry_run: bool, summary: Summary) -> N
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="install.py",
-        description="Install WorkBundle. Supported hook adapters: codex, claude",
+        description="Install WorkBundle configuration and agent skills.",
     )
-    parser.set_defaults(command="install")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--hooks", choices=("auto", "select"))
     parser.add_argument("--perspectives", choices=("registry", "bundled"),
                         help="default: attempt approved registry; bundled omits network; explicit registry requires success")
     parser.add_argument("--refresh-perspectives", action="store_true",
                         help="explicitly fast-forward the clean approved registry (bounded Git; requires runtime validation dependencies)")
-    subparsers = parser.add_subparsers(dest="command")
-    register = subparsers.add_parser("register-hook")
-    register.add_argument("--agent", required=True)
-    register.add_argument("--scope", required=True)
-    register.add_argument("--project-root")
-    register.add_argument("--config")
-    register.add_argument("--force", action="store_true")
-    register.add_argument("--dry-run", action="store_true")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.command == "register-hook" and args.agent not in {"codex", "claude"}:
-        print(f"unsupported hook agent: {args.agent}", file=sys.stderr)
-        return 2
-    if args.command == "register-hook" and args.scope not in {"user", "project"}:
-        print(f"unsupported hook scope: {args.scope}", file=sys.stderr)
-        return 2
     summary = Summary()
     try:
         plan = build_effect_plan(args)

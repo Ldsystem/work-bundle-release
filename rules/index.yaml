@@ -17,6 +17,15 @@ rules:
     enforcement: must
     load: conditional
     requires: []
+  - id: clean-correction-and-retirement
+    path: clean-correction-and-retirement.md
+    applies_when:
+      - a user requests correction of unintended content or retirement of a capability
+      - an agent discovers accidental, unnecessary or out-of-scope content in work it owns
+      - an agent replaces or retires code, instructions, configuration or another supported surface
+    enforcement: must
+    load: conditional
+    requires: []
   - id: ks-context-pack-policy
     path: keep-summarizing/ks-context-pack-policy.md
     applies_when:

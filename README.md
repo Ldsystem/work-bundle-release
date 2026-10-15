@@ -16,13 +16,7 @@ python3 bin/install.py
 
 On Windows, use `py -3.13 bin\install.py` instead of the last command. The installer sets up WorkBundle's local configuration and makes its skills available to agents; it does not turn your projects into WorkBundle workspaces. The installed skills point to this checkout, so keep it in place. Rerun the installer when you want to activate newly added skills.
 
-If you use Codex or Claude, you can also register a session-start hook in an existing client configuration:
-
-```bash
-python3 bin/install.py --hooks auto
-```
-
-On Windows, use `py -3.13 bin\install.py --hooks auto`. `--hooks auto` targets Codex and Claude configuration directories that already exist; `--hooks select` lets you choose interactively. Codex may ask you to review or trust the hook before it runs.
+Workspace awareness comes from the managed `AGENTS.md` entry point and indexed rules. WorkBundle works with clients that follow those instructions; native preflight and doctor maintain their freshness.
 
 ## Use it with an agent
 

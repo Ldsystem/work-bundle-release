@@ -142,7 +142,7 @@ def test_windows_archive_job_exercises_public_runtime_and_focused_tests() -> Non
     assert "scripts/orch.py" in command
     for module in (
         "tests/test_platform_runtime.py",
-        "tests/test_hook_installation.py",
+        "tests/test_installation.py",
         "tests/test_skill_activation.py",
         "tests/test_workspace_credentials.py",
         "tests/test_ci_release_gate.py",

@@ -69,31 +69,20 @@ jobs:
         shell: pwsh
         run: |
           $isolatedHome = Join-Path '${{ runner.temp }}' 'work-bundle-home'
-          New-Item -ItemType Directory -Force -Path (Join-Path $isolatedHome '.codex') | Out-Null
           $env:HOME = $isolatedHome
           $env:USERPROFILE = $isolatedHome
           "HOME=$isolatedHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "USERPROFILE=$isolatedHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          python "$env:WB_CI_SOURCE_ROOT/bin/install.py" --hooks auto
-          python "$env:WB_CI_SOURCE_ROOT/bin/install.py" --hooks auto
+          python "$env:WB_CI_SOURCE_ROOT/bin/install.py" --perspectives bundled
+          python "$env:WB_CI_SOURCE_ROOT/bin/install.py" --perspectives bundled
           python "$env:WB_CI_SOURCE_ROOT/bin/work-bundle-skill" validate
           @'
-          import json
           from pathlib import Path
-          import subprocess
 
           home = Path.home()
           skills = list((home / ".agents" / "skills").iterdir())
           assert skills and all(path.is_junction() for path in skills)
-          hooks = json.loads((home / ".codex" / "hooks.json").read_text(encoding="utf-8"))
-          command = hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-          subprocess.run(
-              command,
-              input=json.dumps({"cwd": str(Path.cwd())}),
-              text=True,
-              shell=True,
-              check=True,
-          )
+          assert (home / ".work-bundle" / "bootstrap.yaml").is_file()
           '@ | python -
 
       - name: Exercise Windows public runtime
@@ -104,7 +93,7 @@ jobs:
           python "$env:WB_CI_SOURCE_ROOT/scripts/orch.py" --help
           python -m pytest -q `
             "$env:WB_CI_SOURCE_ROOT/tests/test_platform_runtime.py" `
-            "$env:WB_CI_SOURCE_ROOT/tests/test_hook_installation.py" `
+            "$env:WB_CI_SOURCE_ROOT/tests/test_installation.py" `
             "$env:WB_CI_SOURCE_ROOT/tests/test_skill_activation.py" `
             "$env:WB_CI_SOURCE_ROOT/tests/test_workspace_credentials.py" `
             "$env:WB_CI_SOURCE_ROOT/tests/test_ci_release_gate.py" `

@@ -30,10 +30,7 @@ keep_core = load_module(
     "workspace_discovery_keep_core",
     REPO_ROOT / "scripts" / "keep-summarizing" / "core.py",
 )
-session_hook = load_module(
-    "workspace_discovery_session_hook",
-    REPO_ROOT / "bin" / "work-bundle-session-start.py",
-)
+
 
 
 def write_workspace_metadata(workspace: Path, member: Path, *, mode: str = "multi-repository") -> None:
@@ -115,7 +112,6 @@ def test_nested_member_resolves_workspace_and_member_independently(
     assert orchestration_core.resolve_workspace_root(args) == workspace.resolve()
     assert orchestration_core.resolve_member_project_root(args) == member.resolve()
     assert orchestration_core.work_bundle(args) == workspace.resolve() / ".work-bundle"
-    assert session_hook.resolve_workspace_root(deep) == workspace.resolve()
 
 
 def test_explicit_workspace_root_has_precedence_for_control_artifacts(

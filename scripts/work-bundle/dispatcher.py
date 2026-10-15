@@ -13,7 +13,7 @@ from instruction_audit import cmd_instruction_audit
 from legacy import cmd_legacy_command_removed
 from metadata_profile import cmd_domain_profile
 from bootstrap_config import cmd_migrate_work_bundle_config
-from project import cmd_cleanup_member, cmd_doctor_project, cmd_init_project, cmd_migrate_project, cmd_migrate_to_multi_repository, cmd_project, cmd_provision_member, cmd_register_project_command, cmd_session_start, cmd_show_project, cmd_validate_project
+from project import cmd_cleanup_member, cmd_doctor_project, cmd_init_project, cmd_migrate_project, cmd_migrate_to_multi_repository, cmd_project, cmd_provision_member, cmd_register_project_command, cmd_show_project, cmd_validate_project
 from rules import cmd_create_rules, cmd_validate_rules
 from rule_packet import cmd_rule_packet
 from skill_registry import cmd_merge_skill_hints, cmd_registry
@@ -103,7 +103,6 @@ def command_routes():
         'cleanup-member': cmd_cleanup_member,
         'credential-list': _credential_list,
         'instruction-audit': cmd_instruction_audit,
-        'session-start': cmd_session_start,
         'inspect-project-initialization': lambda args: cmd_project(args, inspect_only=True, repo_model=True),
         'validate-project': cmd_validate_project,
         'create-rules': cmd_create_rules,

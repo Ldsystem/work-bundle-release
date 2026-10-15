@@ -264,8 +264,7 @@ def test_workflow_windows_archive_job_is_native_and_python_owned() -> None:
     assert install["run"].count("bin/install.py") == 2
     assert "bin/work-bundle-skill" in install["run"]
     assert "is_junction" in install["run"]
-    assert "hooks.json" in install["run"]
-    assert "subprocess.run" in install["run"]
+    assert "bootstrap.yaml" in install["run"]
     assert "bash" not in install["run"].lower()
     assert "wsl" not in install["run"].lower()
     assert "git " not in install["run"].lower()
