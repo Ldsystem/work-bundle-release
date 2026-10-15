@@ -21,8 +21,11 @@ def run_install(home: Path, *args: str, cwd: Path | None = None) -> subprocess.C
     env = os.environ.copy()
     env["HOME"] = str(home)
     env["USERPROFILE"] = str(home)
+    # Hook/install mechanics do not need the remote registry; distribution has
+    # local Git fixtures in test_perspective_distribution.py.
+    offline = [] if "register-hook" in args else ["--perspectives", "bundled"]
     return subprocess.run(
-        [sys.executable, str(INSTALLER), *args],
+        [sys.executable, str(INSTALLER), *offline, *args],
         cwd=cwd or REPO_ROOT,
         env=env,
         check=False,

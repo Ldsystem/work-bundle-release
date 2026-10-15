@@ -13,6 +13,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from typing import Any
 
 
@@ -29,6 +30,9 @@ from scripts.platform_runtime import (  # noqa: E402
 
 MARKER = "work-bundle-session-start"
 HOOK_SCRIPT_NAME = "work-bundle-session-start.py"
+PERSPECTIVE_REGISTRY_REMOTE = ""
+PERSPECTIVE_REGISTRY_REF = "main"
+REGISTRY_GIT_TIMEOUT = 30
 
 
 class InstallError(RuntimeError):
@@ -54,7 +58,16 @@ class SkillEffect:
     preview: tuple[dict[str, Any], ...]
 
 
-Effect = DirectoryEffect | FileEffect | SkillEffect
+@dataclass(frozen=True)
+class PerspectiveRegistryEffect:
+    path: Path
+    action: str
+    required: bool = False
+    remote: str = PERSPECTIVE_REGISTRY_REMOTE
+    reference: str = PERSPECTIVE_REGISTRY_REF
+
+
+Effect = DirectoryEffect | FileEffect | SkillEffect | PerspectiveRegistryEffect
 
 
 @dataclass(frozen=True)
@@ -322,11 +335,132 @@ def _run_skill_preview(home: Path, *, force: bool) -> SkillEffect:
     return SkillEffect(command=tuple(command), preview=tuple(actions))
 
 
-def _bootstrap_content(template: bytes) -> bytes:
+def _bootstrap_content(template: bytes, *, discovery: dict[str, Path] | None = None) -> bytes:
     root = json.dumps(str(ROOT), ensure_ascii=False).encode("utf-8")
-    return template.replace(b"__WORK_BUNDLE_ROOT__", root).replace(
+    content = template.replace(b"__WORK_BUNDLE_ROOT__", root).replace(
         b"${PLACEHOLDER} --> replace by install script", root
     )
+    if discovery:
+        for field, default in (("perspective_registry", "registry"), ("perspective_overrides", "override")):
+            content = content.replace(
+                json.dumps(f"$work_bundle_config_root/perspective/{default}").encode(),
+                json.dumps(str(discovery[field]), ensure_ascii=False).encode())
+    return content
+
+
+def _perspective_api():
+    # Keep hook registration and source-archive installation stdlib-only. Catalog
+    # work uses the same maintained YAML/schema owner as the installed runtime.
+    sys.path.insert(0, str(ROOT / "scripts/work-bundle"))
+    import perspectives
+    return perspectives
+
+
+def _registry_git(*arguments: str, cwd: Path | None = None) -> str:
+    env = os.environ.copy()
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never")
+    command = ["git", "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false",
+               "-c", "protocol.ext.allow=never", *arguments]
+    try:
+        result = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=REGISTRY_GIT_TIMEOUT,
+                                check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise InstallError(f"registry Git unavailable ({type(error).__name__})") from None
+    if result.returncode:
+        # Git output can include credential-bearing URLs or server diagnostics.
+        raise InstallError(f"registry Git operation failed (exit {result.returncode})")
+    return result.stdout.strip()
+
+
+def _validate_registry(path: Path) -> None:
+    api = _perspective_api()
+    try:
+        index = api._registry(path, toolkit_root=ROOT)
+        for entry in index["catalogs"]:
+            api._registry_catalog(path, entry, toolkit_root=ROOT)
+    except api.InfrastructureError as error:
+        raise InstallError(f"registry catalog validation failed ({error.code})") from None
+
+
+def _checkout_registry(path: Path, *, remote: str, reference: str, refresh: bool) -> None:
+    _validate_destination(path, allow_file=False)
+    _validate_destination(path / ".git", allow_file=False)
+    if Path(_registry_git("rev-parse", "--show-toplevel", cwd=path)).resolve() != path.resolve():
+        raise InstallError("registry destination is not its own Git checkout")
+    if _registry_git("remote", "get-url", "origin", cwd=path) != remote:
+        raise InstallError("registry checkout origin differs from the approved repository")
+    if _registry_git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=path) != reference:
+        raise InstallError("registry checkout branch differs from the approved reference")
+    if refresh and _registry_git("status", "--porcelain", "--untracked-files=all", cwd=path):
+        raise InstallError("refusing to refresh a dirty registry checkout")
+    _validate_registry(path)
+
+
+def _plan_perspective_registry(args, config_root: Path) -> tuple[PerspectiveRegistryEffect | None, str | None]:
+    if args.perspectives == "bundled":
+        if args.refresh_perspectives:
+            raise InstallError("--refresh-perspectives requires the registry source")
+        return None, "perspective source: bundled (registry network access omitted)"
+    required = args.perspectives == "registry" or args.refresh_perspectives
+    try:
+        api = _perspective_api()
+    except (ImportError, ModuleNotFoundError):
+        message = "perspective registry unavailable: maintained validation dependencies absent; bundled default remains separately available"
+        if required:
+            raise InstallError(message) from None
+        return None, message
+    try:
+        path = api.resolve_discovery_paths(config_root=config_root, toolkit_root=ROOT)["perspective_registry"]
+    except api.InfrastructureError as error:
+        raise InstallError(f"invalid perspective discovery configuration ({error.code})") from None
+    path, kind = _validate_destination(path, allow_file=False)
+    action = "updated" if args.refresh_perspectives and kind is PathKind.ORDINARY else "created"
+    if kind is PathKind.ORDINARY:
+        _checkout_registry(path, remote=PERSPECTIVE_REGISTRY_REMOTE,
+                           reference=PERSPECTIVE_REGISTRY_REF, refresh=args.refresh_perspectives)
+        if not args.refresh_perspectives:
+            action = "skipped"
+    return PerspectiveRegistryEffect(path, action, required, PERSPECTIVE_REGISTRY_REMOTE), None
+
+
+def _apply_perspective_registry(effect: PerspectiveRegistryEffect, summary: Summary) -> None:
+    _validate_destination(effect.path, allow_file=False)
+    if effect.action == "skipped":
+        _checkout_registry(effect.path, remote=effect.remote, reference=effect.reference, refresh=False)
+        summary.record("skipped", effect.path)
+        return
+    # Temporary clone stays in the destination's filesystem; only a completely
+    # validated candidate can be promoted. It never shares workspace authority.
+    try:
+        with tempfile.TemporaryDirectory(prefix=".registry-", dir=effect.path.parent) as temporary:
+            candidate = Path(temporary) / "checkout"
+            _registry_git("clone", "--single-branch", "--branch", effect.reference,
+                          "--", effect.remote, str(candidate))
+            _validate_registry(candidate)
+            if effect.action == "created":
+                if classify_path(effect.path) is not PathKind.MISSING:
+                    raise InstallError("registry destination appeared after preflight; preserved")
+                candidate.rename(effect.path)
+            else:
+                _checkout_registry(effect.path, remote=effect.remote, reference=effect.reference, refresh=True)
+                current = _registry_git("rev-parse", "HEAD", cwd=effect.path)
+                proposed = _registry_git("rev-parse", "HEAD", cwd=candidate)
+                _registry_git("fetch", "--no-tags", "--", str(candidate), effect.reference, cwd=effect.path)
+                # Check ancestry before the sole authoritative content mutation.
+                _registry_git("merge-base", "--is-ancestor", current, proposed, cwd=effect.path)
+                _registry_git("merge", "--ff-only", "--no-edit", proposed, cwd=effect.path)
+            summary.record(effect.action, effect.path)
+    except (InstallError, OSError, subprocess.TimeoutExpired) as error:
+        reason = str(error)[:256] if isinstance(error, InstallError) else type(error).__name__
+        message = (f"perspective registry unavailable ({reason}); "
+                   "bundled default remains separately available")
+        if effect.required:
+            summary.record("failed", effect.path)
+            detail = " Refresh may have fetched Git objects; no reset or rollback was attempted." if effect.action == "updated" else ""
+            raise InstallError(message + detail) from None
+        summary.record("skipped", effect.path)
+        print(message)
 
 
 def _selected_hooks() -> list[tuple[str, str]]:
@@ -419,6 +553,27 @@ def build_effect_plan(args: argparse.Namespace) -> EffectPlan:
         effects.append(effect)
         if notice:
             notices.append(notice)
+    registry_effect, notice = _plan_perspective_registry(args, config_root)
+    if registry_effect is not None:
+        effects.append(_directory_effect(registry_effect.path.parent))
+        effects.append(registry_effect)
+    if notice:
+        notices.append(notice)
+    if args.force and (config_root / "bootstrap.yaml").exists():
+        try:
+            api = _perspective_api()
+        except (ImportError, ModuleNotFoundError):
+            # Without the maintained parser, do not overwrite unknown existing
+            # discovery configuration just to refresh this installer pointer.
+            effects[2] = FileEffect(config_root / "bootstrap.yaml", bootstrap, "skipped")
+            notices.append("bootstrap preserved: discovery validation dependencies absent")
+        else:
+            try:
+                paths = api.resolve_discovery_paths(config_root=config_root, toolkit_root=ROOT)
+            except api.InfrastructureError as error:
+                raise InstallError(f"invalid perspective discovery configuration ({error.code})") from None
+            effects[2] = _file_effect(config_root / "bootstrap.yaml", _bootstrap_content(
+                _require_readable_file(template_root / "bootstrap.yaml", "bootstrap template"), discovery=paths), force=True)
     return EffectPlan(tuple(effects), tuple(notices))
 
 
@@ -446,6 +601,12 @@ def apply_effect_plan(plan: EffectPlan, *, dry_run: bool, summary: Summary) -> N
             summary.record(effect.action, effect.path)
             if dry_run and effect.action != "skipped":
                 print(f"would update {effect.path}")
+        elif isinstance(effect, PerspectiveRegistryEffect):
+            if dry_run:
+                summary.record(effect.action, effect.path)
+                print(f"would {effect.action} perspective registry: {effect.path}")
+            else:
+                _apply_perspective_registry(effect, summary)
         else:
             if not dry_run:
                 result = subprocess.run(effect.command, check=False, capture_output=True, text=True)
@@ -467,6 +628,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--hooks", choices=("auto", "select"))
+    parser.add_argument("--perspectives", choices=("registry", "bundled"),
+                        help="default: attempt approved registry; bundled omits network; explicit registry requires success")
+    parser.add_argument("--refresh-perspectives", action="store_true",
+                        help="explicitly fast-forward the clean approved registry (bounded Git; requires runtime validation dependencies)")
     subparsers = parser.add_subparsers(dest="command")
     register = subparsers.add_parser("register-hook")
     register.add_argument("--agent", required=True)
