@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+import yaml
+
+from test_control_plane_v4 import config_root, git, make_v3_workspace, run_orch, run_wb
+import control_plane
+from infrastructure import InfrastructureError, git_head_observation, resolve_anchor_context
+
+
+def initialize(tmp_path: Path) -> tuple[Path, Path]:
+    config = config_root(tmp_path)
+    workspace = tmp_path / "workspace"
+    result = run_wb(config, "init-workspace", str(workspace), "--slug", "local", "--repository", "source", "--apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    return config, workspace
+
+
+def assert_empty_source(source: Path) -> None:
+    assert (source / ".git").is_dir()
+    assert git(source, "branch", "--show-current") == "main"
+    assert git(source, "remote") == ""
+    assert git(source, "status", "--porcelain=v1") == ""
+    assert git(source, "ls-files") == ""
+    assert git_head_observation(source) == ""
+
+
+def test_init_local_source_and_exact_unborn_observation(tmp_path: Path) -> None:
+    config = config_root(tmp_path)
+    workspace = tmp_path / "workspace"
+    args = ("init-workspace", str(workspace), "--slug", "local", "--repository", "source")
+    preview = run_wb(config, *args, "--dry-run")
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    assert not workspace.exists()
+    result = run_wb(config, *args, "--apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert str(workspace / "source") in json.loads(result.stdout)["changed_files"]
+    assert_empty_source(workspace / "source")
+    metadata = yaml.safe_load((workspace / ".work-bundle/project.yaml").read_text())
+    repository = metadata["source_repositories"][0]
+    assert not repository["remote"]["canonical"]
+    assert repository["locator"] == {"type": "manual", "value": "source"}
+    assert resolve_anchor_context(project_root=workspace / "source", config_root=config).project_root == workspace / "source"
+    for command in (
+        run_wb(config, "doctor-workspace", str(workspace)),
+        run_orch(config, "repository-preflight", "--workspace-root", str(workspace)),
+    ):
+        assert command.returncode == 0, command.stdout + command.stderr
+
+    source = workspace / "source"
+    git(source, "config", "user.name", "Test")
+    git(source, "config", "user.email", "test@example.com")
+    (source / "feature.txt").write_text("implemented\n")
+    git(source, "add", "feature.txt")
+    git(source, "commit", "-qm", "Implement feature")
+    with pytest.raises(InfrastructureError) as stale_context:
+        resolve_anchor_context(project_root=source, config_root=config)
+    assert stale_context.value.code == "WB_INFRASTRUCTURE_OBSERVATION_STALE"
+    stale = run_orch(config, "repository-preflight", "--workspace-root", str(workspace))
+    assert '"status": "blocked"' in stale.stdout
+    assert "WB_REPOSITORY_OBSERVATION_STALE" in stale.stdout
+    refresh = run_wb(config, "attach-workspace", str(workspace), "--materialize", "none", "--apply")
+    assert refresh.returncode == 0, refresh.stdout + refresh.stderr
+    assert resolve_anchor_context(project_root=source, config_root=config).project_root == source
+    current = run_orch(config, "repository-preflight", "--workspace-root", str(workspace))
+    assert current.returncode == 0, current.stdout + current.stderr
+
+
+def test_add_local_source_replay_preserves_unregistered_origin(tmp_path: Path) -> None:
+    config, workspace = initialize(tmp_path)
+    args = ("add-workspace-member", str(workspace), "--repository-id", "extra", "--name", "extra", "--path", "extra", "--default-branch", "main")
+    preview = run_wb(config, *args, "--dry-run")
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    proposal = json.loads(preview.stdout)["proposal_id"]
+    applied = run_wb(config, *args, "--accepted-proposal-id", proposal, "--apply")
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    assert_empty_source(workspace / "extra")
+    git(workspace / "extra", "remote", "add", "origin", "https://example.com/user-owned.git")
+    metadata_before = (workspace / ".work-bundle/project.yaml").read_bytes()
+    registry_before = (config / "registry/projects.yaml").read_bytes()
+    replay_preview = run_wb(config, *args, "--dry-run")
+    assert replay_preview.returncode == 0, replay_preview.stdout + replay_preview.stderr
+    replay_proposal = json.loads(replay_preview.stdout)["proposal_id"]
+    replay = run_wb(config, *args, "--accepted-proposal-id", replay_proposal, "--apply")
+    assert replay.returncode == 0, replay.stdout + replay.stderr
+    assert (workspace / ".work-bundle/project.yaml").read_bytes() == metadata_before
+    assert (config / "registry/projects.yaml").read_bytes() == registry_before
+    assert git(workspace / "extra", "remote", "get-url", "origin") == "https://example.com/user-owned.git"
+    conflict = run_wb(config, *args, "--remote", "https://example.com/other.git", "--dry-run")
+    assert conflict.returncode != 0
+
+
+def test_attach_can_materialize_missing_local_source(tmp_path: Path) -> None:
+    config, workspace = initialize(tmp_path)
+    (workspace / "source").rename(tmp_path / "preserved-source")
+    result = run_wb(config, "attach-workspace", str(workspace), "--materialize", "missing", "--apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert_empty_source(workspace / "source")
+    assert (tmp_path / "preserved-source/.git").is_dir()
+
+
+@pytest.mark.parametrize("action", ["--dry-run", "--apply"])
+def test_init_preflights_all_local_targets_before_writing(tmp_path: Path, action: str) -> None:
+    config = config_root(tmp_path)
+    workspace = tmp_path / "workspace"
+    (workspace / "second").mkdir(parents=True)
+    marker = workspace / "second/keep.txt"
+    marker.write_text("keep")
+    registry_before = (config / "registry/projects.yaml").read_bytes()
+    result = run_wb(config, "init-workspace", str(workspace), "--slug", "local", "--repository", "first", "--repository", "second", action)
+    assert result.returncode != 0
+    assert "WB_CONTROL_PLANE_MATERIALIZATION_PATH_EXISTS" in result.stdout
+    assert not (workspace / "first").exists()
+    assert not (workspace / ".work-bundle").exists()
+    assert marker.read_text() == "keep"
+    assert (config / "registry/projects.yaml").read_bytes() == registry_before
+
+
+def test_init_publication_failure_rolls_back_only_created_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = config_root(tmp_path)
+    monkeypatch.setenv("HOME", str(config.parent))
+    monkeypatch.setenv("USERPROFILE", str(config.parent))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    marker = workspace / "keep.txt"
+    marker.write_text("keep")
+    registry_before = (config / "registry/projects.yaml").read_bytes()
+
+    def fail_publish(_payloads):
+        assert_empty_source(workspace / "source")
+        raise OSError("simulated publication failure")
+
+    monkeypatch.setattr(control_plane, "_atomic_publish", fail_publish)
+    with pytest.raises(OSError, match="simulated"):
+        control_plane.cmd_init_workspace([str(workspace), "--slug", "local", "--repository", "source", "--apply"])
+    assert not (workspace / "source").exists()
+    assert marker.read_text() == "keep"
+    assert (config / "registry/projects.yaml").read_bytes() == registry_before
+
+
+def test_invalid_git_head_is_not_an_unborn_observation(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    subprocess.run(["git", "init", "-q", "--initial-branch", "main", str(source)], check=True)
+    (source / ".git/refs/heads/main").write_text("invalid object\n")
+    assert git_head_observation(source) is None
+
+
+def test_missing_git_source_is_not_admitted_as_remote_less(tmp_path: Path) -> None:
+    with pytest.raises(control_plane.ControlPlaneError, match="WB_CONTROL_PLANE_BOUND_GIT_INVALID"):
+        control_plane._canonical_migration_remote("source", tmp_path / "absent", "", "", "")
+
+
+def test_missing_head_observation_is_not_a_verified_unborn_head(tmp_path: Path) -> None:
+    config, workspace = initialize(tmp_path)
+    registry = config / "registry/projects.yaml"
+    document = yaml.safe_load(registry.read_text())
+    binding = next(iter(document["device_bindings"].values()))
+    del binding["repositories"]["source"]["observed_head"]
+    registry.write_text(yaml.safe_dump(document, sort_keys=False))
+    result = run_orch(config, "repository-preflight", "--workspace-root", str(workspace))
+    assert result.returncode != 0
+    assert "WB_INFRASTRUCTURE_SCHEMA_INVALID" in result.stderr
+
+
+def test_manual_directory_with_dangling_git_link_does_not_bypass_validation(tmp_path: Path) -> None:
+    config, workspace = initialize(tmp_path)
+    source = workspace / "source"
+    (source / ".git").rename(tmp_path / "preserved-git")
+    try:
+        (source / ".git").symlink_to(tmp_path / "missing-git", target_is_directory=True)
+    except OSError:
+        pytest.skip("Symbolic links are unavailable")
+    registry = config / "registry/projects.yaml"
+    document = yaml.safe_load(registry.read_text())
+    binding = next(iter(document["device_bindings"].values()))
+    binding["repositories"]["source"].update(observed_branch="", observed_head="", git_common_dir="")
+    registry.write_text(yaml.safe_dump(document, sort_keys=False))
+    with pytest.raises(InfrastructureError):
+        resolve_anchor_context(project_root=source, config_root=config)
+
+
+@pytest.mark.parametrize("declaration", ["../escape", ".work-bundle", "source/source", "source\\source"])
+def test_init_refuses_unsafe_local_member_before_effects(tmp_path: Path, declaration: str) -> None:
+    config = config_root(tmp_path)
+    workspace = tmp_path / "workspace"
+    result = run_wb(config, "init-workspace", str(workspace), "--slug", "local", "--repository", declaration, "--apply")
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert not workspace.exists()
+
+
+def test_explicit_metadata_migration_preserves_remote_less_source(tmp_path: Path) -> None:
+    config = config_root(tmp_path)
+    workspace, _, head = make_v3_workspace(tmp_path)
+    source = workspace / "source-main"
+    git(source, "remote", "remove", "origin")
+    metadata = workspace / ".work-bundle/project.yaml"
+    document = yaml.safe_load(metadata.read_text())
+    document["source_repositories"][0]["remote"] = ""
+    metadata.write_text(yaml.safe_dump(document, sort_keys=False))
+    preview = run_wb(config, "migrate-control-plane", str(workspace), "--dry-run")
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    proposal = json.loads(preview.stdout)["migration"]["proposal_id"]
+    result = run_wb(config, "migrate-control-plane", str(workspace), "--accepted-proposal-id", proposal, "--apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert git(source, "remote") == ""
+    assert git(source, "rev-parse", "HEAD") == head
+    doctor = run_wb(config, "doctor-workspace", str(workspace))
+    assert doctor.returncode == 0, doctor.stdout + doctor.stderr

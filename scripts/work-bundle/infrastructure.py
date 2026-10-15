@@ -22,6 +22,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
 
 
+def git_head_observation(root: Path) -> str | None:
+    """Return the commit, an exact unborn HEAD (empty), or an invalid observation."""
+    def git(*args: str):
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+
+    head = git("rev-parse", "--verify", "HEAD")
+    if head.returncode == 0:
+        return head.stdout.strip()
+    symbolic = git("symbolic-ref", "-q", "HEAD")
+    ref = symbolic.stdout.strip()
+    if symbolic.returncode == 0 and ref.startswith("refs/heads/"):
+        if git("show-ref", "--verify", "--quiet", ref).returncode == 1:
+            return ""
+    return None
+
+
 class WBArgumentParser(ObservedArgumentParser):
     """Discard cwd attribution when the public native parser owns a target.
 
@@ -875,7 +891,9 @@ def resolve_anchor_context(
                 f"Selected repository root does not exist: {resolved_project}",
             )
         local = repositories[str(repository_id)]
-        if local.get("checkout_kind") == "manual":
+        manual = local.get("checkout_kind") == "manual"
+        git_entry = resolved_project / ".git"
+        if manual and not local.get("git_common_dir") and not (git_entry.exists() or git_entry.is_symlink()):
             workspace_id = str(metadata["workspace"]["id"])
             report_workspace(selected_workspace)
             return AnchorContext(
@@ -890,22 +908,28 @@ def resolve_anchor_context(
             ("observed_head", ("rev-parse", "HEAD")),
         ):
             expected = str(local.get(field) or "")
-            if not expected:
+            if not expected and not (manual and field == "observed_head" and field in local):
                 raise InfrastructureError(
                     "WB_INFRASTRUCTURE_OBSERVATION_MISSING",
                     f"Device observation {field} is missing for repository {repository_id!r}",
                     details={"repository_id": repository_id, "field": field},
                 )
-            completed = subprocess.run(
-                ["git", "-C", str(resolved_project), *command],
-                capture_output=True, text=True, check=False,
-            )
-            if completed.returncode != 0 or completed.stdout.strip() != expected:
+            if field == "observed_head":
+                actual = git_head_observation(resolved_project)
+            else:
+                completed = subprocess.run(
+                    ["git", "-C", str(resolved_project), *command],
+                    capture_output=True, text=True, check=False,
+                )
+                actual = completed.stdout.strip() if completed.returncode == 0 else None
+            if actual != expected:
                 raise InfrastructureError(
                     "WB_INFRASTRUCTURE_OBSERVATION_STALE",
                     f"Device observation {field} is stale for repository {repository_id!r}",
                     details={"repository_id": repository_id, "field": field},
                 )
+        if not local.get("git_common_dir"):
+            raise InfrastructureError("WB_INFRASTRUCTURE_OBSERVATION_MISSING", "Git common-directory observation is missing")
         expected_common = Path(str(local["git_common_dir"])).expanduser()
         if not expected_common.is_absolute():
             expected_common = resolved_project / expected_common

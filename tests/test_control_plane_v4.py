@@ -3337,13 +3337,6 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         registry_before = (config / "registry/projects.yaml").read_bytes()
         exclude_before = (workspace / "source-main/.git/info/exclude").read_bytes()
 
-        empty_remote = run_wb(config, *add_workspace_member_args(workspace, ""), "--dry-run")
-        self.assertEqual(empty_remote.returncode, 1, empty_remote.stdout + empty_remote.stderr)
-        empty_remote_payload = json.loads(empty_remote.stdout)
-        self.assertEqual(empty_remote_payload["failure_code"], "WB_CONTROL_PLANE_REMOTE_REQUIRED:execution-flow")
-        self.assertNotIn("proposal_id", empty_remote_payload)
-        self.assertNotIn("proposal", empty_remote_payload)
-
         empty_branch = run_wb(
             config,
             *add_workspace_member_args(workspace, "https://example.com/execution-flow", default_branch=""),

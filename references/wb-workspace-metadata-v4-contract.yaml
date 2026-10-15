@@ -13,7 +13,12 @@ workspace:
   mode:
     allowed: [single-repository, multi-repository, composite]
 source_repositories:
-  durable_identity: [id, remote.canonical]
+  durable_identity: [id, workspace_binding]
+  remote:
+    canonical: optional-user-supplied-or-authorized
+    local_only: manual-locator-and-device-binding
+    initialization: empty-git-without-origin-staging-or-initial-commit
+    observations: actual-branch-and-head-including-exact-unborn-head
   workspace_binding:
     single_repository:
       type: root
@@ -48,7 +53,7 @@ migration:
   explicit: true
   dry_run_proposal: true
   exact_proposal_id_apply: true
-  remote_identity_required_for_git: true
+  remote_identity_required_for_git: false
   single_repository:
     source_checkout: workspace_root
     control_plane_checkout: workspace_root/.work-bundle

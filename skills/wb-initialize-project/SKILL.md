@@ -10,7 +10,7 @@ Use the public `scripts/wb.py` entrypoint. It owns its maintained YAML and JSON 
 ## Current authority
 
 - Resolve `work_bundle_config_root` as `~/.work-bundle/` and read its `bootstrap.yaml` before locating registries or toolkit assets.
-- Treat `$workspace_root/.work-bundle/project.yaml` metadata v4 as portable project/topology authority for identity, repository topology, canonical remote, branch policy, and operation policy.
+- Treat `$workspace_root/.work-bundle/project.yaml` metadata v4 as portable project/topology authority for identity, repository topology, any declared canonical remote, branch policy, and operation policy.
 - Treat the matching `device_bindings[workspace_id]` in the bootstrap-resolved project registry as local workspace/member path and observation authority.
 - Keep `work_bundle_config_root`, `workspace_root`, and each selected member `project_root` distinct. A member selector must join to the selected workspace by workspace and repository IDs; never infer authority from a locator path.
 - Use workspace-root `script/index.yaml` for utility discovery, separate from every source member. Discovery does not authorize execution.
@@ -26,8 +26,10 @@ Create current workspaces with:
 The example uses the macOS/Linux `python3` launcher. On Windows, use `py -3.13` or a resolved `python` executable instead.
 
 ```text
-python3 "$work_bundle_root/scripts/wb.py" init-workspace <workspace-root> --slug <slug> --repository <id=remote> --mode multi-repository [--perspective-source <bundled|registry|override> --perspective-id <catalog-id>] (--dry-run|--apply)
+python3 "$work_bundle_root/scripts/wb.py" init-workspace <workspace-root> --slug <slug> --repository <id[=remote]> --mode multi-repository [--perspective-source <bundled|registry|override> --perspective-id <catalog-id>] (--dry-run|--apply)
 ```
+
+Source remotes are optional. Use `--repository <id>` (or `<id>=`) to initialize an empty local Git member; `add-workspace-member` likewise omits `--remote`. No origin, staged files or initial commit is created. Use a supplied remote only when the user provides it or authorizes its creation; do not block local work on hosting or enter deferred-remote workflows merely because hosting is absent. Existing repositories keep their files and Git configuration. Local-only sources use the existing manual locator/binding, with actual branch/HEAD observations checked for Git members; empty HEAD means a verified unborn branch, not missing evidence. Explicit `attach-workspace --materialize missing` can initialize a missing local member.
 
 Attach local materializations with `attach-workspace`, inspect with `show-project`, validate with `validate-project`, and diagnose with `doctor-workspace` or `doctor-project`. These operations consume the same metadata-v4/device-binding join and shared current-layout admission. The root is a nonsource container; source members are distinct direct named children, including the one-source case. Root/single/composite/grouped/linked or escaping layouts fail, and doctor repair never converts them.
 
@@ -67,7 +69,7 @@ Historical metadata and legacy single layout are explicit migration inputs only:
 - Use `migrate-registered-projects` for explicit registry selection through its existing accepted plan. It does not authorize a silent sweep or recreate current single mode.
 - Preserve historical bytes/unknown portable fields where the migration contract allows them. Unsupported versions, composite/grouped layouts, unsafe active bindings, collisions/links and tracked retained-resource conflicts fail before mutation. The single converter relocates Git/manual source entries while keeping the control plane/resources in place; it preserves refs/index/staged/unstaged/untracked work and control-plane history/records. No auto-untracking, replacement clone, credential copying or history rewrite.
 
-Agents do not edit the project registry directly and do not change an external repository's Git config. Supply semantic inputs such as `--repository <id=remote>` to the owning public transaction.
+Agents do not edit the project registry directly and do not change an external repository's Git config. Supply semantic inputs such as `--repository <id[=remote]>` to the owning public transaction.
 
 ## Mutation boundary
 
@@ -82,6 +84,7 @@ Scripts report structural facts and failures only. The acting agent determines w
 ## Self-check
 
 - Did ordinary creation emit only schema-valid metadata v4 and a matching device binding, with no local path or observation in portable metadata?
+- Did an omitted remote remain local-only without a hosting question, invented origin or commit, while supplied remote checks and existing Git configuration stayed intact?
 - Does creation use the canonical one-or-many direct-member container, with retired topology refusing? Are historical container upgrades and v2/v3/v4 single conversion admitted only explicitly, preserving source/control-plane state?
 - Did config, workspace, and selected member roots remain distinct, and did every member join by stable IDs without locator/path fallback?
 - Were maintained YAML/schema validation and all effect-bearing checks completed before atomic or recoverable mutation?

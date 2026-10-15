@@ -131,7 +131,8 @@ def _v4_metadata_repository_entries(root: Path, text: str) -> list[dict[str, obj
         entry["git_repository"] = True
         entry["expected_branch"] = entry.get("default_branch") or ""
         entry["observed_branch"] = binding.get("observed_branch") or ""
-        entry["observed_head"] = binding.get("observed_head") or ""
+        if "observed_head" in binding:
+            entry["observed_head"] = binding["observed_head"]
         project_root = str(binding.get("project_root") or "")
         entry["observation_project_root_status"] = "present" if project_root else "missing"
         entry["baseline_status"] = "local-observation"
@@ -467,16 +468,21 @@ def inspect_repository_state(
 
     if metadata:
         actual_branch = _run_git(path, "branch", "--show-current").stdout.strip()
-        actual_head = _run_git(path, "rev-parse", "HEAD").stdout.strip()
+        actual_head = _infrastructure.git_head_observation(path)
+        if actual_head is None:
+            result["status"] = "inaccessible"
+            result["error"] = "Invalid Git HEAD observation"
+            return result
         expected_branch = str(metadata.get("expected_branch") or metadata.get("working_branch") or "")
         expected_head = str(metadata.get("observed_head") or metadata.get("last_commit_id") or "")
         observed_branch = str(metadata.get("observed_branch") or "")
         device_observation = "observation_project_root_status" in metadata
+        head_observed = "observed_head" in metadata if device_observation else bool(expected_head)
         branch_status = "not-applicable"
         commit_status = "not-applicable"
         if bool(metadata.get("git_repository")):
             branch_status = "matched" if expected_branch == actual_branch else "mismatch"
-            if expected_head:
+            if head_observed:
                 commit_status = "matched" if expected_head == actual_head else "stale"
             elif str(metadata.get("baseline_status") or "") == "unborn":
                 commit_status = "unborn"
@@ -498,7 +504,7 @@ def inspect_repository_state(
             ) if device_observation and observed_branch else ("missing" if device_observation else "not-applicable"),
             "observation_head_status": (
                 "matched" if expected_head == actual_head else "stale"
-            ) if device_observation and expected_head else ("missing" if device_observation else "not-applicable"),
+            ) if device_observation and head_observed else ("missing" if device_observation else "not-applicable"),
             "codegraph": {
                 **codegraph_metadata,
                 "supported": bool(codegraph_metadata.get("supported")),
@@ -512,7 +518,7 @@ def inspect_repository_state(
         if branch_status == "mismatch":
             result["status"] = "branch-mismatch"
             return result
-        if device_observation and (not observed_branch or not expected_head):
+        if device_observation and (not observed_branch or not head_observed):
             result["status"] = "missing-observation"
             result["failure_code"] = "WB_REPOSITORY_OBSERVATION_MISSING"
             return result

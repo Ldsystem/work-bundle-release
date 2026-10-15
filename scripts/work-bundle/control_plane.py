@@ -35,6 +35,7 @@ from infrastructure import (
     atomic_publish,
     dump_canonical_yaml,
     join_workspace_binding,
+    git_head_observation,
     parse_yaml_mapping,
     validate_infrastructure_document,
     validate_current_workspace_layout,
@@ -236,14 +237,17 @@ def validated_remote(value: object) -> str:
 
 
 def _declared_remote_values(repository: dict[str, object]) -> frozenset[str]:
-    canonical = repository.get("canonical_remote") or repository.get("remote")
+    canonical = repository.get("canonical_remote", repository.get("remote"))
+    if isinstance(canonical, dict):
+        canonical = canonical.get("canonical")
     aliases = repository.get("remote_aliases") or ()
     values = [canonical, *(aliases if isinstance(aliases, (list, tuple)) else ())]
     return frozenset(validated_remote(value) for value in values if str(value or "").strip())
 
 
 def _remote_matches_declared(actual: object, repository: dict[str, object]) -> bool:
-    return validated_remote(actual) in _declared_remote_values(repository)
+    declared = _declared_remote_values(repository)
+    return validated_remote(actual) in declared if declared else not validated_remote(actual)
 
 
 def _member_with_declared_remotes(
@@ -251,7 +255,7 @@ def _member_with_declared_remotes(
 ) -> dict[str, object]:
     return {
         **member,
-        "remote": str(repository.get("canonical_remote") or repository.get("remote") or ""),
+        "remote": str(repository.get("canonical_remote", repository.get("remote")) or ""),
         "remote_aliases": list(repository.get("remote_aliases") or []),
     }
 
@@ -269,9 +273,9 @@ def _git_checkout_observation(path: Path) -> dict[str, str] | None:
     if not top_level or Path(top_level).expanduser().resolve() != resolved:
         return None
     branch = _git(resolved, "branch", "--show-current")
-    head = _git(resolved, "rev-parse", "HEAD")
+    head = git_head_observation(resolved)
     common_dir = _git(resolved, "rev-parse", "--git-common-dir")
-    if not branch or not head or not common_dir:
+    if not branch or head is None or not common_dir:
         raise ControlPlaneError("WB_CONTROL_PLANE_BOUND_GIT_INVALID")
     return {
         "observed_branch": branch,
@@ -408,6 +412,10 @@ def _canonical_migration_remote(
     registry: object,
     override: object,
 ) -> str:
+    if not any((declared, registry, override, _git(repository_path, "remote", "get-url", "origin"))):
+        if _git_checkout_observation(repository_path) is None:
+            raise ControlPlaneError("WB_CONTROL_PLANE_BOUND_GIT_INVALID", {"repository_id": repository_id})
+        return ""
     live = _resolved_git_remote(repository_path)
     if override:
         return _resolved_declared_remote(override, repository_path)
@@ -647,6 +655,7 @@ def _render_v4(
                 "    remote:",
                 f"      canonical: {_quote(remote)}",
                 "      aliases: []",
+                *(["    locator:", "      type: manual", f"      value: {_quote(repository.get('id'))}"] if not remote else []),
                 f"    default_branch: {_quote(default_branch)}",
             ] if bool(repository.get("git_repository")) else [
                 f"  - id: {_quote(repository.get('id'))}",
@@ -963,7 +972,8 @@ def _apply_single_conversion(workspace_root: Path, proposal: dict[str, object]) 
         binding = dict(bindings.get(workspace_id) or {})
         repository_id = str(proposal["repository_id"])
         local = dict(binding.get("repositories", {}).get(repository_id) or {})
-        local.update({"project_root": str(member), "checkout_kind": "local-project" if before is not None else "manual", "observed_branch": current["branch"], "observed_head": current["head"], "observed_at": utc_now_rfc3339(), "git_common_dir": current["git_common_dir"]})
+        manual = document["source_repositories"][0].get("locator", {}).get("type") == "manual"
+        local.update({"project_root": str(member), "checkout_kind": "manual" if manual else "local-project", "observed_branch": current["branch"], "observed_head": current["head"], "observed_at": utc_now_rfc3339(), "git_common_dir": _git(member, "rev-parse", "--git-common-dir") if manual and before is not None else current["git_common_dir"]})
         control = workspace_root / ".work-bundle"
         binding.update({"slug": document["workspace"]["slug"], "workspace_root": str(workspace_root), "control_plane_path": str(control), "control_plane_remote": _git_remote(control), "observed_control_plane_head": _git(control, "rev-parse", "HEAD"), "repositories": {repository_id: local}})
         bindings[workspace_id] = binding
@@ -1086,7 +1096,7 @@ def _binding_from_v3(
         observed_head = _git(path, "rev-parse", "HEAD")
         git_common_dir = _git(path, "rev-parse", "--git-common-dir")
         checkout_kind = str(repository.get("checkout_kind") or "external")
-        if not observed_branch and not observed_head and not git_common_dir:
+        if not repository.get("remote") or (not observed_branch and not observed_head and not git_common_dir):
             checkout_kind = "manual"
         local[str(repository.get("id") or "")] = {
             "project_root": str(path),
@@ -1205,6 +1215,7 @@ def _render_new_v4_for_mode(
             "    remote:",
             f"      canonical: {_quote(canonical_remote(repository.get('remote')))}",
             "      aliases: []",
+            *(["    locator:", "      type: manual", f"      value: {_quote(repository.get('id'))}"] if not repository.get("remote") else []),
             "    default_branch: main",
             "    workspace_binding:",
             "      type: member",
@@ -1221,11 +1232,9 @@ def _parse_repository_specs(values: list[str], *, required: bool = True) -> list
     repositories: list[dict[str, object]] = []
     ids: set[str] = set()
     for value in values:
-        if "=" not in value:
-            raise ControlPlaneError("WB_CONTROL_PLANE_REPOSITORY_SPEC_INVALID")
-        repository_id, remote = value.split("=", 1)
+        repository_id, _, remote = value.partition("=")
         normalized = validated_remote(remote)
-        if not repository_id or not normalized or repository_id in ids:
+        if not repository_id or repository_id in ids:
             raise ControlPlaneError("WB_CONTROL_PLANE_REPOSITORY_SPEC_INVALID")
         ids.add(repository_id)
         repositories.append({"id": repository_id, "remote": normalized, "required": required})
@@ -1237,8 +1246,8 @@ def cmd_init_workspace(args: list[str]) -> int:
     parser.add_argument("workspace_root")
     parser.add_argument("--slug", required=True, observation_safe=True)
     parser.add_argument("--mode", choices=["single-repository", "multi-repository"], default="multi-repository")
-    parser.add_argument("--repository", action="append", default=[], metavar="ID=REMOTE")
-    parser.add_argument("--optional-repository", action="append", default=[], metavar="ID=REMOTE")
+    parser.add_argument("--repository", action="append", default=[], metavar="ID[=REMOTE]")
+    parser.add_argument("--optional-repository", action="append", default=[], metavar="ID[=REMOTE]")
     parser.add_argument("--perspective-source", choices=["registry", "override", "bundled"], help="Optional exact origin; omit both selectors for the offline default without a binding.")
     parser.add_argument("--perspective-id", help="Exact catalog ID; use bundled/software-development for the offline default.")
     action = parser.add_mutually_exclusive_group(required=True)
@@ -1277,6 +1286,9 @@ def cmd_init_workspace(args: list[str]) -> int:
         failures = _portable_failures(rendered, workspace_root, catalog=selection.catalog if selection else None)
         if failures:
             raise ControlPlaneError(failures[0])
+        local_members = [workspace_root / str(repo["id"]) for repo in repositories if not repo["remote"]]
+        if any(path.exists() or path.is_symlink() for path in local_members):
+            raise ControlPlaneError("WB_CONTROL_PLANE_MATERIALIZATION_PATH_EXISTS")
         gitignore_text = _merged_local_only_gitignore(read(workspace_root / ".work-bundle/.gitignore"))
     except (ControlPlaneError, InfrastructureError) as exc:
         out({"command": "init-workspace", "status": "issues-found", "failure_code": exc.code, "details": exc.details, "changed_files": []})
@@ -1293,11 +1305,11 @@ def cmd_init_workspace(args: list[str]) -> int:
         project_root = workspace_root / repository_id
         local_repositories[repository_id] = {
             "project_root": str(project_root),
-            "checkout_kind": "unmaterialized-member",
-            "observed_branch": _git(project_root, "branch", "--show-current") if project_root.exists() else "",
+            "checkout_kind": "manual" if not repository["remote"] else "unmaterialized-member",
+            "observed_branch": "main" if not repository["remote"] else (_git(project_root, "branch", "--show-current") if project_root.exists() else ""),
             "observed_head": _git(project_root, "rev-parse", "HEAD") if project_root.exists() else "",
             "observed_at": utc_now_rfc3339(),
-            "git_common_dir": _git(project_root, "rev-parse", "--git-common-dir") if project_root.exists() else "",
+            "git_common_dir": ".git" if not repository["remote"] else (_git(project_root, "rev-parse", "--git-common-dir") if project_root.exists() else ""),
         }
     bindings[workspace_id] = {
         "slug": parsed.slug,
@@ -1335,7 +1347,11 @@ def cmd_init_workspace(args: list[str]) -> int:
     if not credential_file.exists():
         payloads[credential_file] = CREDENTIAL_TEMPLATE
     created_directories: list[Path] = []
+    created_members: list[Path] = []
     try:
+        for path in local_members:
+            _materialize("", path)
+            created_members.append(path)
         for relative in (
             "knowledge/notes",
             "knowledge/open-questions",
@@ -1355,6 +1371,8 @@ def cmd_init_workspace(args: list[str]) -> int:
                 created_directories.append(path)
         changed = _atomic_publish(payloads)
     except (OSError, ControlPlaneError):
+        for path in reversed(created_members):
+            _remove_owned_tree(path)
         for path in reversed(created_directories):
             try:
                 path.rmdir()
@@ -1362,6 +1380,7 @@ def cmd_init_workspace(args: list[str]) -> int:
                 pass
         raise
     changed.extend(str(path) for path in created_directories)
+    changed.extend(str(path) for path in created_members)
     credential_file.parent.chmod(0o700)
     credential_file.chmod(0o600)
     out({"command": "init-workspace", "status": "passed", "dry_run": False, "workspace_id": workspace_id, "changed_files": sorted(set(changed))})
@@ -1845,11 +1864,13 @@ def _parse_repository_paths(values: list[str]) -> dict[str, Path]:
     return result
 
 
-def _materialize(remote: str, path: Path) -> None:
+def _materialize(remote: str, path: Path, *, default_branch: str = "main") -> None:
     if path.exists() or path.is_symlink():
         raise ControlPlaneError("WB_CONTROL_PLANE_MATERIALIZATION_PATH_EXISTS")
     path.parent.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(["git", "clone", "--", remote, str(path)], check=False, capture_output=True, text=True)
+    command = (["git", "clone", "--", remote, str(path)] if remote
+               else ["git", "init", "-q", "--initial-branch", default_branch, str(path)])
+    result = subprocess.run(command, check=False, capture_output=True, text=True)
     if result.returncode != 0:
         if path.is_symlink() or path.is_file():
             path.unlink(missing_ok=True)
@@ -1921,6 +1942,8 @@ def _member_metadata_record(member: dict[str, str]) -> dict[str, object]:
         "materialization": {"required": True},
         "operation_policy": "inherit",
     }
+    if not member["remote"] and not state:
+        record["locator"] = {"type": "manual", "value": member["name"]}
     if state:
         record["materialization"]["state"] = state
         record["deferred_remote"] = {
@@ -2002,7 +2025,8 @@ def _add_workspace_member_preflight(
         if repo.get("locator_type") == "manual":
             if not path.is_dir():
                 raise ControlPlaneError(f"WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:{repository_id}")
-            continue
+            if not (path / ".git").exists():
+                continue
         _require_multi_member_checkout(workspace_root, path, {
             "repository_id": repository_id,
             "remote": str(repo.get("canonical_remote") or ""),
@@ -2012,8 +2036,6 @@ def _add_workspace_member_preflight(
     return binding
 
 def _require_add_workspace_member_request(member: dict[str, str]) -> None:
-    if not member["remote"]:
-        raise ControlPlaneError(f"WB_CONTROL_PLANE_REMOTE_REQUIRED:{member['repository_id']}")
     if not member["default_branch"]:
         raise ControlPlaneError(f"WB_CONTROL_PLANE_DEFAULT_BRANCH_MISSING:{member['repository_id']}")
 
@@ -2041,8 +2063,7 @@ def _require_add_workspace_member_replay_state(
     member_path = (workspace_root / member["path"]).resolve()
     if not member_path.is_dir() or not (member_path / ".git").exists():
         raise ControlPlaneError(f"WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:{member['repository_id']}")
-    actual_remote = _resolved_git_remote(member_path)
-    if not _remote_matches_declared(actual_remote, member):
+    if _declared_remote_values(member) and not _remote_matches_declared(_resolved_git_remote(member_path), member):
         raise ControlPlaneError(f"WB_CONTROL_PLANE_BOUND_REMOTE_CONFLICT:{member['repository_id']}")
     _require_observed_branch(member_path, member["default_branch"], member["repository_id"])
     repositories = binding.get("repositories")
@@ -2050,7 +2071,7 @@ def _require_add_workspace_member_replay_state(
     if not isinstance(local, dict) or not local.get("project_root"):
         raise ControlPlaneError(f"WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISSING:{member['repository_id']}")
     bound_path = Path(str(local["project_root"])).expanduser().resolve()
-    expected_kind = "managed-worktree"
+    expected_kind = "managed-worktree" if member["remote"] else "manual"
     if bound_path != member_path or str(local.get("checkout_kind") or "") != expected_kind:
         raise ControlPlaneError(f"WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH:{member['repository_id']}")
     _require_multi_member_checkout(workspace_root, workspace_root / member["path"], member)
@@ -2059,8 +2080,7 @@ def _require_add_workspace_member_replay_state(
 def _inspect_existing_member_checkout(member_path: Path, member: dict[str, str]) -> None:
     if not member_path.is_dir():
         raise ControlPlaneError("WB_CONTROL_PLANE_MEMBER_COLLISION")
-    actual_remote = _resolved_git_remote(member_path)
-    if not _remote_matches_declared(actual_remote, member):
+    if _declared_remote_values(member) and not _remote_matches_declared(_resolved_git_remote(member_path), member):
         raise ControlPlaneError("WB_CONTROL_PLANE_MEMBER_COLLISION")
     _require_observed_branch(member_path, member["default_branch"], member["repository_id"])
 
@@ -2072,6 +2092,8 @@ def _require_multi_member_checkout(workspace_root: Path, path: Path, member: dic
         raise ControlPlaneError(f"WB_CONTROL_PLANE_MATERIALIZATION_PATH_INVALID:{repository_id}")
     if not path.is_dir() or not (path / ".git").exists():
         raise ControlPlaneError(f"WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:{repository_id}")
+    if _git_checkout_observation(path) is None:
+        raise ControlPlaneError(f"WB_CONTROL_PLANE_BOUND_GIT_INVALID:{repository_id}")
     common = _git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common or not Path(common).resolve().is_relative_to(workspace_root):
         raise ControlPlaneError(f"WB_CONTROL_PLANE_BOUND_GIT_INVALID:{repository_id}")
@@ -2082,7 +2104,7 @@ def _require_multi_member_checkout(workspace_root: Path, path: Path, member: dic
 
 
 def _materialize_member_checkout(member_path: Path, member: dict[str, str]) -> None:
-    _materialize(member["remote"], member_path)
+    _materialize(member["remote"], member_path, default_branch=member["default_branch"])
     current_branch = _git(member_path, "branch", "--show-current")
     if current_branch != member["default_branch"]:
         try:
@@ -2107,7 +2129,7 @@ def _add_workspace_member_proposal(
         "device_binding_delta": {
             "repository_id": member["repository_id"],
             "project_root": str(workspace_root / member["path"]),
-            "checkout_kind": "managed-worktree",
+            "checkout_kind": "managed-worktree" if member["remote"] else "manual",
         },
         "metadata_digest": _metadata_digest(text),
     }
@@ -2323,7 +2345,7 @@ def _attach(
                     )
                 if default_candidate.exists() or default_candidate.is_symlink():
                     candidate = default_candidate
-            if candidate is None and materialize in {"missing", "all"} and not manual_locator:
+            if candidate is None and materialize in {"missing", "all"}:
                 if apply:
                     candidate = (workspace_root / _member_segment(repository, binding_name)).resolve()
                     if candidate.parent != workspace_root or candidate.name == ".work-bundle":
@@ -2331,7 +2353,7 @@ def _attach(
                             "WB_CONTROL_PLANE_MATERIALIZATION_PATH_INVALID",
                             {"repository_id": repository_id},
                         )
-                    _materialize(remote, candidate)
+                    _materialize(remote, candidate, default_branch=str(repository.get("default_branch") or "main"))
                     owned_member_paths.append(candidate)
             state = "absent"
             if candidate is not None and candidate.exists():
@@ -2416,9 +2438,9 @@ def _attach(
             repositories_by_id = {str(item.get("id") or ""): item for item in repositories}
             for repository_id, local in local_repositories.items():
                 portable = repositories_by_id.get(repository_id, {})
-                if portable.get("locator_type") == "manual":
-                    continue
                 project_root = Path(str(local.get("project_root") or "")).expanduser().resolve()
+                if portable.get("locator_type") == "manual" and _git_checkout_observation(project_root) is None:
+                    continue
                 readiness_failures.extend(
                     _repository_execution_issues(
                         project_root, str(portable.get("default_branch") or ""), repository_id
@@ -2600,7 +2622,7 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
                     continue
                 if (
                     not local.get("observed_branch")
-                    or not local.get("observed_head")
+                    or "observed_head" not in local
                     or not local.get("git_common_dir")
                 ):
                     missing_required.append(f"WB_REPOSITORY_OBSERVATION_MISSING:{repository_id}")
@@ -2709,11 +2731,11 @@ def _apply_add_workspace_member(
         local_repositories[member["repository_id"]] = {
             **(current_binding if isinstance(current_binding, dict) else {}),
             "project_root": str(member_path.resolve()),
-            "checkout_kind": "managed-worktree",
+            "checkout_kind": "managed-worktree" if member["remote"] else "manual",
             "observed_branch": _git(member_path, "branch", "--show-current"),
-            "observed_head": _git(member_path, "rev-parse", "HEAD"),
+            "observed_head": git_head_observation(member_path),
             "observed_at": utc_now_rfc3339(),
-            "git_common_dir": _git(member_path, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+            "git_common_dir": _git(member_path, "rev-parse", "--path-format=absolute", "--git-common-dir") if member["remote"] else _git(member_path, "rev-parse", "--git-common-dir"),
         }
         bindings[workspace_id] = {
             **existing,
@@ -2924,7 +2946,7 @@ def cmd_add_workspace_member(args: list[str]) -> int:
     parser = WBArgumentParser(prog="wb.py add-workspace-member")
     parser.add_argument("workspace_root")
     parser.add_argument("--repository-id", required=True, observation_safe=True)
-    parser.add_argument("--remote", required=True)
+    parser.add_argument("--remote", default="")
     parser.add_argument("--name", required=True)
     parser.add_argument("--path", required=True)
     parser.add_argument("--default-branch", required=True)

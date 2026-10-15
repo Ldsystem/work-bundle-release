@@ -36,6 +36,7 @@ NATIVE_MODULES = (
     "test_invocation_orch.py",
     "test_invocation_wb.py",
     "test_keep_summarizing_query.py",
+    "test_local_source_repositories.py",
     "test_knowledge_references.py",
     "test_knowledge_transactions.py",
     "test_multi_repository_member.py",
