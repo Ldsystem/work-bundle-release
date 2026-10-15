@@ -76,7 +76,7 @@ def test_native_parameters_preserve_effective_values_and_redact_content(tmp_path
     assert parameters["values"] == {
         "project": "demo", "target": "execution", "query": "<redacted>", "mode": "<redacted>",
         "limit": 20, "include_background": True, "project_root": None, "knowledge_root": None,
-        "cwd": "<redacted>",
+        "cwd": "<redacted>", "workspace_root": None,
     }
     assert set(parameters["redacted"]) == {"query", "mode", "cwd"}
     assert rows[0]["workspace_root"] is None
