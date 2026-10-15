@@ -21,6 +21,7 @@ from infrastructure import (
     load_bootstrap, load_workspace_metadata, parse_yaml_mapping, resolve_config_root,
     validate_infrastructure_document,
 )
+from platform_runtime import contains_link_like_component, is_link_like
 
 
 LIFECYCLE_PATH_SEGMENTS = {
@@ -130,13 +131,9 @@ def _contained(root: Path, relative: str) -> Path:
     if not isinstance(checked, str) or not _SAFE_RELATIVE.fullmatch(checked):
         _fail("PATH_UNSAFE", "Catalog locator must be a safe relative path.", path=str(relative)[:256])
     root = root.expanduser().absolute()
-    if root.is_symlink():
-        _fail("PATH_UNSAFE", "Catalog root cannot be a symbolic link.")
-    current = root
-    for part in relative.split("/"):
-        current = current / part
-        if current.is_symlink():
-            _fail("PATH_UNSAFE", "Catalog locator cannot traverse symbolic links.", path=relative)
+    current = root / relative
+    if contains_link_like_component(current, anchor=root):
+        _fail("PATH_UNSAFE", "Catalog locator cannot traverse link-like paths.", path=relative)
     if not current.resolve().is_relative_to(root.resolve()):
         _fail("PATH_UNSAFE", "Catalog locator escapes its owning root.", path=relative)
     return current
@@ -144,7 +141,7 @@ def _contained(root: Path, relative: str) -> Path:
 
 def _read_bytes(path: Path) -> bytes:
     try:
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or is_link_like(path):
             _fail("READ_FAILED", "Catalog document must be a regular file.", path=str(path))
         with path.open("rb") as handle:
             content = handle.read(MAX_DOCUMENT_BYTES + 1)
@@ -195,8 +192,8 @@ def _parse(content: bytes, path: Path) -> dict[str, Any]:
 def load_catalog(path: str | Path, *, toolkit_root: str | Path | None = None) -> PerspectiveCatalog:
     """Read content every time; reuse its immutable parsed lookup only on digest equality."""
     path = Path(path).expanduser().absolute()
-    if any(parent.is_symlink() for parent in (path, *path.parents)):
-        _fail("PATH_UNSAFE", "Catalog locator cannot traverse symbolic links.", path=str(path))
+    if contains_link_like_component(path, anchor=Path(path.anchor)):
+        _fail("PATH_UNSAFE", "Catalog locator cannot traverse link-like paths.", path=str(path))
     content = _read_bytes(path)
     digest = hashlib.sha256(content).hexdigest()
     key = (_toolkit(toolkit_root), path)
@@ -352,7 +349,7 @@ def list_catalogs(*, config_root: str | Path | None = None, toolkit_root: str | 
                         for count, candidate in enumerate(directory.iterdir()):
                             if count >= MAX_QUERY_NODES:
                                 _fail("LIST_TOO_LARGE", "Override listing exceeds the bounded catalog count.")
-                            if candidate.is_dir() or candidate.is_symlink():
+                            if candidate.is_dir() or is_link_like(candidate):
                                 ids.append(candidate.name)
                         ids.sort()
             for index, id in enumerate(ids):

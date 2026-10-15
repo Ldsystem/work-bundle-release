@@ -58,7 +58,8 @@ discovery projection supplies absent fields as
 `$work_bundle_config_root/perspective/registry` and
 `$work_bundle_config_root/perspective/override` without writing bootstrap. Locators
 may use that token, safe relative paths or absolute paths contained in config
-root; the two locations must not overlap. Symlink traversal is refused.
+root; the two locations must not overlap. Symbolic links, junctions and reparse
+paths are refused through the shared platform predicates.
 
 Registry `index.yaml` uses this closed shape:
 

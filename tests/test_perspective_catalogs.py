@@ -84,6 +84,33 @@ def test_invalid_catalog_rejected_without_modifying_input(mutate):
     assert data == before
 
 
+@pytest.mark.parametrize("ending", ["\n", "\r\n"], ids=["newline", "crlf"])
+@pytest.mark.parametrize("field", ["catalog-id", "root-path", "leaf-path", "registry-id", "registry-path", "selection-id", "provenance-id"])
+def test_schema_identifiers_and_paths_require_exact_end(field, ending):
+    p = load_perspectives()
+    if field in {"catalog-id", "root-path", "leaf-path"}:
+        family = "perspective-catalog"
+        data = laboratory()
+        target, key = (data, "id") if field == "catalog-id" else (data["nodes"][2 if field == "root-path" else 3], "path")
+    elif field.startswith("registry"):
+        family = "perspective-registry"
+        data = {"schema_version": 1, "default_catalog": "software-development", "catalogs": [
+            {"id": "software-development", "name": "Software Development", "description": "Software project knowledge.",
+             "version": "1", "path": "software-development/catalog.yaml"},
+        ]}
+        target, key = data["catalogs"][0], "id" if field == "registry-id" else "path"
+    else:
+        family = "perspective-selection"
+        data = binding()
+        target, key = (data, "id") if field == "selection-id" else (data["imported_from"], "id")
+    # Valid identifiers remain accepted; only the line ending changes.
+    assert p.validate_infrastructure_document(data, family=family) == data
+    target[key] += ending
+    with pytest.raises(p.InfrastructureError) as failure:
+        p.validate_infrastructure_document(data, family=family)
+    assert failure.value.details["keyword"] == "pattern"
+
+
 def write_yaml(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -324,6 +351,43 @@ def test_direct_catalog_reader_refuses_linked_parent(tmp_path):
     (tmp_path / "linked").symlink_to(tmp_path / "real", target_is_directory=True)
     with pytest.raises(p.InfrastructureError):
         p.load_catalog(tmp_path / "linked/catalog.yaml")
+
+
+@pytest.mark.parametrize("kind", ["JUNCTION", "REPARSE"])
+def test_shared_platform_link_classification_rejects_catalog_readers(tmp_path, monkeypatch, kind):
+    p = load_perspectives()
+    import platform_runtime
+
+    root = workspace(tmp_path, binding=binding())
+    target = root / p.SELECTION_PATH
+    write_yaml(target, laboratory())
+    blocked = {target.parent}
+    original = platform_runtime.classify_path
+
+    def simulated_classification(path):
+        return getattr(platform_runtime.PathKind, kind) if Path(path) in blocked else original(path)
+
+    monkeypatch.setattr(platform_runtime, "classify_path", simulated_classification)
+    # The target remains inside its owner, so containment alone cannot reject it.
+    assert target.resolve().is_relative_to(root.resolve())
+    for reader in (lambda: p.resolve_workspace_catalog(root), lambda: p.load_catalog(target)):
+        with pytest.raises(p.InfrastructureError):
+            reader()
+    blocked.clear()
+    blocked.add(target)
+    with pytest.raises(p.InfrastructureError):
+        p._read_bytes(target)
+
+    config = tmp_path / "config"
+    candidate = config / "perspective/override/laboratory-research"
+    candidate.parent.mkdir(parents=True)
+    candidate.write_text("simulated link-like object")
+    blocked.clear()
+    blocked.add(candidate)
+    with pytest.raises(p.InfrastructureError):
+        p.resolve_catalog_selection("override", "laboratory-research", config)
+    with pytest.raises(p.InfrastructureError):
+        p.list_catalogs(config_root=config, source="override")
 
 
 @pytest.mark.parametrize("invalid", ["schema-value", "schema-key", "malformed", "duplicate-key"])
