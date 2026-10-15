@@ -1,4 +1,4 @@
-"""Read-only perspective catalog validation, exact resolution and bounded traversal.
+"""Perspective catalog validation, exact resolution, traversal and owned mutations.
 
 Catalog text is untrusted descriptive data. These helpers enforce mechanics;
 they do not choose a suitable catalog, classify knowledge or grant write rights.
@@ -9,6 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -297,6 +298,200 @@ def resolve_catalog_selection(source: str, id: str, config_root: str | Path | No
     if catalog.id != id:
         _fail("SELECTION_ID_MISMATCH", "Selected locator and catalog identities differ.", source=source, id=id)
     return CatalogSelection(source, catalog)
+
+
+def selection_payload(selection: CatalogSelection, *, toolkit_root=None) -> str:
+    """Copy the exact observed valid bytes, refusing a changed import observation."""
+    catalog = selection.catalog
+    content = _read_bytes(catalog.path)
+    if hashlib.sha256(content).hexdigest() != selection.digest:
+        _fail("SOURCE_CHANGED", "Selected catalog changed before publication.", path=str(catalog.path))
+    validate_selection(selection.binding(), toolkit_root=toolkit_root)
+    return content.decode("utf-8")
+
+
+def _record_references(root: Path) -> list[dict[str, str]]:
+    """Inspect canonical record front matter across all maturity/status values."""
+    references = []
+    for family in ("notes", "open-questions"):
+        base = _contained(root, ".work-bundle/knowledge/" + family)
+        if not base.exists():
+            continue
+        if not base.is_dir():
+            _fail("RECORD_READ_FAILED", "Canonical record root must be a directory.", path=str(base))
+        def traversal_error(error):
+            _fail("RECORD_READ_FAILED", "Unable to inspect canonical record directory.",
+                  path=str(error.filename), error_class=type(error).__name__, errno=error.errno)
+        # This is canonical-record discovery, never a derived index lookup.
+        candidates = []
+        for directory, names, files in os.walk(base, followlinks=False, onerror=traversal_error):
+            for name in names:
+                _contained(root, (Path(directory) / name).relative_to(root).as_posix())
+            candidates.extend(Path(directory) / name for name in files if name.endswith(".md"))
+        for path in sorted(candidates):
+            if path.name == "index.md":
+                continue
+            relative = path.relative_to(root).as_posix()
+            _contained(root, relative)
+            content = _read_bytes(path)
+            try:
+                lines = content.decode("utf-8").splitlines()
+            except UnicodeError:
+                _fail("RECORD_INVALID", "Record front matter must be UTF-8.", path=relative)
+            if not lines or lines[0] != "---" or "---" not in lines[1:]:
+                _fail("RECORD_INVALID", "Record requires canonical front matter.", path=relative)
+            end = lines.index("---", 1)
+            record = _parse("\n".join(lines[1:end]).encode(), path)
+            perspective = record.get("perspective")
+            if not isinstance(perspective, str) or not perspective:
+                _fail("RECORD_INVALID", "Record requires a perspective field.", path=relative, field="perspective")
+            references.append({"path": relative, "perspective": perspective})
+    return references
+
+
+def _check_references(root: Path, previous: PerspectiveCatalog, candidate: PerspectiveCatalog, *, replacement=False) -> None:
+    conflicts = [reference for reference in _record_references(root)
+                 if reference["perspective"] not in candidate.leaves
+                 and (replacement or reference["perspective"] in previous.leaves)]
+    if conflicts:
+        _fail("REFERENCED_LEAF", "Catalog change would orphan referenced leaves; records are unchanged.", references=conflicts)
+
+
+def _with_selection(text: str, metadata: dict, binding: dict) -> str:
+    """Replace the validated extension while preserving unrelated block YAML bytes."""
+    from infrastructure import dump_canonical_yaml
+    rendered = dump_canonical_yaml({"perspective_catalog": binding})
+    document = yaml.compose(text, Loader=yaml.SafeLoader)
+    if not document.flow_style and all(key.start_mark.column == 0 for key, _ in document.value):
+        for key, value in document.value:
+            if key.value == "perspective_catalog":
+                return text[:key.start_mark.index] + rendered + text[value.end_mark.index:]
+        return text.rstrip() + "\n" + rendered
+    # A flow mapping has no independent block to replace.
+    return dump_canonical_yaml(metadata)
+
+
+def _catalog_payload(catalog: PerspectiveCatalog, *, toolkit_root=None) -> str:
+    from infrastructure import dump_canonical_yaml
+    text = dump_canonical_yaml(catalog.to_data())
+    if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+        _fail("INPUT_TOO_LARGE", "Serialized catalog exceeds the bounded input size.")
+    validate_catalog(_parse(text.encode("utf-8"), Path(SELECTION_PATH)), toolkit_root=toolkit_root)
+    return text
+
+
+def mutate_workspace_catalog(workspace_root: str | Path, operation: str, *, data=None,
+                             source=None, id=None, config_root=None, replace_override=None,
+                             toolkit_root=None) -> dict[str, Any]:
+    """Publish a complete local edit/import or explicitly export its named override."""
+    from control_plane import _atomic_publish
+    from infrastructure import validate_current_workspace_layout
+
+    root = Path(workspace_root).expanduser().absolute()
+    metadata_path = _contained(root, ".work-bundle/project.yaml")
+    metadata_before = _read_bytes(metadata_path)
+    metadata = load_workspace_metadata(root, toolkit_root=toolkit_root)
+    validate_current_workspace_layout(metadata, workspace_root=root)
+    previous = resolve_workspace_catalog(root, toolkit_root=toolkit_root)
+    bound = "perspective_catalog" in metadata
+    target = _contained(root, SELECTION_PATH)
+    previous_bytes = _read_bytes(target) if bound else None
+    if bound and hashlib.sha256(previous_bytes).hexdigest() != previous.digest:
+        _fail("CURRENT_STATE_CHANGED", "Workspace catalog changed while reading its current state.")
+    if not bound and target.exists():
+        _fail("DESTINATION_CONFLICT", "Unbound catalog destination already exists.", path=str(target))
+    export_before = None
+    if operation == "export":
+        if replace_override is not None and replace_override != previous.id:
+            _fail("SELECTOR_INVALID", "Override replacement intent must name the exported catalog.", field="replace_override")
+        overrides = resolve_discovery_paths(config_root=config_root, toolkit_root=toolkit_root)["perspective_overrides"]
+        target = _contained(overrides, previous.id + "/catalog.yaml")
+        text = _catalog_payload(previous, toolkit_root=toolkit_root)
+        if target.exists():
+            export_before = _read_bytes(target)
+            if replace_override != previous.id:
+                try:
+                    existing = load_catalog(target, toolkit_root=toolkit_root)
+                    identical = existing.to_data() == previous.to_data()
+                except InfrastructureError:
+                    identical = False
+                if not identical:
+                    _fail("OVERRIDE_CONFLICT", "Conflicting override requires its exact replacement ID.", id=previous.id, path=str(target))
+        writes = {target: text}
+    elif operation in {"adopt", "replace", "update"}:
+        if operation == "update":
+            if not bound:
+                _fail("ADOPTION_REQUIRED", "Explicitly adopt a catalog before local updates.")
+            candidate = PerspectiveCatalog.from_data(data, toolkit_root=toolkit_root)
+            if candidate.id != previous.id:
+                _fail("IDENTITY_CHANGE", "Local update retains bound identity; use explicit replacement.", field="id")
+            text = _catalog_payload(candidate, toolkit_root=toolkit_root)
+        else:
+            if operation == "adopt" and bound:
+                _fail("ALREADY_BOUND", "Workspace already has a bound catalog.")
+            if operation == "replace" and (not source or not id):
+                _fail("SELECTOR_INVALID", "Replacement requires exact source and ID.")
+            if operation == "adopt" and source is None and id is None:
+                source, id = "bundled", "software-development"
+            selection = resolve_catalog_selection(source, id, config_root, toolkit_root=toolkit_root)
+            candidate = selection.catalog
+            text = selection_payload(selection, toolkit_root=toolkit_root)
+            metadata["perspective_catalog"] = selection.binding()
+        # Identical effective default adoption preserves historical discovery records.
+        _check_references(root, previous, candidate, replacement=(operation != "update" and candidate.to_data() != previous.to_data()))
+        writes = {target: text}
+        if operation != "update":
+            writes[metadata_path] = _with_selection(metadata_before.decode("utf-8"), metadata, metadata["perspective_catalog"])
+            validate_infrastructure_document(
+                parse_yaml_mapping(writes[metadata_path], source=str(metadata_path)),
+                family="workspace-project-metadata", toolkit_root=toolkit_root)
+        validate_selection(metadata["perspective_catalog"], toolkit_root=toolkit_root)
+        if metadata["perspective_catalog"]["id"] != candidate.id:
+            _fail("BINDING_ID_MISMATCH", "Candidate identity differs from portable binding.")
+    else:
+        _fail("OPERATION_INVALID", "Unknown catalog mutation operation.")
+    # Refuse stale local observations before publishing any file.
+    if _read_bytes(metadata_path) != metadata_before or (bound and _read_bytes(_contained(root, SELECTION_PATH)) != previous_bytes):
+        _fail("CURRENT_STATE_CHANGED", "Workspace catalog or metadata changed before publication.")
+    _contained(root, SELECTION_PATH)
+    if not bound and (root / SELECTION_PATH).exists():
+        _fail("CURRENT_STATE_CHANGED", "Unbound catalog destination appeared before publication.", path=SELECTION_PATH)
+    if operation == "export":
+        _contained(overrides, previous.id + "/catalog.yaml")
+        current = _read_bytes(target) if target.exists() else None
+        if current != export_before:
+            _fail("CURRENT_STATE_CHANGED", "Override changed before publication.", path=str(target))
+    changed = _atomic_publish(writes)
+    return {"operation": operation, "write_effect": "applied" if changed else "unchanged", "changed_files": changed,
+            "id": previous.id if operation == "export" else candidate.id, "path": str(target)}
+
+
+def cmd_perspective_mutation(command: str, argv: list[str]) -> int:
+    parser = WBArgumentParser(prog="wb.py " + command)
+    parser.add_argument("--workspace-root", required=True)
+    parser.add_argument("--config-root")
+    operation = command.removeprefix("perspective-")
+    if operation == "update":
+        parser.add_argument("--input", required=True, help="Complete catalog YAML; identity is retained.")
+    if operation in {"adopt", "replace"}:
+        parser.add_argument("--source", choices=("registry", "override", "bundled"))
+        parser.add_argument("--id")
+    if operation == "export":
+        parser.add_argument("--replace-override", metavar="ID", help="Explicit overwrite intent for this exact override ID.")
+    args = parser.parse_args(argv)
+    from core import out
+    from control_plane import ControlPlaneError
+    try:
+        data = load_catalog(args.input).to_data() if operation == "update" else None
+        result = mutate_workspace_catalog(args.workspace_root, operation, data=data,
+                 source=getattr(args, "source", None), id=getattr(args, "id", None),
+                 config_root=args.config_root, replace_override=getattr(args, "replace_override", None))
+        out({"command": command, **result})
+        return 0
+    except (InfrastructureError, ControlPlaneError) as exc:
+        out({"command": command, "write_effect": "unchanged" if exc.code != "WB_CONTROL_PLANE_TRANSACTION_RECOVERY_REQUIRED" else "recovery-required",
+             "failure_code": exc.code, "details": exc.details, "changed_files": []})
+        return 1
 
 
 def query_catalog(catalog: PerspectiveCatalog, path: str = "", *, mode: str = "node",

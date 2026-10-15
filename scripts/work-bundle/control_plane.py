@@ -1129,7 +1129,7 @@ def _binding_from_v3(
     }
 
 
-def _portable_failures(text: str, workspace_root: Path | None = None, *, diagnostics: list[dict[str, object]] | None = None) -> list[str]:
+def _portable_failures(text: str, workspace_root: Path | None = None, *, diagnostics: list[dict[str, object]] | None = None, catalog=None) -> list[str]:
     failures: list[str] = []
     try:
         document = validate_infrastructure_document(
@@ -1137,6 +1137,13 @@ def _portable_failures(text: str, workspace_root: Path | None = None, *, diagnos
             family="workspace-project-metadata",
         )
         validate_current_workspace_layout(document, workspace_root=workspace_root)
+        if "perspective_catalog" in document:
+            from perspectives import validate_selection, load_catalog, _contained
+            binding = validate_selection(document["perspective_catalog"])
+            if catalog is None and workspace_root is not None:
+                catalog = load_catalog(_contained(workspace_root, binding["path"]))
+            if catalog is not None and catalog.id != binding["id"]:
+                raise InfrastructureError("WB_PERSPECTIVE_BINDING_ID_MISMATCH", "Workspace catalog identity differs from binding.")
     except InfrastructureError as exc:
         if diagnostics is not None:
             diagnostics.append({"failure_code": exc.code, **exc.details})
@@ -1254,6 +1261,8 @@ def cmd_init_workspace(args: list[str]) -> int:
     parser.add_argument("--mode", choices=["single-repository", "multi-repository"], default="multi-repository")
     parser.add_argument("--repository", action="append", default=[], metavar="ID=REMOTE")
     parser.add_argument("--optional-repository", action="append", default=[], metavar="ID=REMOTE")
+    parser.add_argument("--perspective-source", choices=["registry", "override", "bundled"], help="Exact catalog origin; required for new workspaces.")
+    parser.add_argument("--perspective-id", help="Exact catalog ID; use bundled/software-development for the offline default.")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--apply", action="store_true")
@@ -1274,12 +1283,23 @@ def cmd_init_workspace(args: list[str]) -> int:
         if not repositories or len({str(item["id"]) for item in repositories}) != len(repositories):
             raise ControlPlaneError("WB_CONTROL_PLANE_REPOSITORIES_MISSING" if not repositories else "WB_CONTROL_PLANE_REPOSITORY_SPEC_INVALID")
         rendered, workspace_id = _render_new_v4_for_mode(parsed.slug, repositories, parsed.mode)
-        failures = _portable_failures(rendered, workspace_root)
+        from perspectives import resolve_catalog_selection, selection_payload, list_catalogs
+        if not parsed.perspective_source or not parsed.perspective_id:
+            raise ControlPlaneError("WB_PERSPECTIVE_SELECTION_REQUIRED", {"choices": list_catalogs()})
+        selection = resolve_catalog_selection(parsed.perspective_source, parsed.perspective_id)
+        catalog_text = selection_payload(selection)
+        catalog_path = workspace_root / selection.binding()["path"]
+        from perspectives import _contained
+        _contained(workspace_root, selection.binding()["path"])
+        if catalog_path.exists():
+            raise ControlPlaneError("WB_PERSPECTIVE_DESTINATION_CONFLICT", {"path": str(catalog_path)})
+        rendered += dump_canonical_yaml({"perspective_catalog": selection.binding()})
+        failures = _portable_failures(rendered, workspace_root, catalog=selection.catalog)
         if failures:
             raise ControlPlaneError(failures[0])
         gitignore_text = _merged_local_only_gitignore(read(workspace_root / ".work-bundle/.gitignore"))
-    except ControlPlaneError as exc:
-        out({"command": "init-workspace", "status": "issues-found", "failure_code": exc.code, "changed_files": []})
+    except (ControlPlaneError, InfrastructureError) as exc:
+        out({"command": "init-workspace", "status": "issues-found", "failure_code": exc.code, "details": exc.details, "changed_files": []})
         return 1
     report_workspace(workspace_root)
     if parsed.dry_run:
@@ -1323,6 +1343,7 @@ def cmd_init_workspace(args: list[str]) -> int:
         return 1
     payloads = {
         metadata: rendered,
+        catalog_path: catalog_text,
         control / ".gitignore": gitignore_text,
         registry: registry_text,
         workspace_root / "AGENTS.md": _render_synced_agents(workspace_root),

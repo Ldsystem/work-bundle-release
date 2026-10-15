@@ -18,6 +18,7 @@ def multi(tmp_path):
     remote, _, _ = make_remote(tmp_path, "source")
     workspace = tmp_path / "workspace"
     result = run_wb(config, "init-workspace", str(workspace), "--slug", "multi",
+                    "--perspective-source", "bundled", "--perspective-id", "software-development",
                     "--repository", f"source-main={remote}", "--apply")
     assert result.returncode == 0, result.stdout + result.stderr
     result = run_wb(config, "attach-workspace", str(workspace), "--materialize", "missing", "--apply")

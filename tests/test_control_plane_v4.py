@@ -284,6 +284,7 @@ def test_migrate_control_plane_routes_current_and_unsupported_before_legacy_prop
     initialized = run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--mode",
         "multi-repository",
@@ -319,6 +320,7 @@ def portable_multi_workspace(
     source_workspace = tmp_path / "source-workspace"
     args: list[str] = [
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(source_workspace),
         "--mode",
         "multi-repository",
@@ -1035,6 +1037,7 @@ def test_one_member_init_creates_workspace_resources(tmp_path: Path) -> None:
     initialized = run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--mode",
         "multi-repository",
@@ -1091,6 +1094,7 @@ def test_one_member_init_preserves_workspace_resources(tmp_path: Path) -> None:
     initialized = run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--mode",
         "multi-repository",
@@ -1249,6 +1253,7 @@ def test_one_member_fresh_attach_dry_run_reports_absent_without_remote_conflict(
     (workspace_b / ".work-bundle/project.yaml").write_bytes(
         (workspace_a / ".work-bundle/project.yaml").read_bytes()
     )
+    shutil.copytree(workspace_a / ".work-bundle/perspective", workspace_b / ".work-bundle/perspective")
     config_b = config_root(tmp_path / "device-b-config")
 
     proposed = run_wb(config_b, "attach-workspace", str(workspace_b), "--materialize", "missing", "--dry-run")
@@ -1266,6 +1271,7 @@ def test_one_member_post_checkout_failure_rolls_back_entire_root_materialization
     control_b = workspace_b / ".work-bundle"
     control_b.mkdir(parents=True)
     (control_b / "project.yaml").write_bytes((workspace_a / ".work-bundle/project.yaml").read_bytes())
+    shutil.copytree(workspace_a / ".work-bundle/perspective", control_b / "perspective")
     marker = control_b / "knowledge/notes/marker.md"
     marker.parent.mkdir(parents=True)
     marker.write_text("preserve me\n", encoding="utf-8")
@@ -1432,6 +1438,7 @@ def test_v4_attach_doctor_and_preflight_share_bootstrap_resolved_registry(tmp_pa
     initialized = run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--mode",
         "multi-repository",
@@ -1602,6 +1609,7 @@ def test_init_and_publish_control_plane_lifecycle(tmp_path: Path) -> None:
     initialized = run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--slug",
         "portable-demo",
@@ -1781,6 +1789,7 @@ def test_optional_remote_only_repository_is_portable_valid_and_ready(tmp_path: P
     initialized = run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--slug",
         "optional-demo",
@@ -1804,7 +1813,7 @@ def test_attach_rejects_conflicting_control_plane_origin(tmp_path: Path) -> None
     subprocess.run(["git", "init", "--bare", "-q", str(expected_control)], check=True)
     subprocess.run(["git", "init", "--bare", "-q", str(wrong_control)], check=True)
     workspace = tmp_path / "workspace"
-    assert run_wb(config, "init-workspace", str(workspace), "--slug", "demo", "--repository", f"source-main={source_remote}", "--apply").returncode == 0
+    assert run_wb(config, "init-workspace", str(workspace), "--perspective-source", "bundled", "--perspective-id", "software-development", "--slug", "demo", "--repository", f"source-main={source_remote}", "--apply").returncode == 0
     metadata = workspace / ".work-bundle/project.yaml"
     metadata.write_text(metadata.read_text(encoding="utf-8").replace('    remote: ""', f"    remote: {expected_control}"), encoding="utf-8")
     subprocess.run(["git", "init", "-q", "-b", "main", str(workspace / ".work-bundle")], check=True)
@@ -1850,7 +1859,7 @@ def test_credential_bearing_remote_is_rejected_without_echo(tmp_path: Path) -> N
     config = config_root(tmp_path / "config-root")
     workspace = tmp_path / "workspace"
     secret_remote = "https://user:super-secret@example.com/repo.git"
-    result = run_wb(config, "init-workspace", str(workspace), "--slug", "demo", "--repository", f"source-main={secret_remote}", "--dry-run")
+    result = run_wb(config, "init-workspace", str(workspace), "--perspective-source", "bundled", "--perspective-id", "software-development", "--slug", "demo", "--repository", f"source-main={secret_remote}", "--dry-run")
     assert result.returncode == 1
     assert json.loads(result.stdout)["failure_code"] == "WB_CONTROL_PLANE_REMOTE_CREDENTIALS_FORBIDDEN"
     assert "super-secret" not in result.stdout + result.stderr
@@ -1860,7 +1869,7 @@ def test_v4_schema_rejects_duplicate_repository_ids_and_invalid_mode(tmp_path: P
     config = config_root(tmp_path / "config-root")
     remote, _, _ = make_remote(tmp_path / "source-fixture", "source")
     workspace = tmp_path / "workspace"
-    assert run_wb(config, "init-workspace", str(workspace), "--slug", "demo", "--repository", f"source-main={remote}", "--apply").returncode == 0
+    assert run_wb(config, "init-workspace", str(workspace), "--perspective-source", "bundled", "--perspective-id", "software-development", "--slug", "demo", "--repository", f"source-main={remote}", "--apply").returncode == 0
     metadata = workspace / ".work-bundle/project.yaml"
     text = metadata.read_text(encoding="utf-8")
     duplicate = text[text.index("  - id: source-main"):text.index("agents_sync:")]
@@ -2010,7 +2019,7 @@ def test_publish_failure_restores_metadata_and_writes_recovery_evidence(tmp_path
     config = config_root(tmp_path / "config-root")
     source_remote, _, _ = make_remote(tmp_path / "source-fixture", "source")
     workspace = tmp_path / "workspace"
-    assert run_wb(config, "init-workspace", str(workspace), "--slug", "demo", "--repository", f"source-main={source_remote}", "--apply").returncode == 0
+    assert run_wb(config, "init-workspace", str(workspace), "--perspective-source", "bundled", "--perspective-id", "software-development", "--slug", "demo", "--repository", f"source-main={source_remote}", "--apply").returncode == 0
     metadata = workspace / ".work-bundle/project.yaml"
     before = metadata.read_bytes()
     missing_remote = tmp_path / "missing-control.git"
@@ -2030,6 +2039,7 @@ def test_publish_push_failure_restores_exact_existing_control_plane_git_state(tm
     initialized = run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--slug",
         "demo",
@@ -2090,6 +2100,7 @@ def test_publish_existing_dirty_control_plane_fails_closed_without_mutation(tmp_
     assert run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--slug",
         "demo",
@@ -2139,6 +2150,7 @@ def test_publish_rejects_nested_gitlink_before_staging(tmp_path: Path) -> None:
     assert run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--slug",
         "demo",
@@ -2182,6 +2194,7 @@ def test_publish_failed_git_snapshot_fails_closed_without_mutation(tmp_path: Pat
     assert run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--slug",
         "demo",
@@ -2272,6 +2285,7 @@ def init_one_member_v4(
     initialized = run_wb(
         config,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(workspace),
         "--mode",
         "multi-repository",
@@ -3106,6 +3120,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         initialized = run_wb(
             config,
             "init-workspace",
+            "--perspective-source", "bundled", "--perspective-id", "software-development",
             str(workspace),
             "--mode",
             "multi-repository",

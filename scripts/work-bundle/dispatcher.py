@@ -41,7 +41,7 @@ from control_plane import (
     cmd_publish_control_plane,
 )
 from registry_layout import cmd_migrate_registered_projects
-from perspectives import cmd_perspective_read
+from perspectives import cmd_perspective_read, cmd_perspective_mutation
 
 
 def _load_evaluation_identity():
@@ -77,6 +77,8 @@ def command_routes():
     routes = {
         'perspective-list': lambda args: cmd_perspective_read('perspective-list', args),
         'perspective-query': lambda args: cmd_perspective_read('perspective-query', args),
+        **{name: (lambda args, command=name: cmd_perspective_mutation(command, args))
+           for name in ('perspective-update', 'perspective-adopt', 'perspective-replace', 'perspective-export')},
         'prepare-codegraph': cmd_prepare_codegraph,
         'migrate-work-bundle-config': cmd_migrate_work_bundle_config,
         'init-project': cmd_init_project,

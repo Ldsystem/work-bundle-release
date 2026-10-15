@@ -61,6 +61,7 @@ def test_native_selection_and_original_output(tmp_path, argv, command, code):
 
 def test_native_parameters_preserve_choices_and_redact_paths(tmp_path):
     result, rows = run_wb(tmp_path, ["init-workspace", str(tmp_path / "target"), "--slug", "example",
+                                    "--perspective-source", "bundled", "--perspective-id", "software-development",
                                     "--mode", "multi-repository", "--repository", "source=https://example.com/source.git",
                                     "--dry-run"])
     assert result.returncode == 0, result.stderr
@@ -245,6 +246,8 @@ def test_execution_preparation_reports_accepted_authority_root(tmp_path):
 def control_plane_context(tmp_path):
     from test_infrastructure_metadata import write_context
     config, workspace, member = write_context(tmp_path)
+    from infrastructure import sync_workspace_agents
+    sync_workspace_agents(workspace, (ROOT / "references/assets/template/AGENTS.md").read_text())
     subprocess.run(['git', '-C', str(member), 'remote', 'add', 'origin', 'ssh://git@example.test/source'], check=True)
     shutil.copytree(config, tmp_path / 'home/.work-bundle')
     return workspace, member

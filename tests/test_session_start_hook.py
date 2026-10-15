@@ -93,6 +93,7 @@ def _init_project(tmp_path: Path) -> tuple[Path, Path]:
     init = run_wb(
         config_root,
         "init-workspace",
+        "--perspective-source", "bundled", "--perspective-id", "software-development",
         str(project),
         "--mode",
         "multi-repository",
