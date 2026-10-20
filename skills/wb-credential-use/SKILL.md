@@ -15,4 +15,8 @@ Select the adapter by credential form before accessing a value: password files u
 
 Suppress raw child stdout/stderr and return only the adapter-result fields declared by `references/wb-credential-use-contract.yaml`. Do not claim a generic one-value environment supports multipart credentials, expose tracebacks, mutate the parent environment, or add show/get/dump/debug commands.
 
+When the user explicitly requests changing a named credential's maximum operation, use `wb.py credential-set-operation --workspace-root <root> --credential-id <id> --target <exact-target> --expected-operation <current-operation> --operation <read-only|read-write> --purpose <purpose> --authorization-source <current-task-authority> --authorized`. This guarded metadata write preserves credential bytes, refuses stale operation/target/protection mismatches, and returns only ID, old/new operation and update status. It does not authorize any subsequent production action or change database credentials implicitly. No generic store editing is permitted.
+
+Manager updates serialize on the open store inode and reject an observed replacement before publication. Concurrent noncooperating external edits are unsupported: do not run this while another program edits the protected store. `updated-durability-uncertain` means the change is visible but directory durability could not be confirmed; it is not a no-effect refusal. Reinspect metadata before deciding whether to retry.
+
 Use synthetic credentials for validation and assert zero occurrences across stdout, stderr, process arguments, artifacts, indexes, handoffs, and Git diff.

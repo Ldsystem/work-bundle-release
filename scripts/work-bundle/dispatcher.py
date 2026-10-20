@@ -26,7 +26,7 @@ from defects import (
     cmd_defect_migrate_store,
     cmd_defect_write_index,
 )
-from credential import CredentialError, export_index, list_metadata
+from credential import CredentialError, export_index, list_metadata, set_operation
 from execution_workspace import cmd_execution_workspace
 from codegraph import cmd_prepare_codegraph
 from control_plane import (
@@ -102,6 +102,7 @@ def command_routes():
         'provision-member': cmd_provision_member,
         'cleanup-member': cmd_cleanup_member,
         'credential-list': _credential_list,
+        'credential-set-operation': _credential_set_operation,
         'instruction-audit': cmd_instruction_audit,
         'inspect-project-initialization': lambda args: cmd_project(args, inspect_only=True, repo_model=True),
         'validate-project': cmd_validate_project,
@@ -139,6 +140,23 @@ def command_routes():
     for command, replacement in {**LEGACY_DEFECT_COMMANDS, **LEGACY_COMMAND_MIGRATIONS}.items():
         routes[command] = lambda args, command=command, replacement=replacement: cmd_legacy_command_removed(command, replacement)
     return routes
+
+
+def _credential_set_operation(args):
+    parser = WBArgumentParser(prog='wb.py credential-set-operation')
+    for name in ('workspace-root', 'credential-id', 'target', 'expected-operation',
+                 'operation', 'purpose', 'authorization-source'):
+        parser.add_argument('--' + name, required=True)
+    parser.add_argument('--authorized', action='store_true')
+    parsed = parser.parse_args(args)
+    try:
+        out(set_operation(Path(parsed.workspace_root), parsed.credential_id, parsed.target,
+                          parsed.expected_operation, parsed.operation, parsed.authorized,
+                          purpose=parsed.purpose, authorization_source=parsed.authorization_source))
+        return 0
+    except CredentialError as exc:
+        out({'status': 'blocked', 'failure_code': str(exc)})
+        return 1
 
 
 def _credential_list(args):

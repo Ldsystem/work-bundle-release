@@ -69,6 +69,140 @@ def _consumer_for(mechanism: str) -> list[str]:
     return [sys.executable, '-c', snippets[mechanism]]
 
 
+def test_set_operation_changes_only_named_metadata_and_preserves_secret_bytes(tmp_path: Path, capsys) -> None:
+    marker = _canary()
+    text = _yaml_entry('username_password', {'username': 'synthetic-user', 'password': marker})
+    text += text.split('credentials:\n', 1)[1].replace('id: synthetic', 'id: untouched')
+    store = _store(tmp_path, text)
+    result = credential_module.set_operation(
+        tmp_path, 'synthetic', 'local', 'read-only', 'read-write', True,
+        purpose='synthetic deployment', authorization_source='explicit synthetic request',
+    )
+    assert store.read_bytes() == text.replace('operation: read-only', 'operation: read-write', 1).encode()
+    assert store.stat().st_mode & 0o777 == 0o600
+    assert sorted(p.name for p in store.parent.iterdir()) == ['credentials.yaml']
+    assert result == {'credential_id': 'synthetic', 'previous_operation': 'read-only',
+                      'operation': 'read-write', 'status': 'updated'}
+    assert marker not in json.dumps(result) + str(capsys.readouterr())
+    assert [item.operation for item in list_metadata(tmp_path)] == ['read-write', 'read-only']
+    assert inject_secret(tmp_path, 'synthetic', 'local', 'read-write', True,
+                         _consumer_for('stdin-json'))['result'] == 'passed'
+
+
+@pytest.mark.parametrize(('identifier', 'target', 'expected', 'operation', 'authorized', 'code'), [
+    ('synthetic', 'local', 'read-only', 'read-write', False, 'WB_CREDENTIAL_AUTHORITY_REQUIRED'),
+    ('synthetic', 'other', 'read-only', 'read-write', True, 'WB_CREDENTIAL_TARGET_MISMATCH'),
+    ('missing', 'local', 'read-only', 'read-write', True, 'WB_CREDENTIAL_NOT_FOUND'),
+    ('synthetic', 'local', 'read-write', 'read-only', True, 'WB_CREDENTIAL_OPERATION_CHANGED'),
+    ('synthetic', 'local', 'read-only', 'admin', True, 'WB_CREDENTIAL_OPERATION_INVALID'),
+])
+def test_set_operation_refuses_without_effects(tmp_path, identifier, target, expected, operation, authorized, code):
+    store = _store(tmp_path, _yaml_entry('passphrase', {'passphrase': _canary()}))
+    before = store.read_bytes()
+    with pytest.raises(CredentialError, match='^' + code + '$'):
+        credential_module.set_operation(tmp_path, identifier, target, expected, operation, authorized,
+                                        purpose='synthetic purpose', authorization_source='synthetic request')
+    assert store.read_bytes() == before
+
+
+def test_set_operation_unchanged_and_closed_write_failure(tmp_path, monkeypatch):
+    store = _store(tmp_path, _yaml_entry('passphrase', {'passphrase': _canary()}))
+    before = store.read_bytes()
+    args = (tmp_path, 'synthetic', 'local', 'read-only')
+    kwargs = {'purpose': 'synthetic purpose', 'authorization_source': 'synthetic request'}
+    assert credential_module.set_operation(*args, 'read-only', True, **kwargs)['status'] == 'unchanged'
+    def reject_write(*args, **kwargs):
+        raise OSError('must-not-be-visible')
+    monkeypatch.setattr(credential_module, 'atomic_replace_bytes', reject_write)
+    with pytest.raises(CredentialError, match='^WB_CREDENTIAL_OPERATION_WRITE_FAILED$'):
+        credential_module.set_operation(*args, 'read-write', True, **kwargs)
+    assert store.read_bytes() == before
+
+
+def test_set_operation_rejects_replaced_store_without_overwriting_it(tmp_path, monkeypatch):
+    store = _store(tmp_path, _yaml_entry('passphrase', {'passphrase': _canary()}))
+    before = store.read_bytes()
+    validate = credential_module._validated_entries
+    def replace_during_validation(*args, **kwargs):
+        entries = validate(*args, **kwargs)
+        credential_module.atomic_replace_bytes(store, before, mode=0o600)
+        return entries
+    monkeypatch.setattr(credential_module, '_validated_entries', replace_during_validation)
+    with pytest.raises(CredentialError, match='^WB_CREDENTIAL_OPERATION_CHANGED$'):
+        credential_module.set_operation(tmp_path, 'synthetic', 'local', 'read-only', 'read-write', True,
+                                        purpose='synthetic purpose', authorization_source='synthetic request')
+    assert store.read_bytes() == before
+
+
+def test_set_operation_cli_never_emits_secret_and_requires_authority(tmp_path):
+    marker = _canary()
+    store = _store(tmp_path, _yaml_entry('passphrase', {'passphrase': marker}))
+    command = [sys.executable, str(ROOT / 'scripts/wb.py'), 'credential-set-operation',
+               '--workspace-root', str(tmp_path), '--credential-id', 'synthetic', '--target', 'local',
+               '--expected-operation', 'read-only', '--operation', 'read-write',
+               '--purpose', 'synthetic deployment', '--authorization-source', 'synthetic request']
+    refused = subprocess.run(command, capture_output=True, text=True)
+    assert refused.returncode == 1
+    assert json.loads(refused.stdout)['failure_code'] == 'WB_CREDENTIAL_AUTHORITY_REQUIRED'
+    applied = subprocess.run(command + ['--authorized'], capture_output=True, text=True)
+    assert applied.returncode == 0
+    assert json.loads(applied.stdout)['status'] == 'updated'
+    assert marker not in refused.stdout + refused.stderr + applied.stdout + applied.stderr
+    assert marker in store.read_text()
+
+
+@pytest.mark.parametrize('replacement', ['severity: [high]', 'operation: [read-only]', 'kind: [passphrase]'])
+def test_set_operation_closes_malformed_metadata_types(tmp_path, replacement):
+    original = {'severity': 'severity: high', 'operation': 'operation: read-only', 'kind': 'kind: passphrase'}
+    key = replacement.partition(':')[0]
+    text = _yaml_entry('passphrase', {'passphrase': _canary()}).replace(original[key], replacement)
+    store = _store(tmp_path, text)
+    with pytest.raises(CredentialError):
+        credential_module.set_operation(tmp_path, 'synthetic', 'local', 'read-only', 'read-write', True,
+                                        purpose='synthetic purpose', authorization_source='synthetic request')
+    assert store.read_text() == text
+
+
+def test_set_operation_preserves_trailing_whitespace_and_crlf(tmp_path):
+    text = _yaml_entry('passphrase', {'passphrase': _canary()}).replace(
+        'operation: read-only\n', 'operation: read-only   \n').replace('\n', '\r\n')
+    store = _store(tmp_path, text)
+    credential_module.set_operation(tmp_path, 'synthetic', 'local', 'read-only', 'read-write', True,
+                                    purpose='synthetic purpose', authorization_source='synthetic request')
+    assert store.read_bytes() == text.replace('operation: read-only', 'operation: read-write').encode()
+
+
+def test_set_operation_reports_committed_write_when_directory_sync_fails(tmp_path, monkeypatch):
+    store = _store(tmp_path, _yaml_entry('passphrase', {'passphrase': _canary()}))
+    replace = credential_module.atomic_replace_bytes
+    def commit_then_fail(*args, **kwargs):
+        replace(*args, **kwargs)
+        raise OSError('synthetic fsync failure')
+    monkeypatch.setattr(credential_module, 'atomic_replace_bytes', commit_then_fail)
+    result = credential_module.set_operation(tmp_path, 'synthetic', 'local', 'read-only', 'read-write', True,
+                                            purpose='synthetic purpose', authorization_source='synthetic request')
+    assert result['status'] == 'updated-durability-uncertain'
+    assert list_metadata(tmp_path)[0].operation == 'read-write'
+
+
+def test_set_operation_reports_unknown_when_commit_reconciliation_is_unreadable(tmp_path, monkeypatch):
+    store = _store(tmp_path, _yaml_entry('passphrase', {'passphrase': _canary()}))
+    replace = credential_module.atomic_replace_bytes
+    read = Path.read_bytes
+    def commit_then_lose_readback(*args, **kwargs):
+        replace(*args, **kwargs)
+        def unavailable(path):
+            if path == store:
+                raise OSError('synthetic readback failure')
+            return read(path)
+        monkeypatch.setattr(Path, 'read_bytes', unavailable)
+        raise OSError('synthetic fsync failure')
+    monkeypatch.setattr(credential_module, 'atomic_replace_bytes', commit_then_lose_readback)
+    with pytest.raises(CredentialError, match='^WB_CREDENTIAL_OPERATION_WRITE_STATE_UNKNOWN$'):
+        credential_module.set_operation(tmp_path, 'synthetic', 'local', 'read-only', 'read-write', True,
+                                        purpose='synthetic purpose', authorization_source='synthetic request')
+
+
 def _git_surface(root: Path) -> str:
     if not (root / '.git').exists():
         return ''

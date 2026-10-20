@@ -15,7 +15,7 @@ SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPT_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPT_ROOT))
 
-from platform_runtime import PathKind, classify_path
+from platform_runtime import PathKind, atomic_replace_bytes, blocking_file_lock, classify_path
 
 
 class CredentialError(Exception):
@@ -88,7 +88,9 @@ class _YamlParser:
 
     def __init__(self, text: str) -> None:
         self.lines: list[tuple[int, str]] = []
-        for raw in text.splitlines():
+        self.line_numbers: list[int] = []
+        self.mapping_lines: dict[int, dict[str, int]] = {}
+        for number, raw in enumerate(text.splitlines()):
             if not raw.strip() or raw.lstrip().startswith('#'):
                 continue
             if '\t' in raw:
@@ -97,6 +99,7 @@ class _YamlParser:
             if indent % 2:
                 raise ValueError
             self.lines.append((indent, raw.strip()))
+            self.line_numbers.append(number)
 
     def parse(self) -> object:
         if not self.lines or self.lines[0][0] != 0:
@@ -115,6 +118,8 @@ class _YamlParser:
 
     def _mapping(self, cursor: int, indent: int) -> tuple[dict[str, object], int]:
         result: dict[str, object] = {}
+        positions: dict[str, int] = {}
+        self.mapping_lines[id(result)] = positions
         while cursor < len(self.lines) and self.lines[cursor][0] == indent:
             text = self.lines[cursor][1]
             if text == '-' or text.startswith('- '):
@@ -122,6 +127,7 @@ class _YamlParser:
             key, raw_value = self._pair(text)
             if key in result:
                 raise ValueError
+            positions[key] = self.line_numbers[cursor]
             cursor += 1
             if raw_value:
                 result[key] = self._scalar(raw_value)
@@ -141,6 +147,7 @@ class _YamlParser:
             if text != '-' and not text.startswith('- '):
                 break
             item = text[1:].strip()
+            item_line = self.line_numbers[cursor]
             cursor += 1
             if not item:
                 if cursor >= len(self.lines) or self.lines[cursor][0] != indent + 2:
@@ -153,6 +160,8 @@ class _YamlParser:
                 continue
             key, raw_value = self._pair(item)
             mapping: dict[str, object] = {}
+            positions = {key: item_line}
+            self.mapping_lines[id(mapping)] = positions
             mapping[key] = self._scalar(raw_value) if raw_value else None
             if cursor < len(self.lines) and self.lines[cursor][0] > indent:
                 if self.lines[cursor][0] != indent + 2:
@@ -163,6 +172,7 @@ class _YamlParser:
                 if mapping[key] is None and key in tail:
                     mapping[key] = tail.pop(key)
                 mapping.update(tail)
+                positions.update(self.mapping_lines[id(tail)])
             result.append(mapping)
         return result, cursor
 
@@ -262,6 +272,10 @@ def _entries(workspace_root: Path, *, validate_values: bool = True) -> list[dict
         raise
     except Exception:
         _fail('WB_CREDENTIAL_STORE_READ_FAILED')
+    return _validated_entries(data, validate_values=validate_values)
+
+
+def _validated_entries(data: dict[str, object], *, validate_values: bool) -> list[dict[str, object]]:
     if set(data) != {'version', 'credentials'} or data.get('version') != 1:
         _fail('WB_CREDENTIAL_SCHEMA_INVALID')
     raw_entries = data.get('credentials')
@@ -280,7 +294,8 @@ def _entries(workspace_root: Path, *, validate_values: bool = True) -> list[dict
         if identifier in identifiers:
             _fail('WB_CREDENTIAL_DUPLICATE_ID')
         identifiers.add(identifier)
-        if raw.get('severity') not in _SEVERITIES or raw.get('operation') not in _OPERATIONS:
+        if (not isinstance(raw.get('severity'), str) or raw['severity'] not in _SEVERITIES
+                or not isinstance(raw.get('operation'), str) or raw['operation'] not in _OPERATIONS):
             _fail('WB_CREDENTIAL_ENTRY_INVALID')
         raw['targets'] = list(_string_list(raw.get('targets', [])))
         if 'scopes' in raw:
@@ -290,6 +305,75 @@ def _entries(workspace_root: Path, *, validate_values: bool = True) -> list[dict
             validate_credential_variant(raw['credential'])
         entries.append(raw)
     return entries
+
+
+def set_operation(
+    workspace_root: Path, credential_id: str, target: str, expected_operation: str,
+    operation: str, authorized: bool, *, purpose: str, authorization_source: str,
+) -> dict[str, object]:
+    """Change only one operation scalar; never return or reserialize credential values."""
+    if not authorized or not _nonempty(purpose) or not _nonempty(authorization_source):
+        _fail('WB_CREDENTIAL_AUTHORITY_REQUIRED')
+    if operation not in _OPERATIONS or expected_operation not in _OPERATIONS:
+        _fail('WB_CREDENTIAL_OPERATION_INVALID')
+    if not _nonempty(credential_id) or not _nonempty(target):
+        _fail('WB_CREDENTIAL_TARGET_MISMATCH')
+    store = validate_store(workspace_root)
+    durability_uncertain = False
+    try:
+        with store.open('r+b') as stream, blocking_file_lock(stream):
+            before = stream.read()
+            identity = os.fstat(stream.fileno())
+            text = before.decode('utf-8')
+            parser = _YamlParser(text)
+            data = parser.parse()
+            if not isinstance(data, dict):
+                _fail('WB_CREDENTIAL_SCHEMA_INVALID')
+            entries = _validated_entries(data, validate_values=False)
+            entry = next((item for item in entries if item['id'] == credential_id), None)
+            if entry is None:
+                _fail('WB_CREDENTIAL_NOT_FOUND')
+            if target not in entry['targets']:
+                _fail('WB_CREDENTIAL_TARGET_MISMATCH')
+            if entry['operation'] != expected_operation:
+                _fail('WB_CREDENTIAL_OPERATION_CHANGED')
+            current = validate_store(workspace_root).stat()
+            if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino) or store.read_bytes() != before:
+                _fail('WB_CREDENTIAL_OPERATION_CHANGED')
+            if operation != expected_operation:
+                lines = text.splitlines(keepends=True)
+                number = parser.mapping_lines[id(entry)]['operation']
+                line = lines[number]
+                prefix, _, value = line.partition(':')
+                ending = '\r\n' if line.endswith('\r\n') else '\n' if line.endswith('\n') else ''
+                padding = value[:len(value) - len(value.lstrip(' '))]
+                body = value[:-len(ending)] if ending else value
+                trailing = body[len(body.rstrip(' ')):]
+                lines[number] = prefix + ':' + padding + operation + trailing + ending
+                after = ''.join(lines).encode('utf-8')
+                try:
+                    atomic_replace_bytes(store, after, mode=0o600)
+                except OSError:
+                    # The rename can commit before directory fsync fails. Do not claim no write.
+                    try:
+                        observed = validate_store(workspace_root).read_bytes()
+                    except (OSError, CredentialError):
+                        _fail('WB_CREDENTIAL_OPERATION_WRITE_STATE_UNKNOWN')
+                    if observed == after:
+                        durability_uncertain = True
+                    elif observed == before:
+                        _fail('WB_CREDENTIAL_OPERATION_WRITE_FAILED')
+                    else:
+                        _fail('WB_CREDENTIAL_OPERATION_WRITE_STATE_UNKNOWN')
+    except CredentialError:
+        raise
+    except (ValueError, UnicodeError, KeyError, TypeError):
+        _fail('WB_CREDENTIAL_SCHEMA_INVALID')
+    except OSError:
+        _fail('WB_CREDENTIAL_OPERATION_WRITE_FAILED')
+    status = 'updated' if operation != expected_operation else 'unchanged'
+    return {'credential_id': credential_id, 'previous_operation': expected_operation,
+            'operation': operation, 'status': 'updated-durability-uncertain' if durability_uncertain else status}
 
 
 def list_metadata(workspace_root: Path) -> list[CredentialMetadata]:
