@@ -909,7 +909,133 @@ def test_task_review_authority_includes_shared_ownership_records(
     assert _task_authority(workspace) != authority
 
 
-def test_task_review_authority_includes_shared_interface_specification_sources(
+@pytest.mark.parametrize("section", ["source_coverage", "validation_strategy"])
+def test_task_authority_ignores_other_task_allocation_in_same_phase(
+    workspace: Path, section: str,
+) -> None:
+    _write_stage5_plan_tree(workspace)
+    _write_peer_task(workspace)
+    anchors = {"workspace_root": workspace}
+    plan = dict(read_artifact(
+        CATALOG, "root-plan", anchors, identity="plan-stage5", state="active",
+        bindings={"source_spec": "spec-stage5"},
+    )["data"])
+    allocation = {
+        "source_id": "REQ-010", "task_ids": ["task-peer"],
+        "phase_ids": ["phase-stage5"],
+    }
+    allocation.update(
+        {"obligation_kind": "requirement"} if section == "source_coverage"
+        else {"id": "VAL-001", "kind": "process"}
+    )
+    plan[section].append(allocation)
+    write_artifact(CATALOG, "root-plan", anchors, plan, state="active",
+                   bindings={"source_spec": "spec-stage5"})
+    authority = _task_authority(workspace)
+
+    allocation["source_id"] = "DEC-090"
+    write_artifact(CATALOG, "root-plan", anchors, plan, state="active",
+                   bindings={"source_spec": "spec-stage5"})
+
+    assert _task_authority(workspace) == authority
+
+
+@pytest.mark.parametrize("selector", ["task_ids", "phase_ids"])
+def test_task_authority_includes_applicable_root_allocation(
+    workspace: Path, selector: str,
+) -> None:
+    _write_stage5_plan_tree(workspace)
+    anchors = {"workspace_root": workspace}
+    plan = dict(read_artifact(
+        CATALOG, "root-plan", anchors, identity="plan-stage5", state="active",
+        bindings={"source_spec": "spec-stage5"},
+    )["data"])
+    plan["source_coverage"].append({
+        "source_id": "REQ-010", "obligation_kind": "requirement",
+        selector: ["task-stage5" if selector == "task_ids" else "phase-stage5"],
+    })
+    write_artifact(CATALOG, "root-plan", anchors, plan, state="active",
+                   bindings={"source_spec": "spec-stage5"})
+    authority = _task_authority(workspace)
+    plan["source_coverage"][-1]["source_id"] = "DEC-090"
+    write_artifact(CATALOG, "root-plan", anchors, plan, state="active",
+                   bindings={"source_spec": "spec-stage5"})
+    assert _task_authority(workspace) != authority
+
+
+def test_task_authority_ignores_successor_added_to_shared_allocation(workspace: Path) -> None:
+    _write_stage5_plan_tree(workspace)
+    _write_peer_task(workspace)
+    authority = _task_authority(workspace)
+    anchors = {"workspace_root": workspace}
+    plan = dict(read_artifact(
+        CATALOG, "root-plan", anchors, identity="plan-stage5", state="active",
+        bindings={"source_spec": "spec-stage5"},
+    )["data"])
+    plan["source_coverage"][0]["task_ids"].append("task-peer")
+    write_artifact(CATALOG, "root-plan", anchors, plan, state="active",
+                   bindings={"source_spec": "spec-stage5"})
+    assert _task_authority(workspace) == authority
+
+
+@pytest.mark.parametrize("allocated_task", ["task-stage5", "task-peer"])
+def test_task_authority_phase_validation_uses_explicit_task_allocation(
+    workspace: Path, allocated_task: str,
+) -> None:
+    _write_stage5_plan_tree(workspace)
+    _write_peer_task(workspace)
+    anchors = {"workspace_root": workspace}
+    phase = dict(read_artifact(
+        CATALOG, "phase", anchors, identity="phase-stage5", state="active",
+        bindings={"plan": "plan-stage5"},
+    )["data"])
+    row = {"id": "VAL-001", "source_ids": ["REQ-009"],
+           "task_ids": [allocated_task], "expected": "first"}
+    phase["validation"].append(row)
+    write_artifact(CATALOG, "phase", anchors, phase, state="active",
+                   bindings={"plan": "plan-stage5"})
+    authority = _task_authority(workspace)
+    row["expected"] = "second"
+    write_artifact(CATALOG, "phase", anchors, phase, state="active",
+                   bindings={"plan": "plan-stage5"})
+    assert (_task_authority(workspace) == authority) == (allocated_task == "task-peer")
+
+
+def test_task_authority_projects_only_applicable_phase_validation_members(workspace: Path) -> None:
+    _write_stage5_plan_tree(workspace)
+    _write_peer_task(workspace)
+    anchors = {"workspace_root": workspace}
+    phase = dict(read_artifact(
+        CATALOG, "phase", anchors, identity="phase-stage5", state="active",
+        bindings={"plan": "plan-stage5"},
+    )["data"])
+    row = {"id": "VAL-001", "task_ids": ["task-stage5"]}
+    phase["validation"].append(row)
+    write_artifact(CATALOG, "phase", anchors, phase, state="active",
+                   bindings={"plan": "plan-stage5"})
+    authority = _task_authority(workspace)
+    row["task_ids"].append("task-peer")
+    write_artifact(CATALOG, "phase", anchors, phase, state="active",
+                   bindings={"plan": "plan-stage5"})
+    assert _task_authority(workspace) == authority
+
+
+def test_task_authority_does_not_promote_peer_with_only_shared_source(workspace: Path) -> None:
+    _write_stage5_plan_tree(workspace)
+    authority = _task_authority(workspace)
+    _write_peer_task(workspace)
+    anchors = {"workspace_root": workspace}
+    peer = dict(read_artifact(
+        CATALOG, "task", anchors, identity="task-peer", state="active",
+        bindings={"plan": "plan-stage5", "phase": "phase-stage5"},
+    )["data"])
+    peer["source_ids"].append("REQ-009")
+    write_artifact(CATALOG, "task", anchors, peer, state="active",
+                   bindings={"plan": "plan-stage5", "phase": "phase-stage5"})
+    assert _task_authority(workspace) == authority
+
+
+def test_task_review_authority_ignores_shared_interface_peer_specification_sources(
     workspace: Path,
 ) -> None:
     _write_stage5_plan_tree(workspace)
@@ -949,7 +1075,73 @@ def test_task_review_authority_includes_shared_interface_specification_sources(
         state="active", body=body,
     )
 
+    assert _task_authority(workspace) == authority
+
+    peer["interfaces"]["consumes"] = []
+    write_artifact(CATALOG, "task", anchors, peer, state="active",
+                   bindings={"plan": "plan-stage5", "phase": "phase-stage5"})
     assert _task_authority(workspace) != authority
+
+
+def test_task_authority_projects_only_connected_peer_fields(workspace: Path) -> None:
+    _write_stage5_plan_tree(workspace)
+    _write_peer_task(workspace)
+    anchors = {"workspace_root": workspace}
+    peer = dict(read_artifact(
+        CATALOG, "task", anchors, identity="task-peer", state="active",
+        bindings={"plan": "plan-stage5", "phase": "phase-stage5"},
+    )["data"])
+    peer["target_files"] = ["src/current.py", "src/peer.py"]
+    peer["source_ids"].append("REQ-009")
+    write_artifact(CATALOG, "task", anchors, peer, state="active",
+                   bindings={"plan": "plan-stage5", "phase": "phase-stage5"})
+    authority = _task_authority(workspace)
+    peer["target_files"].append("src/private.py")
+    peer["source_ids"].append("DEC-090")
+    peer["interfaces"]["produces"].append("private-api")
+    write_artifact(CATALOG, "task", anchors, peer, state="active",
+                   bindings={"plan": "plan-stage5", "phase": "phase-stage5"})
+    assert _task_authority(workspace) == authority
+
+
+def test_unrelated_successor_amendment_preserves_review_and_acceptance_bytes(workspace: Path) -> None:
+    _write_finalization_case(workspace)
+    _write_peer_task(workspace)
+    anchors = {"workspace_root": workspace}
+    authority = _task_authority(workspace)
+    review = dict(read_artifact(
+        CATALOG, "implementation-review", anchors, identity="review-stage5",
+        state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )["data"])
+    review.update(schema_version=3, authority_identity=authority)
+    review_record = write_artifact(CATALOG, "implementation-review", anchors, review,
+                                  state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"})
+    accepted = dict(read_artifact(
+        CATALOG, "accepted-task-result", anchors, identity="accepted-stage5",
+        state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )["data"])
+    accepted.update(schema_version=3, authority_identity=authority,
+                    implementation_review={"id": "review-stage5", "sha256": review_record["digest"]})
+    accepted_record = write_artifact(CATALOG, "accepted-task-result", anchors, accepted,
+                                    state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"})
+    before = {Path(record["path"]): Path(record["path"]).read_bytes()
+              for record in (review_record, accepted_record)}
+    plan = dict(read_artifact(
+        CATALOG, "root-plan", anchors, identity="plan-stage5", state="active",
+        bindings={"source_spec": "spec-stage5"},
+    )["data"])
+    plan["source_coverage"].append({
+        "source_id": "REQ-010", "obligation_kind": "requirement",
+        "task_ids": ["task-peer"], "phase_ids": ["phase-stage5"],
+    })
+    write_artifact(CATALOG, "root-plan", anchors, plan, state="active",
+                   bindings={"source_spec": "spec-stage5"})
+
+    review_runtime._validate_review_authority(
+        _args(workspace, plan_id="plan-stage5", task_id="task-stage5"), review
+    )
+    assert _task_authority(workspace) == accepted["authority_identity"]
+    assert all(path.read_bytes() == content for path, content in before.items())
 
 
 def test_task_review_authority_includes_accepted_dependency_result(
@@ -1119,6 +1311,9 @@ def test_final_review_preserves_current_acceptance_after_unrelated_specification
         "id": "accepted-stage5", "task_id": "task-stage5",
         "sha256": accepted_written["digest"],
     }]
+
+    assert _task_authority(workspace) == accepted["authority_identity"]
+    final["plan_identity"] = review_identity.canonical_plan_tree_identity(workspace, "plan-stage5")
 
     review_runtime.validate_final_workflow_chain(
         _args(workspace, plan_id="plan-stage5"), final
@@ -1374,6 +1569,77 @@ def _final_input_with_integrated_review(
     if reference is not None:
         final["accepted_reviews"] = [*final["accepted_reviews"], reference]
     return _write_yaml(workspace / ".work-bundle", "integrated-final.yaml", final)
+
+
+@pytest.mark.parametrize("integrated_state", ["current", "missing", "authority", "candidate", "digest", "incoherent", "product", "specification"])
+def test_final_convergence_preserves_historical_authority_with_current_integrated_advice(
+    workspace: Path, integrated_state: str,
+) -> None:
+    _write_finalization_case(workspace)
+    anchors = {"workspace_root": workspace}
+    accepted = dict(read_artifact(
+        CATALOG, "accepted-task-result", anchors, identity="accepted-stage5",
+        state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )["data"])
+    accepted.update(schema_version=3, authority_identity=_task_authority(workspace))
+    if integrated_state == "incoherent":
+        accepted["authority_identity"]["sha256"] = "7" * 64
+    elif integrated_state == "product":
+        accepted["product_identity"]["sha256"] = "7" * 64
+        accepted["product_sha256"] = "7" * 64
+    stored = write_artifact(CATALOG, "accepted-task-result", anchors, accepted,
+                           state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"})
+    review = read_artifact(CATALOG, "implementation-review", anchors, identity="review-stage5",
+                          state="active", bindings={"plan": "plan-stage5"})
+    before = {Path(record["path"]): Path(record["path"]).read_bytes()
+              for record in (stored, review)}
+    task = dict(read_artifact(CATALOG, "task", anchors, identity="task-stage5", state="active",
+                             bindings={"plan": "plan-stage5", "phase": "phase-stage5"})["data"])
+    task["steps"].append("Confirm current bounded behavior")
+    write_artifact(CATALOG, "task", anchors, task, state="active",
+                   bindings={"plan": "plan-stage5", "phase": "phase-stage5"})
+    final = dict(read_artifact(CATALOG, "final-workflow-review", anchors, identity="final-stage5",
+                              state="active", bindings={"plan": "plan-stage5"})["data"])
+    final["plan_identity"] = review_identity.canonical_plan_tree_identity(workspace, "plan-stage5")
+    final["accepted_results"][0]["sha256"] = stored["digest"]
+    if integrated_state != "missing":
+        reference = _plan_integrated_review_reference(
+            workspace, stale=integrated_state if integrated_state in {"authority", "candidate"} else None,
+        )
+        if integrated_state == "digest":
+            reference["sha256"] = "8" * 64
+        final["accepted_reviews"].append(reference)
+    if integrated_state == "specification":
+        spec = read_artifact(CATALOG, "specification", anchors, identity="spec-stage5", state="active")
+        write_artifact(CATALOG, "specification", anchors, spec["data"], state="active",
+                       body=str(spec["body"]).replace("Complete Stage 5 finalization.", "Complete changed behavior."))
+        final["plan_identity"] = review_identity.canonical_plan_tree_identity(workspace, "plan-stage5")
+    args = _args(workspace, plan_id="plan-stage5")
+    if integrated_state != "current":
+        with pytest.raises(SystemExit, match="authority is stale|integrated.*(stale|current)|authority.*mismatch|product identity.*review target"):
+            review_runtime.validate_final_workflow_chain(args, final)
+        assert all(path.read_bytes() == content for path, content in before.items())
+        return
+
+    accepted_input = {key: value for key, value in accepted.items()
+                      if key not in review_runtime.CURRENT_STRUCTURAL_FIELDS | review_runtime.ACCEPTED_STRUCTURAL_FIELDS}
+    accepted_content = _write_yaml(workspace / ".work-bundle", "new-acceptance.yaml", accepted_input)
+    with pytest.raises(SystemExit, match="implementation review authority is stale"):
+        review_runtime.write_accepted_task_result(_args(
+            workspace, id="accepted-new-acceptance", plan_id="plan-stage5",
+            task_id="task-stage5", content_file=str(accepted_content),
+        ))
+    assert not Path(stored["path"]).with_name("accepted-new-acceptance.accepted-task-result.yaml").exists()
+    for field in review_runtime.CURRENT_STRUCTURAL_FIELDS:
+        final.pop(field, None)
+    content = _write_yaml(workspace / ".work-bundle", "current-final.yaml", final)
+    review_runtime.cmd_write_final_workflow_review(_args(
+        workspace, id="final-stage5", plan_id="plan-stage5", content_file=str(content),
+    ))
+    assert all(path.read_bytes() == value for path, value in before.items())
+    plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
+    for path, value in before.items():
+        assert Path(str(path).replace("/active/", "/archived/")).read_bytes() == value
 
 
 @pytest.mark.parametrize("task_review_required", [False, True])

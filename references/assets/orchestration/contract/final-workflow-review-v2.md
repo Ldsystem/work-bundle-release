@@ -21,6 +21,21 @@ The required common fields remain `artifact_type`, `schema_version`, `id`,
 identities and exact references from the current plan and accepted records.
 The immutable schema defines their shapes.
 
+At final convergence, current authority coverage comes from current task bindings
+or an exact-current integrated implementation review in `accepted_reviews`, bound
+to this specification, complete plan identity and final candidate. The global
+plan identity includes canonical specification content as well as the complete
+plan tree, excluding lifecycle-only fields and normalizing line endings.
+Task identities remain source-addressed to their applicable authority. With that
+integrated advice, coherent historical task reviews and accepted results remain
+unchanged historical facts: their mutual authority binding, exact record digests,
+executor references and reviewed product targets must remain intact. Without
+current integrated coverage, stale task authority still prevents closure. This
+does not refresh old hashes, qualify new task acceptance, or promote a reviewer
+verdict into the controller's decision. The controller assesses the current
+complete product and states its disposition in the existing final decision and
+reasons; no carry-forward record or additional review round is required.
+
 V2 also requires these lifecycle fields:
 
 - `stage_binding`: null for standalone work; for grouped work the writer

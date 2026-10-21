@@ -18,7 +18,7 @@ from artifact_store import (
 )
 
 
-CANONICAL_YAML_PLAN_PROJECTION_SCHEMA = "canonical-yaml-plan-tree-v1"
+CANONICAL_YAML_PLAN_PROJECTION_SCHEMA = "canonical-yaml-plan-tree-v2"
 CANONICAL_TASK_AUTHORITY_PROJECTION_SCHEMA = "canonical-task-authority-v1"
 SOURCE_ID_PATTERN = r"[A-Z][A-Z0-9_-]*-\d+[A-Z]?"
 SOURCE_ID_RE = re.compile(rf"^{SOURCE_ID_PATTERN}$")
@@ -178,12 +178,11 @@ def _applicable_root_allocations(
     for item in coverage:
         if not isinstance(item, Mapping):
             continue
-        allocated_tasks = set(map(str, item.get("task_ids", [])))
-        allocated_phases = set(map(str, item.get("phase_ids", [])))
-        applicable = bool(allocated_tasks.intersection(task_ids)) or (
-            not allocated_tasks and bool(allocated_phases.intersection(phase_ids))
+        allocation = _allocation_projection(
+            item, source_ids=set(), task_ids=task_ids, phase_ids=phase_ids,
+            validation_ids=set(),
         )
-        if not applicable:
+        if allocation is None:
             continue
         source_id = item.get("source_id")
         if isinstance(source_id, str) and SOURCE_ID_RE.fullmatch(source_id):
@@ -237,6 +236,36 @@ def _root_policy_projection(
     return projected
 
 
+def _allocation_projection(
+    item: object, *, source_ids: set[str], task_ids: set[str],
+    phase_ids: set[str], validation_ids: set[str],
+) -> dict[str, object] | None:
+    """Select the declared allocation scope before source/validation fallback."""
+
+    if not isinstance(item, Mapping):
+        return None
+    allocated_tasks = set(map(str, item.get("task_ids", [])))
+    allocated_phases = set(map(str, item.get("phase_ids", [])))
+    if allocated_tasks:
+        if not allocated_tasks.intersection(task_ids):
+            return None
+    elif allocated_phases:
+        if not allocated_phases.intersection(phase_ids):
+            return None
+    elif not (
+        not item.get("id") or str(item["id"]) in validation_ids
+        or _source_ids_in(item).intersection(source_ids)
+    ):
+        return None
+    result = dict(item)
+    if allocated_tasks:
+        result["task_ids"] = sorted(allocated_tasks.intersection(task_ids))
+        result.pop("phase_ids", None)
+    elif allocated_phases:
+        result["phase_ids"] = sorted(allocated_phases.intersection(phase_ids))
+    return result
+
+
 def _root_authority_projection(
     root: Mapping[str, object], *, source_ids: set[str], task_ids: set[str],
     phase_ids: set[str], validation_ids: set[str],
@@ -258,28 +287,20 @@ def _root_authority_projection(
             projected[key] = _root_policy_projection(
                 value[key], source_ids=source_ids, task_ids=task_ids
             )
+    allocation_scope = dict(source_ids=source_ids, task_ids=task_ids,
+                            phase_ids=phase_ids, validation_ids=validation_ids)
+
     coverage = value.get("source_coverage")
     if isinstance(coverage, list):
         projected["source_coverage"] = [
-            item for item in coverage
-            if isinstance(item, Mapping) and (
-                bool(_source_ids_in(item).intersection(source_ids))
-                or bool(set(map(str, item.get("task_ids", []))).intersection(task_ids))
-                or bool(set(map(str, item.get("phase_ids", []))).intersection(phase_ids))
-            )
+            selected for item in coverage
+            if (selected := _allocation_projection(item, **allocation_scope)) is not None
         ]
     strategy = value.get("validation_strategy")
     if isinstance(strategy, list):
         projected["validation_strategy"] = [
-            item for item in strategy
-            if isinstance(item, Mapping)
-            and (
-                not item.get("id")
-                or str(item.get("id")) in validation_ids
-                or bool(_source_ids_in(item).intersection(source_ids))
-                or bool(set(map(str, item.get("task_ids", []))).intersection(task_ids))
-                or bool(set(map(str, item.get("phase_ids", []))).intersection(phase_ids))
-            )
+            selected for item in strategy
+            if (selected := _allocation_projection(item, **allocation_scope)) is not None
         ]
     phase_index = value.get("phase_index")
     if isinstance(phase_index, list):
@@ -325,14 +346,11 @@ def _phase_authority_projection(
     validation = value.get("validation")
     if isinstance(validation, list):
         projected["validation"] = [
-            item for item in validation
-            if isinstance(item, Mapping)
-            and (
-                not item.get("id")
-                or str(item.get("id")) in validation_ids
-                or bool(_source_ids_in(item).intersection(source_ids))
-                or bool(set(map(str, item.get("task_ids", []))).intersection(task_ids))
-            )
+            selected for item in validation
+            if (selected := _allocation_projection(
+                item, source_ids=source_ids, task_ids=task_ids,
+                phase_ids={str(value.get("id") or "")}, validation_ids=validation_ids,
+            )) is not None
         ]
     return projected
 
@@ -428,6 +446,25 @@ def load_canonical_plan_tree(
     }
 
 
+def _canonical_specification_record(root: Path, specification_id: str) -> dict[str, Any]:
+    anchors = {"workspace_root": root.expanduser().resolve()}
+    catalog = load_catalog(CURRENT_PLAN_CATALOG)
+    records: list[dict[str, Any]] = []
+    for state in ("active", "archived"):
+        path = canonical_artifact_path(
+            family_policy(catalog, "specification"), anchors,
+            identity=specification_id, state=state,
+        )
+        if path.is_file():
+            records.append(read_artifact(
+                CURRENT_PLAN_CATALOG, "specification", anchors,
+                identity=specification_id, state=state,
+            ))
+    if len(records) != 1:
+        raise SystemExit(f"Authority requires one canonical specification: {specification_id}")
+    return records[0]
+
+
 def canonical_plan_tree_identity(
     root: Path,
     plan_id: str,
@@ -438,7 +475,15 @@ def canonical_plan_tree_identity(
     """Digest schema-valid canonical content, independent of filenames and indexes."""
 
     tree = load_canonical_plan_tree(root, plan_id, state=state, finalization=finalization)
+    specification_id = str(tree["root"].get("source_spec_id") or "")
+    specification = _canonical_specification_record(root, specification_id)
     members: list[dict[str, object]] = [
+        {
+            "family": "specification",
+            "id": specification_id,
+            "value": canonical_yaml_plan_value(specification["data"]),
+            "body": str(specification.get("body") or "").replace("\r\n", "\n"),
+        },
         {
             "family": "root-plan",
             "id": plan_id,
@@ -521,23 +566,7 @@ def canonical_task_authority_identity(
     anchors = {"workspace_root": root.expanduser().resolve()}
     catalog = load_catalog(CURRENT_PLAN_CATALOG)
     specification_id = str(tree["root"].get("source_spec_id") or "")
-    specification_records: list[dict[str, Any]] = []
-    for specification_state in ("active", "archived"):
-        specification_path = canonical_artifact_path(
-            family_policy(catalog, "specification"), anchors,
-            identity=specification_id, state=specification_state,
-        )
-        if specification_path.is_file():
-            specification_records.append(
-                read_artifact(
-                    CURRENT_PLAN_CATALOG, "specification", anchors,
-                    identity=specification_id, state=specification_state,
-                )
-            )
-    if len(specification_records) != 1:
-        raise SystemExit(
-            f"Task authority requires one canonical specification: {specification_id}"
-        )
+    specification_record = _canonical_specification_record(root, specification_id)
 
     def write_paths(value: Mapping[str, object]) -> list[str]:
         files = value.get("files")
@@ -565,36 +594,29 @@ def canonical_task_authority_identity(
         if isinstance(values, list)
         for value in values
     }
-    closure_sources = {
-        str(source_id)
-        for current_id in closure_seed_ids
-        for source_id in tasks[current_id].get("source_ids", [])
-    }
     shared_records: list[dict[str, object]] = []
     for peer_id, peer in sorted(tasks.items()):
         if peer_id in closure_seed_ids:
             continue
         peer_paths = write_paths(peer)
         peer_interfaces = peer.get("interfaces") if isinstance(peer.get("interfaces"), Mapping) else {}
-        peer_interface_values = {
-            str(value)
-            for values in peer_interfaces.values()
+        shared_paths = [
+            path for path in peer_paths
+            if any(overlaps(path, owned) for owned in closure_paths)
+        ]
+        shared_interfaces = {
+            key: [value for value in values if str(value) in closure_interface_values]
+            for key, values in peer_interfaces.items()
             if isinstance(values, list)
-            for value in values
+            and any(str(value) in closure_interface_values for value in values)
         }
-        peer_sources = set(map(str, peer.get("source_ids", [])))
-        if not (
-            any(overlaps(left, right) for left in closure_paths for right in peer_paths)
-            or closure_interface_values.intersection(peer_interface_values)
-            or closure_sources.intersection(peer_sources)
-        ):
+        if not (shared_paths or shared_interfaces):
             continue
         shared_records.append(
             {
                 "id": peer_id,
-                "source_ids": sorted(peer_sources),
-                "write_paths": peer_paths,
-                "interfaces": peer_interfaces,
+                "write_paths": shared_paths,
+                "interfaces": shared_interfaces,
             }
         )
 
@@ -652,15 +674,13 @@ def canonical_task_authority_identity(
         )
 
     closure_task_ids = closure_seed_ids
-    shared_task_ids = {str(record["id"]) for record in shared_records}
-    authority_task_ids = closure_task_ids | shared_task_ids
     phase_ids = {
         str(tasks[current_id].get("phase_id") or "")
         for current_id in closure_task_ids
     }
     source_ids = {
         str(source_id)
-        for current_id in authority_task_ids
+        for current_id in closure_task_ids
         for source_id in tasks[current_id].get("source_ids", [])
     }
     root_value = tree["root"]
@@ -674,7 +694,6 @@ def canonical_task_authority_identity(
     )
     source_ids.update(allocated_sources)
     validation_ids.update(allocated_validations)
-    specification_record = specification_records[0]
     specification_sources = _specification_source_records(
         str(specification_record.get("body") or ""),
         specification_record["data"].get("source_knowledge"),

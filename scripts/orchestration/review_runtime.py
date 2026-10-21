@@ -369,6 +369,7 @@ def validate_final_workflow_chain(
     accepted_records: list[tuple[dict[str, Any], dict[str, str]]] = []
     executor_records: list[tuple[dict[str, Any], dict[str, str], str]] = []
     expected_review_refs: set[tuple[str, str]] = set()
+    stale_authority_error: str | None = None
     for reference in accepted_refs:
         if not isinstance(reference, dict):
             raise SystemExit("Final workflow review contains an invalid accepted-result reference")
@@ -380,12 +381,16 @@ def validate_final_workflow_chain(
         if accepted["digest"] != reference.get("sha256"):
             raise SystemExit("Final workflow review accepted-result digest mismatch")
         accepted_data = accepted["data"]
+        recorded_authority = None
         if accepted_data.get("schema_version") in {2, 3}:
+            recorded_authority = accepted_data.get("authority_identity")
+            if not isinstance(recorded_authority, dict) or recorded_authority.get("id") != task_id:
+                raise SystemExit("Accepted task result authority binding mismatch")
             current_authority = canonical_task_authority_identity(
                 _workspace(args), str(args.plan_id), task_id, finalization=finalization,
             )
-            if accepted_data.get("authority_identity") != current_authority:
-                raise SystemExit("Accepted task result authority is stale")
+            if recorded_authority != current_authority:
+                stale_authority_error = "Accepted task result authority is stale"
 
         executor_ref = accepted_data.get("executor_result")
         if not isinstance(executor_ref, dict):
@@ -412,11 +417,20 @@ def validate_final_workflow_chain(
             if reviewed["digest"] != review_identity[1]:
                 raise SystemExit("Accepted task result implementation review is stale")
             if reviewed["data"].get("schema_version") == 3:
+                review_authority = reviewed["data"].get("authority_identity")
+                if recorded_authority is not None and (
+                    review_authority != recorded_authority
+                    or reviewed["data"].get("scope") != "task"
+                    or reviewed["data"].get("task_id") != task_id
+                ):
+                    raise SystemExit("Accepted task result and implementation review authority binding mismatch")
                 current_authority = canonical_task_authority_identity(
                     _workspace(args), str(args.plan_id), task_id, finalization=finalization,
                 )
-                if reviewed["data"].get("authority_identity") != current_authority:
-                    raise SystemExit("Accepted task result implementation review authority is stale")
+                if review_authority != current_authority:
+                    if recorded_authority is None:
+                        raise SystemExit("Accepted task result implementation review authority is stale")
+                    stale_authority_error = stale_authority_error or "Accepted task result implementation review authority is stale"
             product = accepted_data.get("product_identity")
             if not isinstance(product, dict) or reviewed["data"].get("target_sha256") != product.get("sha256"):
                 raise SystemExit("Accepted task result product identity does not match review target")
@@ -427,7 +441,8 @@ def validate_final_workflow_chain(
 
     if not expected_review_refs.issubset(declared_review_refs):
         raise SystemExit("Final workflow review task implementation-review coverage is not exact")
-    for identity, digest in sorted(declared_review_refs - expected_review_refs):
+    integrated_refs = declared_review_refs - expected_review_refs
+    for identity, digest in sorted(integrated_refs):
         reviewed = _reference(
             args, "implementation-review", identity, {"plan": str(args.plan_id)}
         )
@@ -444,6 +459,8 @@ def validate_final_workflow_chain(
         candidate = data.get("candidate_identity")
         if not isinstance(candidate, dict) or integrated.get("target_sha256") != candidate.get("sha256"):
             raise SystemExit("Final workflow review integrated review candidate is stale")
+    if stale_authority_error and not integrated_refs:
+        raise SystemExit(stale_authority_error)
     review_records = [
         _reference(args, "implementation-review", identity, {"plan": str(args.plan_id)})
         for identity, _digest in sorted(declared_review_refs)
