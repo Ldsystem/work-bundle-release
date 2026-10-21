@@ -278,6 +278,125 @@ def migrate(config: Path, workspace: Path) -> dict[str, object]:
     return json.loads(applied.stdout)
 
 
+def test_local_source_is_a_managed_unborn_member(tmp_path: Path) -> None:
+    config = config_root(tmp_path)
+    workspace = tmp_path / 'workspace'
+    result = run_wb(config, 'init-workspace', str(workspace), '--slug', 'managed', '--repository', 'source', '--apply')
+    assert result.returncode == 0, result.stdout + result.stderr
+    member = workspace / 'source'
+    assert (member / '.git').is_file()
+    assert Path(git(member, 'rev-parse', '--path-format=absolute', '--git-common-dir')) == workspace / '.work-bundle/git/source.git'
+    assert git(member, 'status', '--porcelain') == ''
+    assert git(member, 'remote') == ''
+    attached = run_wb(config, 'attach-workspace', str(workspace), '--materialize', 'none', '--apply')
+    assert attached.returncode == 0, attached.stdout + attached.stderr
+
+
+def test_managed_conversion_refuses_linked_config_without_effects(tmp_path: Path) -> None:
+    from control_plane import _conversion_git_facts
+
+    _, member, _ = make_remote(tmp_path, 'source')
+    config = member / '.git/config'
+    external = tmp_path / 'external-config'
+    before = config.read_bytes()
+    config.rename(external)
+    try:
+        config.symlink_to(external)
+    except OSError:
+        external.rename(config)
+        pytest.skip('Host does not permit symlink creation')
+    with pytest.raises(ControlPlaneError) as observed:
+        _conversion_git_facts(member.resolve())
+    assert observed.value.code == 'WB_CONTROL_PLANE_LINKED_CHECKOUT_UNSUPPORTED'
+    assert config.is_symlink()
+    assert external.read_bytes() == before
+    assert not (tmp_path / '.work-bundle/git').exists()
+
+
+@pytest.mark.parametrize('configuration', ['worktree-config', 'external-objects'])
+def test_managed_conversion_refuses_unsupported_git_storage_before_effects(tmp_path: Path, configuration: str) -> None:
+    from control_plane import _conversion_git_facts
+
+    _, member, _ = make_remote(tmp_path, 'source')
+    if configuration == 'worktree-config':
+        git(member, 'config', 'extensions.worktreeConfig', 'true')
+        git(member, 'config', '--worktree', 'test.retained', 'value')
+        protected = member / '.git/config.worktree'
+    else:
+        objects = member / '.git/objects'
+        protected = tmp_path / 'external-objects'
+        objects.rename(protected)
+        try:
+            objects.symlink_to(protected, target_is_directory=True)
+        except OSError:
+            protected.rename(objects)
+            pytest.skip('Host does not permit symlink creation')
+    before = git(member, 'rev-parse', 'HEAD'), (member / '.git/config').read_bytes()
+    with pytest.raises(ControlPlaneError) as observed:
+        _conversion_git_facts(member.resolve())
+    assert observed.value.code == 'WB_CONTROL_PLANE_LINKED_CHECKOUT_UNSUPPORTED'
+    assert before == (git(member, 'rev-parse', 'HEAD'), (member / '.git/config').read_bytes())
+    assert protected.exists()
+    assert not (tmp_path / '.work-bundle/git').exists()
+
+
+def test_managed_conversion_refuses_selected_members_active_execution(tmp_path: Path, monkeypatch) -> None:
+    from control_plane import _conversion_execution_facts
+    from execution_workspace import register_existing
+
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    _, member, head = make_remote(workspace, 'source')
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    runtime = tmp_path / 'execution'
+    registered = register_existing(member, workspace_id='ws-selected', execution_id='current',
+                                   repository_id='source', created_for='current work', owner='user', runtime_root=runtime)
+    state = Path(registered['state_path'])
+    before = state.read_bytes(), (member / '.git/config').read_bytes()
+    with pytest.raises(ControlPlaneError) as observed:
+        _conversion_execution_facts(workspace, 'ws-selected', [runtime], source_roots=[member])
+    assert observed.value.code == 'WB_CONTROL_PLANE_ACTIVE_EXECUTION_BINDING'
+    assert before == (state.read_bytes(), (member / '.git/config').read_bytes())
+    assert git(member, 'rev-parse', 'HEAD') == head
+
+
+def test_explicit_managed_conversion_preserves_dirty_checkout(tmp_path: Path) -> None:
+    config = config_root(tmp_path)
+    workspace = tmp_path / 'workspace'
+    result = run_wb(config, 'init-workspace', str(workspace), '--slug', 'convert', '--optional-repository', 'source=ssh://git@example.test/source.git', '--apply')
+    assert result.returncode == 0, result.stdout + result.stderr
+    member = workspace / 'source'
+    member.mkdir()
+    git(member, 'init', '-q', '-b', 'main')
+    git(member, 'config', 'user.name', 'Test')
+    git(member, 'config', 'user.email', 'test@example.invalid')
+    git(member, 'remote', 'add', 'origin', 'ssh://git@example.test/source.git')
+    (member / 'file').write_text('base')
+    git(member, 'add', 'file')
+    git(member, 'commit', '-qm', 'base')
+    (member / 'file').write_text('staged')
+    git(member, 'add', 'file')
+    (member / 'file').write_text('working')
+    (member / 'untracked').write_text('keep')
+    before = (git(member, 'rev-parse', 'HEAD'), git(member, 'diff', '--cached'), git(member, 'diff'), git(member, 'status', '--porcelain'))
+    read_only = run_wb(config, 'attach-workspace', str(workspace), '--materialize', 'none', '--apply')
+    assert read_only.returncode == 0, read_only.stdout + read_only.stderr
+    diagnosis = run_wb(config, 'doctor-workspace', str(workspace))
+    assert diagnosis.returncode == 0, diagnosis.stdout + diagnosis.stderr
+    assert json.loads(diagnosis.stdout)['source_layout']['status'] == 'conversion-required'
+    assert (member / '.git').is_dir()
+    proposed = run_wb(config, 'migrate-control-plane', str(workspace), '--managed-source', 'source', '--dry-run')
+    assert proposed.returncode == 0, proposed.stdout + proposed.stderr
+    assert (member / '.git').is_dir()
+    proposal = json.loads(proposed.stdout)
+    applied = run_wb(config, 'migrate-control-plane', str(workspace), '--managed-source', 'source', '--accepted-proposal-id', proposal['migration']['proposal_id'], '--apply')
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    assert (member / '.git').is_file()
+    assert before == (git(member, 'rev-parse', 'HEAD'), git(member, 'diff', '--cached'), git(member, 'diff'), git(member, 'status', '--porcelain'))
+    assert (member / 'untracked').read_text() == 'keep'
+
+
 def test_migrate_control_plane_routes_current_and_unsupported_before_legacy_proposal(tmp_path: Path) -> None:
     config = config_root(tmp_path)
     workspace = tmp_path / "current-workspace"

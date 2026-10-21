@@ -999,6 +999,11 @@ def create_or_load_task_execution_binding(
     write_scope: list[str] | None = None,
     forbidden_scope: list[str] | None = None,
 ) -> dict[str, Any]:
+    """Capture runtime provenance once; approved scope lives in the current task.
+
+    Reuse preserves initial scope snapshots and baseline, not a second authority
+    over an active same-owner task's subsequently qualified amendment.
+    """
     control_root = control_root.expanduser().resolve()
     runtime_root = runtime_root.expanduser().resolve()
     try:
@@ -1050,6 +1055,26 @@ def create_or_load_task_execution_binding(
     loaded = _execution_workspace_module().load_state(runtime_root, workspace_id, execution_id, repository_id)
     state = loaded["execution_workspace_state"]
     identity = loaded["git_identity"]
+    source = Path(str(identity['source_repository'])).resolve()
+    if (control_root / '.work-bundle/project.yaml').is_file():
+        selected = [row for row in targets if isinstance(row.get('metadata'), dict)
+                    and row['metadata'].get('id') == repository_id]
+        if selected:
+            source = Path(str(selected[0]['path'])).resolve()
+        common = subprocess.run(['git', '-C', str(source), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                capture_output=True, text=True, check=False)
+        if common.returncode or Path(common.stdout.strip()).resolve() != Path(str(identity['git_common_dir'])).resolve():
+            raise SystemExit('Task execution binding source Git identity does not match the selected repository')
+    source_spec = read_artifact(PLAN_CATALOG, 'specification', {'workspace_root': control_root},
+                                identity=str(plan['source_spec_id']), state='active')['data']
+    required = any((authority.get('execution_workspace') or {}).get('isolation') == 'required'
+                   for authority in (source_spec, plan))
+    if required:
+        actual = Path(str(state['path'])).resolve()
+        branch = subprocess.run(['git', '-C', str(source), 'symbolic-ref', '-q', 'HEAD'],
+                                capture_output=True, text=True, check=False)
+        if actual == source or branch.returncode != 0 or not identity.get('branch_ref') or identity['branch_ref'] == branch.stdout.strip():
+            raise SystemExit('Task policy requires an isolated execution checkout and branch, not the permanent source member')
     target_kind = "isolated_worktree" if state.get("kind") == "worktree" else "git_backed"
     binding = {
         "plan_id": plan_id,
@@ -1067,6 +1092,7 @@ def create_or_load_task_execution_binding(
         "mutating": True,
         "baseline": None,
     }
+    _verify_binding_provenance(binding)
     _assert_no_overlapping_mutating_siblings(control_root, binding)
     provenance = _completion_provenance_module()
     store_root = control_root / ".work-bundle/runtime/completion-provenance"

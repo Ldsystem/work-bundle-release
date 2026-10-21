@@ -137,6 +137,106 @@ def release(case, *, cleanup=True):
     return old
 
 
+@pytest.mark.parametrize('policy_owner', ['root-plan', 'specification'])
+def test_required_isolation_checks_new_binding_not_existing_acceptance(case, policy_owner):
+    root = case['root']
+    path, plan = ec._find_plan(root, PLAN)
+    if policy_owner == 'root-plan':
+        plan['execution_workspace']['isolation'] = 'required'
+        write_artifact(CATALOG, 'root-plan', {'workspace_root': root}, plan, state='active', bindings={'source_spec': 'spec-stage4'})
+    else:
+        spec = read_artifact(CATALOG, 'specification', {'workspace_root': root}, identity='spec-stage4', state='active')
+        data = spec['data']
+        data['execution_workspace']['isolation'] = 'required'
+        write_artifact(CATALOG, 'specification', {'workspace_root': root}, data, state='active', body=spec['body'])
+    # Existing bindings retain their historical policy and ownership.
+    existing = ec.create_or_load_task_execution_binding(
+        control_root=root, plan_id=PLAN, task_id=TASK, workspace_id='wb-test', execution_id='old',
+        repository_id='repo-main', runtime_root=case['runtime'], write_scope=SCOPE)
+    assert existing == case['binding']
+    case['ew'].register_existing(case['source'], workspace_id='wb-test', execution_id='member',
+        repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
+    target = ec._binding_path(root, PLAN, 'task-sibling')
+    with pytest.raises(SystemExit, match='requires an isolated execution checkout'):
+        ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id='task-sibling',
+            workspace_id='wb-test', execution_id='member', repository_id='repo-main',
+            runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    assert not target.exists()
+    detached = case['runtime'] / 'detached'
+    git(case['source'], 'worktree', 'add', '--detach', str(detached), 'HEAD')
+    case['ew'].register_existing(detached, workspace_id='wb-test', execution_id='detached',
+        repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
+    with pytest.raises(SystemExit, match='requires an isolated execution checkout'):
+        ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id='task-sibling',
+            workspace_id='wb-test', execution_id='detached', repository_id='repo-main',
+            runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    assert not target.exists()
+    case['prepare']('isolated', 'task-sibling')
+    fresh = ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id='task-sibling',
+        workspace_id='wb-test', execution_id='isolated', repository_id='repo-main',
+        runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    assert fresh['execution_path'] != str(case['source'])
+
+
+def test_active_task_amendment_uses_current_scope_without_replacing_runtime_snapshot(case):
+    root, source, tid = case['root'], case['source'], 'task-sibling'
+    predecessor = source / 'src/predecessor.py'
+    predecessor.write_text('accepted_predecessor = True\n')
+    git(source, 'add', 'src/predecessor.py')
+    (source / 'predecessor-untracked').write_text('accepted predecessor content\n')
+    case['ew'].register_existing(source, workspace_id='wb-test', execution_id='active-member',
+        repository_id='repo-main', created_for=tid, owner='user', runtime_root=case['runtime'])
+    initial = ['repo-main/src/sibling.py']
+    binding = ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id=tid,
+        workspace_id='wb-test', execution_id='active-member', repository_id='repo-main',
+        runtime_root=case['runtime'], write_scope=initial)
+    binding = ec.capture_task_baseline_once(binding, root)
+    binding_path = ec._binding_path(root, PLAN, tid)
+    before = binding_path.read_bytes()
+    store = cp.ManagedProvenanceStore(root / '.work-bundle/runtime/completion-provenance')
+    provenance_before = store.path.read_bytes()
+    task_path = root / f'.work-bundle/orchestration/plan/active/{PLAN}/{PHASE}/{tid}.task.yaml'
+    current = read_artifact(CATALOG, 'task', {'workspace_root': root}, identity=tid,
+                            state='active', bindings={'plan': PLAN, 'phase': PHASE})['data']
+    authority_before = canonical_task_authority_identity(root, PLAN, tid)
+    semantic = {key: value for key, value in current.items() if key not in plans.TASK_STRUCTURAL_INPUT_FIELDS}
+    approved = [*initial, 'repo-main/src/added.py']
+    semantic['target_files'] = approved
+    content = root / 'amendment.yaml'
+    content.write_text(yaml.safe_dump(semantic))
+    plans.cmd_set_plan_status(argparse.Namespace(workspace_root=str(root), project_root=None,
+        id=PLAN, kind=None, status='draft'))
+    plans.cmd_amend_task(argparse.Namespace(workspace_root=str(root), project_root=None,
+        plan_id=PLAN, phase_id=PHASE, task_id=tid, title='Amended active task', content_file=str(content), status='planned'))
+    plans.cmd_set_plan_status(argparse.Namespace(workspace_root=str(root), project_root=None,
+        id=PLAN, kind=None, status='verified'))
+    brief_path = ec.build_task_brief(argparse.Namespace(workspace_root=str(root), _resolved_root=str(root),
+        task=str(task_path), workspace_id='wb-test', execution_id='active-member', repository_id='repo-main',
+        execution_runtime_root=str(case['runtime'])))
+    brief = yaml.safe_load(brief_path.read_text())['task_brief']
+    assert brief['files']['write'] == approved
+    assert canonical_task_authority_identity(root, PLAN, tid) != authority_before
+    assert binding_path.read_bytes() == before
+    assert store.path.read_bytes() == provenance_before
+    assert ec.load_task_execution_binding(root, PLAN, tid)['write_scope'] == initial
+    (source / 'src/added.py').write_text('new_task_change = True\n')
+    from repository_preflight import task_caused_paths
+    assert task_caused_paths(binding['baseline'], ec.capture_repository_evidence(source), source) == ['src/added.py']
+    assert predecessor.read_text() == 'accepted_predecessor = True\n'
+
+
+def test_new_execution_binding_rejects_other_repository_before_publication(case, tmp_path):
+    foreign = tmp_path / 'foreign'
+    subprocess.run(['git', 'clone', '-q', str(case['source']), str(foreign)], check=True)
+    case['ew'].register_existing(foreign, workspace_id='wb-test', execution_id='foreign',
+        repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
+    with pytest.raises(SystemExit, match='source Git identity'):
+        ec.create_or_load_task_execution_binding(control_root=case['root'], plan_id=PLAN, task_id='task-sibling',
+            workspace_id='wb-test', execution_id='foreign', repository_id='repo-main',
+            runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    assert not ec._binding_path(case['root'], PLAN, 'task-sibling').exists()
+
+
 def renewal_args(case):
     old = case["released"]
     return dict(control_root=case["root"], plan_id=PLAN, task_id=TASK,

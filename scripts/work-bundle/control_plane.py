@@ -43,6 +43,7 @@ from infrastructure import (
     validate_agents_sync_paths,
 )
 from invocation_observation import report_workspace
+from worktree import materialize_source, managed_source_layout, discard_materialized_source, source_store, convert_source_store
 
 
 VERSION = "4"
@@ -274,7 +275,7 @@ def _git_checkout_observation(path: Path) -> dict[str, str] | None:
         return None
     branch = _git(resolved, "branch", "--show-current")
     head = git_head_observation(resolved)
-    common_dir = _git(resolved, "rev-parse", "--git-common-dir")
+    common_dir = _git(resolved, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not branch or head is None or not common_dir:
         raise ControlPlaneError("WB_CONTROL_PLANE_BOUND_GIT_INVALID")
     return {
@@ -749,7 +750,10 @@ def _conversion_git(root: Path, *args: str) -> str:
 
 def _conversion_git_facts(root: Path) -> dict[str, object]:
     git_dir = root / ".git"
-    if git_dir.is_symlink() or not git_dir.is_dir():
+    if not git_dir.is_dir() or any(path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
+                                   for path in (git_dir, git_dir / 'objects')):
+        raise ControlPlaneError("WB_CONTROL_PLANE_LINKED_CHECKOUT_UNSUPPORTED")
+    if (git_dir / 'config.worktree').exists() or _git(root, 'config', '--bool', '--get', 'extensions.worktreeConfig') == 'true':
         raise ControlPlaneError("WB_CONTROL_PLANE_LINKED_CHECKOUT_UNSUPPORTED")
     common = Path(_conversion_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
     if common != git_dir or Path(_conversion_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
@@ -763,7 +767,7 @@ def _conversion_git_facts(root: Path) -> dict[str, object]:
     if locks:
         raise ControlPlaneError("WB_CONTROL_PLANE_RESOURCE_LOCKED", {"locked_paths": [f".git/{path}" for path in locks]})
     index = git_dir / "index"
-    if index.is_symlink():
+    if any((git_dir / name).is_symlink() for name in ('index', 'config', 'config.worktree', 'HEAD')):
         raise ControlPlaneError("WB_CONTROL_PLANE_LINKED_CHECKOUT_UNSUPPORTED")
     if any(item.startswith("160000 ") for item in _conversion_git(root, "ls-files", "--stage", "-z").split("\0")):
         raise ControlPlaneError("WB_CONTROL_PLANE_LINKED_CHECKOUT_UNSUPPORTED")
@@ -780,10 +784,11 @@ def _conversion_git_facts(root: Path) -> dict[str, object]:
     return {"head": _conversion_git(root, "rev-parse", "HEAD"), "branch": _conversion_git(root, "branch", "--show-current"), "refs": _conversion_git(root, "for-each-ref", "--format=%(refname) %(objectname)"), "remotes": remotes, "index_entries": _conversion_git(root, "ls-files", "--stage", "-z"), "git_common_dir": str(common)}
 
 
-def _conversion_execution_facts(workspace_root: Path, workspace_id: str, runtime_roots: list[Path]) -> dict[str, object]:
+def _conversion_execution_facts(workspace_root: Path, workspace_id: str, runtime_roots: list[Path], *, source_roots: list[Path] | None = None) -> dict[str, object]:
     from execution_workspace import default_runtime_root, _read_record, assert_binding_released_for_cleanup, ExecutionWorkspaceError
     roots = {default_runtime_root(), workspace_root / ".work-bundle/runtime/worktrees", *runtime_roots}
     bindings = []
+    selected_roots = {path.resolve() for path in (source_roots or [workspace_root])}
     # Consume the current task-binding owner without borrowing the other CLI's
     # top-level core module in a mixed-process harness.
     helper = Path(__file__).resolve().parents[1] / "orchestration/execution_context.py"
@@ -799,7 +804,7 @@ def _conversion_execution_facts(workspace_root: Path, workspace_id: str, runtime
             identity = candidate.get("git_identity", {})
             source = identity.get("source_repository") if isinstance(identity, dict) else None
             execution_path = candidate.get("execution_path")
-            affects_source = (source and Path(str(source)).resolve() == workspace_root) or (execution_path and Path(str(execution_path)).resolve() == workspace_root)
+            affects_source = (source and Path(str(source)).resolve() in selected_roots) or (execution_path and Path(str(execution_path)).resolve() in selected_roots)
             if candidate.get("workspace_id") != workspace_id or not affects_source:
                 continue
             binding = owner._load_task_binding_ownership(workspace_root, str(candidate.get("plan_id", "")), str(candidate.get("task_id", "")))
@@ -824,7 +829,7 @@ def _conversion_execution_facts(workspace_root: Path, workspace_id: str, runtime
         for record in sorted((runtime / workspace_id).glob("*/.state/*.json")):
             try:
                 state, identity = _read_record(record)
-                if not identity.get("source_repository") or Path(identity["source_repository"]).resolve() != workspace_root:
+                if not identity.get("source_repository") or Path(identity["source_repository"]).resolve() not in selected_roots:
                     continue
                 if state.get("lifecycle_status", "active") == "active":
                     raise ControlPlaneError("WB_CONTROL_PLANE_ACTIVE_EXECUTION_BINDING", {"state_path": str(record)})
@@ -1352,6 +1357,9 @@ def cmd_init_workspace(args: list[str]) -> int:
         for path in local_members:
             _materialize("", path)
             created_members.append(path)
+            local_repositories[path.name].update(_git_checkout_observation(path) or {})
+        payloads[registry] = _bindings_document(bindings, read(registry) or "projects: []\n")
+        validate_infrastructure_document(parse_yaml_mapping(payloads[registry], source=str(registry)), family='project-registry')
         for relative in (
             "knowledge/notes",
             "knowledge/open-questions",
@@ -1372,7 +1380,7 @@ def cmd_init_workspace(args: list[str]) -> int:
         changed = _atomic_publish(payloads)
     except (OSError, ControlPlaneError):
         for path in reversed(created_members):
-            _remove_owned_tree(path)
+            discard_materialized_source(workspace_root, path, path.name)
         for path in reversed(created_directories):
             try:
                 path.rmdir()
@@ -1689,10 +1697,66 @@ def apply_historical_layout_to_v4(
     }
 
 
+def _convert_managed_member(workspace_root: Path, text: str, repository_id: str, *, apply: bool, accepted: str | None, runtime_roots: list[Path]) -> dict[str, object]:
+    document = parse_yaml_mapping(text, source='project metadata')
+    validate_current_workspace_layout(document, workspace_root=workspace_root)
+    matches = [row for row in _v4_repositories(text) if row['id'] == repository_id]
+    if len(matches) != 1:
+        raise ControlPlaneError('WB_INFRASTRUCTURE_PROJECT_BINDING_MISSING')
+    repository = matches[0]
+    member = workspace_root / _member_segment(repository, str(repository['workspace_binding_name']))
+    store = source_store(workspace_root, repository_id)
+    if managed_source_layout(workspace_root, member, repository_id)['valid']:
+        return {'migration': {'disposition': 'current'}, 'changed_files': [], 'dry_run': not apply}
+    facts = _conversion_git_facts(member)
+    if store.exists() or any((member / '.git' / name).exists() for name in ('MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer')):
+        raise ControlPlaneError('WB_MANAGED_SOURCE_CONVERSION_UNSUPPORTED')
+    _require_observed_branch(member, str(repository['default_branch']), repository_id)
+    control = workspace_root / '.work-bundle'
+    if _git(control, 'ls-files', '--', 'git'):
+        raise ControlPlaneError('WB_CONTROL_PLANE_PROTECTED_PATH_TRACKED')
+    execution = _conversion_execution_facts(workspace_root, _workspace_id(text), runtime_roots, source_roots=[member])
+    registry = resolve_project_registry_path()
+    registry_before = read(registry)
+    material = {'metadata': text, 'registry': registry_before, 'repository_id': repository_id, 'source': facts,
+                'config': hashlib.sha256((member / '.git/config').read_bytes()).hexdigest(), 'target': str(store),
+                'runtime_roots': execution['inspected_runtime_roots']}
+    proposal_id = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+    payload = {'migration': {'from_version': 4, 'to_version': 4, 'disposition': 'managed-source-conversion', 'proposal_id': proposal_id},
+               'proposal': {'repository_id': repository_id, 'member': str(member), 'git_store': str(store), 'inspected_runtime_roots': execution['inspected_runtime_roots']},
+               'dry_run': not apply, 'changed_files': []}
+    if not apply:
+        return payload
+    if accepted != proposal_id:
+        raise ControlPlaneError('WB_CONTROL_PLANE_PROPOSAL_STALE')
+    changed: list[str] = []
+
+    def publish() -> None:
+        bindings = _registry_bindings()
+        workspace_id = _workspace_id(text)
+        binding = bindings.get(workspace_id)
+        if not isinstance(binding, dict) or not _binding_root_matches(Path(str(binding.get('workspace_root') or '')).resolve(), workspace_root, portable_valid=True):
+            raise ControlPlaneError('WB_CONTROL_PLANE_BINDING_ROOT_MISMATCH')
+        local = dict(binding.get('repositories') or {})
+        local[repository_id] = {**dict(local.get(repository_id) or {}), 'project_root': str(member),
+                                'checkout_kind': 'manual' if repository.get('locator_type') == 'manual' else 'managed-worktree',
+                                **(_git_checkout_observation(member) or {}),
+                                'observed_at': utc_now_rfc3339()}
+        bindings[workspace_id] = {**binding, 'repositories': local}
+        writes = {registry: _bindings_document(bindings, registry_before),
+                  control / '.gitignore': _merged_local_only_gitignore(read(control / '.gitignore'))}
+        validate_infrastructure_document(parse_yaml_mapping(writes[registry], source=str(registry)), family='project-registry')
+        changed.extend(_atomic_publish(writes))
+
+    convert_source_store(workspace_root, member, repository_id, str(facts['branch']), publish)
+    return {**payload, 'changed_files': sorted(set(changed + [str(member / '.git'), str(store)]))}
+
+
 def cmd_migrate_control_plane(args: list[str]) -> int:
     parser = WBArgumentParser(prog="wb.py migrate-control-plane")
     parser.add_argument("workspace_root")
     parser.add_argument("--accepted-proposal-id", observation_safe=True)
+    parser.add_argument('--managed-source', metavar='REPOSITORY_ID', help='Explicitly convert one ordinary direct member to its managed source store.')
     parser.add_argument("--repository-remote", action="append", default=[], metavar="ID=REMOTE")
     parser.add_argument("--member-name")
     parser.add_argument("--source-owned-entry", action="append", default=[], metavar="ROOT_ENTRY")
@@ -1723,6 +1787,13 @@ def cmd_migrate_control_plane(args: list[str]) -> int:
         return 1
     source_version = source_document.get("metadata_version")
     try:
+        if parsed.managed_source:
+            if source_version != 4:
+                raise ControlPlaneError('WB_METADATA_MIGRATION_REQUIRED')
+            result = _convert_managed_member(workspace_root, before, parsed.managed_source, apply=parsed.apply,
+                                             accepted=parsed.accepted_proposal_id, runtime_roots=parsed.execution_runtime_root)
+            out({'command': 'migrate-control-plane', 'status': 'passed', **result})
+            return 0
         layout = _migration_layout(workspace_root, source_document)
         remote_overrides = {str(item["id"]): str(item["remote"]) for item in _parse_repository_specs(parsed.repository_remote)}
         if layout == "single":
@@ -1736,8 +1807,10 @@ def cmd_migrate_control_plane(args: list[str]) -> int:
             applied = _apply_single_conversion(workspace_root, proposal)
             out({**base, "status": "passed", "dry_run": False, **applied, "local_binding_path": str(resolve_project_registry_path())})
             return 0
-    except (ControlPlaneError, InfrastructureError) as exc:
-        out({"command": "migrate-control-plane", "status": "issues-found", "failure_code": exc.code, "changed_files": [], **exc.details})
+    except (ControlPlaneError, InfrastructureError, ValueError, OSError, RuntimeError) as exc:
+        code = exc.code if isinstance(exc, (ControlPlaneError, InfrastructureError)) else 'WB_MANAGED_SOURCE_CONVERSION_FAILED'
+        details = exc.details if isinstance(exc, (ControlPlaneError, InfrastructureError)) else {}
+        out({"command": "migrate-control-plane", "status": "issues-found", "failure_code": code, "changed_files": [], **details})
         return 1
     if source_version == 4:
         out({
@@ -1864,19 +1937,15 @@ def _parse_repository_paths(values: list[str]) -> dict[str, Path]:
     return result
 
 
-def _materialize(remote: str, path: Path, *, default_branch: str = "main") -> None:
-    if path.exists() or path.is_symlink():
-        raise ControlPlaneError("WB_CONTROL_PLANE_MATERIALIZATION_PATH_EXISTS")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    command = (["git", "clone", "--", remote, str(path)] if remote
-               else ["git", "init", "-q", "--initial-branch", default_branch, str(path)])
-    result = subprocess.run(command, check=False, capture_output=True, text=True)
-    if result.returncode != 0:
-        if path.is_symlink() or path.is_file():
-            path.unlink(missing_ok=True)
-        elif path.is_dir():
-            _remove_owned_tree(path)
-        raise ControlPlaneError("WB_CONTROL_PLANE_MATERIALIZATION_FAILED")
+def _materialize(remote: str, path: Path, *, default_branch: str = "main", repository_id: str | None = None) -> None:
+    try:
+        materialize_source(path.parent, path, repository_id or path.name, remote, default_branch)
+    except ValueError as exc:
+        if str(exc) == 'WB_MANAGED_SOURCE_BRANCH_MISSING':
+            raise ControlPlaneError(f'WB_CONTROL_PLANE_BRANCH_MISMATCH:{repository_id or path.name}') from exc
+        raise ControlPlaneError(str(exc)) from exc
+    except (RuntimeError, OSError) as exc:
+        raise ControlPlaneError("WB_CONTROL_PLANE_MATERIALIZATION_FAILED") from exc
 
 
 def _validate_member_path(raw: str) -> str:
@@ -2032,7 +2101,7 @@ def _add_workspace_member_preflight(
             "remote": str(repo.get("canonical_remote") or ""),
             "remote_aliases": list(repo.get("remote_aliases") or []),
             "default_branch": str(repo.get("default_branch") or ""),
-        })
+        }, require_managed=False)
     return binding
 
 def _require_add_workspace_member_request(member: dict[str, str]) -> None:
@@ -2085,7 +2154,7 @@ def _inspect_existing_member_checkout(member_path: Path, member: dict[str, str])
     _require_observed_branch(member_path, member["default_branch"], member["repository_id"])
 
 
-def _require_multi_member_checkout(workspace_root: Path, path: Path, member: dict[str, str]) -> None:
+def _require_multi_member_checkout(workspace_root: Path, path: Path, member: dict[str, str], *, require_managed: bool = True) -> None:
     """A multi-repository member and its Git store must stay inside the workspace."""
     repository_id = member["repository_id"]
     if path.is_symlink() or path.resolve().parent != workspace_root:
@@ -2097,6 +2166,8 @@ def _require_multi_member_checkout(workspace_root: Path, path: Path, member: dic
     common = _git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if not common or not Path(common).resolve().is_relative_to(workspace_root):
         raise ControlPlaneError(f"WB_CONTROL_PLANE_BOUND_GIT_INVALID:{repository_id}")
+    if require_managed and not managed_source_layout(workspace_root, path, repository_id)['valid']:
+        raise ControlPlaneError('WB_MANAGED_SOURCE_CONVERSION_REQUIRED', {'repository_id': repository_id})
     _inspect_existing_member_checkout(path, member)
     issues = _repository_execution_issues(path, member["default_branch"], repository_id)
     if issues:
@@ -2104,7 +2175,7 @@ def _require_multi_member_checkout(workspace_root: Path, path: Path, member: dic
 
 
 def _materialize_member_checkout(member_path: Path, member: dict[str, str]) -> None:
-    _materialize(member["remote"], member_path, default_branch=member["default_branch"])
+    _materialize(member["remote"], member_path, default_branch=member["default_branch"], repository_id=member['repository_id'])
     current_branch = _git(member_path, "branch", "--show-current")
     if current_branch != member["default_branch"]:
         try:
@@ -2303,10 +2374,8 @@ def _attach(
                 continue
             if not relative.parts or relative.parts[0] == ".work-bundle":
                 continue
-            if owned_path.is_symlink() or owned_path.is_file():
-                owned_path.unlink(missing_ok=True)
-            elif owned_path.is_dir():
-                _remove_owned_tree(owned_path)
+            owned_id = next(str(repo['id']) for repo in repositories if _member_segment(repo, str(repo['workspace_binding_name'])) == owned_path.name)
+            discard_materialized_source(workspace_root, owned_path, owned_id)
         if agents_before is None:
             agents_path.unlink(missing_ok=True)
         else:
@@ -2353,7 +2422,7 @@ def _attach(
                             "WB_CONTROL_PLANE_MATERIALIZATION_PATH_INVALID",
                             {"repository_id": repository_id},
                         )
-                    _materialize(remote, candidate, default_branch=str(repository.get("default_branch") or "main"))
+                    _materialize(remote, candidate, default_branch=str(repository.get("default_branch") or "main"), repository_id=repository_id)
                     owned_member_paths.append(candidate)
             state = "absent"
             if candidate is not None and candidate.exists():
@@ -2386,7 +2455,7 @@ def _attach(
                     "git_common_dir": (
                         manual_observation["git_common_dir"]
                         if manual_observation is not None
-                        else ("" if manual_locator else _git(candidate, "rev-parse", "--git-common-dir"))
+                        else ("" if manual_locator else _git(candidate, "rev-parse", "--path-format=absolute", "--git-common-dir"))
                     ),
                 }
                 if not manual_locator or manual_observation is not None:
@@ -2415,6 +2484,11 @@ def _attach(
                     changed.append(str(path))
             changed.extend(_sync_agents(workspace_root))
             control = workspace_root / ".work-bundle"
+            ignore_path = control / '.gitignore'
+            ignore_text = _merged_local_only_gitignore(read(ignore_path))
+            if read(ignore_path) != ignore_text:
+                atomic_write_text(ignore_path, ignore_text)
+                changed.append(str(ignore_path))
             bindings[workspace_id] = {
                 **existing_binding,
                 "slug": slug,
@@ -2542,6 +2616,7 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
     bindings = _registry_bindings()
     binding = bindings.get(workspace_id)
     local_failures: list[str] = []
+    layout_failures: list[str] = []
     changed_files: list[str] = []
     agents_sync: dict[str, object] = {}
     if not portable_failures and binding:
@@ -2610,6 +2685,14 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
                 if repo.get("required"):
                     missing_required.append(repository_id)
                 continue
+            try:
+                layout = managed_source_layout(workspace_root, project_path, repository_id)
+                if not layout['valid']:
+                    layout_failures.append(f'WB_MANAGED_SOURCE_CONVERSION_REQUIRED:{repository_id}')
+                    diagnostics.append({'failure_code': 'WB_MANAGED_SOURCE_CONVERSION_REQUIRED', **layout,
+                                        'required_command': f'migrate-control-plane {workspace_root} --managed-source {repository_id} --dry-run'})
+            except ValueError as exc:
+                local_failures.append(str(exc))
             if repo.get("locator_type") == "manual":
                 try:
                     observation = _git_checkout_observation(project_path)
@@ -2664,6 +2747,7 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
             "status": status,
             "portable": {"status": "passed" if not portable_failures else "issues-found", "failures": portable_failures},
             "local_binding": {"status": "passed" if not local_failures else "issues-found", "failures": local_failures},
+            "source_layout": {"status": "conversion-required" if layout_failures else "passed", "failures": layout_failures},
             "execution_readiness": {
                 "status": "not-ready" if missing_required else "passed",
                 "execution_readiness_failures": missing_required,
@@ -2714,8 +2798,8 @@ def _apply_add_workspace_member(
         if member_path.exists() or member_path.is_symlink():
             _inspect_existing_member_checkout(member_path, member)
         else:
-            owned_member = True
             _materialize_member_checkout(member_path, member)
+            owned_member = True
         _require_multi_member_checkout(workspace_root, member_path, member)
         rendered = _append_member_metadata(text, member)
         portable = _portable_failures(rendered, workspace_root)
@@ -2755,10 +2839,7 @@ def _apply_add_workspace_member(
         }
     except (ControlPlaneError, OSError) as exc:
         if owned_member and member_path.exists():
-            if member_path.is_symlink() or member_path.is_file():
-                member_path.unlink(missing_ok=True)
-            elif member_path.is_dir():
-                _remove_owned_tree(member_path)
+            discard_materialized_source(workspace_root, member_path, member['repository_id'])
         if isinstance(exc, ControlPlaneError):
             raise
         raise ControlPlaneError("WB_CONTROL_PLANE_TRANSACTION_FAILED") from exc
@@ -2908,8 +2989,8 @@ def cmd_attach_deferred_remote(args: list[str]) -> int:
             out({**payload, "status": "passed", "dry_run": False, "replay": True, "changed_files": [], "member": _deferred_member_record(workspace_root, member, device_binding=device)})
             return 0
         if not member_path.exists():
-            owned_member = True
             _materialize_member_checkout(member_path, member)
+            owned_member = True
         _require_multi_member_checkout(workspace_root, member_path, member)
         attached_member = {**member, "materialization": "attached"}
         rendered = _replace_member_metadata(live_text, member["repository_id"], attached_member)
@@ -2936,7 +3017,7 @@ def cmd_attach_deferred_remote(args: list[str]) -> int:
         return 0
     except (ControlPlaneError, OSError) as exc:
         if owned_member and member_path is not None and member_path.exists():
-            _remove_owned_tree(member_path)
+            discard_materialized_source(workspace_root, member_path, member['repository_id'])
         code = exc.code if isinstance(exc, ControlPlaneError) else "WB_CONTROL_PLANE_TRANSACTION_FAILED"
         out({"command": "attach-deferred-remote", "status": "issues-found", "failure_code": code, "changed_files": []})
         return 1

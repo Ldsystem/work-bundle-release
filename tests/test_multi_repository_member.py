@@ -10,6 +10,7 @@ import yaml
 from test_control_plane_v4 import (
     add_workspace_member_args, config_root, git, init_one_member_v4, make_remote, run_wb,
 )
+from worktree import materialize_source
 
 
 @pytest.fixture
@@ -228,7 +229,7 @@ def test_multi_member_add_preserves_mode_and_replays_without_root_git(multi, ado
     config, workspace, remote = multi
     member = workspace / "execution-flow"
     if adopt:
-        subprocess.run(["git", "clone", "-q", str(remote), str(member)], check=True)
+        materialize_source(workspace, member, 'execution-flow', str(remote), 'main')
     metadata = workspace / ".work-bundle/project.yaml"
     registry = config / "registry/projects.yaml"
     original = metadata.read_text()
@@ -270,7 +271,7 @@ def test_multi_member_failure_preserves_existing_and_removes_only_owned_checkout
     config, workspace, remote = multi
     member = workspace / "execution-flow"
     if adopt:
-        subprocess.run(["git", "clone", "-q", str(remote), str(member)], check=True)
+        materialize_source(workspace, member, 'execution-flow', str(remote), 'main')
     proposal = propose(config, workspace, remote)
     metadata = workspace / ".work-bundle/project.yaml"
     registry = config / "registry/projects.yaml"
@@ -284,7 +285,22 @@ def test_multi_member_failure_preserves_existing_and_removes_only_owned_checkout
     assert json.loads(result.stdout)["failure_code"] == "WB_CONTROL_PLANE_TRANSACTION_FAILED"
     assert before == (metadata.read_bytes(), registry.read_bytes())
     assert member.exists() is adopt
+    assert (workspace / '.work-bundle/git/execution-flow.git').exists() is adopt
     assert not (workspace / ".git").exists()
+
+
+def test_new_member_publication_refuses_ordinary_checkout_without_converting_it(multi):
+    config, workspace, remote = multi
+    member = workspace / 'execution-flow'
+    subprocess.run(['git', 'clone', '-q', str(remote), str(member)], check=True)
+    metadata, registry = workspace / '.work-bundle/project.yaml', config / 'registry/projects.yaml'
+    before = metadata.read_bytes(), registry.read_bytes(), git(member, 'rev-parse', 'HEAD')
+    result = run_wb(config, *add_workspace_member_args(workspace, remote), '--dry-run')
+    assert result.returncode == 1
+    assert json.loads(result.stdout)['failure_code'] == 'WB_MANAGED_SOURCE_CONVERSION_REQUIRED'
+    assert (member / '.git').is_dir()
+    assert before == (metadata.read_bytes(), registry.read_bytes(), git(member, 'rev-parse', 'HEAD'))
+    assert not (workspace / '.work-bundle/git/execution-flow.git').exists()
 
 
 def test_multi_member_rejects_stale_proposal_and_name_path_disagreement(multi):

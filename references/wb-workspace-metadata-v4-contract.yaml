@@ -70,6 +70,25 @@ attachment:
 control_plane:
   sync_policy: manual
   automatic_push_pull: false
+managed_source_materialization:
+  store: .work-bundle/git/<repository-id>.git
+  member: <workspace-root>/<workspace-binding-name>
+  kind: bare-store-and-registered-linked-worktree
+  git_identity: independent-from-control-plane
+  source_stores: ignored-local-only
+  remote: optional
+  empty_source: unborn-branch-without-initial-commit
+  enforcement: new-materialization-and-explicit-conversion
+  existing_checkout: diagnose-without-implicit-conversion-or-execution-gate
+execution_isolation:
+  policy: existing-specification-and-plan-execution_workspace
+  selection_owner: controller
+  prepare_owner: execution-workspace-prepare
+  permanent_member_is_not_feature_isolation: true
+  required: distinct-source-checkout-and-branch
+  concurrency: isolate-or-serialize
+  checks: declared-identity-and-effects-before-new-binding
+  existing_bindings: preserve
 orchestration_control:
   optional_for_legacy_workspaces: true
   schema_version: 1

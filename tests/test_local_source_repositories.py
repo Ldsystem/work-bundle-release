@@ -21,7 +21,10 @@ def initialize(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def assert_empty_source(source: Path) -> None:
-    assert (source / ".git").is_dir()
+    assert (source / ".git").is_file()
+    store = source.parent / '.work-bundle/git' / f'{source.name}.git'
+    assert Path(git(source, 'rev-parse', '--path-format=absolute', '--git-common-dir')) == store
+    assert git(store, 'rev-parse', '--is-bare-repository') == 'true'
     assert git(source, "branch", "--show-current") == "main"
     assert git(source, "remote") == ""
     assert git(source, "status", "--porcelain=v1") == ""
@@ -96,11 +99,29 @@ def test_add_local_source_replay_preserves_unregistered_origin(tmp_path: Path) -
 
 def test_attach_can_materialize_missing_local_source(tmp_path: Path) -> None:
     config, workspace = initialize(tmp_path)
-    (workspace / "source").rename(tmp_path / "preserved-source")
+    source, preserved = workspace / 'source', tmp_path / 'preserved-source'
+    git(source, 'worktree', 'move', str(source), str(preserved))
+    preserved_store = tmp_path / 'preserved-source.git'
+    (workspace / '.work-bundle/git/source.git').rename(preserved_store)
+    git(preserved_store, 'worktree', 'repair', str(preserved))
     result = run_wb(config, "attach-workspace", str(workspace), "--materialize", "missing", "--apply")
     assert result.returncode == 0, result.stdout + result.stderr
     assert_empty_source(workspace / "source")
-    assert (tmp_path / "preserved-source/.git").is_dir()
+    assert Path(git(preserved, 'rev-parse', '--path-format=absolute', '--git-common-dir')) == preserved_store
+    assert git_head_observation(preserved) == ''
+
+
+def test_missing_member_does_not_overwrite_a_retained_source_store(tmp_path: Path) -> None:
+    config, workspace = initialize(tmp_path)
+    preserved = tmp_path / 'preserved-source'
+    (workspace / 'source').rename(preserved)
+    store = workspace / '.work-bundle/git/source.git'
+    before = (store / 'config').read_bytes(), (preserved / '.git').read_bytes()
+    result = run_wb(config, 'attach-workspace', str(workspace), '--materialize', 'missing', '--apply')
+    assert result.returncode != 0
+    assert 'WB_MANAGED_SOURCE_COLLISION' in result.stdout
+    assert before == ((store / 'config').read_bytes(), (preserved / '.git').read_bytes())
+    assert not (workspace / 'source').exists()
 
 
 @pytest.mark.parametrize("action", ["--dry-run", "--apply"])
@@ -138,6 +159,7 @@ def test_init_publication_failure_rolls_back_only_created_source(tmp_path: Path,
     with pytest.raises(OSError, match="simulated"):
         control_plane.cmd_init_workspace([str(workspace), "--slug", "local", "--repository", "source", "--apply"])
     assert not (workspace / "source").exists()
+    assert not (workspace / '.work-bundle/git/source.git').exists()
     assert marker.read_text() == "keep"
     assert (config / "registry/projects.yaml").read_bytes() == registry_before
 

@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import re
+import tempfile
 from pathlib import Path
 
 from workspace import WorkspaceTransaction
@@ -32,6 +33,136 @@ def verify_git_control_scope(workspace_root: Path, project_root: Path) -> dict[s
     common = Path(_git('-C', str(project_root), 'rev-parse', '--path-format=absolute', '--git-common-dir'))
     valid = _inside(workspace_root, project_root) and _inside(workspace_root, common)
     return {'valid': valid, 'project_root': str(project_root.resolve()), 'git_common_dir': str(common.resolve())}
+
+
+def _link_like(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
+
+
+def source_store(workspace_root: Path, repository_id: str) -> Path:
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', repository_id) or repository_id in {'.', '..'}:
+        raise ValueError('WB_REPOSITORY_ID_INVALID')
+    root = workspace_root.absolute()
+    store = root / '.work-bundle' / 'git' / f'{repository_id}.git'
+    if any(_link_like(path) for path in (root, store.parent.parent, store.parent, store)):
+        raise ValueError('WB_MANAGED_SOURCE_PATH_LINKED')
+    return store
+
+
+def managed_source_layout(workspace_root: Path, member: Path, repository_id: str) -> dict[str, object]:
+    store = source_store(workspace_root, repository_id)
+    result: dict[str, object] = {'valid': False, 'repository_id': repository_id,
+                                'member': str(member), 'expected_git_common_dir': str(store)}
+    if _link_like(member) or member.resolve().parent != workspace_root.resolve():
+        return result
+    try:
+        common = Path(_git('-C', str(member), 'rev-parse', '--path-format=absolute', '--git-common-dir')).resolve()
+        result['actual_git_common_dir'] = str(common)
+        result['valid'] = (
+            common == store.resolve() and (member / '.git').is_file()
+            and not _link_like(member / '.git')
+            and _git('--git-dir', str(store), 'rev-parse', '--is-bare-repository') == 'true'
+            and f'worktree {member.resolve()}\n' in _git('--git-dir', str(store), 'worktree', 'list', '--porcelain') + '\n'
+        )
+    except (OSError, RuntimeError):
+        pass
+    return result
+
+
+def discard_materialized_source(workspace_root: Path, member: Path, repository_id: str) -> None:
+    """Rollback only a member/store pair the calling transaction just created."""
+    store = source_store(workspace_root, repository_id)
+    if store.is_dir() and member.exists():
+        observed = subprocess.run(['git', '-C', str(member), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                  capture_output=True, text=True, check=False)
+        if observed.returncode == 0 and Path(observed.stdout.strip()).resolve() == store.resolve():
+            _git('--git-dir', str(store), 'worktree', 'remove', '--force', str(member))
+    if store.is_dir():
+        shutil.rmtree(store)
+
+
+def materialize_source(workspace_root: Path, member: Path, repository_id: str, remote: str, branch: str) -> None:
+    """Create the independent source store and its permanent member, without commits."""
+    store = source_store(workspace_root, repository_id)
+    if member.resolve().parent != workspace_root.resolve() or _link_like(member):
+        raise ValueError('WB_MANAGED_SOURCE_PATH_INVALID')
+    if member.exists() or store.exists():
+        raise ValueError('WB_MANAGED_SOURCE_COLLISION')
+    _git('check-ref-format', '--branch', branch)
+    help_result = subprocess.run(['git', 'worktree', 'add', '-h'], capture_output=True, text=True)
+    if not remote and '--orphan' not in help_result.stdout + help_result.stderr:
+        raise ValueError('WB_MANAGED_SOURCE_UNBORN_UNSUPPORTED')
+    store.parent.mkdir(parents=True, exist_ok=True)
+    # Exclusive creation establishes this invocation's rollback scope. A failed
+    # reservation is outside the cleanup block and owns no existing store.
+    store.mkdir()
+    try:
+        if remote:
+            _git('clone', '--bare', '--no-hardlinks', '--', remote, str(store))
+            _git('--git-dir', str(store), 'config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*')
+        else:
+            _git('init', '--bare', '--initial-branch', branch, str(store))
+        selected = subprocess.run(['git', '--git-dir', str(store), 'show-ref', '--verify', '--quiet', f'refs/heads/{branch}']).returncode == 0
+        if selected:
+            if remote:
+                _git('--git-dir', str(store), 'update-ref', f'refs/remotes/origin/{branch}', f'refs/heads/{branch}')
+                _git('--git-dir', str(store), 'config', f'branch.{branch}.remote', 'origin')
+                _git('--git-dir', str(store), 'config', f'branch.{branch}.merge', f'refs/heads/{branch}')
+            _git('--git-dir', str(store), 'worktree', 'add', str(member), branch)
+        else:
+            if _git('--git-dir', str(store), 'for-each-ref', '--format=%(refname)'):
+                raise ValueError('WB_MANAGED_SOURCE_BRANCH_MISSING')
+            _git('--git-dir', str(store), 'worktree', 'add', '--orphan', '-b', branch, str(member))
+        if not managed_source_layout(workspace_root, member, repository_id)['valid']:
+            raise ValueError('WB_MANAGED_SOURCE_IDENTITY_INVALID')
+    except (OSError, RuntimeError, ValueError):
+        discard_materialized_source(workspace_root, member, repository_id)
+        raise
+
+
+def convert_source_store(workspace_root: Path, member: Path, repository_id: str, branch: str, publish) -> None:
+    """Move an ordinary Git directory, keeping source files/index untouched.
+
+    The caller preflights the selected source and publishes its existing atomic
+    device-binding transaction inside this operation so a failure restores Git too.
+    """
+    store = source_store(workspace_root, repository_id)
+    original = member / '.git'
+    if store.exists() or _link_like(original) or not original.is_dir():
+        raise ValueError('WB_MANAGED_SOURCE_CONVERSION_UNSUPPORTED')
+    config = (original / 'config').read_bytes()
+    store.parent.mkdir(parents=True, exist_ok=True)
+    administrative: Path | None = None
+    original.rename(store)
+    try:
+        _git('--git-dir', str(store), 'config', 'core.bare', 'true')
+        with tempfile.TemporaryDirectory(prefix='.source-conversion-', dir=store.parent) as temporary:
+            checkout = Path(temporary) / 'checkout'
+            _git('--git-dir', str(store), 'worktree', 'add', '--no-checkout', str(checkout), branch)
+            administrative = Path(_git('-C', str(checkout), 'rev-parse', '--absolute-git-dir'))
+            if (store / 'index').exists():
+                (store / 'index').replace(administrative / 'index')
+            if (store / 'logs/HEAD').exists():
+                (administrative / 'logs').mkdir(exist_ok=True)
+                (store / 'logs/HEAD').replace(administrative / 'logs/HEAD')
+            (checkout / '.git').replace(original)
+            _git('--git-dir', str(store), 'worktree', 'repair', str(member))
+            if not managed_source_layout(workspace_root, member, repository_id)['valid']:
+                raise ValueError('WB_MANAGED_SOURCE_IDENTITY_INVALID')
+        publish()
+    except BaseException:
+        if original.is_file() and not _link_like(original):
+            original.unlink()
+        if administrative is not None:
+            if (administrative / 'index').exists():
+                (administrative / 'index').replace(store / 'index')
+            if (administrative / 'logs/HEAD').exists():
+                (store / 'logs').mkdir(exist_ok=True)
+                (administrative / 'logs/HEAD').replace(store / 'logs/HEAD')
+            shutil.rmtree(administrative)
+        (store / 'config').write_bytes(config)
+        store.rename(original)
+        raise
 
 
 def _remove_created_member(

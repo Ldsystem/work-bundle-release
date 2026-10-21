@@ -69,6 +69,84 @@ def test_two_workspaces_have_independent_git_control(tmp_path: Path) -> None:
     assert git(Path(first['project_root']), 'status', '--short') == ''
 
 
+def test_managed_source_materialization_keeps_unborn_local_source(tmp_path: Path) -> None:
+    member = tmp_path / 'workspace' / 'source'
+    worktree.materialize_source(member.parent, member, 'source', '', 'main')
+    assert worktree.managed_source_layout(member.parent, member, 'source')['valid']
+    assert git(member, 'symbolic-ref', 'HEAD') == 'refs/heads/main'
+    assert subprocess.run(['git', '-C', str(member), 'rev-parse', '--verify', 'HEAD'], capture_output=True).returncode != 0
+    assert git(member, 'remote') == ''
+    assert git(member, 'status', '--porcelain') == ''
+
+
+def test_managed_source_remote_materialization_preserves_branch_and_remote(tmp_path: Path) -> None:
+    origin = tmp_path / 'origin'
+    seed(origin)
+    member = tmp_path / 'workspace' / 'named-member'
+    worktree.materialize_source(member.parent, member, 'source-id', str(origin), 'main')
+    assert worktree.managed_source_layout(member.parent, member, 'source-id')['valid']
+    assert git(member, 'rev-parse', 'HEAD') == git(origin, 'rev-parse', 'HEAD')
+    assert git(member, 'remote', 'get-url', 'origin') == str(origin)
+    assert git(member, 'rev-parse', '@{upstream}') == git(origin, 'rev-parse', 'HEAD')
+    assert (member / 'README.md').read_text() == 'seed\n'
+
+
+def test_managed_source_diagnosis_does_not_convert_ordinary_member(tmp_path: Path) -> None:
+    member = tmp_path / 'source'
+    seed(member)
+    original = git(member, 'rev-parse', 'HEAD')
+    finding = worktree.managed_source_layout(tmp_path, member, 'source')
+    assert finding['valid'] is False
+    assert (member / '.git').is_dir()
+    assert git(member, 'rev-parse', 'HEAD') == original
+
+
+def test_managed_conversion_restores_git_when_publication_fails(tmp_path: Path) -> None:
+    member = tmp_path / 'source'
+    seed(member)
+    (member / 'README.md').write_text('staged\n')
+    git(member, 'add', 'README.md')
+    (member / 'README.md').write_text('working\n')
+    before = (git(member, 'rev-parse', 'HEAD'), git(member, 'diff', '--cached'), git(member, 'diff'))
+    config = (member / '.git/config').read_bytes()
+    def fail():
+        raise RuntimeError('publication failed')
+    with pytest.raises(RuntimeError, match='publication failed'):
+        worktree.convert_source_store(tmp_path, member, 'source', 'main', fail)
+    assert (member / '.git').is_dir()
+    assert (member / '.git/config').read_bytes() == config
+    assert before == (git(member, 'rev-parse', 'HEAD'), git(member, 'diff', '--cached'), git(member, 'diff'))
+    assert not (tmp_path / '.work-bundle/git/source.git').exists()
+
+
+def test_managed_materialization_refuses_existing_source_before_effects(tmp_path: Path) -> None:
+    member = tmp_path / 'source'
+    seed(member)
+    before = git(member, 'rev-parse', 'HEAD')
+    with pytest.raises(ValueError, match='COLLISION'):
+        worktree.materialize_source(tmp_path, member, 'source', '', 'main')
+    assert git(member, 'rev-parse', 'HEAD') == before
+    assert not (tmp_path / '.work-bundle/git').exists()
+
+
+def test_materialization_collision_does_not_rollback_another_creator(tmp_path: Path, monkeypatch) -> None:
+    member = tmp_path / 'source'
+    store = tmp_path / '.work-bundle/git/source.git'
+    original = worktree._git
+    def concurrent_create(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if args[:1] == ('check-ref-format',):
+            seed(member)
+            store.mkdir(parents=True)
+            (store / 'other-owner').write_text('preserve')
+        return result
+    monkeypatch.setattr(worktree, '_git', concurrent_create)
+    with pytest.raises(FileExistsError):
+        worktree.materialize_source(tmp_path, member, 'source', '', 'main')
+    assert (store / 'other-owner').read_text() == 'preserve'
+    assert git(member, 'status', '--porcelain') == ''
+
+
 def test_collision_and_branch_conflict_fail_closed(tmp_path: Path) -> None:
     origin = tmp_path / 'origin'
     seed(origin)

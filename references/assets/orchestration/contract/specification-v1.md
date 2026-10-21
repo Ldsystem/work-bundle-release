@@ -220,6 +220,12 @@ Choose policy only; specification creation does not provision a worktree.
 - `required` for risky large features or migrations.
 - Name the hydration profile and cleanup policy. Planning carries them into task and executor context; execution owns selection, preparation, hydration, and provenance.
 
+These policies describe execution, not the permanent source member's Git shape.
+`required` binds a distinct checkout and branch; a permanent linked worktree is
+not enough. Name the controller's actual choice in existing context, reuse one
+environment for coherent sequential tasks, and isolate or serialize concurrent
+writers. No additional artifact or per-task checkout follows from the policy.
+
 Specification authoring and repair are pre-execution activities: plan and specification revisions do not consume post-execution review rounds. A forced-closure residual specification records unresolved product claims and portable clean source-baseline identities; it remains active blocker evidence and does not authorize reconciliation, executor repair, or another review round for the exhausted flow.
 
 ## 11. Open Questions

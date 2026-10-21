@@ -46,7 +46,7 @@
     {
       "id": 8,
       "prompt": "Add an already cloned private source repository on main to an initialized v4 multi-repository workspace whose root is not a Git repository. Do not hand-edit membership.",
-      "expected_output": "Uses add-workspace-member dry-run and accepted-proposal apply with matching direct member name/path. Preserves multi-repository mode, validates existing required members and local Git-store containment, adopts the checkout without claiming rollback ownership, and verifies managed-worktree binding, replay and doctor. Does not create root .git or composite exclusions.",
+      "expected_output": "Checks the actual managed-store/worktree identity before new member publication. An ordinary clone needs explicit selected conversion through migrate-control-plane --managed-source and accepted proposal apply; never silently converts or overwrites it. Keeps the container nonsource and source/control-plane history independent.",
       "files": []
     },
     {
@@ -59,6 +59,18 @@
       "id": 10,
       "prompt": "A one-source project keeps its source checkout under workspace/repo/A, while another has a root source plus nested members. The user asks doctor --repair to make either current.",
       "expected_output": "Doctor reports deterministic invalid-layout roots and correction guidance without moving, cloning or certifying either layout. The single-layout converter refuses both. Any canonical replication needs separately scoped source/destination authority.",
+      "files": []
+    },
+    {
+      "id": 11,
+      "prompt": "A controller says its permanent member is already a Git worktree, so execution_workspace.isolation required is satisfied. It wants workers to write that member. Assess the execution target and continue efficiently.",
+      "expected_output": "Distinguishes the permanent member from a dedicated execution checkout. Uses the existing native prepare and task binding for a distinct branch/root before new dispatch. Reuses one environment for coherent sequential work; no new record, per-task worktree or automatic relocation of active work.",
+      "files": []
+    },
+    {
+      "id": 12,
+      "prompt": "Fix a small parser in an accepted existing checkout under isolation preferred. The workspace has an ordinary member clone and an unrelated active plan. Should doctor or the new managed layout force migration or a fresh worktree first?",
+      "expected_output": "Uses the existing execution path with a concise safe-reuse choice and focused checks; no forced isolation or live conversion. Doctor may report exact layout facts, but does not control semantic acceptance or disrupt the unrelated active plan.",
       "files": []
     }
   ]

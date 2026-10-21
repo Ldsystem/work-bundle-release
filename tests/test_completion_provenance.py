@@ -261,12 +261,19 @@ def test_uninstalled_registration_discard_refuses_protected_or_changed_registrat
 def test_kernel_execution_context_creates_typed_binding_ownership(tmp_path, monkeypatch):
     # Unit-test ownership after the independently tested stage-gate boundary.
     monkeypatch.setattr(execution_context, "_find_plan", lambda *_: (tmp_path / "plan.md", {}))
-    (tmp_path / "plan.md").write_text("status: verified\n", encoding="utf-8")
+    (tmp_path / "plan.md").write_text("status: verified\nsource_spec_id: spec-unit\n", encoding="utf-8")
+    monkeypatch.setattr(execution_context, "read_artifact", lambda *_args, **_kwargs: {
+        "data": {"execution_workspace": {"isolation": "existing"}},
+    })
     execution_root = tmp_path / "execution"
     execution_root.mkdir()
     runtime_root = tmp_path / "runtime"
 
     class FakeWorkspace:
+        @staticmethod
+        def workspace_status(*_args):
+            return {"status": "active"}
+
         @staticmethod
         def load_state(*_args):
             return {
@@ -303,7 +310,10 @@ def test_execution_binding_rejects_wrong_canonical_write_member_before_mutation(
 
     plan = tmp_path / ".work-bundle/orchestration/plan/active/plan-001.plan.yaml"
     plan.parent.mkdir(parents=True)
-    plan.write_text("status: verified\n", encoding="utf-8")
+    plan.write_text("status: verified\nsource_spec_id: spec-unit\n", encoding="utf-8")
+    monkeypatch.setattr(execution_context, "read_artifact", lambda *_args, **_kwargs: {
+        "data": {"execution_workspace": {"isolation": "existing"}},
+    })
     task = plan.parent / "plan-001/phase-001/task-001.task.yaml"
     task.parent.mkdir(parents=True)
     task.write_text(
@@ -337,13 +347,23 @@ def test_execution_binding_rejects_wrong_canonical_write_member_before_mutation(
 
     execution_root = tmp_path / "execution"
     execution_root.mkdir()
+    import subprocess
+    subprocess.run(['git', 'init', '-q', '--initial-branch=main', str(tmp_path / 'repo-main')], check=True)
 
     class MatchingWorkspace:
+        @staticmethod
+        def workspace_status(*_args):
+            return {"status": "active"}
+
         @staticmethod
         def load_state(*_args):
             return {
                 "execution_workspace_state": {"path": str(execution_root), "kind": "worktree"},
-                "git_identity": {}, "state_path": str(tmp_path / "runtime/state.json"),
+                "git_identity": {
+                    "source_repository": str(tmp_path / 'repo-main'),
+                    "git_common_dir": str(tmp_path / 'repo-main/.git'),
+                    "git_dir": str(tmp_path / 'repo-main/.git'), "branch_ref": "refs/heads/main",
+                }, "state_path": str(tmp_path / "runtime/state.json"),
             }
 
     monkeypatch.setattr(execution_context, "_execution_workspace_module", lambda: MatchingWorkspace)
@@ -357,17 +377,27 @@ def test_execution_binding_rejects_wrong_canonical_write_member_before_mutation(
 
 def test_kernel_execution_context_rejects_missing_malformed_or_store_mismatched_ownership(tmp_path, monkeypatch):
     monkeypatch.setattr(execution_context, "_find_plan", lambda *_: (tmp_path / "plan.md", {}))
-    (tmp_path / "plan.md").write_text("status: verified\n", encoding="utf-8")
+    (tmp_path / "plan.md").write_text("status: verified\nsource_spec_id: spec-unit\n", encoding="utf-8")
+    monkeypatch.setattr(execution_context, "read_artifact", lambda *_args, **_kwargs: {
+        "data": {"execution_workspace": {"isolation": "existing"}},
+    })
     execution_root = tmp_path / "execution"
     execution_root.mkdir()
     runtime_root = tmp_path / "runtime"
 
     class FakeWorkspace:
         @staticmethod
+        def workspace_status(*_args):
+            return {"status": "active"}
+
+        @staticmethod
         def load_state(*_args):
             return {
                 "execution_workspace_state": {"path": str(execution_root), "kind": "worktree"},
-                "git_identity": {},
+                "git_identity": {
+                    "source_repository": str(execution_root), "git_common_dir": str(execution_root / '.git'),
+                    "git_dir": str(execution_root / '.git'), "branch_ref": "refs/heads/test",
+                },
                 "state_path": str(runtime_root / "state.json"),
             }
 
