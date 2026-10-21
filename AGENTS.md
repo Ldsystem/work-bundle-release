@@ -2,6 +2,14 @@
 
 This repository is the WorkBundle toolkit source, not an installed workspace entry point. The script-managed workspace `AGENTS.md` file comes only from `references/assets/template/AGENTS.md`; workspace-scoped rules belong in `.work-bundle/rules/`.
 
+## Repository protection
+
+- Before an agent creates, updates, deletes, migrates or regenerates toolkit source artifacts—including rules, skills, scripts, contracts, templates, indexes and contributor instructions—verify that the selected checkout is the registered toolkit source member of a managed workspace with its own `.work-bundle/project.yaml`, or that member's explicitly bound managed execution worktree. Verify the repository identity, owning controller and exact authorized write scope; physical containment, the bootstrap toolkit pointer or a matching repository name alone is not permission.
+- Without that verified workspace/control-plane binding, treat this toolkit checkout as read-only. Stop the affected write and report the missing context; do not fabricate metadata or initialize a workspace merely to bypass this protection. Workspace creation requires its own authorization and existing initialization procedure.
+- Reading and using an installed toolkit remains permitted. This protection concerns mutations to toolkit source, not authorized artifacts in another workspace or the global user store; those retain their own contracts and permissions. Application work does not authorize rewriting its installed toolkit.
+
+## Contribution discipline
+
 - Keep changes small and in the existing owner. Remove obsolete paths when replacing behavior; do not add speculative compatibility or recovery layers.
 - Ground meaning in the user purpose and accepted decisions. Current code, tests, indexes, and helper output are evidence, not semantic authority. Agents judge product correctness and acceptance; scripts and schemas enforce declared mechanics.
 - Check necessary constraints before an authoritative write. Afterward, use light integrity checks and focused behavior tests. Review the actual product against its obligations before claiming completion.

@@ -11,7 +11,7 @@ This skill is the primary agent authority for rule creation. It is self-containe
 
 ## Authority Boundary
 
-Authority for rule work is limited to:
+Toolkit-source contributions first follow the selected checkout's contributor `AGENTS.md` repository protection. That file owns repository mutation prerequisites, not runtime rule meaning. Authority for runtime rule content and registration is limited to:
 
 - `skills/wb-create-rule/SKILL.md` — this skill (primary agent contract).
 - `$work_bundle_root/rules/` — toolkit runtime rules and `index.yaml` when rule-store scope is `toolkit`.
@@ -37,7 +37,7 @@ Rule-store scope chooses which rules root is created, synced, or validated:
 
 Rule-store scope is not the same as a rule area directory. Area directories inside any rules root remain `work-bundle/`, `keep-summarizing/`, and `orchestration/`.
 
-**Toolkit write boundary:** verify the selected toolkit repository identity, checkout, and exact authorized rule write scope. Toolkit-source contributions may use a registered member or its bound managed worktree within the containing workspace; workspace/toolkit path equality is not the authorization test. An application workspace does not authorize mutation of an unrelated installed toolkit.
+**Toolkit target:** after satisfying the contributor prerequisites, bind rule work to the exact authorized source checkout and rules root. Workspace/toolkit path equality is not the authorization test. An application workspace does not authorize mutation of an unrelated installed toolkit.
 
 ## Rule Layout
 
