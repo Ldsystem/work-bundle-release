@@ -308,6 +308,15 @@ rules:
     enforcement: must
     load: conditional
     requires: []
+  - id: wb-script-runtime
+    path: work-bundle/wb-script-runtime.md
+    applies_when:
+      - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py or scripts/ks.py
+      - a WorkBundle command reports missing Python dependencies, package hydration or an embedding-model download
+      - an agent selects Python environments or dependency/model cache paths for WorkBundle commands
+    enforcement: must
+    load: conditional
+    requires: []
   - id: wb-skill-registry
     path: work-bundle/wb-skill-registry.md
     applies_when:

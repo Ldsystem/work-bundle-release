@@ -4,6 +4,72 @@ Implementation modules in this directory are the manual maintenance surface for 
 
 The top-level `../wb.py` entrypoint is the supported public command. It declares and hydrates its maintained YAML and JSON Schema runtime before loading implementation modules. Implementation is split by skill area, with `dispatcher.py` only wiring commands.
 
+## Python invocation and shared caches
+
+`rules/work-bundle/wb-script-runtime.md` owns the agent runtime/cache discipline.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml`. Public entry
+scripts are `scripts/wb.py`, `scripts/orch.py` and `scripts/ks.py`; do not run
+their area modules directly. Prefer this platform-independent launcher:
+
+```sh
+uv run --python 3.13 --script <absolute-work-bundle-root>/scripts/ks.py query --workspace-root <workspace-root> --project <slug> --query <query>
+```
+
+Use the same form for `wb.py` and `orch.py` and their own arguments. Calling the
+absolute script does not require changing into the installed toolkit; commands
+that use cwd retain the caller's cwd. Existing `python3` examples remain valid
+compatibility calls. The wrappers check the current interpreter and re-execute
+through `uv` when dependencies are missing (or mismatched under the knowledge
+wrapper's version checks). An already-suitable interpreter may run directly.
+`python3` is therefore not inherently a wrong invocation, but explicit uv use
+makes runtime selection predictable across clients. `uv` and a compatible Python
+must be available; they are not workspace dependencies.
+
+There are two independent caches:
+
+| Content | Current location and reuse |
+| --- | --- |
+| Python packages and script environments | uv's effective cache (`uv cache dir`); ordinarily a user-wide OS cache, not one install per WorkBundle workspace. uv keys script environments by script/runtime inputs and shares package artifacts; do not depend on its internal environment directory names. |
+| Embedding model | FastEmbed's `FASTEMBED_CACHE_PATH` when set; otherwise the current model constructor inherits `<Python temporary directory>/fastembed_cache`. Set an approved persistent path such as `~/.work-bundle/cache/fastembed` for model-using commands. |
+
+uv cache selection can be changed by flags, `UV_CACHE_DIR` and configuration.
+Some agent clients supply a temporary sandbox cache, which cannot reuse an
+environment warmed in another cache. Inspect the effective path once when
+selecting a runtime or diagnosing hydration; reuse the result while unchanged.
+Prefer an existing warmed persistent cache over creating another one. If none
+is selected, `~/.work-bundle/cache/uv` is a possible shared location, not a new
+automatic default. An intentional cache change may require initial hydration.
+
+Where client policy permits the selected shared cache, use a command-scoped
+override rather than changing global client settings. POSIX example (resolve
+the placeholders before running):
+
+```sh
+FASTEMBED_CACHE_PATH="$HOME/.work-bundle/cache/fastembed" uv --cache-dir <approved-persistent-uv-cache> run --python 3.13 --script <absolute-work-bundle-root>/scripts/ks.py query --workspace-root <workspace-root> --project <slug> --query <query>
+```
+
+On PowerShell, set `$env:FASTEMBED_CACHE_PATH` to the approved persistent model
+path in the invoking session, then use the same `uv --cache-dir ... run ...`
+command with quoted Windows paths. Preserve deliberate existing settings. A
+flag can select a cache, but cannot grant filesystem or sandbox permission: use
+the client's supported approval/access mechanism, or report the isolation limit.
+Do not clear a client override or evade isolation merely to avoid a download.
+
+No per-workspace `.venv`, `pip install`, copied environment or guessed cache
+interpreter is needed. `uv run --no-sync` is not a reuse shortcut for scripts
+with inline dependencies, and their environments are not the surrounding
+project's active environment. Different toolkit copies/worktrees, script metadata
+or Python versions may legitimately use distinct environments within a shared
+cache. Dependency readiness, model availability and query success are separate
+observations: `--help` checks no embedding model, first model use may download it,
+and an incomplete transfer is not a usable cache. Do not copy live cache state
+or interrupt an in-progress download to manufacture a cache migration.
+
+Upstream mechanics: [uv storage](https://docs.astral.sh/uv/reference/storage/),
+[uv caching](https://docs.astral.sh/uv/concepts/cache/),
+[inline scripts](https://docs.astral.sh/uv/guides/scripts/), and
+[FastEmbed 0.8.0 cache resolution](https://github.com/qdrant/fastembed/blob/v0.8.0/fastembed/common/utils.py).
+
 ## Private invocation observations
 
 The public wrapper records one private best-effort invocation only after managed-runtime readiness. Native routing and parsing supply selected command spelling, accepted option placement, and effective arguments; known commands remain known on argument errors. `__no_command__` means top-level help or absent command; `__unknown__` means failed selection. `WORK_BUNDLE_INVOCATION_LOG=0` disables capture. Recorder failures are silent and preserve native output, returns, exceptions, and dispatch count.

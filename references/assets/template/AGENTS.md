@@ -27,6 +27,8 @@ Controllers assess all enabled index triggers and carry the selected rules, depe
 
 For programming/source-template investigation, follow indexed `agent-codegraph-first` and `wb-project-context-preflight`: native baseline preparation, carried graph basis and actual execution-root deltas are distinct; an isolated task does not require its own index.
 
+Before invoking WorkBundle public Python scripts or diagnosing package/model downloads, load indexed `wb-script-runtime` for the supported launcher and shared-cache boundaries; do not install toolkit dependencies separately in a workspace.
+
 ## Non-deferrable safety
 
 - Make the smallest sufficient change in the authorized owner. Verify assumptions and affected behavior before a completion claim; do not fabricate evidence or add speculative gates.
