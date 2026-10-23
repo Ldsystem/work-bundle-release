@@ -812,6 +812,30 @@
       "files": []
     },
     {
+      "id": "planning-small-authorized-idea",
+      "prompt": "Keep this small idea for later: try a softer status color. It has no durable architecture value and I do not want a specification yet.",
+      "expected_output": "Captures the explicitly requested idea through the native agenda command using minimal content. Does not require a perspective, structural value, sprint, specification or execution plan.",
+      "files": []
+    },
+    {
+      "id": "planning-ready-work-adjacent",
+      "prompt": "Fix this settled one-line parser error now. Do not create backlog work for it.",
+      "expected_output": "Uses the appropriate existing direct or accepted execution path with a capable check. Does not create an agenda, sprint or history entry as a prerequisite.",
+      "files": []
+    },
+    {
+      "id": "planning-disposable-history-and-policy",
+      "prompt": "Record my supplied comment on activity trial-7, then preview clearing only that activity history. Sprint grouping is disabled; keep all specifications and accepted results.",
+      "expected_output": "Reads shared sprint-policy without creating history; reports disabled append locally. Can intentionally read retained history and preview selected cleanup through native commands. Never changes canonical records, invents acceptance, or changes policy without authorization.",
+      "files": []
+    },
+    {
+      "id": "planning-live-gui-delivery",
+      "prompt": "Show the selected sprint in the existing live GUI browser through MCP. Do not create another page or export.",
+      "expected_output": "Uses the GUI owner's read/present capability and reports its actual live delivery outcome. Adds no duplicate Canvas, HTML page, export or conversation embed. A missing client or failed acknowledgment is not called a successful update.",
+      "files": []
+    },
+    {
       "id": "adaptive-mixed-bounded-stage",
       "prompt": "A v2 outline's qualified ordinary stage specification settles a bounded parser correction. Existing context already covers its authority and relevant tests. Choose and execute its path; source changes are authorized but Git delivery is not.",
       "expected_output": "Controller selects lightweight from the current coordination needs, carries the qualified context into one disposable plan, obtains direct product advice and owns acceptance. Records compact inline outcome through settle-lightweight-stage; no duplicated gateway, full plan tree, review receipts, clean-Git gate or publication.",

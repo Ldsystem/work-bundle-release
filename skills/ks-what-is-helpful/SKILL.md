@@ -71,7 +71,7 @@ Run the directive workflow in **Retrieval Workflow (skill-owned)**.
 5. **Validate candidates** — read bodies that may materially affect the task; drop weak mechanical matches; flag domain rules trapped in implementation notes as extraction gaps.
 6. **Classify and rank** — apply loaded `ks-note-state-authority`; agents classify relevance, authority, polarity, materiality, blocker status, actionability, and specificity. Treat script scores, policy hints, vector status, and trace fields as retrieval mechanics only.
 7. **Filter noise** — open questions are watch context, not facts; respect visibility and sensitivity per loaded rules.
-8. **Surface gaps** — distinguish “no note found” from weak evidence; suggest `ks-extract-valuable-points`, `ks-breakdown-design`, or `ks-track-open-questions` when appropriate.
+8. **Surface gaps** — distinguish “no note found” from weak evidence; suggest knowledge extraction/decomposition for durable conclusions. Route explicitly authorized pending-work capture to `orch-manage-planning`; a retrieval gap alone does not authorize tracking.
 9. **Offer next steps** — annotated reading order; optional gateway mode when caller supplies retrieval policy.
 
 ### Gateway mode

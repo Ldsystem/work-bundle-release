@@ -13,6 +13,8 @@ from review_identity import _specification_source_records, load_canonical_plan_t
 
 # Deliberate feature boundary: adding a catalog family does not add a scaffold.
 SUPPORTED_FAMILIES = {
+    "agenda-v1": ("agenda", "write-agenda"),
+    "sprint-v1": ("sprint", "write-sprint"),
     "outline-specification-v1": ("outline-specification", "write-outline"),
     "outline-specification-v2": ("outline-specification", "write-outline"),
     "specification-v1": ("specification", "write-spec"),
@@ -24,7 +26,7 @@ SUPPORTED_FAMILIES = {
     "accepted-task-result-v3": ("accepted-task-result", "write-accepted-task-result"),
     "final-workflow-review-v2": ("final-workflow-review", "write-final-workflow-review"),
 }
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
 
 
 def _placeholder(field: str) -> str:
@@ -35,6 +37,8 @@ def _semantic_shell(family: str) -> dict[str, Any]:
     # Only writer-permitted semantic keys. Collection placeholders require an
     # explicit caller decision even when an empty collection would be valid.
     fields = {
+        "agenda": "title kind status description tags links resolution",
+        "sprint": "title goal status members",
         "outline-specification": "project source_knowledge outcomes boundaries stages completion",
         "specification": "project source_knowledge related_handoffs tags execution_workspace",
         "root-plan": "source_coverage authority strategy phase_index dependency_graph risks validation_strategy completion_criteria knowledge_base_update semantic_loop execution_workspace",
@@ -60,6 +64,9 @@ def _semantic_shell(family: str) -> dict[str, Any]:
 
 def _structural_fields(family: str) -> set[str]:
     # The actual readers are the restriction owners.
+    if family in {"agenda", "sprint"}:
+        from planning import STRUCTURAL_FIELDS
+        return set(STRUCTURAL_FIELDS)
     if family == "outline-specification":
         from outlines import STRUCTURAL_INPUT_FIELDS
         return set(STRUCTURAL_INPUT_FIELDS)
@@ -86,6 +93,19 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     family, command = SUPPORTED_FAMILIES[requested]
     root = resolve_workspace_root(args)
     anchors = {"workspace_root": root}
+    if family in {"agenda", "sprint"}:
+        unsupported = [key for key in ("title", "purpose", "component", "version", "status", "source_spec_id", "plan_id",
+                                     "phase_id", "task_id", "source_root") if getattr(args, key, None) is not None]
+        if unsupported or getattr(args, "source_id", []):
+            raise SystemExit("Planning scaffold accepts only --id; business fields belong to semantic input")
+        identity = getattr(args, "id", None)
+        if identity:
+            policy = family_policy(load_catalog(CATALOG), family)
+            canonical_artifact_path(policy, anchors, identity=identity, state="active")
+        return {"artifact_family": requested, "writer_command": command,
+                "invocation_inputs": {"id": identity} if identity else {},
+                "semantic_input": _semantic_shell(family), "resolved_context": {},
+                "script_owned_fields": sorted(_structural_fields(family))}
     catalog = load_catalog(CATALOG.with_name("artifact-family-catalog-v9.yaml")
                            if requested == "outline-specification-v1" else CATALOG)
     policy = family_policy(catalog, family)

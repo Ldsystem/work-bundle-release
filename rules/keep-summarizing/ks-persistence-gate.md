@@ -1,7 +1,7 @@
 ---
 id: ks-persistence-gate
 applies_when:
-  - an agent prepares a durable knowledge note, context pack, or open-question write
+  - an agent prepares a durable knowledge note or context-pack write
 enforcement: must
 load: conditional
 requires: []
@@ -18,7 +18,7 @@ requires: []
 
 - Before requesting a record effect, the agent decides structural value, relevance, authority, conflict disposition, sensitivity meaning, lifecycle intent, and evidence sufficiency. Apply `ks-structural-value`, `ks-perspective-routing`, `ks-sensitivity-filter`, and `ks-open-question-policy` where their conditions apply.
 - Resolve the managed knowledge root and persistence authorization through `ks-knowledge-boundary` and the selected skill. An explicitly approved workflow follow-up already supplies write intent within its scope; do not require redundant permission at the mutation boundary.
-- For notes and accepted open questions, supply the exact single-record request to `scripts/ks.py mutate-knowledge`. The command validates request shape, identity/path/perspective, current state, transition, expected digest, collisions, declared evidence/links, and staged serialization before atomic canonical replacement.
+- For notes, supply the exact single-record request to `scripts/ks.py mutate-knowledge`. The command validates request shape, identity/path/perspective, current state, transition, expected digest, collisions, declared evidence/links, and staged serialization before atomic canonical replacement. Pending work belongs to optional orchestration agendas; this knowledge gate does not govern agenda capture.
 - Keep only effect-driving content, front matter, target path, declared effect, and expected digest in the request. Keep internal reasoning outside it.
 - Use the current v2 note contract: orchestration evidence is catalog `type:id` with required namespace bindings; note evidence uses a canonical note ID, and paths belong only to genuine source/file evidence. Reference edits use the complete resulting array through the native transaction. Exact retained unavailable/legacy references do not require unrelated repair, but cannot be newly authored. For explicitly selected historical conversion, use native `migrate-references`; unresolved targets leave that whole note unchanged. Archive movement never requires rewriting typed evidence.
 - Context packs retain their specialized procedure under `ks-context-pack-policy`; the record transaction does not add a context-pack kind.

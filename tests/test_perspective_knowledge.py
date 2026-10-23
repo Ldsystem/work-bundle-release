@@ -79,7 +79,8 @@ def test_custom_transactions_reference_filter_and_fts_agree(modules, workspace, 
     assert tx.mutate_record(knowledge, "fixture", second)["projection_status"] == "rebuilt"
     question = custom_question()
     question["record"]["source_note_ids"] = [first["record"]["id"]]
-    assert tx.mutate_record(knowledge, "fixture", question)["canonical_status"] == "replaced"
+    write_existing(knowledge, question)
+    modules["indexes"].build_open_question_index(knowledge, "fixture")
     reference = modules["references"].resolve_reference(knowledge, second["record"]["evidence"][0])
     assert reference["status"] == "resolved"
     assert Path(reference["resolved"]["path"]) == knowledge / first["path"]
@@ -162,7 +163,8 @@ def test_doctor_and_initialization_share_custom_leaves(modules, workspace, tmp_p
         assert not (knowledge / category / "development-design").exists()
     tx = modules["transactions"]
     tx.mutate_record(knowledge, "fixture", custom_note())
-    tx.mutate_record(knowledge, "fixture", custom_question())
+    write_existing(knowledge, custom_question())
+    modules["indexes"].build_open_question_index(knowledge, "fixture")
     # The vector backend is outside these consumers; supply its two diagnostic
     # artifacts and isolate the unrelated toolkit-link and device-anchor probes.
     for name in ("vector-index-status.json", "vector-index.jsonl"):

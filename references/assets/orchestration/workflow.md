@@ -108,3 +108,25 @@ The current catalog accepts result/review ID shapes `result-[a-z0-9][a-z0-9-]*`,
 The output keeps writer CLI options in `invocation_inputs`, editable keys/placeholders in `semantic_input`, canonical source facts/prose in read-only `resolved_context`, and the actual reader's structural restrictions in `script_owned_fields`. Explicitly fill each placeholder and send only the semantic payload to the named writer; specification front matter also uses the filled `semantic_body`. Scripts validate identities and reference existence before output. They do not synthesize decomposition, obligation prose, verdicts, qualification, or acceptance, and scaffolding never writes canonical artifacts or automatically supports new catalog families.
 
 An implementation-review scaffold exposes the persisted target's `kind`, `base_commit`, `manifest`, and `sha256` as semantic input placeholders. The agent supplies the exact candidate target and authors the review; the scaffold does not build the target or generate product review or acceptance.
+
+## Optional planning records
+
+Agendas capture explicitly requested decisions, ideas and todos; sprints optionally group agendas and specifications. Neither is required before direct, lightweight or full execution. Specifications remain execution roots. Closing or archiving a planning record never accepts or archives its linked work.
+
+`skills/orch-manage-planning/SKILL.md` owns the concise capture/group/history procedure. An early idea needs no knowledge leaf, structural-value argument or formal specification. Spec-local Open Questions stay local; an agenda may link a draft/verified spec or resolve without implementation. Separately authorized durable conclusions remain knowledge-owned.
+
+Use `orch.py scaffold --family agenda-v1` or `--family sprint-v1` for editable semantic input, then `write-agenda` / `write-sprint --content-file <input>`. Creation may allocate an ID; updates require `--id` and the current `--expected-digest` returned by `get-agenda` / `get-sprint`. `list-agendas` / `list-sprints` support state/status and bounded offset/limit filters; agendas additionally support kind/tag and sprints support member-id. Reads return current reference observations, including unavailable links, from canonical records rather than indexes.
+
+After the caller supplies terminal status (`resolved|dismissed` for agenda; `closed` for sprint), `archive-agenda` / `archive-sprint --id <id> --expected-digest <digest>` moves only that record. `index-agendas` / `index-sprints` rebuild disposable projections. Canonical contracts are `agenda-v1.md` and `sprint-v1.md` under the orchestration contract directory. No planning command chooses semantic readiness, priority or acceptance.
+
+`migrate-watchpoints --request-file <request>` previews selected legacy knowledge watchpoint transfer; authorized `--apply` preserves exact oq identities/data and reconciles explicitly declared companion-note references. Unselected records are untouched. Use the agenda owner after transfer; knowledge writers curate notes.
+
+## Optional disposable history and shared availability
+
+`sprint-policy` returns shared availability without opening history. Missing settings mean available without automatic capture; global or workspace false disables new grouping writes and history append only. Retained reads/archive/selected cleanup, agendas and ordinary execution remain usable. Explicit `wb.py set-sprint-enabled --scope global|workspace --enabled true|false` changes only the requested mapping; its owner protects concurrent unrelated edits without a separate user digest-fetch step.
+
+`append-sprint-entry --content-file <input>` records supplied comment, summary or progress prose for a workspace, exact artifact/outline stage or free activity, optionally grouped by sprint. `list-sprint-entries` returns bounded chronological pages and retention limitations. These authored annotations, display status and observation times never replace canonical progress, task start times or acceptance. Read `sprint-entry-v1.md` and `sprint-history-v1.md` for input/resource contracts.
+
+`clear-sprint-history` previews an exact `--sprint-id`, `--target-file` or `--workspace` selection; `--apply` is for explicitly authorized cleanup. It removes only disposable history. Pruning and empty responses cannot establish complete historical coverage; no automatic summary, canonical archive or finalization cleanup follows. Local unavailable/disabled/partial history does not block core workflows.
+
+For requested visual presentation, use the GUI owner's current read/present integration and report its actual live delivery outcome. An MCP update to the existing browser is sufficient; a duplicate page, Canvas, HTML export or conversation embed is unnecessary. Missing clients and failed acknowledgments remain truthful non-delivery outcomes.

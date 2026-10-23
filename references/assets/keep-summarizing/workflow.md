@@ -66,15 +66,18 @@ mutation boundary below; it does not add workflow gates or change note status.
       project.yaml
       notes/
         <lifecycle-stage>/<leaf perspective tree>
-      open-questions/
+      open-questions/            # unconverted legacy watchpoints only
       context-packs/
       indexes/
     orchestration/
+      agenda/
+      sprint/
       docs/
       spec/
       plan/
       result/
       review/
+    runtime/sprint/              # optional disposable authored history
 ```
 
 `<workspace-root>/.work-bundle/knowledge/` is the default durable source of truth for one managed workspace. A nested member cwd resolves upward to the containing workspace; source inspection remains scoped to that member `project_root`. The current workspace is a nonsource container with one or more direct named source members; root-bound single layout is explicit migration input. Legacy knowledge roots are readable only when explicitly selected for migration or read-only intake.
@@ -156,7 +159,7 @@ Do not save:
 - raw implementation logs
 - exploratory thoughts with no durable conclusion
 - guesses, wishes, or weak proposals as accepted knowledge
-- agent-generated open questions unless the user confirms they are valuable future work
+- pending decisions, ideas and todos; authorized tracking uses orchestration agendas
 - credentials, tokens, personal data, or private keys
 - raw chat transcripts
 
@@ -172,24 +175,24 @@ Current note writes use [note-contract-v2.md](contract/note-contract-v2.md) and 
 
 An explicitly selected historical note can be converted through `"$work_bundle_root/scripts/ks.py" migrate-references --project <slug> --workspace-root <workspace-root> --note <knowledge-relative-path> --expected-digest sha256:<current-bytes> [--dry-run]`. Conversion is all-or-unchanged per note, uses parsed catalog identity, preserves content/status and reports bounded unresolved entries; do not patch canonical files, guess IDs or sweep unrelated notes.
 
-For a note or accepted open question, author a YAML/JSON request containing exactly:
+For a note, author a YAML/JSON request containing exactly:
 
 ```yaml
-effect: create | update | transition | supersede | deprecate | resolve-open-question
-kind: note | open-question
+effect: create | update | transition | supersede | deprecate
+kind: note
 path: <knowledge-relative canonical leaf path ending in .md>
 expected_digest: null # create only; otherwise sha256:<current canonical byte digest>
 record: <complete target front matter from the existing record contract>
 body: <exact agent-authored Markdown>
 ```
 
-`record` contains the declared target status, content metadata, evidence, and explicit relationship fields. Notes retain `id`, `perspective`, and `created_at` on replacement. `update` retains status; note status changes use `transition`, `supersede`, or `deprecate`. Supersede/deprecate requests require `superseded_by` references to already-existing notes. Open questions start `open`; `resolve-open-question` declares `resolved_at`, `resolution_summary`, and an optional existing `resolved_by_note_id`. Use `update` to revise watchpoint content at the same status. A split creates a separately authorized new watchpoint. No request moves or mutates a second canonical record.
+`record` contains the declared target status, content metadata, evidence, and explicit relationship fields. Notes retain `id`, `perspective`, and `created_at` on replacement. `update` retains status; note status changes use `transition`, `supersede`, or `deprecate`. Supersede/deprecate requests require `superseded_by` references to already-existing notes. No request moves or mutates a second canonical record. Ordinary knowledge watchpoint creation/update/resolution is unavailable; selected transfer uses the orchestration owner.
 
 Invoke `python3 "$work_bundle_root/scripts/ks.py" mutate-knowledge --project <slug> --workspace-root <workspace-root> --request-file <request.yaml>`; optional `--dry-run` returns the validated single-record preview without writes. Keep the request outside canonical knowledge until the command applies it. Do not serialize the agent's reasoning, structural-value analysis, conflict deliberation, sensitivity judgment, or acceptance into command fields.
 
 The command checks request shape, canonical identity/path/perspective, current state and transition, digest, collisions, declared evidence/links, and staged serialization. It validates a temporary sibling before atomic canonical replacement, then rebuilds projections. On a rejected request, `canonical_status: unchanged` reports no canonical write. Dry-run also leaves it unchanged with `projection_status: not-run`. On success, `canonical_status: replaced` is independent of `projection_status: rebuilt|stale`; a stale projection may return a nonzero exit after valid replacement. Preserve that canonical record, report the actual partial effect, and use the returned existing `rebuild_command`. Do not repeat a successful rebuild, patch generated indexes, or infer semantic acceptance from command success.
 
-Context packs retain their specialized `ks-build-context-pack` procedure; this transaction supports only notes and open questions. Mechanical request errors can be corrected from known authorized inputs. Unresolved meaning or authority returns `Waiting for your direction` with the specific missing decision, rather than triggering permission again for a settled approved change.
+Context packs retain their specialized `ks-build-context-pack` procedure. Mechanical request errors can be corrected from known authorized inputs. Unresolved meaning or authority returns `Waiting for your direction` with the specific missing decision, rather than triggering permission again for a settled approved change.
 
 ## Canonical Note Policy
 
@@ -230,61 +233,28 @@ Hard rule:
 
 This closure rule does not override safety gates: never persist secrets, raw chat logs, personal data, broad-perspective notes, root-level Markdown, or conflicting replacements of `current` notes without explicit direction.
 
-## Open Question Persistence
+## Pending work and legacy watch context
 
-Agents may generate open questions while reasoning, planning, reviewing, or breaking down designs. Generated open questions are response content by default, not knowledge-base content.
+Reasoning questions remain response content unless the user requests tracking.
+Authorized pending decisions, ideas and todos use `orch-manage-planning` and
+native orchestration agendas. Capture needs no knowledge perspective or
+structural-value argument; ready work enters its direct/lightweight/full path
+without a planning predecessor. Specification-local Open Questions remain inside
+their specification. Knowledge notes preserve settled reusable conclusions.
 
-Persisted open questions are standalone watchpoints under `open-questions/`, not durable facts inside `notes/`.
+Unconverted `open-questions/` records are legacy watch context, not facts or
+execution authority. Existing list/match/index commands remain available. A match
+does not authorize resolution. Explicitly select `orch.py migrate-watchpoints`
+with exact sources/digests and declared companion-reference edits before updating
+the resulting agenda. Preview is inert; authorized apply preserves oq IDs, body,
+dates, state/context/resolution and note links. Unselected notes/records remain
+untouched. Read the closed migration request contract in the orchestration
+contract directory; ordinary knowledge watchpoint writers are unavailable.
 
-Write an open question to the project knowledge repo only when at least one is true:
-
-- The user provides the question as a future problem, such as `there is a problem to be fixed in future`.
-- The agent proposes the question and the user confirms it is worth tracking, such as `record it`, `we will resolve it later`, `we will talk about it later`, or `it's a problem and we will resolve it later`.
-- The user explicitly asks to persist open questions for the current task.
-
-Do not write an open question when:
-
-- it is just the agent's uncertainty
-- it is a weak guess
-- it is a missing fact discovered while preparing reader-facing output through `orch-create-document`
-- the user only says `sure`, `good suggestion`, or other weak approval without indicating future tracking value
-
-Persisted open questions must be clearly labeled as accepted future work, not as facts.
-
-If user confirmation is weak or ambiguous, do not persist the open question. Ask for explicit tracking confirmation.
-
-Recommended heading for persisted questions:
-
-```text
-Accepted Open Questions
-```
-
-Do not use a plain `Open Questions` section in curated notes unless the questions satisfy this persistence rule.
-
-## Open Question Watch Context
-
-When `keep-summarizing` is active for a project, the maintained open-question registry may be used as watch-context metadata. It is not the primary exploration surface and must not replace the approved query surface or material body validation.
-
-Open questions are watch context:
-
-- They remind the agent about accepted unresolved project problems.
-- They are not embedded runtime rules.
-- They do not constrain implementation as facts.
-- They should not appear in reader-facing documents generated through `orch-create-document`.
-
-When current work matches an open question's `trigger_terms`, say which watchpoint matched. Ask what to do only when resolution/update intent is unsettled; an explicit approved answer needs no repeated menu:
-
-```text
-This touches open question `oq-architecture-step-constraints-model`: Step Constraints Model.
-
-Choose one:
-1. Mark it resolved and record the accepted answer.
-2. Keep it open and append this context.
-3. Split it into a new open question.
-4. Ignore it for now.
-```
-
-Resolved open questions keep their standalone identity. Declare `status: resolved`, the resolution date/summary, and any existing durable-note link in the one-record transaction; do not patch the note or registry directly.
+Optional authored sprint comments/summaries/progress are bounded disposable
+history, not durable knowledge or acceptance evidence. Use the planning skill's
+explicit append/read/selected-cleanup and shared availability commands; no
+automatic capture, note promotion or canonical archive follows.
 
 ## Confirmation Strength
 
@@ -423,7 +393,6 @@ Current Facts
 Constraints / Rules
 Evidence Notes
 Related Notes
-Accepted Open Questions
 ```
 
 ## Lifecycle
@@ -535,8 +504,8 @@ indexes/open-question-registry.jsonl
 
 Indexes are disposable and must be reproducible from Markdown. Vector index artifacts and embedding manifests are derived status/output only; they are not canonical knowledge and do not decide authority, truth, conflict, or blockers.
 
-After a note or open-question transaction, report the canonical replacement and actual derived rebuild outcome separately. Consume a successful rebuild without repeating it. A failed projection remains stale/regenerable and must be surfaced with the existing rebuild command; it does not reverse the valid canonical record or issue a semantic verdict.
+After a note transaction or selected legacy transfer, report canonical effects and actual derived rebuild outcomes separately. Consume a successful rebuild without repeating it. A failed projection remains stale/regenerable and must be surfaced with the existing rebuild command; it does not reverse valid canonical content or issue a semantic verdict.
 
 ## V4 Boundary Validation
 
-V4 work-bundle validation may inspect project metadata, agent entry, runtime rules, and external skill registry references. These checks do not expand durable knowledge ownership: notes remain under `.work-bundle/knowledge/`, and orchestration/runtime artifacts remain under `.work-bundle/orchestration/`.
+V4 work-bundle validation may inspect project metadata, agent entry, runtime rules, and external skill registry references. These checks do not expand durable knowledge ownership: notes remain under `.work-bundle/knowledge/`, canonical orchestration records under `.work-bundle/orchestration/`, and optional disposable sprint history under ignored `.work-bundle/runtime/sprint/`.

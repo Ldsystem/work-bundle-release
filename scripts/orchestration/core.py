@@ -115,6 +115,7 @@ def resolve_workspace_root(args: argparse.Namespace) -> Path:
             workspace_root=Path(explicit_workspace) if explicit_workspace else None,
             project_root=Path(explicit_project) if explicit_project else None,
             cwd=Path.cwd(),
+            config_root=getattr(args, "config_root", None),
         )
     except _infrastructure.InfrastructureError as exc:
         report_workspace(None)
@@ -149,6 +150,7 @@ def resolve_member_project_root(args: argparse.Namespace, workspace: Path | None
             workspace_root=Path(explicit_workspace) if explicit_workspace else None,
             project_root=Path(explicit_project) if explicit_project else None,
             cwd=Path.cwd(),
+            config_root=getattr(args, "config_root", None),
             member_required=True,
         )
     except _infrastructure.InfrastructureError as exc:

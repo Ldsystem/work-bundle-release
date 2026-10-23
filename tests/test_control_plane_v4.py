@@ -278,6 +278,49 @@ def migrate(config: Path, workspace: Path) -> dict[str, object]:
     return json.loads(applied.stdout)
 
 
+def test_control_plane_migration_preserves_optional_sprint_settings(tmp_path: Path) -> None:
+    config = config_root(tmp_path)
+    workspace, _, _ = make_v3_workspace(tmp_path)
+    path = workspace / '.work-bundle/project.yaml'
+    with path.open('a', encoding='utf-8') as stream:
+        stream.write('sprint:\n  schema_version: 1\n  enabled: false\n')
+    migrate(config, workspace)
+    assert yaml.safe_load(path.read_text())['sprint'] == {'schema_version': 1, 'enabled': False}
+    # The additive block does not change the outer metadata version.
+    assert yaml.safe_load(path.read_text())['metadata_version'] == 4
+
+
+def test_native_sprint_settings_update_selected_scope_without_history(tmp_path: Path) -> None:
+    config = config_root(tmp_path)
+    workspace = tmp_path / 'workspace'
+    created = run_wb(config, 'init-workspace', str(workspace), '--slug', 'sprint-policy',
+                     '--repository', 'source', '--apply')
+    assert created.returncode == 0, created.stdout + created.stderr
+    metadata = workspace / '.work-bundle/project.yaml'
+    original = metadata.read_text()
+    chosen = run_wb(config, 'set-sprint-enabled', '--scope', 'workspace', '--enabled', 'false',
+                    '--workspace-root', str(workspace))
+    assert chosen.returncode == 0, chosen.stdout + chosen.stderr
+    assert metadata.read_text().startswith(original)
+    assert yaml.safe_load(metadata.read_text())['sprint'] == {'schema_version': 1, 'enabled': False}
+    assert 'sprint' not in yaml.safe_load((config / 'bootstrap.yaml').read_text())
+    before = metadata.read_bytes()
+    global_change = run_wb(config, 'set-sprint-enabled', '--scope', 'global', '--enabled', 'true')
+    assert global_change.returncode == 0, global_change.stdout + global_change.stderr
+    assert metadata.read_bytes() == before
+    policy = run_orch(config, 'sprint-policy', '--workspace-root', str(workspace))
+    assert policy.returncode == 0, policy.stdout + policy.stderr
+    assert json.loads(policy.stdout)['enabled'] is False
+    assert not (workspace / '.work-bundle/runtime/sprint/history.sqlite3').exists()
+    metadata.write_text(metadata.read_text().replace('schema_version: 1, enabled: false', 'schema_version: 99, enabled: false'))
+    before_invalid = metadata.read_bytes()
+    refused = run_wb(config, 'set-sprint-enabled', '--scope', 'workspace', '--enabled', 'true',
+                     '--workspace-root', str(workspace))
+    assert refused.returncode == 1 and 'Traceback' not in refused.stderr
+    assert json.loads(refused.stdout)['failure_code'] == 'WB_INFRASTRUCTURE_SCHEMA_INVALID'
+    assert metadata.read_bytes() == before_invalid
+
+
 def test_local_source_is_a_managed_unborn_member(tmp_path: Path) -> None:
     config = config_root(tmp_path)
     workspace = tmp_path / 'workspace'

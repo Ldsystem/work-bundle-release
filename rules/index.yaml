@@ -84,22 +84,23 @@ rules:
   - id: ks-open-question-policy
     path: keep-summarizing/ks-open-question-policy.md
     applies_when:
-      - a managed future-work watchpoint is proposed for tracking or persisted with explicit user intent
-      - an accepted project open question is retrieved, reported, or resolved as watch context
+      - an unmigrated knowledge open-question record is read or reported as watch context
+      - legacy knowledge watchpoints are explicitly selected for transfer to orchestration agendas
     enforcement: must
     load: conditional
     requires: []
   - id: ks-persistence-gate
     path: keep-summarizing/ks-persistence-gate.md
     applies_when:
-      - an agent prepares a durable knowledge note, context pack, or open-question write
+      - an agent prepares a durable knowledge note or context-pack write
     enforcement: must
     load: conditional
     requires: []
   - id: ks-perspective-routing
     path: keep-summarizing/ks-perspective-routing.md
     applies_when:
-      - a durable knowledge note or accepted open question needs canonical path, leaf perspective, or ownership selection
+      - a durable knowledge note needs canonical path, leaf perspective, or ownership selection
+      - legacy knowledge records are explicitly selected for perspective relocation
       - an agent selects or changes a workspace perspective catalog or its local placement descriptions
     enforcement: must
     load: conditional

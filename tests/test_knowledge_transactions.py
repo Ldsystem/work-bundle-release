@@ -162,25 +162,11 @@ def question_request():
     }
 
 
-@pytest.mark.parametrize("effect", ["create", "update", "resolve-open-question"])
 @pytest.mark.parametrize("trigger_terms", [[], [""], ["   "], [1]])
-def test_question_trigger_terms_rejection_preserves_canonical_and_projections(
-    modules, local_projections, tmp_path, effect, trigger_terms
-):
+def test_watchpoint_source_trigger_terms_validation_has_no_effects(modules, tmp_path, trigger_terms):
     existing = question_request()
-    local_projections.mutate_record(tmp_path, "fixture", existing)
+    path = write_existing(tmp_path, existing)
     request = copy.deepcopy(existing)
-    request["effect"] = effect
-    if effect == "create":
-        request["path"] = request["path"].replace("example.md", "new-question.md")
-        request["record"]["id"] = "oq-new-question"
-    else:
-        request["expected_digest"] = digest(tmp_path / existing["path"])
-        request["body"] = "The proposed replacement body.\n"
-        if effect == "resolve-open-question":
-            request["record"].update(
-                status="resolved", resolved_at="2026-09-30", resolution_summary="Declared answer."
-            )
     request["record"]["trigger_terms"] = trigger_terms
     before = snapshot(tmp_path)
     before_filesystem = {
@@ -189,7 +175,7 @@ def test_question_trigger_terms_rejection_preserves_canonical_and_projections(
     }
 
     with pytest.raises(modules["transactions"].KnowledgeError) as error:
-        local_projections.mutate_record(tmp_path, "fixture", request)
+        modules["transactions"].validate_record(tmp_path, path, "open-question", request["record"], request["body"], old=existing["record"])
 
     assert error.value.code == "KS_INVALID_RECORD"
     assert "trigger_terms" in str(error.value)
@@ -246,19 +232,17 @@ def test_note_lifecycle_effect_replaces_only_named_record(modules, local_project
     assert modules["core"].read_front_matter(path)[0]["evidence"] == request["record"]["evidence"]
 
 
-def test_question_resolves_from_canonical_without_registry_or_note_mutation(modules, local_projections, tmp_path):
+def test_watchpoint_read_preserves_resolution_and_note_relationships(modules, tmp_path):
     note = note_request()
     note_path = write_existing(tmp_path, note)
     before_note = note_path.read_bytes()
     question = question_request()
     question["record"]["source_note_ids"] = [note["record"]["id"]]
-    result = local_projections.mutate_record(tmp_path, "fixture", question)
-    path = tmp_path / question["path"]
-    (tmp_path / "indexes" / "open-question-registry.jsonl").unlink()
-    question.update(effect="resolve-open-question", expected_digest=digest(path), body="# Example\n\nThe declared answer.\n")
+    question["body"] = "# Example\n\nThe declared answer.\n"
     question["record"].update(status="resolved", resolved_at="2026-09-30", resolved_by_note_id=note["record"]["id"], resolution_summary="The declared answer.")
-    result = local_projections.mutate_record(tmp_path, "fixture", question)
-    assert result["old_status"] == "open" and result["status"] == "resolved"
+    path = write_existing(tmp_path, question)
+    result = modules["questions"].load_open_question_registry(tmp_path)
+    assert result[0]["status"] == "resolved"
     assert note_path.read_bytes() == before_note
     assert modules["core"].read_front_matter(path)[0]["source_note_ids"] == [note["record"]["id"]]
     assert json.loads((tmp_path / "indexes" / "open-question-registry.jsonl").read_text())["status"] == "resolved"
@@ -305,7 +289,7 @@ def test_invalid_create_refuses_before_mutation(modules, tmp_path, defect, code)
     assert snapshot(tmp_path) == before
 
 
-@pytest.mark.parametrize("effect,target", [("transition", "superseded"), ("transition", "deprecated"), ("resolve-open-question", "resolved")])
+@pytest.mark.parametrize("effect,target", [("transition", "superseded"), ("transition", "deprecated")])
 def test_reserved_effects_cannot_be_bypassed(modules, tmp_path, effect, target):
     request = note_request()
     path = write_existing(tmp_path, request)
@@ -344,13 +328,9 @@ def test_atomic_replace_failure_preserves_canonical_bytes(modules, tmp_path, mon
     assert snapshot(tmp_path) == before
 
 
-@pytest.mark.parametrize("command", ["mutate-knowledge", "write-note", "add-question", "resolve-question"])
+@pytest.mark.parametrize("command", ["mutate-knowledge", "write-note"])
 def test_public_routes_use_declared_request_owner(modules, tmp_path, capsys, command):
-    request = note_request() if command in {"mutate-knowledge", "write-note"} else question_request()
-    if command == "resolve-question":
-        path = write_existing(tmp_path, request)
-        request.update(effect="resolve-open-question", expected_digest=digest(path))
-        request["record"].update(status="resolved", resolved_at="2026-09-30", resolution_summary="Declared answer.")
+    request = note_request()
     request_file = tmp_path / "request.yaml"
     request_file.write_text(yaml.safe_dump(request, sort_keys=False))
     before = snapshot(tmp_path)

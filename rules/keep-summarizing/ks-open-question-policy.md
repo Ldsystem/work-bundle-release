@@ -1,8 +1,8 @@
 ---
 id: ks-open-question-policy
 applies_when:
-  - a managed future-work watchpoint is proposed for tracking or persisted with explicit user intent
-  - an accepted project open question is retrieved, reported, or resolved as watch context
+  - an unmigrated knowledge open-question record is read or reported as watch context
+  - legacy knowledge watchpoints are explicitly selected for transfer to orchestration agendas
 enforcement: must
 load: conditional
 requires: []
@@ -12,32 +12,24 @@ requires: []
 
 ## Purpose
 
-Define when unresolved questions may be persisted as accepted future-work watchpoints. Open questions are tracking artifacts, not durable facts, and weak confirmation must not silently promote them into the knowledge base.
+Preserve the meaning and read/selected-transfer boundary of legacy knowledge watchpoints. Current pending work is captured as optional orchestration agendas.
 
 ## Must
 
-- treat persisted open questions as standalone watchpoints under open-questions rather than facts inside notes
-- persist an open question only when the user provides it as future work, the user explicitly asks to persist open questions, or the agent proposes it and the user explicitly confirms tracking value
-- label persisted open questions as accepted future work rather than settled facts
-- ask for explicit tracking confirmation when the user's response is weak or ambiguous
-- keep open-question watch context separate from implementation facts, runtime rules, and reader-facing document conclusions
+- Read unconverted `open-questions/` records as watch context, not facts, runtime rules or executable authority.
+- Preserve source IDs/content/dates/state/context/note links through an explicitly selected native orchestration transfer; keep unselected records unchanged.
+- Route new authorized tracking intent and post-transfer planning updates to the agenda owner. Questions raised during reasoning remain response content unless tracking was requested.
 
 ## Must Not
 
-- treat open questions as settled facts
-- write an open question when it is only the agent's uncertainty
-- write an open question when it is a weak guess
-- write an open question when it is only a missing fact discovered while preparing reader-facing output
-- treat weak confirmation such as sure good suggestion or sounds good as approval to persist a tracked watchpoint
-- silently embed accepted open questions into curated notes as if they were current knowledge
+- Create, update or resolve knowledge watchpoints through ordinary knowledge writers.
+- Treat a trigger match as resolution intent, silently convert watch context into durable knowledge, or require unrelated live migration before ordinary work.
 
 ## Validation
 
-- every persisted open question has an explicit future-work or explicit tracking signal from the user
-- weak or ambiguous confirmations are rejected for persistence until clarified
-- persisted questions remain clearly separated from durable facts and implementation constraints
-- retrieval and reporting treat open questions as watch context rather than authority
+- Historical reads remain available; selected transfer preserves identity/data and reports canonical/projection outcomes separately.
+- New planning is routed to orchestration and never inherits knowledge leaf or structural-value requirements.
 
 ## On Violation
 
-Stop persistence, report whether the problem is missing confirmation, fact promotion, or watch-context leakage, and either ask for explicit tracking approval or keep the question only in the response.
+Stop the affected unsupported write or authority inference; use the existing legacy reader or explicitly selected transfer, preserving unrelated work.

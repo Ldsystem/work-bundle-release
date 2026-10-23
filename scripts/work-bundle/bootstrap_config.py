@@ -4,6 +4,8 @@ import argparse
 import shutil
 from pathlib import Path
 
+from infrastructure import parse_yaml_mapping
+
 from core import (
     WBArgumentParser,
     GLOBAL_BOOTSTRAP_FILE_NAME,
@@ -122,6 +124,13 @@ def migrate_work_bundle_config(
 
     legacy = _is_legacy_bootstrap(existing) if existing else True
     canonical_text = _render_canonical_bootstrap(read(template_path), resolved_toolkit)
+    # This independent optional subdocument is portable, including explicit false
+    # and future versions; refreshing base bootstrap fields must not reset it.
+    if bootstrap_path.is_file():
+        existing_document = parse_yaml_mapping(read(bootstrap_path), source=str(bootstrap_path))
+        if 'sprint' in existing_document:
+            import yaml
+            canonical_text += yaml.safe_dump({'sprint': existing_document['sprint']}, sort_keys=False)
     canonical_map = compact_yaml_map(canonical_text)
     needs_bootstrap_write = legacy or force or read(bootstrap_path) != canonical_text
 

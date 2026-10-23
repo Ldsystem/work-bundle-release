@@ -37,9 +37,12 @@ When software scaffold defaults are absent, `breakdown-design --parts` requires
 explicitly selected existing leaves and does not infer replacements.
 
 Catalog descriptions cannot alter persistence, lifecycle, evidence, sensitivity
-or acceptance. Note/watchpoint writes remain declared single-record
-`mutate-knowledge` requests; consume canonical and projection outcomes separately
-and recover stale indexes only through the returned owning command.
+or acceptance. Note writes remain declared single-record `mutate-knowledge`
+requests. Unconverted watchpoints retain legacy list/match/index support; ordinary
+knowledge watchpoint writes are unavailable. Explicitly selected
+`orch.py migrate-watchpoints` transfers them to agendas with identity/data/link
+preservation. New pending work uses `orch-manage-planning`, without knowledge
+placement or maturity gates. Consume canonical/projection outcomes separately.
 
 For an explicitly selected classification change, use `relocate-perspectives
 --project <slug> --workspace-root <workspace> --request-file <request.yaml>

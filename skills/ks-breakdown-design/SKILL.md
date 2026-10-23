@@ -139,7 +139,7 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 
 ### Persistence handoff
 
-- When applying updates: use `ks-write-knowledge` for notes and `ks-track-open-questions` for confirmed open questions. Consume each single-record transaction's projection outcome; invoke `ks-maintain-indexes` only for requested or unresolved projection recovery.
+- When applying updates, use `ks-write-knowledge` for durable notes. Pending decisions/ideas/todos stay response candidates unless tracking is authorized, then use `orch-manage-planning` without a knowledge perspective or structural-value gate. Consume note transaction projection outcomes; invoke `ks-maintain-indexes` only for requested or unresolved recovery.
 - If blocking questions cannot be asked mid-work, apply authorized safe points and eligible draft effects through those record commands, report their actual index outcomes, then ask remaining questions.
 
 ## Scripts

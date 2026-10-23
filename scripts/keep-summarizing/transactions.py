@@ -15,7 +15,7 @@ from core import *
 from indexes import open_question_files, rebuild_indexes, v3_note_issues
 from references import validate_note_schema, validate_new_reference, convert_legacy_reference, protected_file, workspace_root
 
-EFFECTS = {"create", "update", "transition", "supersede", "deprecate", "resolve-open-question"}
+EFFECTS = {"create", "update", "transition", "supersede", "deprecate"}
 REQUEST_FIELDS = {"effect", "kind", "path", "expected_digest", "record", "body"}
 NOTE_FIELDS = {
     "id", "title", "lifecycle_stage", "perspective", "status", "source_type", "summary",
@@ -140,7 +140,7 @@ def canonical_catalog(root: Path) -> dict[str, list[Path]]:
 
 
 def validate_links(root: Path, path: Path, kind: str, record: dict, body: str, catalog: dict, old: dict | None = None,
-                   *, future=None, affected=None) -> None:
+                   *, future=None, affected=None, reference_validator=None) -> None:
     future = future or {}
     def note_reference(value: str) -> None:
         if affected is not None and (not isinstance(value, str) or not value.startswith("notes/")
@@ -185,7 +185,10 @@ def validate_links(root: Path, path: Path, kind: str, record: dict, body: str, c
                 retained.remove(evidence)
                 continue
             try:
-                validate_new_reference(root, evidence)
+                if reference_validator is not None and "id" in evidence:
+                    reference_validator(evidence)
+                else:
+                    validate_new_reference(root, evidence)
             except ValueError as exc:
                 raise KnowledgeError("KS_INVALID_LINK", str(exc)) from exc
     for target in re.findall(r"\[[^\]]+\]\(([^)#]*)(?:#[^)]+)?\)", body):
@@ -201,13 +204,13 @@ def validate_links(root: Path, path: Path, kind: str, record: dict, body: str, c
 
 
 def validate_effect(effect: str, kind: str, old: dict | None, record: dict) -> None:
+    require(kind == "note", "KS_INVALID_REQUEST", "knowledge mutations own durable notes")
     status = record["status"]
     if effect == "create":
-        require((kind == "note" and status not in {"superseded", "deprecated"})
-                or (kind == "open-question" and status == "open"), "KS_INVALID_TRANSITION", "invalid initial state")
+        require(status not in {"superseded", "deprecated"}, "KS_INVALID_TRANSITION", "invalid initial state")
         return
     require(old is not None and isinstance(old.get("status"), str)
-            and old["status"] in (DEFAULT_STATUSES if kind == "note" else QUESTION_STATUSES),
+            and old["status"] in DEFAULT_STATUSES,
             "KS_INVALID_TRANSITION", "current canonical state is invalid")
     for key in ("id", "created_at", "perspective"):
         require(old.get(key) == record[key], "KS_IDENTITY_CONFLICT", f"{key} is immutable in a one-record replacement")
@@ -217,7 +220,6 @@ def validate_effect(effect: str, kind: str, old: dict | None, record: dict) -> N
         or (effect == "transition" and kind == "note" and status != old_status and status not in {"superseded", "deprecated"})
         or (effect == "supersede" and kind == "note" and status == "superseded" and old_status != status)
         or (effect == "deprecate" and kind == "note" and status == "deprecated" and old_status != status)
-        or (effect == "resolve-open-question" and kind == "open-question" and old_status == "open" and status == "resolved")
     )
     require(valid, "KS_INVALID_TRANSITION", "effect does not match the current and target state")
     if kind == "note":
@@ -236,7 +238,7 @@ def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = Fa
     require(isinstance(request, dict) and set(request) == REQUEST_FIELDS,
             "KS_INVALID_REQUEST", "request must contain only effect, kind, path, expected_digest, record, body")
     effect, kind, record, body = (request[key] for key in ("effect", "kind", "record", "body"))
-    require(isinstance(effect, str) and effect in EFFECTS and isinstance(kind, str) and kind in {"note", "open-question"}
+    require(isinstance(effect, str) and effect in EFFECTS and kind == "note"
             and isinstance(record, dict), "KS_INVALID_REQUEST", "invalid effect, kind, or record")
     path = record_path(root, kind, request["path"], record)
     old_bytes = path.read_bytes() if path.is_file() else None

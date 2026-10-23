@@ -14,7 +14,7 @@ from migration import cmd_relocate_perspectives
 from notes import cmd_breakdown_design, cmd_output, cmd_write_note
 from project import cmd_init, cmd_resolve
 from query import cmd_query
-from questions import cmd_add_question, cmd_list_questions, cmd_match_questions, cmd_resolve_question
+from questions import cmd_list_questions, cmd_match_questions
 from registry import cmd_list_projects, cmd_register_project, cmd_registry_doctor, cmd_unregister_project
 from transactions import cmd_mutate_knowledge, cmd_migrate_references
 
@@ -96,9 +96,6 @@ def build_parser() -> argparse.ArgumentParser:
     breakdown.add_argument("--language", default="same-as-source")
     add_resolution_args(breakdown)
     breakdown.set_defaults(func=cmd_breakdown_design)
-    add_question = sub.add_parser("add-question")
-    add_mutation_args(add_question)
-    add_question.set_defaults(func=cmd_add_question)
     list_questions = sub.add_parser("list-questions")
     list_questions.add_argument("--project", required=True, observation_safe=True)
     list_questions.add_argument("--status")
@@ -112,9 +109,6 @@ def build_parser() -> argparse.ArgumentParser:
     match_questions.add_argument("--include-resolved", action="store_true")
     add_resolution_args(match_questions)
     match_questions.set_defaults(func=cmd_match_questions)
-    resolve_question = sub.add_parser("resolve-question")
-    add_mutation_args(resolve_question)
-    resolve_question.set_defaults(func=cmd_resolve_question)
     relocate = sub.add_parser("relocate-perspectives", help="Apply exact selected record moves and declared reference edits")
     add_mutation_args(relocate)
     relocate.add_argument("--config-root")

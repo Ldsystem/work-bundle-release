@@ -51,7 +51,6 @@ Apply loaded Runtime Rules:
 - Sensitivity exclusions: follow `ks-sensitivity-filter`
 - Persistence gates and off-switches: follow `ks-persistence-gate` and `ks-off-switches`
 - Context-pack handling: follow `ks-context-pack-policy` and workflow decomposition steps in **Extraction Constraints (skill-owned)**
-- Open-question confirmation: follow `ks-open-question-policy`
 
 ## Strict Rules
 
@@ -73,7 +72,6 @@ Deliver the candidate table and status fields defined in **Extraction Constraint
 - `ks-structural-value`: `rules/keep-summarizing/ks-structural-value.md`
 - `ks-perspective-routing`: `rules/keep-summarizing/ks-perspective-routing.md`
 - `ks-context-pack-policy`: `rules/keep-summarizing/ks-context-pack-policy.md`
-- `ks-open-question-policy`: `rules/keep-summarizing/ks-open-question-policy.md`
 - `ks-sensitivity-filter`: `rules/keep-summarizing/ks-sensitivity-filter.md`
 - `ks-off-switches`: `rules/keep-summarizing/ks-off-switches.md`
 
@@ -92,9 +90,9 @@ Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Co
 7. Extract domain semantics from implementation/interface-shaped material into domain/workflow/data targets.
 8. Mark duplicates as `duplicate-covered` or propose canonical note plus linked stub after duplicate/conflict discovery through approved neutral query surfaces, not broad JSONL browsing.
 9. Decompose context-pack material into atomic notes; do not preserve packs as durable units unless explicitly requested.
-10. Use separate `open-questions/<lifecycle-stage>/<perspective>` targets for open questions.
+10. Keep pending decisions/ideas/todos separate from durable candidates. Capture them through `orch-manage-planning` only when tracking is authorized; no knowledge leaf or structural-value gate applies to that capture.
 11. Persist approved durable points before ending when the user asked for extraction.
-12. Redirect accepted record effects to `ks-write-knowledge` or `ks-track-open-questions`; consume their transaction outcomes, including vector-inclusive derived index status, instead of performing duplicate index work.
+12. Redirect approved durable record effects to `ks-write-knowledge`; consume its transaction outcomes, including vector-inclusive derived index status, instead of duplicate index work. An agenda resolution may link a separately authorized note, but cannot promote or write one automatically.
 
 ### Candidate table shape
 

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from core import CLI_HELP_EPILOG, LEGACY_COMMAND_MIGRATIONS, WBArgumentParser, out
-from infrastructure import find_workspace_root
+from infrastructure import find_workspace_root, sprint_policy_module
 from invocation_observation import NO_COMMAND, UNKNOWN_COMMAND, observation_active, report_command, report_workspace
 from doctor import cmd_doctor
 from instruction_audit import cmd_instruction_audit
@@ -72,9 +72,19 @@ COMMAND_ALIASES = {
 }
 
 
+def _set_sprint_enabled(args):
+    owner = sprint_policy_module()
+    try:
+        return owner.cmd_set_sprint_enabled(args)
+    except owner.InfrastructureError as exc:
+        out({'status': 'blocked', 'failure_code': exc.code, 'message': str(exc), 'details': exc.details})
+        return 1
+
+
 def command_routes():
     """The authoritative native route table, including aliases and retired routes."""
     routes = {
+        'set-sprint-enabled': _set_sprint_enabled,
         'perspective-list': lambda args: cmd_perspective_read('perspective-list', args),
         'perspective-query': lambda args: cmd_perspective_read('perspective-query', args),
         'perspective-write': cmd_perspective_write,

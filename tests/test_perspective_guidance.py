@@ -16,10 +16,11 @@ import yaml
 from test_control_plane_v4 import config_root, run_wb, make_remote
 from test_perspective_knowledge import modules, custom_note, custom_question, LEAF
 from test_perspective_catalogs import laboratory
-from test_knowledge_transactions import snapshot
+from test_knowledge_transactions import snapshot, write_existing
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = sorted((ROOT / "skills").glob("ks-*/SKILL.md"))
+SKILLS = sorted([*(ROOT / "skills").glob("ks-*/SKILL.md"),
+                 ROOT / "skills/orch-manage-planning/SKILL.md"])
 
 
 @pytest.mark.parametrize("source", SKILLS, ids=lambda path: path.parent.name)
@@ -34,7 +35,9 @@ def test_installed_skill_shared_resources_resolve_without_siblings(tmp_path, sou
     text = installed.read_text()
     assert "bootstrap.yaml" in text and "work_bundle_root" in text
     declared = re.findall(r"`\$work_bundle_root/(references/[^`]+)`", text)
-    assert "references/assets/keep-summarizing/workflow.md" in declared
+    workflow = ("orchestration" if source.parent.name == "orch-manage-planning"
+                else "keep-summarizing")
+    assert f"references/assets/{workflow}/workflow.md" in declared
     for relative in declared:
         assert (toolkit / relative).is_file(), (source, relative)
     assert not (installed.parent / "references").exists()
@@ -106,7 +109,9 @@ def test_custom_catalog_note_question_doctor_query_and_offline_attach_seam(tmp_p
     note, question = custom_note(), custom_question()
     question["record"]["source_note_ids"] = [note["record"]["id"]]
     assert tx.mutate_record(knowledge, "fixture", note)["projection_status"] == "rebuilt"
-    assert tx.mutate_record(knowledge, "fixture", question)["projection_status"] == "rebuilt"
+    # An unconverted legacy record is fixture input, not a supported new writer.
+    write_existing(knowledge, question)
+    modules["indexes"].build_open_question_index(knowledge, "fixture")
     # Real note/FTS/question projections run. Isolate vector backend availability
     # and installed-link/device checks already covered by their owning suites.
     for name in ("vector-index-status.json", "vector-index.jsonl"):

@@ -60,7 +60,7 @@ class WBArgumentParser(ObservedArgumentParser):
 
 
 CATALOG_RELATIVE_PATH = Path(
-    "references/assets/infrastructure/contract/infrastructure-schema-catalog-v1.yaml"
+    "references/assets/infrastructure/contract/infrastructure-schema-catalog-v2.yaml"
 )
 CONFIG_ROOT_TOKEN = "$work_bundle_config_root"
 
@@ -99,6 +99,31 @@ def perspective_module():
         raise
     finally:
         sys.path.remove(str(directory))
+    return module
+
+
+def sprint_policy_module():
+    """Load the optional sprint settings owner without importing history storage."""
+    directory = Path(__file__).resolve().parent
+    name = __name__ + "_sprint_policy"
+    existing = sys.modules.get(name)
+    if existing is not None:
+        if Path(str(getattr(existing, "__file__", ""))).resolve() != directory / "sprint_policy.py":
+            raise ImportError("work_bundle_sprint_policy module collision")
+        return existing
+    spec = importlib.util.spec_from_file_location(name, directory / "sprint_policy.py")
+    if spec is None or spec.loader is None:
+        raise ImportError("sprint policy loader unavailable")
+    module = importlib.util.module_from_spec(spec)
+    # Infrastructure is also loaded by the orchestration CLI under its exact
+    # alias. Supply that existing owner rather than importing a second copy.
+    module._infrastructure = sys.modules[__name__]
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
     return module
 
 
@@ -276,7 +301,7 @@ def validate_infrastructure_document(
         jsonschema.Draft202012Validator(schema).validate(data)
     except (jsonschema.SchemaError, jsonschema.ValidationError) as exc:
         path = "/".join(str(part) for part in getattr(exc, "absolute_path", ()))
-        if family.startswith("perspective-"):
+        if family.startswith("perspective-") or family == "sprint-settings":
             keyword = "schema" if isinstance(exc, jsonschema.SchemaError) else exc.validator
             raise InfrastructureError(
                 "WB_INFRASTRUCTURE_SCHEMA_INVALID",

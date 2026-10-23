@@ -25,7 +25,7 @@ import review_identity  # noqa: E402
 import review_runtime  # noqa: E402
 
 
-CATALOG = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
+CATALOG = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
 
 
 def _args(root: Path, **overrides: object) -> argparse.Namespace:
@@ -271,7 +271,7 @@ def _set_primary_dependencies(workspace: Path, dependencies: list[str]) -> None:
 
 def test_current_catalog_registers_exact_stage5_families_and_policies() -> None:
     catalog = load_catalog(CATALOG)
-    assert catalog["catalog_id"] == "artifact-family-catalog-v11"
+    assert catalog["catalog_id"] == "artifact-family-catalog-v12"
     for family in (
         "executor-result",
         "implementation-review",

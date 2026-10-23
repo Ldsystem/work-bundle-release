@@ -1,9 +1,5 @@
 from core import *
 from indexes import build_open_question_index
-from transactions import cmd_mutate_knowledge
-
-def cmd_add_question(args: argparse.Namespace) -> None:
-    cmd_mutate_knowledge(args, kind="open-question", effects={"create"})
 
 
 def load_open_question_registry(root: Path) -> list[dict[str, object]]:
@@ -29,10 +25,6 @@ def cmd_list_questions(args: argparse.Namespace) -> None:
         if args.perspective and row.get("perspective") != args.perspective:
             continue
         print(json.dumps(row, ensure_ascii=False))
-
-
-def cmd_resolve_question(args: argparse.Namespace) -> None:
-    cmd_mutate_knowledge(args, kind="open-question", effects={"resolve-open-question"})
 
 
 def cmd_match_questions(args: argparse.Namespace) -> None:

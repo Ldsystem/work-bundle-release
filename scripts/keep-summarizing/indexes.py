@@ -486,6 +486,12 @@ def build_open_question_index(root: Path, project: str) -> list[dict[str, object
         for row in items:
             lines.append(f"- [{row['status']}] {row['id']} - {row['title']} ({row['path']})")
         (perspective_dir / "index.md").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    for summary in open_questions.glob("**/index.md"):
+        if summary.parent == open_questions:
+            continue
+        relative = summary.parent.relative_to(open_questions).as_posix()
+        if relative not in by_perspective and not summary.is_symlink():
+            summary.unlink()
     return rows
 
 

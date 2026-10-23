@@ -19,7 +19,7 @@ import handoffs
 import review_runtime
 
 
-CURRENT = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
+CURRENT = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
 LEGACY = CURRENT.with_name("artifact-family-catalog-v9.yaml")
 START = "2026-10-10T08:00:00Z"
 ACCEPT = "2026-10-10T10:00:00Z"

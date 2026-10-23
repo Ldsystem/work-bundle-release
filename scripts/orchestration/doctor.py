@@ -10,7 +10,7 @@ from artifact_store import family_policy, load_catalog
 
 CATALOG = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
 )
 STAGE5_FAMILIES = (
     "executor-result",
@@ -19,6 +19,9 @@ STAGE5_FAMILIES = (
     "final-workflow-review",
 )
 CURRENT_COMMANDS = {
+    "migrate-watchpoints",
+    "write-agenda", "get-agenda", "list-agendas", "archive-agenda", "index-agendas",
+    "write-sprint", "get-sprint", "list-sprints", "archive-sprint", "index-sprints",
     "write-executor-result", "list-executor-results", "transition-executor-result",
     "index-executor-results", "build-implementation-review-candidate",
     "write-implementation-review", "list-implementation-reviews",
@@ -36,6 +39,10 @@ def cmd_doctor(_args: argparse.Namespace) -> None:
     root = Path(__file__).resolve().parents[2]
     try:
         catalog = load_catalog(CATALOG)
+        for family in ("agenda", "sprint"):
+            policy = family_policy(catalog, family)
+            if policy["representation"] != "yaml" or policy["anchor"] != "workspace_root":
+                issues.append("planning family is not workspace-owned YAML: " + family)
         for family in STAGE5_FAMILIES:
             policy = family_policy(catalog, family)
             if policy["representation"] != "yaml" or policy["lifecycle"]["authority"] != "location":

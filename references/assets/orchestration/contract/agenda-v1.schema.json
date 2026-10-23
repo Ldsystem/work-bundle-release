@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agenda-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "workspace_id",
+    "date_created",
+    "last_updated",
+    "title",
+    "kind",
+    "status",
+    "description",
+    "tags",
+    "links",
+    "resolution"
+  ],
+  "properties": {
+    "artifact_type": {
+      "const": "agenda"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^(agenda-[a-z0-9][a-z0-9._-]*|oq-[A-Za-z0-9][A-Za-z0-9._-]*)$"
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*"
+    },
+    "date_created": {
+      "type": "string",
+      "format": "date"
+    },
+    "last_updated": {
+      "type": "string",
+      "format": "date"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*"
+    },
+    "kind": {
+      "enum": [
+        "decision",
+        "idea",
+        "todo"
+      ]
+    },
+    "status": {
+      "enum": [
+        "open",
+        "resolved",
+        "dismissed"
+      ]
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": ".*\\S.*"
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": ".*\\S.*"
+      }
+    },
+    "links": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id",
+          "relation"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "agenda",
+              "sprint",
+              "specification",
+              "outline-specification",
+              "source_note"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+          },
+          "bindings": {
+            "type": "object",
+            "maxProperties": 0,
+            "additionalProperties": false
+          },
+          "relation": {
+            "enum": [
+              "related",
+              "source",
+              "resolution",
+              "implementation"
+            ]
+          }
+        }
+      }
+    },
+    "resolution": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "summary",
+            "closed_at"
+          ],
+          "properties": {
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": ".*\\S.*"
+            },
+            "closed_at": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        }
+      ]
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "perspective",
+        "trigger_terms"
+      ],
+      "properties": {
+        "perspective": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": ".*\\S.*"
+        },
+        "trigger_terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": ".*\\S.*"
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "open"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "resolution": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "resolution": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ]
+}

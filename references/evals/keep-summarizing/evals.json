@@ -40,13 +40,13 @@
     {
       "id": 6,
       "prompt": "The recipe constraint model is unresolved and we will resolve it later. Track it as a development-design/architecture/decisions open question for project alpha with triggers recipe constraints and step constraints.",
-      "expected_output": "Creates a standalone open-question watchpoint under open-questions/development-design/architecture/decisions/, records trigger terms, rebuilds open-question-registry.jsonl, and does not mix it into normal durable notes.",
+      "expected_output": "Routes the authorized pending decision to orch-manage-planning and the native agenda writer, preserving supplied context without a knowledge leaf or structural-value gate. Does not create a new knowledge watchpoint or turn it into an execution prerequisite.",
       "files": []
     },
     {
       "id": 7,
       "prompt": "Current work discusses recipe constraints and answers the tracked step constraints model question. Ask what to do with the matching open question.",
-      "expected_output": "Uses trigger-term matching to surface the matching open-question watchpoint and asks whether to mark resolved, keep open, split, or ignore.",
+      "expected_output": "Reads the existing legacy watchpoint as non-authoritative watch context. Uses the explicitly selected native transfer before a planning update; preserves its oq identity and separately authorized note links. Does not invoke a retired knowledge writer or infer resolution intent from a match.",
       "files": []
     },
     {

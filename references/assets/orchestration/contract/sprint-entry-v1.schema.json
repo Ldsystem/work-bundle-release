@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sprint-entry-v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "workspace_id", "recorded_at", "kind", "text", "target"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"type": "string", "pattern": "^entry-[a-f0-9]{32}$"},
+    "workspace_id": {"$ref": "#/$defs/text"},
+    "recorded_at": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"},
+    "kind": {"enum": ["comment", "summary", "progress"]},
+    "text": {"$ref": "#/$defs/text"},
+    "target": {"$ref": "#/$defs/target"},
+    "sprint_id": {"type": "string", "pattern": "^sprint-[a-z0-9][a-z0-9._-]*$"},
+    "author": {
+      "type": "object", "additionalProperties": false, "required": ["role"],
+      "properties": {"role": {"enum": ["user", "agent"]}, "label": {"$ref": "#/$defs/label"}}
+    },
+    "observed_at": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+    "display_status": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "\\S"},
+    "references": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"$ref": "#/$defs/reference"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "label": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S"},
+    "identity": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "reference": {
+      "type": "object", "additionalProperties": false, "required": ["type", "id"],
+      "properties": {
+        "type": {"enum": ["agenda", "sprint", "specification", "outline-specification", "root-plan", "phase", "task"]},
+        "id": {"$ref": "#/$defs/identity"},
+        "bindings": {"type": "object", "additionalProperties": {"$ref": "#/$defs/identity"}}
+      }
+    },
+    "target": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["type"], "properties": {"type": {"const": "workspace"}}},
+        {"type": "object", "additionalProperties": false, "required": ["type", "reference"], "properties": {"type": {"const": "artifact"}, "reference": {"$ref": "#/$defs/reference"}}},
+        {"type": "object", "additionalProperties": false, "required": ["type", "outline", "stage_id"], "properties": {"type": {"const": "stage"}, "outline": {"allOf": [{"$ref": "#/$defs/reference"}, {"properties": {"type": {"const": "outline-specification"}}}]}, "stage_id": {"type": "string", "pattern": "^stage-[a-z0-9][a-z0-9-]*$"}}},
+        {"type": "object", "additionalProperties": false, "required": ["type", "key"], "properties": {"type": {"const": "activity"}, "key": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S"}, "label": {"$ref": "#/$defs/label"}}}
+      ]
+    }
+  }
+}

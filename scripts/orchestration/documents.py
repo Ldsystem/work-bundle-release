@@ -1,7 +1,7 @@
 from core import *
 from artifact_store import _scan_candidates, family_policy, load_catalog, read_artifact
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
 BINDING_FAMILIES = {"source_spec": "specification", "plan": "root-plan", "phase": "phase", "task": "task"}
 
 
@@ -181,6 +181,21 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
             if plan and plan["path"] in grouping:
                 grouping[record["path"]] = grouping[plan["path"]]
         data = record["data"]
+        if record["family"] in {"agenda", "sprint"}:
+            from planning import observe_reference
+            field = "links" if record["family"] == "agenda" else "members"
+            for index, ref in enumerate(data[field]):
+                observed = observe_reference(anchors["workspace_root"], ref)
+                details = {"index": index}
+                if "relation" in ref:
+                    details["relation"] = ref["relation"]
+                if observed["status"] == "resolved":
+                    edges.append({"source": record["path"], "target": observed["resolved"]["path"],
+                                  "field": field, **details})
+                else:
+                    unresolved.append({"code": observed["code"], "source": record["path"],
+                                       "field": field, "target_family": ref["type"],
+                                       "target_id": ref["id"], "bindings": ref.get("bindings", {}), **details})
         # Resolve explicit record references, never a newest review/result.
         refs = []
         if record["family"] == "accepted-task-result":

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://work-bundle.dev/schemas/infrastructure/sprint-settings-v1",
+  "title": "Optional sprint settings v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "enabled"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "enabled": {"type": "boolean"}
+  }
+}

@@ -28,7 +28,7 @@ from artifact_store import (
 
 CATALOG_PATH = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v11.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
 )
 FAMILY = "executor-result"
 STRUCTURAL_FIELDS = {

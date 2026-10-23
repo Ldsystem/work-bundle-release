@@ -18,6 +18,7 @@ Expose uncertainty explicitly in specifications and block planning while blockin
 
 - Inspect relevant knowledge notes and open-question watchpoints through the approved knowledge gateway when durable knowledge affects specification scope.
 - Include an `Open Questions` section in every specification.
+- Keep these specification-local questions separate from optional agenda capture. Inspect relevant agendas or legacy watch context as context without exporting questions automatically or making an agenda/sprint a planning prerequisite.
 - When relevant uncertainty exists, list each item with ID, question or uncertainty, related scope, source, blocking yes/no, required resolution, and advised options.
 - Surface unresolved material draft, proposed, conflicting, stale, missing-evidence, candidate, background, or blocked knowledge as an open question when it affects specification scope; determine blocking status from its unresolved impact.
 - Record material opposite, candidate, background, blocked, draft, proposed, conflicting, stale, or missing-evidence inputs in Open Questions when they affect the specification scope, even when they are not blocking.

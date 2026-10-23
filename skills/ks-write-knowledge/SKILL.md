@@ -63,7 +63,7 @@ Apply loaded Runtime Rules:
 - Off-switches: follow `ks-off-switches`
 - Knowledge root and path scope: follow `ks-knowledge-boundary`
 - Sensitivity exclusions: follow `ks-sensitivity-filter`
-- Open-question confirmation: follow `ks-open-question-policy`
+- Pending decisions/ideas/todos belong to `orch-manage-planning` only on authorized tracking intent; knowledge curation owns settled reusable conclusions.
 - Index completion: follow `ks-index-maintenance`
 
 Operational rules (skill-owned):
@@ -109,7 +109,6 @@ Weak approval and mixed-artifact stop conditions: follow **Write Constraints (sk
 - `ks-git-authority`: `rules/keep-summarizing/ks-git-authority.md`
 - `ks-note-state-authority`: `rules/keep-summarizing/ks-note-state-authority.md`
 - `ks-off-switches`: `rules/keep-summarizing/ks-off-switches.md`
-- `ks-open-question-policy`: `rules/keep-summarizing/ks-open-question-policy.md`
 
 Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Consume carried task-local obligations in an accepted worker packet; these Runtime Rules are procedural pointers, not a separate loading algorithm.
 

@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
 import re
 import stat
 import string
+import sys
 import tempfile
 from typing import Any, Mapping
 
@@ -27,6 +29,16 @@ _CATALOG_SCHEMA = (
 
 DIAGNOSTIC_LIMIT = 20
 ALTERNATIVE_LIMIT = 3
+
+
+def _planning_owner():
+    """Load the domain sibling for both CLI families without borrowing core."""
+    prior_path = sys.path[:]
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        return importlib.import_module("planning")
+    finally:
+        sys.path[:] = prior_path
 
 
 class ArtifactError(SystemExit):
@@ -403,11 +415,13 @@ def validate_artifact(
         raise ArtifactError(f"Invalid artifact identity for {identity_field}: expected {diagnostic['expected']}", [diagnostic])
     schema_path = _schema_path(catalog_path.resolve(), policy)
     schema = _json_mapping(schema_path)
-    checker = jsonschema.FormatChecker() if policy["name"] == "outline-specification" else None
+    checker = jsonschema.FormatChecker() if policy["name"] in {"outline-specification", "agenda", "sprint"} else None
     _raise_schema(policy, jsonschema.Draft202012Validator(schema, format_checker=checker).iter_errors(dict(data)))
     if policy["name"] == "outline-specification":
         from outlines import _structure
         _structure(data)
+    elif policy["name"] in {"agenda", "sprint"}:
+        _planning_owner().validate_structure(data)
     return _validated_bindings(
         policy, data, bindings, derive_from_data=derive_bindings
     )
@@ -532,6 +546,8 @@ def read_artifact(
     if not path.is_file():
         _fail(f"Artifact not found at canonical location: {path}")
     data, body, validated = _read_stored(catalog_path, policy, path, bindings=bindings)
+    if family in {"agenda", "sprint"}:
+        _planning_owner().validate_workspace(Path(anchors["workspace_root"]), data)
     if str(data[policy["identity"]["field"]]) != identity:
         _fail(f"Artifact identity does not match canonical location: {path}")
     result = _result(
@@ -569,6 +585,7 @@ def write_artifact(
     bindings: Mapping[str, str] | None = None,
     body: str | None = None,
     rebuild: bool = True,
+    expected_digest: str | None = None,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
     policy = family_policy(load_catalog(catalog_path), family)
@@ -591,6 +608,10 @@ def write_artifact(
     if state == "archived":
         from outlines import require_archive_allowed
         require_archive_allowed(anchors, family, data)
+    if family in {"agenda", "sprint"}:
+        if state != "active":
+            _fail("Planning authoring writes active records; archive through transition", code="planning.archived")
+        _planning_owner().validate_write(Path(anchors["workspace_root"]), data, target=path, expected_digest=expected_digest)
     atomic_write_bytes(path, content)
     try:
         intact = path.read_bytes() == content
@@ -633,6 +654,7 @@ def transition_artifact(
     # Internal preflighted group-finalizer context, not a public payload or
     # security token. Ordinary callers must leave this unset.
     group_archive_id: str | None = None,
+    expected_digest: str | None = None,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
     policy = family_policy(load_catalog(catalog_path), family)
@@ -653,6 +675,8 @@ def transition_artifact(
     if target_state == "archived":
         from outlines import require_archive_allowed
         require_archive_allowed(anchors, family, data, group_archive_id=group_archive_id)
+        if family in {"agenda", "sprint"}:
+            _planning_owner().validate_archive(Path(anchors["workspace_root"]), data, source, expected_digest)
     target = canonical_artifact_path(policy, anchors, identity=identity, state=target_state, bindings=validated)
     if target.exists():
         _fail(f"Artifact lifecycle destination collision: {target}")
@@ -734,6 +758,8 @@ def _scan_candidates(
                 if replacement is not None and candidate == replacement:
                     continue
                 bindings = validate_artifact(policy, data, catalog_path=catalog_path, derive_bindings=True)
+                if policy["name"] in {"agenda", "sprint"}:
+                    _planning_owner().validate_workspace(Path(anchors["workspace_root"]), data)
                 identity = str(data[policy["identity"]["field"]])
                 expected = canonical_artifact_path(policy, anchors, identity=identity,
                                                    state=str(state), bindings=bindings)

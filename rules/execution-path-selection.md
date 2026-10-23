@@ -19,6 +19,7 @@ Use the smallest sufficient execution path without waiting for the user to reque
 
 - Before new implementation, assess settledness, uncertainty, dependencies, ownership, validation and coordination. Agents choose the path; scripts do not score the work or make that decision.
 - Execute routine, clearly bounded work directly when its target and capable check are clear and no new plan is needed. No selection form, separate announcement or orchestration artifact is required for such work.
+- Capture agendas or authored history only for authorized tracking intent. Optional sprint grouping, availability and history do not precede or gate direct, lightweight or full execution; specification-local Open Questions retain their current scope authority.
 - Continue an existing accepted task or plan for ordinary implementation, repair and verification iterations; do not create a competing workflow.
 - Use one lightweight task plan for settled bounded work needing an execution plan. Use the full specification/plan flow when scope settlement or coordinated execution needs a specification and dependency structure beyond one bounded packet. Use an adaptive outline when future stages cannot yet be planned reliably; select each concrete stage's path independently.
 - For work needing planning or a material scope decision, state the selected path and brief reason in existing task context or a progress update. Honor an explicit user path choice; report material conflicts before proposing a different path.
