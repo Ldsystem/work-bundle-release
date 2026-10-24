@@ -425,6 +425,114 @@ def test_binding_overlap_refuses_before_ownership_registration(case):
     assert store.path.read_bytes() == before
 
 
+def serial_successor(case):
+    root = case['root']
+    task = read_artifact(CATALOG, 'task', {'workspace_root': root}, identity='task-sibling',
+        state='active', bindings={'plan': PLAN, 'phase': PHASE})['data']
+    task['depends_on'] = [TASK]
+    write_artifact(CATALOG, 'task', {'workspace_root': root}, task,
+        state='active', bindings={'plan': PLAN, 'phase': PHASE})
+    case['ew'].register_existing(Path(case['binding']['execution_path']), workspace_id='wb-test',
+        execution_id='serial-successor', repository_id='repo-main', created_for='task-sibling',
+        owner='user', runtime_root=case['runtime'])
+    return dict(control_root=root, plan_id=PLAN, task_id='task-sibling', workspace_id='wb-test',
+        execution_id='serial-successor', repository_id='repo-main', runtime_root=case['runtime'],
+        write_scope=['repo-main/src/sibling.py'])
+
+
+def accept_serial_predecessor(case, **changes):
+    data = {
+        'artifact_type': 'accepted-task-result', 'schema_version': 3, 'id': 'accepted-predecessor',
+        'plan_id': PLAN, 'task_id': TASK,
+        'authority_identity': canonical_task_authority_identity(case['root'], PLAN, TASK),
+        'started_at': ec.task_binding_started_at(case['root'], PLAN, TASK),
+        'accepted_at': cp._now_text(),
+        'product_identity': {'kind': 'worktree', 'sha256': '1' * 64}, 'product_sha256': '1' * 64,
+        'executor_result': {'id': 'result-predecessor', 'sha256': '2' * 64},
+        'implementation_review': None,
+        'validation_outcomes': [{'id': 'VAL-001', 'result': 'passed', 'summary': 'Prior task accepted.'}],
+        'unresolved_material_defects': [],
+        'knowledge_disposition': {'action': 'none', 'reason': 'No durable delta.'}, 'knowledge_action': 'none',
+        'date_created': '2026-10-24', 'last_updated': '2026-10-24', **changes,
+    }
+    return write_artifact(CATALOG, 'accepted-task-result', {'workspace_root': case['root']}, data,
+        state='active', bindings={'plan': PLAN, 'task': TASK})
+
+
+def test_serial_successor_builds_public_brief_without_changing_predecessor(case):
+    arguments = serial_successor(case)
+    accepted = accept_serial_predecessor(case)
+    binding_path = ec._binding_path(case['root'], PLAN, TASK)
+    retained = {binding_path: binding_path.read_bytes(),
+                Path(accepted['path']): Path(accepted['path']).read_bytes()}
+    ownership = copy.deepcopy(case['binding']['ownership'])
+    task_path = case['root'] / f'.work-bundle/orchestration/plan/active/{PLAN}/{PHASE}/task-sibling.task.yaml'
+    brief = ec.build_task_brief(argparse.Namespace(workspace_root=str(case['root']),
+        _resolved_root=str(case['root']), task=str(task_path), workspace_id='wb-test',
+        execution_id='serial-successor', repository_id='repo-main',
+        execution_runtime_root=str(case['runtime'])))
+    assert yaml.safe_load(brief.read_text())['task_brief']['task_id'] == 'task-sibling'
+    binding = ec.load_task_execution_binding(case['root'], PLAN, 'task-sibling')
+    assert binding['execution_path'] == case['binding']['execution_path']
+    assert cp.validate_execution_binding_ownership(
+        case['root'] / '.work-bundle/runtime/completion-provenance', ownership) == ownership
+    assert all(path.read_bytes() == before for path, before in retained.items())
+    # Acceptance is not permission to resume the old writer over its successor.
+    with pytest.raises(SystemExit, match='mutating sibling'):
+        ec.create_or_load_task_execution_binding(**{**arguments, 'task_id': TASK, 'execution_id': 'old',
+                                                   'write_scope': SCOPE})
+
+
+def test_serial_successor_prevents_exact_renewal_retry_of_predecessor(case):
+    release(case)
+    case['prepare']('fresh')
+    retry = renewal_args(case)
+    case['binding'] = ec.renew_task_execution_binding(**retry)
+    arguments = serial_successor(case)
+    accepted = accept_serial_predecessor(case)
+    ec.create_or_load_task_execution_binding(**arguments)
+    paths = [ec._binding_path(case['root'], PLAN, task) for task in (TASK, 'task-sibling')]
+    paths.append(Path(accepted['path']))
+    paths.append(cp.ManagedProvenanceStore(case['root'] / '.work-bundle/runtime/completion-provenance').path)
+    retained = {path: path.read_bytes() for path in paths}
+    with pytest.raises(SystemExit, match='mutating sibling'):
+        ec.renew_task_execution_binding(**retry)
+    assert all(path.read_bytes() == before for path, before in retained.items())
+
+
+@pytest.mark.parametrize('unsafe', [
+    'unaccepted', 'unrelated', 'stale-authority', 'old-binding', 'before-binding',
+    'repair', 'rereview', 'ambiguous', 'material-defect', 'provenance-mismatch',
+])
+def test_serial_reuse_rejects_unsafe_predecessor_before_publication(case, unsafe):
+    arguments = serial_successor(case)
+    changes = {}
+    if unsafe == 'stale-authority': changes['authority_identity'] = {'id': TASK, 'sha256': '0' * 64}
+    if unsafe == 'old-binding': changes['started_at'] = '2000-01-01T00:00:00Z'
+    if unsafe == 'before-binding': changes['accepted_at'] = '2000-01-01T00:00:00Z'
+    if unsafe == 'material-defect': changes['unresolved_material_defects'] = ['Unresolved material defect']
+    if unsafe != 'unaccepted': accept_serial_predecessor(case, **changes)
+    if unsafe == 'unrelated':
+        task = read_artifact(CATALOG, 'task', {'workspace_root': case['root']}, identity='task-sibling',
+            state='active', bindings={'plan': PLAN, 'phase': PHASE})['data']
+        task['depends_on'] = []
+        write_artifact(CATALOG, 'task', {'workspace_root': case['root']}, task,
+            state='active', bindings={'plan': PLAN, 'phase': PHASE})
+    store = cp.ManagedProvenanceStore(case['root'] / '.work-bundle/runtime/completion-provenance')
+    if unsafe in {'repair', 'rereview', 'provenance-mismatch'}:
+        owner = cp.retain_binding_owner(store, case['binding']['ownership']['binding_id'],
+            repair_owner='repair-worker', reason='Current repair')
+        if unsafe == 'rereview': owner = owner.complete_repair('repair-worker', 'review-worker')
+        if unsafe != 'provenance-mismatch':
+            ec._persist_binding({**case['binding'], 'ownership': owner.to_dict()}, case['root'])
+    if unsafe == 'ambiguous': accept_serial_predecessor(case, id='accepted-duplicate')
+    before = store.path.read_bytes()
+    with pytest.raises(SystemExit, match='mutating sibling'):
+        ec.create_or_load_task_execution_binding(**arguments)
+    assert not ec._binding_path(case['root'], PLAN, 'task-sibling').exists()
+    assert store.path.read_bytes() == before
+
+
 def test_binding_persist_failure_rolls_back_exact_uninstalled_registration(case, monkeypatch):
     case["prepare"]("sibling", "task-sibling")
     store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")

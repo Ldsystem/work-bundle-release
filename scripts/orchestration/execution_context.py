@@ -936,6 +936,65 @@ def _iter_task_bindings(control_root: Path) -> list[dict[str, Any]]:
     return bindings
 
 
+def _is_accepted_serial_predecessor(
+    control_root: Path, binding: dict[str, Any], other: dict[str, Any],
+) -> bool:
+    """Observe compact acceptance; never release or rewrite retained ownership.
+
+    Controllers stop executors before serial dispatch. Retained lifecycle
+    ownership is not itself evidence that a completed executor is still running.
+    """
+    from review_identity import canonical_task_authority_identity, load_canonical_plan_tree
+
+    if any(other.get(key) != binding.get(key) for key in ('plan_id', 'workspace_id', 'repository_id')):
+        return False
+    plan_id, task_id = str(other['plan_id']), str(other['task_id'])
+    try:
+        retained = _load_task_binding_ownership(control_root, plan_id, task_id)
+        owner = retained['ownership']
+        if (owner['state'] not in {'active', 'releasable'}
+                or owner['original_owner'] != task_id or owner['current_owner'] != task_id
+                or owner['repair_owner'] is not None or owner['rereview_owner'] is not None):
+            return False
+        _verify_binding_provenance(retained)
+        tree = load_canonical_plan_tree(control_root, plan_id, state='active')
+        tasks = tree['tasks']
+        ancestors: set[str] = set()
+        pending = list(tasks[str(binding['task_id'])]['depends_on'])
+        while pending:
+            dependency = str(pending.pop())
+            if dependency not in ancestors:
+                ancestors.add(dependency)
+                pending.extend(tasks[dependency]['depends_on'])
+        if task_id not in ancestors:
+            return False
+        anchors, bindings = {'workspace_root': control_root}, {'plan': plan_id, 'task': task_id}
+        policy = family_policy(load_catalog(PLAN_CATALOG), 'accepted-task-result')
+        directory = canonical_artifact_path(policy, anchors, identity='accepted-probe',
+            state='active', bindings=bindings).parent
+        records = []
+        for path in directory.glob('*.accepted-task-result.yaml'):
+            identity = str(read_yaml_mapping(path).get('id') or '')
+            record = read_artifact(PLAN_CATALOG, 'accepted-task-result', anchors,
+                identity=identity, state='active', bindings=bindings)
+            if Path(record['path']) != path:
+                return False
+            records.append(record['data'])
+        if len(records) != 1:
+            return False
+        accepted = records[0]
+        if (accepted.get('authority_identity') != canonical_task_authority_identity(control_root, plan_id, task_id)
+                or accepted.get('unresolved_material_defects')
+                or not accepted.get('started_at')
+                or accepted['started_at'] != task_binding_started_at(control_root, plan_id, task_id)):
+            return False
+        provenance = _completion_provenance_module()
+        return provenance._utc(accepted.get('accepted_at'), 'acceptance time') >= provenance._utc(
+            owner['history'][-1]['timestamp'], 'ownership time')
+    except (OSError, SystemExit, ValueError, KeyError, TypeError):
+        return False
+
+
 def _assert_no_overlapping_mutating_siblings(control_root: Path, binding: dict[str, Any]) -> None:
     execution_path = Path(str(binding.get("execution_path") or "")).resolve()
     for other in _iter_task_bindings(control_root):
@@ -948,7 +1007,7 @@ def _assert_no_overlapping_mutating_siblings(control_root: Path, binding: dict[s
             _completion_provenance_module().validate_execution_binding_ownership(
                 control_root / ".work-bundle/runtime/completion-provenance", other["ownership"])
             continue
-        if other.get("mutating") is True:
+        if other.get("mutating") is True and not _is_accepted_serial_predecessor(control_root, binding, other):
             raise SystemExit(
                 "workspace-blocked: mutating sibling tasks on the same execution path must isolate via prepare_worktree or serialize"
             )
@@ -1051,6 +1110,7 @@ def create_or_load_task_execution_binding(
         if Path(str(binding.get("runtime_root") or "")).resolve() != runtime_root:
             raise SystemExit("Task execution binding runtime root mismatch")
         _verify_binding_provenance(binding)
+        _assert_no_overlapping_mutating_siblings(control_root, binding)
         return binding
     loaded = _execution_workspace_module().load_state(runtime_root, workspace_id, execution_id, repository_id)
     state = loaded["execution_workspace_state"]
@@ -1219,6 +1279,7 @@ def renew_task_execution_binding(
             or current["ownership"]["state"] != "active" or current["ownership"]["current_owner"] != task_id):
             raise SystemExit("Task binding renewal retry identity mismatch")
         _verify_binding_provenance(current)
+        _assert_no_overlapping_mutating_siblings(control_root, current)
         return current
     prior = current["ownership"]
     if (current["execution_id"] != prior_execution_id
