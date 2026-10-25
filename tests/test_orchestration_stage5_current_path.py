@@ -1466,6 +1466,173 @@ def test_finalizer_archive_collision_preserves_all_active_bytes(workspace: Path)
     assert all(path.read_bytes() == content for path, content in before.items())
 
 
+def _supersede_for_archive(workspace: Path) -> None:
+    plans.cmd_set_plan_status(_args(workspace, id='plan-stage5', status='superseded', kind=None))
+
+
+def _archive_superseded(workspace: Path) -> None:
+    args = dispatcher.build_parser().parse_args([
+        'set-plan-status', '--workspace-root', str(workspace),
+        '--id', 'plan-stage5', '--status', 'archived',
+    ])
+    plans.cmd_set_plan_status(args)
+
+
+def test_superseded_archive_retains_incomplete_tree_and_all_evidence_before_spec(workspace: Path) -> None:
+    _write_finalization_case(workspace)
+    anchors = {'workspace_root': workspace}
+    accepted = read_artifact(CATALOG, 'accepted-task-result', anchors, identity='accepted-stage5',
+        state='active', bindings={'plan': 'plan-stage5', 'task': 'task-stage5'})
+    # A retired attempt need not have accepted all tasks or produced final closure.
+    final = read_artifact(CATALOG, 'final-workflow-review', anchors, identity='final-stage5',
+        state='active', bindings={'plan': 'plan-stage5'})
+    Path(final['path']).unlink()
+    original = read_artifact(CATALOG, 'executor-result', anchors, identity='result-stage5',
+        state='active', bindings={'plan': 'plan-stage5', 'task': 'task-stage5'})
+    write_artifact(CATALOG, 'executor-result', anchors, {**original['data'], 'id': 'result-unaccepted'},
+        state='superseded', bindings={'plan': 'plan-stage5', 'task': 'task-stage5'})
+    _supersede_for_archive(workspace)
+    root = workspace / '.work-bundle/orchestration'
+    before = {path.relative_to(root): path.read_bytes() for path in root.rglob('*')
+              if path.is_file() and path.suffix != '.jsonl'}
+    with pytest.raises(SystemExit, match='active plan consumes'):
+        artifact_store.transition_artifact(CATALOG, 'specification', anchors, identity='spec-stage5',
+            current_state='active', target_state='archived')
+    _archive_superseded(workspace)
+    for path, content in before.items():
+        target = root / path if path.name == 'spec-stage5.spec.md' else root.joinpath(
+            *('archived' if part in {'active', 'superseded'} else part for part in path.parts))
+        assert target.read_bytes() == content
+    assert Path(str(accepted['path']).replace('/active/', '/archived/')).read_bytes() == before[
+        Path(accepted['path']).relative_to(root)]
+    assert not list((root / 'review/final').rglob('*.yaml'))
+    _archive_superseded(workspace)  # Retention is idempotent, not new qualification.
+    artifact_store.transition_artifact(CATALOG, 'specification', anchors, identity='spec-stage5',
+        current_state='active', target_state='archived')
+    assert (root / 'spec/archived/spec-stage5.spec.md').is_file()
+
+
+@pytest.mark.parametrize('status', ['draft', 'verified'])
+def test_plan_archive_refuses_nonterminal_plan_without_moving_records(workspace: Path, status: str) -> None:
+    _write_finalization_case(workspace)
+    if status == 'draft':
+        plans.cmd_set_plan_status(_args(workspace, id='plan-stage5', status='draft', kind=None))
+    root = workspace / '.work-bundle/orchestration'
+    before = {path: path.read_bytes() for path in root.rglob('*') if path.is_file() and path.suffix != '.jsonl'}
+    with pytest.raises(SystemExit, match='superseded'):
+        _archive_superseded(workspace)
+    assert all(path.read_bytes() == content for path, content in before.items())
+
+
+def test_superseded_archive_collision_refuses_before_any_move(workspace: Path) -> None:
+    _write_finalization_case(workspace)
+    _supersede_for_archive(workspace)
+    root = workspace / '.work-bundle/orchestration'
+    source = root / 'review/implementation/active/plan-stage5/review-stage5.implementation-review.yaml'
+    target = Path(str(source).replace('/active/', '/archived/'))
+    target.parent.mkdir(parents=True)
+    target.write_bytes(source.read_bytes())
+    before = {path: path.read_bytes() for path in root.rglob('*') if path.is_file() and path.suffix != '.jsonl'}
+    with pytest.raises(SystemExit):
+        _archive_superseded(workspace)
+    assert all(path.read_bytes() == content for path, content in before.items())
+
+
+def test_superseded_archive_preserves_group_retention(workspace: Path) -> None:
+    from test_orchestration_stage_lifecycle import _outline
+    _write_finalization_case(workspace)
+    _supersede_for_archive(workspace)
+    write_artifact(CATALOG, 'outline-specification', {'workspace_root': workspace},
+                   _outline(workspace), state='active', body='# Program\n')
+    root = workspace / '.work-bundle/orchestration'
+    before = {path: path.read_bytes() for path in root.rglob('*')
+              if path.is_file() and path.suffix != '.jsonl'}
+    with pytest.raises(SystemExit, match='outline'):
+        _archive_superseded(workspace)
+    assert all(path.read_bytes() == content for path, content in before.items())
+
+
+def test_superseded_archive_refuses_foreign_repair_ownership(workspace: Path) -> None:
+    from test_orchestration_stage_lifecycle import _binding
+    _write_finalization_case(workspace)
+    owner = _binding(workspace)
+    repair = owner.record_failure('repairer', 'Current task repair')
+    plans._persist_binding({'plan_id': 'plan-stage5', 'task_id': 'task-stage5',
+                            'ownership': repair.to_dict()}, workspace)
+    _supersede_for_archive(workspace)
+    root = workspace / '.work-bundle/orchestration'
+    before = {path: path.read_bytes() for path in root.rglob('*')
+              if path.is_file() and path.suffix != '.jsonl'}
+    with pytest.raises(SystemExit, match='cannot be safely released'):
+        _archive_superseded(workspace)
+    assert all(path.read_bytes() == content for path, content in before.items())
+
+
+def test_superseded_archive_retries_remaining_members_after_partial_move(workspace: Path, monkeypatch) -> None:
+    _write_finalization_case(workspace)
+    _supersede_for_archive(workspace)
+    root = workspace / '.work-bundle/orchestration'
+    before = {path.relative_to(root): path.read_bytes() for path in root.rglob('*')
+              if path.is_file() and path.suffix != '.jsonl'}
+    original = artifact_store.transition_artifact
+    calls = 0
+
+    def fail_second(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError('Injected filesystem failure')
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(artifact_store, 'transition_artifact', fail_second)
+    with pytest.raises(SystemExit) as failure:
+        _archive_superseded(workspace)
+    assert json.loads(str(failure.value))['code'] == 'WB_FINALIZATION_PARTIAL_EFFECT'
+    monkeypatch.setattr(artifact_store, 'transition_artifact', original)
+    _archive_superseded(workspace)
+    for path, content in before.items():
+        target = root / path if path.name == 'spec-stage5.spec.md' else root.joinpath(
+            *('archived' if part == 'active' else part for part in path.parts))
+        assert target.read_bytes() == content
+
+
+def test_archived_finalizer_retry_does_not_requalify_later_source_or_spec(workspace: Path, capsys, monkeypatch) -> None:
+    _write_finalization_case(workspace)
+    anchors = {'workspace_root': workspace}
+    plan = read_artifact(CATALOG, 'root-plan', anchors, identity='plan-stage5', state='active',
+        bindings={'source_spec': 'spec-stage5'})
+    write_artifact(CATALOG, 'root-plan', anchors, {**plan['data'], 'id': 'plan-pending'},
+        state='active', bindings={'source_spec': 'spec-stage5'})
+    args = _args(workspace, plan_id='plan-stage5', final_review_id='final-stage5')
+    plans.cmd_finalize_reviewed_plan(args)
+    root = workspace / '.work-bundle/orchestration'
+    archived = {path: path.read_bytes() for path in root.rglob('*')
+                if path.is_file() and 'archived' in path.parts and path.suffix != '.jsonl'}
+    spec = read_artifact(CATALOG, 'specification', anchors, identity='spec-stage5', state='active')
+    write_artifact(CATALOG, 'specification', anchors, spec['data'], state='active',
+        body=spec['body'] + '\nLater independently governed requirements.\n')
+    (workspace / 'src/current.py').write_text('later_source = True\n')
+    spec_before = Path(spec['path']).read_bytes()
+    plans.cmd_finalize_reviewed_plan(args)
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])['archived'] == 0
+    assert Path(spec['path']).read_bytes() == spec_before
+    assert all(path.read_bytes() == content for path, content in archived.items())
+    with pytest.raises(SystemExit, match='active plan consumes'):
+        artifact_store.transition_artifact(CATALOG, 'specification', anchors, identity='spec-stage5',
+            current_state='active', target_state='archived')
+
+    # A later owner may group the still-active spec; historical closure stays put.
+    from test_orchestration_stage_lifecycle import _outline
+    write_artifact(CATALOG, 'outline-specification', anchors, _outline(workspace),
+                   state='active', body='# Later program\n')
+    import outlines
+    monkeypatch.setattr(outlines, 'resolve_workspace_root', lambda _args: workspace)
+    plans.cmd_finalize_reviewed_plan(args)
+    assert json.loads(capsys.readouterr().out)['archived'] == 0
+    assert Path(spec['path']).read_bytes() == spec_before
+    assert all(path.read_bytes() == content for path, content in archived.items())
+
+
 def test_archive_task_plan_moves_without_rewriting_and_refuses_collision(workspace: Path) -> None:
     source = workspace / ".work-bundle/runtime/dev-plans/bounded.md"
     source.parent.mkdir(parents=True)

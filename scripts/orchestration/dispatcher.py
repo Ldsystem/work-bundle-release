@@ -222,7 +222,7 @@ def build_parser() -> argparse.ArgumentParser:
     list_plans.add_argument("--status")
     list_plans.add_argument("--kind", choices=["plan", "phase", "task"])
     list_plans.set_defaults(func=cmd_list_plans)
-    set_plan = sub.add_parser("set-plan-status", parents=[parent])
+    set_plan = sub.add_parser("set-plan-status", parents=[parent], help="Set qualification, or archive an explicitly superseded standalone plan and all its evidence")
     set_plan.add_argument("--id", observation_safe=True, required=True)
     set_plan.add_argument("--status", required=True)
     set_plan.add_argument("--kind", choices=["plan", "phase", "task"])

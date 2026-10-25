@@ -67,7 +67,7 @@ next-stage continuation. Refresh closure-only fields and the exact parent
 reference through the owning writer/finalizer without reopening unaffected
 product advice. Retry consumes that settlement after old worktree cleanup.
 
-Standalone finalization retains its existing archive-ready, knowledge-return
+First standalone finalization retains its existing archive-ready, knowledge-return
 and current baseline prerequisites. Eligible temporary workspaces use their
 normal cleanup policy; delivery must not depend on retaining a disposable
 worktree as a mandatory snapshot.
@@ -80,6 +80,16 @@ archive set. Existing archives are retained; finalization/cleanup never deletes
 specifications, plans or orchestration evidence. Script-owned transitions
 preserve historical bytes and rebuild derived indexes, with no new acceptance
 record or product requalification.
+
+An explicitly superseded standalone plan uses `set-plan-status --id <plan-id>
+--status archived` to retain its complete tree and evidence, even when the
+retired attempt has incomplete acceptance and no final review. This is retention,
+not acceptance; it leaves the specification active. Archive these predecessors
+before explicitly archiving a specification; active consumers still prevent its
+movement. Grouped plans remain subject to outline retention. When both a plan
+and its supplied final review are already archived, `finalize-reviewed-plan`
+retries only exact retention and safe release: it does not compare historical
+acceptance to later source/specification changes or archive the specification.
 
 User permission to finalize authorizes scoped local source/control-plane commits
 under `rule-work-bundle-repository-boundary`. Reuse valid implementation commits;
