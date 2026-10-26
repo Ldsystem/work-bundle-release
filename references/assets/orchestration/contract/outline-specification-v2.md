@@ -19,11 +19,20 @@ outline to draft; qualification remains the controller's supplied decision.
 
 V2 adds `execution_path: null | lightweight | full` to each stage. Proposed
 rows may be unselected; selected/accepted rows require an explicit path and
-their ordinary spec. Choose the path in the existing stage rationale, not a
+their ordinary spec. Proposed future rows can reserve absent child IDs while
+the outline is qualified; selection requires the actual canonical child.
+Choose the path in the existing stage rationale, not a
 score or new approval artifact. Omitted unstarted rows may have null closure.
 
 Full closures retain `{plan_id, final_review: {id, sha256}}`. Full planning,
 review, settlement and standalone finalization retain their current procedures.
+First full settlement preserves exact accepted authority, repository baselines,
+reviewed candidate bytes, scope and binding ownership. Known reviewed
+uncommitted bytes may settle without a commit. Standalone finalization keeps
+its clean repository requirement.
+The matching final-candidate review supplies the manifest and a single supplied
+repository baseline identifies the source; missing or ambiguous mappings leave
+settlement unapplied.
 
 Lightweight uses the existing disposable development task plan and carries the
 qualified stage context. Its closure is:

@@ -201,6 +201,28 @@ Prefer `--scope` for `create-rules` and `validate-rules`: `toolkit` resolves to 
 
 Workspace utilities live under singular `<workspace-root>/script/` in the nonsource workspace container, separate from every source member, and are reusable only when declared in `script/index.yaml`; discovery never runs them. Their credential values stay solely in protected, ignored `<workspace-root>/credentials/credentials.yaml`. Toolkit helpers remain under plural `scripts/`, and credential values are never accepted by these command lines.
 
+`execution-workspace-mark-terminal` and `execution-workspace-cleanup-owned` select
+one native runtime record with `--runtime-root`, `--workspace-id`, `--execution-id`
+and `--repository-id`. Terminal observations refresh from exact current canonical
+binding ownership; cleanup requires all current owners of that checkout to be
+released. A retained completion snapshot cannot grant cleanup. Declared but
+missing or conflicting ownership evidence refuses the selected operation.
+Unbound native records remain usable when no completion owner is declared or
+found in the resolved workspace.
+With no resolved workspace and no declared completion owner, the selected native
+path, source and Git provenance supply the available ownership basis.
+
+For an explicitly selected missing checkout, use `execution-workspace-mark-terminal`
+with `--status retired --evidence <controller-disposition>`, then
+`execution-workspace-cleanup-owned` with the same selectors. Both operations
+verify owned contained paths without symlinks, source Git common identity, branch
+provenance, current ownership and absence of the target and branch from Git
+worktree registration. Cleanup removes only that runtime record and empty owned
+runtime parents; it leaves Git administrative data, branches and canonical
+history in place. Live checkout cleanup retains its clean, terminal and Git
+identity requirements. `doctor-stale --cleanup` does not select active orphans
+for retirement.
+
 `init-project`, `initialize-project`, `migrate-project`, `migrate-to-multi-repository`, `provision-member`, and `cleanup-member` are retired typed refusals because their former implementations produced or mutated metadata v3. `init-workspace` is the only current producer. Use `migrate-control-plane` for an explicit historical container upgrade or legacy single-layout conversion, including v4 single, and `migrate-registered-projects` for registry-wide migration; both publish validated v4 directly. Use `add-workspace-member` for current v4 topology changes and attach/doctor for binding repair.
 
 After an accepted local source commit, refresh device observations through `attach-workspace <workspace-root> --materialize none --dry-run`, then the authorized `--apply`. Retained historical files under `orchestration/execution-state/archived/` do not count as tracked live runtime and are neither deleted nor rewritten by refresh. Live execution state, runtime/cache and Git stores, credentials, and protected secret/environment/log filenames remain excluded. Retained history does not become current execution authority; attach publishes observed repository facts, not semantic acceptance.

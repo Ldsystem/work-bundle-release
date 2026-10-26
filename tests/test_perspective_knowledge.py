@@ -189,6 +189,45 @@ def test_doctor_and_initialization_share_custom_leaves(modules, workspace, tmp_p
     assert "invalid open-question perspective investigation:" in capsys.readouterr().out
 
 
+def test_doctor_uses_workspace_configuration_without_child_metadata(modules, workspace, tmp_path, monkeypatch, capsys):
+    root, knowledge = workspace
+    doctor = modules["doctor"]
+    toolkit = tmp_path / "toolkit"
+    toolkit.mkdir()
+    monkeypatch.setattr(doctor, "skill_root", lambda: toolkit)
+    monkeypatch.setattr(doctor, "_anchor_context", lambda **_: None)
+    args = modules["dispatcher"].build_parser().parse_args([
+        "doctor", "--project", "fixture", "--knowledge-root", str(knowledge),
+    ])
+    before = snapshot(root)
+    args.func(args)
+    assert capsys.readouterr().out.strip() == "ok"
+    assert not (knowledge / "project.yaml").exists()
+    assert snapshot(root) == before
+
+
+def test_doctor_keeps_standalone_configuration_diagnostic(modules, tmp_path, monkeypatch, capsys):
+    knowledge = tmp_path / "knowledge"
+    knowledge.mkdir()
+    toolkit = tmp_path / "toolkit"
+    toolkit.mkdir()
+    doctor = modules["doctor"]
+    monkeypatch.setattr(doctor, "skill_root", lambda: toolkit)
+    monkeypatch.setattr(doctor, "_anchor_context", lambda **_: None)
+    args = modules["dispatcher"].build_parser().parse_args([
+        "doctor", "--project", "fixture", "--knowledge-root", str(knowledge),
+    ])
+    before = snapshot(knowledge)
+    with pytest.raises(SystemExit) as error:
+        args.func(args)
+    assert error.value.code == 1
+    assert capsys.readouterr().out.strip() == "missing project.yaml"
+    assert snapshot(knowledge) == before
+    (knowledge / "project.yaml").write_text("slug: fixture\n", encoding="utf-8")
+    args.func(args)
+    assert capsys.readouterr().out.strip() == "ok"
+
+
 @pytest.mark.parametrize("bound", [True, False])
 def test_historical_records_remain_neutral_readable_and_updatable(modules, workspace, bound, capsys):
     root, knowledge = workspace

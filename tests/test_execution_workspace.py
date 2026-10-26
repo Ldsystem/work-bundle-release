@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -305,6 +306,101 @@ def test_cleanup_refuses_user_owned_and_identity_mismatch(tmp_path: Path) -> Non
     with pytest.raises(ExecutionWorkspaceError, match="WB_EXECUTION_GIT_IDENTITY_MISMATCH"):
         cleanup_owned(runtime, "workspace-1", "exec-1", "repo-1")
     assert workspace.is_dir()
+
+
+def test_selected_proven_orphan_retires_only_runtime_state(tmp_path: Path) -> None:
+    import execution_workspace as ew
+    source, runtime, prepared = prepare_fixture(tmp_path)
+    target = Path(prepared["execution_workspace_state"]["path"])
+    record = Path(prepared["state_path"])
+    sibling = runtime / "workspace-1/other/.state/repo-1.json"
+    sibling.parent.mkdir(parents=True)
+    sibling.write_text("unrelated retained runtime\n")
+    git(source, "worktree", "remove", str(target))
+    branches = git(source, "show-ref")
+    args = ["--runtime-root", str(runtime), "--workspace-id", "workspace-1",
+            "--execution-id", "exec-1", "--repository-id", "repo-1"]
+    assert ew.cmd_execution_workspace("mark-terminal", [*args, "--status", "retired",
+        "--evidence", "controller selected orphan retirement"]) == 0
+    assert ew.cmd_execution_workspace("cleanup-owned", args) == 0
+    assert not target.exists() and not record.exists()
+    assert sibling.read_text() == "unrelated retained runtime\n"
+    assert git(source, "show-ref") == branches
+
+
+@pytest.mark.parametrize("damage", ["registered", "common", "branch", "path", "git-dir", "source", "symlink"])
+def test_orphan_retirement_refuses_unproven_provenance(tmp_path: Path, damage: str) -> None:
+    source, runtime, prepared = prepare_fixture(tmp_path)
+    target = Path(prepared["execution_workspace_state"]["path"])
+    record = Path(prepared["state_path"])
+    if damage == "registered":
+        shutil.rmtree(target)
+    else:
+        git(source, "worktree", "remove", str(target))
+    document = json.loads(record.read_text())
+    if damage == "common": document["git_identity"]["git_common_dir"] = str(tmp_path / "foreign.git")
+    if damage == "branch": document["git_identity"]["branch_ref"] = "refs/heads/main"
+    if damage == "path": document["execution_workspace_state"]["path"] = str(tmp_path / "foreign")
+    if damage == "git-dir": document["git_identity"]["git_dir"] = str(source / ".git")
+    if damage == "source": document["git_identity"]["source_repository"] = str(tmp_path / "missing-source")
+    if damage == "symlink": target.symlink_to(tmp_path / "missing-target")
+    record.write_text(json.dumps(document))
+    before = record.read_bytes()
+    with pytest.raises(ExecutionWorkspaceError):
+        mark_terminal(runtime, "workspace-1", "exec-1", "repo-1",
+            lifecycle_status="retired", evidence="selected retirement")
+    assert record.read_bytes() == before
+
+
+def test_missing_checkout_requires_explicit_retired_disposition(tmp_path: Path) -> None:
+    source, runtime, prepared = prepare_fixture(tmp_path)
+    git(source, "worktree", "remove", prepared["execution_workspace_state"]["path"])
+    for status in ("integrated", "discarded"):
+        with pytest.raises(ExecutionWorkspaceError):
+            mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status=status, evidence="disposition")
+    with pytest.raises(ExecutionWorkspaceError):
+        cleanup_owned(runtime, "workspace-1", "exec-1", "repo-1")
+
+
+@pytest.mark.parametrize("change", ["registered-branch", "common", "symlink"])
+def test_orphan_cleanup_repeats_provenance_and_registration_checks(tmp_path: Path, change: str) -> None:
+    source, runtime, prepared = prepare_fixture(tmp_path)
+    target = Path(prepared["execution_workspace_state"]["path"])
+    record = Path(prepared["state_path"])
+    git(source, "worktree", "remove", str(target))
+    mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status="retired", evidence="selected retirement")
+    if change == "registered-branch":
+        git(source, "worktree", "add", str(tmp_path / "other"), "codex/exec-1")
+    elif change == "common":
+        document = json.loads(record.read_text())
+        document["git_identity"]["git_common_dir"] = str(tmp_path / "foreign.git")
+        record.write_text(json.dumps(document))
+    else:
+        target.symlink_to(tmp_path / "missing-target")
+    before = record.read_bytes()
+    with pytest.raises(ExecutionWorkspaceError):
+        cleanup_owned(runtime, "workspace-1", "exec-1", "repo-1")
+    assert record.read_bytes() == before
+
+
+@pytest.mark.parametrize("link", ["state-record", "runtime-parent"])
+def test_orphan_retirement_refuses_linked_runtime_provenance(tmp_path: Path, link: str) -> None:
+    source, runtime, prepared = prepare_fixture(tmp_path)
+    target = Path(prepared["execution_workspace_state"]["path"])
+    record = Path(prepared["state_path"])
+    git(source, "worktree", "remove", str(target))
+    before = record.read_bytes()
+    if link == "state-record":
+        actual = tmp_path / "retained-record.json"
+        record.rename(actual)
+        record.symlink_to(actual)
+    else:
+        actual = runtime / "workspace-1/retained-exec"
+        record.parent.parent.rename(actual)
+        record.parent.parent.symlink_to(actual, target_is_directory=True)
+    with pytest.raises(ExecutionWorkspaceError):
+        mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status="retired", evidence="selected retirement")
+    assert (actual if link == "state-record" else actual / ".state/repo-1.json").read_bytes() == before
 
 
 def test_existing_workspace_provenance_is_statusable_but_never_cleanup_owned(tmp_path: Path) -> None:

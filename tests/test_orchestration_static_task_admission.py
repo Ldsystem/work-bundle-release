@@ -183,6 +183,59 @@ def test_compiler_uses_task_source_obligations_not_specification_body_syntax(
     ]
 
 
+@pytest.mark.parametrize("literal", ["REQ-001A", "REQ-999", "EXC-001"])
+def test_compiler_preserves_process_and_observation_literals(
+    workspace: Path, tmp_path: Path, literal: str,
+) -> None:
+    _plan, _phase, task_path = _create_tree(workspace, tmp_path)
+    task = yaml.safe_load(task_path.read_text())
+    process = task["validation"][0]["process"]
+    process.update(argv=[literal, "--input", literal], working_directory=literal)
+    task["validation"][0].update(
+        expected=literal, acceptable_results=[literal], proves=["REQ-001A", "AC-001"]
+    )
+    task["validation"].append({"kind": "inspection", "mechanism": literal})
+
+    _, compiled = execution_context.compile_task_candidate(workspace, task_path, task)
+
+    validation = compiled["task_brief"]["validation"]
+    assert json.dumps(validation[0]["process"], sort_keys=True) == json.dumps(process, sort_keys=True)
+    assert validation[0]["expected"] == literal
+    assert validation[0]["acceptable_results"] == [literal]
+    assert validation[1]["mechanism"] == literal
+    assert validation[0]["proves"] == [
+        "REQ-001A: Preserve exact specification authority in the compiled task.",
+        "AC-001: The canonical YAML task compiles from structured plan authority.",
+    ]
+    assert not (workspace / ".work-bundle/runtime").exists()
+
+
+@pytest.mark.parametrize("external_targets", [[], [{
+    "target_id": "fixture-service", "permitted_actions": ["readiness", "run"],
+    "purpose": "Verify the declared fixture service.",
+}]])
+def test_compiler_carries_complete_task_instructions_and_external_authority(
+    workspace: Path, tmp_path: Path, external_targets: list[dict[str, object]],
+) -> None:
+    _plan, _phase, task_path = _create_tree(workspace, tmp_path)
+    task = yaml.safe_load(task_path.read_text())
+    task["steps"] = ["Inspect the exact candidate.", "REQ-001A"]
+    task["completion_criteria"] = ["Return the bounded observations.", "AC-001"]
+    task["interfaces"]["external_targets"] = external_targets
+    before = task_path.read_bytes()
+
+    _, compiled = execution_context.compile_task_candidate(workspace, task_path, task)
+
+    brief = compiled["task_brief"]
+    assert brief["steps"] == task["steps"]
+    assert brief["completion_criteria"] == task["completion_criteria"]
+    assert brief["interfaces"]["external_targets"] == external_targets
+    assert brief["interfaces"]["consumes"] == task["interfaces"]["consumes"]
+    assert brief["interfaces"]["produces"] == task["interfaces"]["produces"]
+    assert task_path.read_bytes() == before
+    assert not (workspace / ".work-bundle/runtime").exists()
+
+
 def test_static_plan_admission_rejects_unknown_dependency(
     workspace: Path, tmp_path: Path,
 ) -> None:

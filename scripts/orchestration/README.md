@@ -83,18 +83,23 @@ Result/review `--id` values follow the current catalog shapes: `result-[a-z0-9][
 ```bash
 python3 scripts/orch.py scaffold --family task-v3 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001
 python3 scripts/orch.py scaffold --family plan-v1 --source-spec-id spec-example
+python3 scripts/orch.py scaffold --family phase-v1 --plan-id plan-example --phase-id phase-new
+python3 scripts/orch.py scaffold --family implementation-review-v3 --plan-id plan-example --task-id task-example
+python3 scripts/orch.py scaffold --family implementation-review-v3 --plan-id plan-example
 python3 scripts/orch.py scaffold --family specification-v1
 python3 scripts/orch.py scaffold --family outline-specification-v1
 python3 scripts/orch.py scaffold --family final-workflow-review-v2 --plan-id plan-example
 ```
 
-The explicit supported scope is `outline-specification-v1`, `outline-specification-v2`, `specification-v1`, `plan-v1`, `phase-v2`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v3`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
+The explicit supported scope is `outline-specification-v1`, `outline-specification-v2`, `specification-v1`, `plan-v1`, `phase-v1`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v3`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
 
 The envelope separates `invocation_inputs` (options for `writer_command`), `semantic_input` (the writer's editable payload), `resolved_context` (read-only canonical reference facts and verified specification source prose), and `script_owned_fields` (fields rejected by that writer's semantic reader). Fill every `<agent-authored-...>` placeholder explicitly, including placeholders for complete arrays/objects, verdicts, and acceptance decisions. Use only the filled `semantic_input` as the writer's JSON/YAML content file. For specifications, use it as Markdown front matter with the filled `semantic_body`. Do not pass the envelope or resolved context as semantic input.
 
-The implementation-review scaffold exposes the unchanged `target` shape with editable `kind`, `base_commit`, `manifest`, and `sha256` placeholders. Supply the exact candidate target; scaffolding does not compute it or generate a product review verdict or acceptance decision.
+For implementation reviews, the scaffold resolves the current canonical `authority_identity: {id, sha256}` into both `resolved_context` and editable semantic input, and fills the known `scope` and `specification_id`. Include `--task-id` for the task authority closure; omit it for the integrated plan tree identity. These are the exact identities consumed by the review writer. Unknown or ambiguous canonical bindings refuse before output.
 
-Planning and result/review shells require an active canonical parent plan; a new plan requires an active verified `--source-spec-id`. A task also requires its existing parent `--phase-id`. Executor and accepted-result shells require an existing canonical `--task-id`; implementation-review accepts one for task review or omits it for integrated review. IDs supplied for new target artifacts are validated mechanically and may otherwise remain placeholders. Phase/task writers use `--phase-id`/`--task-id`, and their names come through `--title`. Repeat `--source-id` to resolve selected named units from the verified source specification. Unknown source IDs, conflicting/unsafe parent or target bindings, and options unsupported by the selected writer refuse before output. The command does not choose decomposition, obligation prose, qualification, review verdicts, or acceptance.
+The implementation-review scaffold exposes the unchanged `target` shape with editable `kind`, `base_commit`, `manifest`, and `sha256` placeholders. The authority identity covers canonical instructions; `target` separately identifies the reviewed source candidate. Supply the exact candidate target; scaffolding does not compute it or generate a product review verdict or acceptance decision.
+
+Planning and result/review shells require an active canonical parent plan; a new plan requires an active verified `--source-spec-id`. A task also requires its existing parent `--phase-id`. Executor and accepted-result shells require an existing canonical `--task-id`; implementation-review accepts one for task review or omits it for integrated review. IDs supplied for new target artifacts are validated mechanically and may otherwise remain placeholders. Phase/task writers use `--phase-id`/`--task-id`, and their names come through `--title`. Repeat `--source-id` to resolve selected named units from the verified source specification. Unknown source IDs, conflicting/unsafe parent or target bindings, and options unsupported by the selected writer refuse before output. Known source obligations are copied into editable task input; the agent chooses allocation, decomposition, qualification, review verdicts and acceptance. Ordinary phases use `phase-v1`; released phase-v2 schemas remain readers for stored records.
 
 ## Optional planning records
 

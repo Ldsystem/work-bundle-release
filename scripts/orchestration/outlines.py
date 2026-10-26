@@ -188,7 +188,7 @@ def validate_outline_write(anchors: Mapping[str, Path], data: Mapping[str, Any],
             _fail("Specification already has an outline association", code="outline.association-duplicate")
         spec = _located_record(root, "specification", spec_id)
         if spec is None:
-            if data["status"] != "draft" or stage["disposition"] != "proposed":
+            if stage["disposition"] != "proposed":
                 _fail("Outline specification association does not resolve in this workspace", code="outline.specification-missing")
         elif spec["data"]["project"] != data["project"]:
             _fail("Outline specification project mismatch", code="outline.project-mismatch")
@@ -510,8 +510,9 @@ def preflight_stage_bindings(root: Path, plan_id: str, *, task_ids: set[str], ac
 
 def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, Any], review: Mapping[str, Any]) -> dict[str, Any]:
     from plans import _release_plan_bindings, _raise_finalization_partial
-    from review_runtime import validate_final_workflow_chain
+    from review_runtime import validate_final_workflow_chain, _candidate_validator
     from review_identity import load_canonical_plan_tree
+    from execution_context import build_implementation_review_candidate
     root = resolve_workspace_root(args)
     data = _stage_settlement_data(association, review)
     closure = association["stage"]["closure"]
@@ -521,13 +522,48 @@ def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, An
     if closure is None:
         chain = validate_final_workflow_chain(args, review["data"], finalization=True)
         tree = chain["tree"]
-        for baseline in review["data"]["repository_finalization"]["repositories"]:
+        repositories = review["data"]["repository_finalization"]["repositories"]
+        accepted = review["data"]["stage_outcome"] == "accepted"
+        candidate = review["data"]["candidate_identity"]
+        candidate_reviews = [record["data"] for record in chain["review_records"]
+                             if record["data"]["target"]["kind"] == candidate["kind"]
+                             and record["data"]["target"]["sha256"] == candidate["sha256"]]
+        # Review targets have no repository-root field. Only a single supplied
+        # baseline establishes an unambiguous source for the exact live bytes.
+        if accepted and candidate_reviews and len(repositories) != 1:
+            _fail("Stage candidate repository association is ambiguous", code="outline.repository-candidate")
+        for baseline in repositories:
             source = Path(baseline["root"]).expanduser().resolve()
             head = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, text=True)
             dirty = subprocess.run(["git", "-C", str(source), "status", "--porcelain"], capture_output=True, text=True)
-            if (head.returncode or dirty.returncode or head.stdout.strip() != baseline["head"]
-                    or (review["data"]["stage_outcome"] == "accepted" and dirty.stdout)):
+            if head.returncode or dirty.returncode or head.stdout.strip() != baseline["head"]:
                 _fail("Stage settlement repository baseline is not exact and safely retained", code="outline.repository-baseline")
+            if not accepted:
+                continue
+            if dirty.stdout and not candidate_reviews:
+                _fail("Stage dirty repository has no exact reviewed candidate", code="outline.repository-candidate")
+            for reviewed in candidate_reviews:
+                target = reviewed["target"]
+                try:
+                    _candidate_validator().validate_current_candidate_and_independence(
+                        source, target, reviewer_agent_id=reviewed["reviewer"]["agent_id"],
+                        implementor_agent_id=reviewed["implementor_agent_id"],
+                    )
+                    if target["kind"] == "commit":
+                        current = build_implementation_review_candidate(
+                            source_root=source, kind="worktree", base_commit=target["base_commit"],
+                            changed_paths=[item["path"] for item in target["manifest"]],
+                        )
+                        if current["manifest"] != target["manifest"] or current["sha256"] != target["sha256"]:
+                            raise ValueError("Live source differs from the reviewed commit")
+                except (ValueError, SystemExit) as error:
+                    _fail(f"Stage reviewed candidate is not exact: {error}", code="outline.repository-candidate")
+                if dirty.stdout:
+                    changed = subprocess.run(["git", "-C", str(source), "diff", "--name-only", "--no-renames", "-z", "HEAD"], capture_output=True, text=True)
+                    untracked = subprocess.run(["git", "-C", str(source), "ls-files", "--others", "--exclude-standard", "-z"], capture_output=True, text=True)
+                    paths = set((changed.stdout + untracked.stdout).split("\0")) - {""}
+                    if changed.returncode or untracked.returncode or not paths.issubset({item["path"] for item in target["manifest"]}):
+                        _fail("Stage dirty repository exceeds its reviewed candidate scope", code="outline.repository-candidate")
     else:
         # Settlement is historical. Read structural task membership only; never
         # renew old acceptance/source authority just to retry resource release.

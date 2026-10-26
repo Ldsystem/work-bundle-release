@@ -1,5 +1,5 @@
 from core import *
-from core import _anchor_context
+from core import _anchor_context, _infrastructure
 from indexes import markdown_files, open_question_files, v3_note_issues
 from references import requires_reference_migration
 
@@ -10,7 +10,9 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     issues = []
     if (skill_root() / "knowledge").exists():
         issues.append("forbidden bundled runtime knowledge directory: knowledge/")
-    if not (root / "project.yaml").exists():
+    # Workspace metadata is already validated by the shared perspective resolver.
+    # Standalone historical stores still supply their own configuration.
+    if _infrastructure.find_workspace_root(root) is None and not (root / "project.yaml").exists():
         issues.append("missing project.yaml")
     ids: dict[str, str] = {}
     for path in markdown_files(root):

@@ -89,6 +89,8 @@ def workspace_path(
     )
     root = runtime_root.expanduser().resolve()
     candidate = root / parts[0] / parts[1] / parts[2]
+    if any(path.is_symlink() for path in (root / parts[0], root / parts[0] / parts[1], candidate)):
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
     if not _inside(root, candidate):
         raise ExecutionWorkspaceError("WB_EXECUTION_RUNTIME_PATH_ESCAPE")
     return candidate.resolve(strict=False)
@@ -103,6 +105,8 @@ def state_path(
     target = workspace_path(runtime_root, workspace_id, execution_id, repository_id)
     root = runtime_root.expanduser().resolve()
     candidate = target.parent / ".state" / f"{target.name}.json"
+    if candidate.parent.is_symlink() or candidate.is_symlink():
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
     if not _inside(root, candidate):
         raise ExecutionWorkspaceError("WB_EXECUTION_RUNTIME_PATH_ESCAPE")
     return candidate.resolve(strict=False)
@@ -531,6 +535,93 @@ def _validated_binding_ownership(ownership: dict[str, object]) -> dict[str, obje
         raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID") from error
 
 
+def _current_binding_owners(
+    runtime_root: Path, workspace_id: str, execution_id: str, repository_id: str,
+    state: dict[str, object], identity: dict[str, str],
+) -> list[dict[str, object]]:
+    """Resolve exact current owners; retained completion snapshots are locators only."""
+    helper = Path(__file__).resolve().parents[1] / "orchestration/execution_context.py"
+    prior_path, prior_core = sys.path[:], sys.modules.get("core")
+    cached = state.get("completion_binding_ownership")
+    if cached is not None:
+        cached = _validated_binding_ownership(cached)
+    try:
+        sys.path.insert(0, str(helper.parent))
+        spec = importlib.util.spec_from_file_location("_wb_cleanup_execution_context", helper)
+        if spec is None or spec.loader is None:
+            raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+        owner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(owner)
+        from bounded_closure import resolve_working_workspace
+        root = resolve_working_workspace(Path(identity.get("source_repository", "")), workspace_id=workspace_id)
+        if root is None:
+            if cached is not None:
+                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+            return []
+        target = workspace_path(runtime_root, workspace_id, execution_id, repository_id)
+        record = state_path(runtime_root, workspace_id, execution_id, repository_id)
+        owners = []
+        for candidate in owner._iter_task_bindings(root):
+            same_path = Path(str(candidate.get("execution_path", ""))).resolve() == target
+            same_ids = (candidate.get("workspace_id"), candidate.get("execution_id"), candidate.get("repository_id")) == (workspace_id, execution_id, repository_id)
+            same_cached = isinstance(cached, dict) and (candidate.get("ownership") or {}).get("binding_id") == cached.get("binding_id")
+            same_git = candidate.get("git_identity") == identity
+            if not (same_path or same_ids or same_cached or same_git):
+                continue
+            binding = owner._load_task_binding_ownership(root, str(candidate.get("plan_id", "")), str(candidate.get("task_id", "")))
+            if (not same_path or not same_ids
+                    or Path(str(binding["runtime_root"])).resolve() != runtime_root.resolve()
+                    or Path(str(binding["state_path"])).resolve() != record
+                    or binding["git_identity"] != identity
+                    or binding["ownership"]["original_owner"] != binding["task_id"]):
+                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+            owners.append(binding["ownership"])
+        if cached is not None and not any(item["binding_id"] == cached.get("binding_id") for item in owners):
+            raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+        return owners
+    except (SystemExit, ValueError, TypeError, KeyError, OSError, ImportError, AttributeError) as error:
+        raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID") from error
+    finally:
+        sys.path[:] = prior_path
+        if prior_core is None:
+            sys.modules.pop("core", None)
+        else:
+            sys.modules["core"] = prior_core
+
+
+def _prove_missing_owned_worktree(runtime_root: Path, state: dict[str, object], identity: dict[str, str]) -> None:
+    """Prove absence without deleting Git registrations, administrative data or refs."""
+    target = Path(str(state["path"]))
+    if any(not isinstance(identity.get(key), str) or not identity[key] for key in
+           ("source_repository", "git_common_dir", "git_dir", "head", "branch_ref")):
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
+    source = Path(identity.get("source_repository", ""))
+    selected = target
+    while selected != runtime_root and runtime_root in selected.parents:
+        if selected.is_symlink():
+            raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
+        selected = selected.parent
+    if runtime_root.is_symlink() or (target.parent / ".state").is_symlink():
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
+    if target.exists() or target.is_symlink() or not source.is_dir() or source.is_symlink():
+        raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+    if not state.get("branch") or identity.get("branch_ref") != f"refs/heads/{state['branch']}":
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
+    common = Path(_git("-C", str(source), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+    source_root = Path(_git("-C", str(source), "rev-parse", "--show-toplevel")).resolve()
+    git_dir = Path(identity.get("git_dir", ""))
+    if (source_root != source or str(common) != identity.get("git_common_dir") or git_dir.is_symlink()
+            or git_dir.parent != common / "worktrees" or not git_dir.name):
+        raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+    if not re.fullmatch(r"[0-9a-f]{40}", identity["head"]):
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
+    _git("-C", str(source), "cat-file", "-e", identity["head"] + "^{commit}")
+    _git("-C", str(source), "rev-parse", "--verify", identity["branch_ref"] + "^{commit}")
+    for entry in _worktree_entries(source):
+        if Path(entry.get("worktree", "")).resolve() == target or entry.get("branch") == identity["branch_ref"]:
+            raise ExecutionWorkspaceError("WB_EXECUTION_WORKTREE_STILL_REGISTERED")
+
+
 def retain_binding_owner(
     runtime_root: Path,
     workspace_id: str,
@@ -608,6 +699,8 @@ def cleanup_owned(
     execution_id: str,
     repository_id: str,
 ) -> dict[str, object]:
+    if runtime_root.expanduser().is_symlink():
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
     runtime_root = runtime_root.expanduser().resolve()
     record = state_path(runtime_root, workspace_id, execution_id, repository_id)
     state, identity = _read_record(record)
@@ -620,13 +713,22 @@ def cleanup_owned(
     expected_target = workspace_path(runtime_root, workspace_id, execution_id, repository_id)
     if Path(str(state.get("path", ""))).resolve() != expected_target:
         raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
-    if not _identity_matches(state, identity):
+    missing = not expected_target.exists()
+    if missing and state.get("lifecycle_status") == "retired":
+        _prove_missing_owned_worktree(runtime_root, state, identity)
+    elif not _identity_matches(state, identity):
         raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
     if state.get("lifecycle_status", "active") not in TERMINAL_LIFECYCLE_STATUSES:
         raise ExecutionWorkspaceError("WB_EXECUTION_WORKSPACE_NOT_TERMINAL")
-    completion_ownership = state.get("completion_binding_ownership")
-    if completion_ownership is not None:
-        assert_binding_released_for_cleanup(completion_ownership)
+    owners = _current_binding_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity)
+    for ownership in owners:
+        assert_binding_released_for_cleanup(ownership)
+    cached = state.get("completion_binding_ownership")
+    completion_ownership = next((item for item in owners if isinstance(cached, dict) and item["binding_id"] == cached.get("binding_id")), owners[0] if len(owners) == 1 else None)
+    if missing:
+        record.unlink()
+        _remove_empty_runtime_parents(record, runtime_root)
+        return {"status": "cleaned", "path": str(expected_target), "state_path": str(record), "removed": "runtime-state-only"}
     dirty = _git("-C", str(expected_target), "status", "--porcelain=v1", "--untracked-files=all")
     if dirty:
         raise ExecutionWorkspaceError(
@@ -659,6 +761,8 @@ def mark_terminal(
         raise ExecutionWorkspaceError("WB_EXECUTION_LIFECYCLE_STATUS_INVALID")
     if not evidence.strip():
         raise ExecutionWorkspaceError("WB_EXECUTION_TERMINAL_EVIDENCE_REQUIRED")
+    if runtime_root.expanduser().is_symlink():
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
     runtime_root = runtime_root.expanduser().resolve()
     record = state_path(runtime_root, workspace_id, execution_id, repository_id)
     state, identity = _read_record(record)
@@ -671,13 +775,26 @@ def mark_terminal(
         raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
     if identity.get("branch_ref") != f"refs/heads/{state.get('branch', '')}":
         raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
-    if not _identity_matches(state, identity):
+    missing = not expected_target.exists()
+    if missing and lifecycle_status == "retired":
+        _prove_missing_owned_worktree(runtime_root, state, identity)
+    elif not _identity_matches(state, identity):
         raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+    owners = _current_binding_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity)
+    if missing:
+        for ownership in owners:
+            assert_binding_released_for_cleanup(ownership)
+    if completion_binding_ownership is not None:
+        supplied = _validated_binding_ownership(completion_binding_ownership)
+        if supplied not in owners:
+            raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+    cached = state.get("completion_binding_ownership")
+    current = next((item for item in owners if isinstance(cached, dict) and item["binding_id"] == cached.get("binding_id")), owners[0] if len(owners) == 1 else None)
+    if current is not None:
+        state["completion_binding_ownership"] = current
     state["lifecycle_status"] = lifecycle_status
     state["terminal_evidence"] = evidence.strip()
     state["terminal_recorded_at"] = utc_now_rfc3339()
-    if completion_binding_ownership is not None:
-        state["completion_binding_ownership"] = _validated_binding_ownership(completion_binding_ownership)
     _write_state(record, state, identity)
     return {
         "status": "terminal-recorded",

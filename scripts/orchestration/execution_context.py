@@ -2042,8 +2042,7 @@ def _compile_task_brief(
             key: (
                 _compile_validation_references(value, records)
                 if key == "proves"
-                else value if key in {"id", "invariant_ids"}
-                else _resolve_reference(value, records, source_paths)
+                else value
             )
             for key, value in item.items()
         }
@@ -2067,6 +2066,8 @@ def _compile_task_brief(
             "depends_on": [str(value) for value in _as_list(task.get("depends_on"))],
             "source_ids": source_ids,
             "goal": resolved_goal,
+            "steps": list(_as_list(task.get("steps"))),
+            "completion_criteria": list(_as_list(task.get("completion_criteria"))),
             "truth_basis": truth_basis,
             "semantic_authority": semantic_authority,
             "requirements": source_by_kind["requirements"],
@@ -2074,6 +2075,7 @@ def _compile_task_brief(
             "interfaces": {
                 "consumes": _retain_source_references(_as_list(interfaces.get("consumes")), records),
                 "produces": _retain_source_references(_as_list(interfaces.get("produces")), records),
+                "external_targets": list(_as_list(interfaces.get("external_targets"))),
             },
             "files": {"read": read_files, "write": write_files, "forbidden": forbidden_files},
             "methodology": {"primary": methodology.get("primary", "direct"), "skills": skill_names},

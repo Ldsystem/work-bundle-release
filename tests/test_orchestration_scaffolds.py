@@ -15,7 +15,7 @@ from test_orchestration_writer_repair import _case
 
 
 FAMILIES = (
-    "specification-v1", "plan-v1", "phase-v2", "task-v3", "executor-result-v2",
+    "specification-v1", "plan-v1", "phase-v1", "task-v3", "executor-result-v2",
     "implementation-review-v3", "accepted-task-result-v3", "final-workflow-review-v2",
 )
 
@@ -35,7 +35,7 @@ def _argv(family: str) -> list[str]:
 
 @pytest.mark.parametrize("family, explicit_status", [
     *((family, False) for family in FAMILIES),
-    ("phase-v2", True), ("task-v3", True),
+    ("phase-v1", True), ("task-v3", True),
 ])
 def test_each_shell_is_consumed_by_its_actual_writer_after_explicit_authorship(
     workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str, explicit_status: bool,
@@ -77,6 +77,8 @@ def test_each_shell_is_consumed_by_its_actual_writer_after_explicit_authorship(
     stored = artifact_store.read_artifact(scaffolds.CATALOG, owner, {"workspace_root": workspace},
                                          identity=document["id"], state="active", bindings=bindings)
     assert stored["data"]["id"] == document["id"]
+    if owner == "phase":
+        assert stored["data"]["schema_version"] == 1
     assert Path(stored["path"]) == path
 
 
@@ -103,7 +105,7 @@ def test_task_binding_failures_have_no_output_or_filesystem_effect(
     assert before == {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
 
 
-@pytest.mark.parametrize("family", ["phase-v2", "task-v3"])
+@pytest.mark.parametrize("family", ["phase-v1", "task-v3"])
 @pytest.mark.parametrize("status", ["draft", "verified", "blocked"])
 def test_phase_and_task_statuses_rejected_by_writers_refuse_before_output(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
@@ -146,6 +148,7 @@ def test_scaffold_does_not_choose_verdicts_or_acceptance(
 @pytest.mark.parametrize("family, options, message", [
     ("plan-v1", ["--source-spec-id", "spec-missing"], "not found"),
     ("executor-result-v2", ["--task-id", "task-missing"], "Unknown canonical task"),
+    ("implementation-review-v3", ["--task-id", "task-missing"], "Unknown canonical task"),
     ("executor-result-v2", ["--phase-id", "phase-mismatch"], "does not match"),
     ("implementation-review-v3", ["--source-root", "/missing-scaffold-source"], "existing repository"),
     ("final-workflow-review-v2", ["--task-id", "task-stage5"], "Unsupported scaffold invocation"),
@@ -180,7 +183,10 @@ def test_resolution_reuses_source_projection_for_authority_aliases_and_multiline
     context = shell["resolved_context"]["source_ids"]
     assert context[0]["semantic"] == "An accepted authority constraint."
     assert context[1]["semantic"] == "API-020: A named unit. Continued accepted meaning."
-    assert all(item["semantic"] == "<agent-authored-obligation>" for item in shell["semantic_input"]["source_obligations"])
+    assert shell["semantic_input"]["source_obligations"] == [
+        {"source_id": "AUTH-001", "semantic": "An accepted authority constraint."},
+        {"source_id": "API-020", "semantic": "API-020: A named unit. Continued accepted meaning."},
+    ]
 
 
 def test_review_scaffold_exposes_target_contract_without_computing_candidate_or_verdict(
@@ -216,11 +222,83 @@ def test_integrated_review_and_executor_shells_use_current_bindings(
         "scaffold", "--family", "implementation-review-v3", "--plan-id", "plan-stage5",
     ]))
     assert "task_id" not in integrated["invocation_inputs"]
-    assert integrated["semantic_input"]["scope"] == "<agent-authored-scope>"
+    assert integrated["semantic_input"]["scope"] == "integrated"
     executor = scaffolds.build_scaffold(dispatcher.build_parser().parse_args(
         _argv("executor-result-v2") + ["--task-id", "task-peer"]
     ))
     assert executor["invocation_inputs"]["phase_id"] == "phase-stage5"
+
+
+@pytest.mark.parametrize("task_id", [None, "task-stage5"])
+def test_review_scaffold_publishes_exact_read_only_writer_authority(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    task_id: str | None,
+) -> None:
+    import review_identity
+    import review_runtime
+    _write_stage5_plan_tree(workspace)
+    monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
+    monkeypatch.setattr(review_runtime, "_workspace", lambda _args: workspace)
+    argv = ["scaffold", "--family", "implementation-review-v3", "--plan-id", "plan-stage5"]
+    if task_id:
+        argv += ["--task-id", task_id]
+    args = dispatcher.build_parser().parse_args(argv)
+    before = {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
+
+    args.func(args)
+
+    output = json.loads(capsys.readouterr().out)
+    identity = (review_identity.canonical_task_authority_identity(workspace, "plan-stage5", task_id)
+                if task_id else review_identity.canonical_plan_tree_identity(workspace, "plan-stage5"))
+    assert output["resolved_context"]["authority_identity"] == identity
+    semantic = output["semantic_input"]
+    assert semantic["authority_identity"] == identity
+    assert semantic["specification_id"] == "spec-stage5"
+    assert semantic["scope"] == ("task" if task_id else "integrated")
+    review_runtime._validate_review_authority(args, semantic)
+    assert semantic["target"]["sha256"] == "<agent-authored-sha256>"
+    assert before == {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
+
+
+def test_review_scaffold_refuses_ambiguous_task_authority_before_output(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _write_stage5_plan_tree(workspace)
+    phase = artifact_store.read_artifact(scaffolds.CATALOG, "phase", {"workspace_root": workspace},
+                                         identity="phase-stage5", state="active", bindings={"plan": "plan-stage5"})
+    data = phase["data"]
+    data["task_index"].append(dict(data["task_index"][0]))
+    artifact_store.write_artifact(scaffolds.CATALOG, "phase", {"workspace_root": workspace},
+                                  data, state="active", bindings={"plan": "plan-stage5"})
+    monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
+    before = {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
+    args = dispatcher.build_parser().parse_args(_argv("implementation-review-v3"))
+    with pytest.raises(SystemExit, match="unique canonical task index"):
+        args.func(args)
+    assert capsys.readouterr().out == ""
+    assert before == {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
+
+
+def test_ordinary_phase_scaffold_preserves_released_phase_v2_reads(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from review_identity import load_canonical_plan_tree
+    _write_stage5_plan_tree(workspace)
+    phase = artifact_store.read_artifact(scaffolds.CATALOG, "phase", {"workspace_root": workspace},
+                                         identity="phase-stage5", state="active", bindings={"plan": "plan-stage5"})
+    historical = {**phase["data"], "schema_version": 2, "delivery": {
+        "mode": "final", "task_id": None, "snapshot": None, "bridges": {}, "test_catalog": [],
+    }}
+    stored = artifact_store.write_artifact(scaffolds.CATALOG, "phase", {"workspace_root": workspace},
+                                           historical, state="active", bindings={"plan": "plan-stage5"})
+    monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
+    before = Path(stored["path"]).read_bytes()
+
+    shell = scaffolds.build_scaffold(dispatcher.build_parser().parse_args(_argv("phase-v1")))
+
+    assert shell["writer_command"] == "write-phase"
+    assert load_canonical_plan_tree(workspace, "plan-stage5")["phases"]["phase-stage5"] == historical
+    assert Path(stored["path"]).read_bytes() == before
 
 
 @pytest.mark.parametrize("family", FAMILIES)
@@ -262,25 +340,36 @@ def test_unverified_source_and_future_schema_refuse_before_output(
     assert capsys.readouterr().out == ""
 
 
-def test_task_scaffold_resolves_source_without_authoring_obligation(
+@pytest.mark.parametrize("definition, semantic", [
+    ("## API-021: A heading unit.\n\nContinued heading meaning.\n", "API-021: A heading unit. Continued heading meaning."),
+    ("- **API-021:** A bullet unit.\n  Continued bullet meaning.\n", "API-021: A bullet unit. Continued bullet meaning."),
+    ("| **API-021** | A table unit. |\n", "API-021: A table unit. |"),
+])
+def test_task_scaffold_populates_known_source_obligations(
     workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    definition: str, semantic: str,
 ) -> None:
     _write_stage5_plan_tree(workspace)
+    source = artifact_store.read_artifact(scaffolds.CATALOG, "specification", {"workspace_root": workspace},
+                                         identity="spec-stage5", state="active")
+    artifact_store.write_artifact(scaffolds.CATALOG, "specification", {"workspace_root": workspace},
+                                  source["data"], state="active", body=source["body"] + "\n" + definition)
     args = dispatcher.build_parser().parse_args([
         "scaffold", "--family", "task-v3", "--workspace-root", str(workspace),
         "--plan-id", "plan-stage5", "--phase-id", "phase-stage5",
-        "--task-id", "task-new", "--source-id", "REQ-009",
+        "--task-id", "task-new", "--source-id", "API-021",
     ])
-    import scaffolds
     monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
     before = {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
     args.func(args)
     output = json.loads(capsys.readouterr().out)
-    assert output["semantic_input"]["source_ids"] == ["REQ-009"]
+    assert output["semantic_input"]["source_ids"] == ["API-021"]
     assert output["semantic_input"]["source_obligations"] == [
-        {"source_id": "REQ-009", "semantic": "<agent-authored-obligation>"}
+        {"source_id": "API-021", "semantic": semantic}
     ]
-    assert "Complete Stage 5 finalization" in output["resolved_context"]["source_ids"][0]["semantic"]
+    assert output["resolved_context"]["source_ids"][0]["semantic"] == semantic
+    from review_identity import source_obligation_records
+    assert source_obligation_records(output["semantic_input"]) == {"API-021": semantic}
     assert set(output["semantic_input"]).isdisjoint(output["script_owned_fields"])
     assert before == {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
 
