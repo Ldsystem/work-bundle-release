@@ -430,7 +430,7 @@
     {
       "id": 78,
       "prompt": "Create a specification for a greenfield isolated utility after a bounded current-state scan finds no material upstream, downstream, validation, or dirty-work relations.",
-      "expected_output": "Records impact_decisions none_relevant with the searched boundary, reason, and stopping_reason, then permits verification without inventing legacy impact.",
+      "expected_output": "Keeps a brief searched boundary and stopping reason in existing Source Context, then permits qualification without inventing relations or requiring an empty impact-decision record.",
       "files": []
     },
     {
@@ -454,7 +454,7 @@
     {
       "id": 82,
       "prompt": "Create a specification for a user-visible request with no evidenced adjacent improvement after one compact evidence-routed pass.",
-      "expected_output": "Records excellence_applicability as no_material_opportunity with a non-empty evidence-backed reason and an empty proposal list; it does not manufacture a recommendation merely because the request is user-visible.",
+      "expected_output": "Does not manufacture an opportunity, recommendation, empty proposal list or no-op applicability report. Completes the existing specification assessment with current required scope intact.",
       "files": []
     },
     {
@@ -472,13 +472,13 @@
     {
       "id": 85,
       "prompt": "The user accepts an evidence-backed excellence proposal during Design Interrogation.",
-      "expected_output": "Requires the accepted proposal to project through stable authoritative requirement, constraint, interface, acceptance-criterion, or validation-target IDs before verification and planning.",
+      "expected_output": "Expresses the accepted improvement in stable authoritative requirement, constraint, interface, acceptance-criterion or validation-target IDs before planning, with a concise traceable reference to its accepted decision. A separate projects_to mapping is optional when existing text or a table already makes the connection explicit.",
       "files": []
     },
     {
       "id": 86,
       "prompt": "An agent runs a universal product-quality checklist covering GUI, architecture, performance, and accessibility for a narrow backend repair with no material evidence for those dimensions.",
-      "expected_output": "Rejects the universal product-quality checklist, selects dimensions only from task evidence and change shape, and records no_material_opportunity when no material adjacent improvement exists.",
+      "expected_output": "Selects only evidence-relevant dimensions, omits non-material opportunities, and retains necessary requirements without demanding a universal checklist or no-op applicability report.",
       "files": []
     },
     {
@@ -719,6 +719,42 @@
       "id": "CG-DENIED-PREPARE",
       "prompt": "Supported source is visible in an unowned or frozen root, or the task only concerns Markdown/YAML file tracking. A suggestion says initialize everything to satisfy graph discipline.",
       "expected_output": "Does not create an index outside authorized supported programming/source-template scope, recursively index a workspace/config root, or install tools. Reports the concrete denied/unsupported/unverified reason and uses the bounded permitted evidence. Existing relevant available graph context is used honestly where applicable.",
+      "files": []
+    },
+    {
+      "id": 94,
+      "prompt": "A verified specification already received independent advice. Its native writer republishes it as draft after fixing Markdown indentation and a source-link spelling; exact obligation IDs, meaning, accepted decisions, interfaces, scope, validation and execution policy are unchanged. What is needed before planning?",
+      "expected_output": "The controller compares the exact current candidate and evidence with the previously assessed authority, records a brief qualification-neutral assessment in existing context, and may requalify through set-spec-status using still-applicable advice. No new review invocation, stale-record rebinding or acceptance rewrite follows from the draft reset alone.",
+      "files": []
+    },
+    {
+      "id": 95,
+      "prompt": "A reviewed specification adds a missing authorization requirement for one interface. The other two independent interfaces and their accepted obligations are unchanged. What should its repair review cover?",
+      "expected_output": "Return the active repair to draft through write-spec; obtain distinct advisory review of the complete affected authority closure: the corrected interface, relevant purpose and accepted decisions, requirements/constraints/acceptance/validation and impacted consumers. Review is not textual-delta-only; retain applicable advice and historical acceptance for unaffected interfaces. The controller assesses sufficiency and qualification.",
+      "files": []
+    },
+    {
+      "id": 96,
+      "prompt": "A specification amendment changes a global retention decision that governs every interface. An agent proposes reviewing only the one sentence edited.",
+      "expected_output": "Expand independent advisory assessment to the complete specification authority governed by that decision, including requirements, interfaces, acceptance and validation. Preserve history but do not reuse advice whose assumptions changed; controller qualification remains required.",
+      "files": []
+    },
+    {
+      "id": 97,
+      "prompt": "An agent calls a correction editorial, but its new wording changes a retry from optional to mandatory and introduces an expensive acceptance check.",
+      "expected_output": "Treat the actual new obligation and validation cost as material regardless of the editorial label. Route the complete affected authority to distinct advice and controller qualification; reuse does not excuse changed meaning or silently make the optional check mandatory.",
+      "files": []
+    },
+    {
+      "id": 98,
+      "prompt": "A specification uses a short table linking a downstream archive consumer and its compatibility obligation to REQ-003 and AC-003. The evidence, inclusion rationale and scope are clear, but there is no impact_decisions YAML or excellence_applicability section.",
+      "expected_output": "Assess substantive coverage and traceability directly. The table is sufficient if it resolves the material relation and stable obligations; missing duplicate YAML/no-op sections is not a finding. Do not add forms or a script verdict.",
+      "files": []
+    },
+    {
+      "id": 99,
+      "prompt": "A new specification has a sensible compact impact paragraph and no optional proposals. The controller thinks its own convergence pass is enough to mark it verified.",
+      "expected_output": "Keep initial distinct advisory review of the complete current specification against user purpose, accepted authority and workspace evidence. Compact authoring changes representation cost, not the independent advice requirement; controller acceptance and existing native qualification remain separate.",
       "files": []
     }
   ],

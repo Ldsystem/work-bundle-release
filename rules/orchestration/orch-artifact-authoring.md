@@ -97,7 +97,7 @@ Contract loading by artifact type:
 - Confirm registered families use the shared structural owner, unregistered families have not gained placeholder authority, and any search is both declared and followed by canonical structural validation.
 - Self-check that actual creation or active repair used the canonical family writer or focused amendment, and that any applied target/stale sibling projection was reported separately with writer-based repair guidance.
 - Confirm plan semantic qualification came from the controller/orchestrator's assessment of distinct-agent advice on specification coverage, ownership, dependencies, validation, authority, scope, and executability; neither the reviewer recommendation nor structural checks and supporting ceremony issued the qualification automatically.
-- Confirm repaired artifacts retained their canonical identities, the complete affected authority closure—not merely its textual delta—received independent review, unaffected qualified regions were preserved, and the controller/orchestrator assessed that advice before qualification.
+- Confirm material repairs retained their canonical identities, the complete affected authority closure—not merely its textual delta—received independent advice, and the controller assessed it while preserving unaffected qualification. For qualification-neutral specification updates, follow the specification procedure's current-candidate comparison and explicit requalification; scripts do not decide equivalence.
 
 ## On Violation
 

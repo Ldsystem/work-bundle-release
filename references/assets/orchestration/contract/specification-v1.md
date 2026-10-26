@@ -25,7 +25,9 @@ The immutable `specification-v1` schema owns this structural front matter. The a
 
 Every displayed front-matter key is required, including `last_updated`, `version`, `tags` and `execution_workspace`. Empty `tags`, `source_knowledge` and `related_handoffs` arrays are valid. A stage specification uses this same contract unchanged; its sole outline association is the outline row's `specification_id`, not child metadata. Load `outline-specification-v1.md` only for grouped authoring.
 
-`write-spec` updates an existing active specification at its canonical identity and returns repaired content to `draft`. Allocate a new identity only for a genuinely distinct specification, not for an intermediate review revision. A distinct reviewer then advises on the complete current specification against the original purpose, accepted authority, and workspace evidence. The controller/orchestrator assesses that advice and owns qualification; review of only the changed passages and an inherited earlier opinion are insufficient.
+`write-spec` updates an existing active specification at its canonical identity and conservatively returns content updates to `draft`. Allocate a new identity only for a genuinely distinct specification. Initial qualification requires distinct advisory review of the complete current specification against user purpose, accepted authority and workspace evidence; the controller owns qualification.
+
+For material repairs, the controller identifies the complete affected authority closure: corrected obligations, applicable purpose/decisions, interfaces, acceptance/validation and affected consumers. Distinct advice assesses that closure, not merely changed passages. Global changes require complete-specification coverage; unaffected advice and historical acceptance remain valid. For editorial/mechanical updates or recording unchanged accepted content, the controller may reuse applicable advice after comparing the exact current candidate and relevant evidence with the assessed authority. Record a brief impact/reuse rationale in existing context; uncertainty requires affected-closure advice. Then explicitly requalify through `set-spec-status` when supported. Scripts do not decide semantic equivalence, and a draft reset alone does not require another review. Old reviews, freshness bindings and historical acceptance are not rewritten.
 
 Archive location is separate from qualification and implementation outcome. The controller declares closure; direct `set-spec-status --id <id> --status archived` requires `verified` or `superseded` and no active consumer. A draft refuses with guidance to settle disposition first, without choosing it. Full/group finalizers retain their existing explicit closure and may preserve incomplete descendants. For a later explicit retirement decision, `set-spec-status --id <id> --status superseded` also works at the archived location: only status and `last_updated` change, the body and other field values remain intact, and the existing index is rebuilt. Retry is idempotent; index failure reports the applied metadata effect separately. Archived content authoring, requalification and reopening remain forbidden; historical acceptance is not rewritten or replayed.
 
@@ -91,57 +93,17 @@ When material non-authority evidence appears, record agent-owned polarity and ma
 
 ### 4.2 Impact Decisions
 
-Before verification, record one bounded current-state evidence basis covering the requested surface, material upstream dependencies or producers, downstream consumers, validation/test surfaces, and relevant dirty work.
+Before verification, establish one bounded current-state impact basis covering the requested surface, material producers/dependencies, consumers, validation and relevant dirty work. A relation is material only when its disposition could change an obligation, interface, user-visible/contractual outcome, architectural boundary, quality/validation target or scope.
 
-```yaml
-impact_decisions:
-  basis:
-    requested_surface: [path-or-symbol]
-    current_state_sources: [evidence-ref]
-    dirty_work: clean | related | unrelated
-    stopping_reason: string
-  relations:
-    - id: IMP-001
-      relation: string
-      direction: upstream | downstream | validation | cross-cutting
-      materiality: string
-      disposition: accepted | excluded | blocking
-      evidence: [evidence-ref]
-      projects_to: [REQ-001, AC-001]
-      reason: string
-  none_relevant:
-    value: false
-    searched_boundary: string
-    reason: string
-```
+Resolve each material relation in existing Source Context, requirements or a compact table: include its effect in stable authoritative obligation IDs, exclude it with evidence and reason, or raise a blocking Open Question. User omission alone is not an exclusion reason. A concise reference to the applicable requirement or criterion is sufficient; separate relation IDs, YAML `impact_decisions` and `projects_to` maps are optional representations, not extra obligations. Existing records need no conversion.
 
-Treat a relation as material only when its disposition could change a requirement, constraint, acceptance criterion, user-observable or contractual outcome, architectural boundary, measurable quality target, validation target, or declared boundary. Every material relation has exactly one `accepted | excluded | blocking` disposition. `projects_to` is required for accepted relations and must name stable requirements, constraints, interfaces, acceptance criteria, or validation targets. Excluded relations require evidence and a concise reason; "the user did not mention it" is not sufficient. Blocking relations create blocking Open Questions and keep the quality gate blocked.
-
-Use `none_relevant` only after a bounded scan finds no material relation and records its searched boundary, reason, and `stopping_reason`. Stop when further exploration could change none of those surfaces and record the reason. Escalate to targeted Git history, prior work artifacts, execution evidence, or durable knowledge only for contradictory current-state evidence, unresolved ownership, material regression/causality, or a suspected governing legacy decision; do not require full-history archaeology or broad knowledge retrieval by default.
+Keep a brief searched boundary and stopping reason in existing context, even when no material relation is found; do not create an empty relation inventory. Stop when more exploration cannot change those surfaces. Use targeted history or additional knowledge only for contradictory evidence, unresolved ownership, material regression/causality or a suspected governing legacy decision.
 
 ### 4.3 Excellence Applicability
 
-Within Design Interrogation, run one compact pass that selects product-excellence dimensions from the task evidence and change shape rather than a universal checklist. Surface an option only when accepting or rejecting it could change a requirement, constraint, acceptance criterion, user-observable or contractual outcome, architectural boundary, measurable quality target, validation target, or declared boundary. Record exactly one result:
+Consider evidenced improvements during ordinary design. Surface only options that could materially change the authority surfaces above. Keep enough evidence, user value, cost/risk and disposition to explain each surfaced decision in existing context; prose or a table is sufficient. Unanswered options remain deferred. Accepted options must become stable authoritative obligations with a clear connection to the decision. Unaccepted proposals remain traceable but cannot enter plans, executor briefs or acceptance obligations; proposal IDs such as `EXC-*` are not executable authority.
 
-```yaml
-excellence_applicability:
-  result: no_material_opportunity | material_opportunities
-  reason: string
-  proposals:
-    - id: EXC-001
-      dimensions: [usability, architecture]
-      user_value: string
-      evidence: [evidence-ref]
-      cost: low | medium | high
-      risk: string
-      recommendation: string
-      disposition: accepted | rejected | deferred | not_material
-      projects_to: [REQ-001, AC-001]
-```
-
-Use `no_material_opportunity` only with a non-empty evidence-backed reason and an empty proposal list. `material_opportunities` requires one or more proposals. Each proposal explains user value, evidence, cost, risk, recommendation, and disposition in plain language; unanswered proposals become deferred. Only accepted proposals may project through stable `projects_to` IDs into authoritative requirements, constraints, interfaces, acceptance criteria, or validation targets. Rejected, deferred, and not-material proposals remain traceable but are excluded from planning, executor briefs, and acceptance obligations.
-
-Do not add a lifecycle stage, force a recommendation, or use a universal product-quality checklist. Stop after one compact pass when further exploration could change none of those surfaces, record the reason, and ensure every surfaced proposal has a disposition. A related-but-non-material idea is omitted or recorded `not_material`; it is not promoted merely because it is adjacent. Optional proposals do not block verification unless accepted without complete authoritative projection or they expose an unresolved safety or authority conflict governed by existing open-question rules. Agent judgment owns opportunity materiality and recommendation quality; structural validation does not.
+Omit non-material ideas. When no material opportunity exists, omit the applicability report, empty section or no-op result. Existing structured proposals remain readable without conversion. Do not add a universal checklist, separate exploration/review round or lifecycle stage. Optional proposals do not block, except where an unresolved safety/authority conflict independently requires resolution under Open Questions. Agents judge materiality and sufficiency; scripts do not.
 
 ## 5. Requirements, Constraints & Guidelines
 
@@ -282,7 +244,7 @@ Do not instruct specification authors or executors to write durable knowledge di
 - The source context records neutral cross-stage retrieval anchors or a retrieval gap, and any named retrieval policy is used only for classification/output grouping.
 - The specification carries accepted authority context forward so downstream planning and execution do not need to read `.work-bundle/knowledge/`.
 - The specification records metadata-v4 portable topology, device-local branch/HEAD observations, live branch/HEAD, accepted-baseline status, and CodeGraph no-index fallback when applicable.
-- A distinct reviewer directly compares the concrete specification with the user purpose, accepted authority, workspace evidence, requirements, constraints, interfaces, acceptance criteria, validation targets, material conflicts, open questions, and scope.
+- Initial qualification receives distinct advice on the complete specification; material repairs receive complete affected-authority assessment. The controller compares qualification-neutral updates with prior assessed authority before reusing advice and requalifying. Required evidence and freshness bindings remain current.
 - Supporting evidence, tests, doctors, indexes, handoffs, receipts, and knowledge state provide evidence but do not issue the semantic verdict.
 - The specification does not encode artifact-version counting as post-execution review policy; any residual forced-closure specification preserves unresolved claims without reopening product work.
 - WorkBundle project specifications record related active defects and expected review closure when applicable.
@@ -307,7 +269,8 @@ Semantic convergence lenses:
 - authority and evidence support
 - requirement, constraint, and open-question consistency
 - impact radius
-- impact-decision view, including disposition and `projects_to` agreement
+- material impact decisions and traceability to stable obligations
+- surfaced options' dispositions and exclusion from authority until accepted, when present
 - Knowledge Base Update disposition
 - execution-workspace policy when applicable
 
@@ -319,7 +282,7 @@ semantic_loop:
     - missing or contradictory item
 ```
 
-Use `dev-semantic-convergence`: repair only discovered defects and view again. An unchanged view converges; a blocking question keeps the quality gate `blocked`.
+Use `dev-semantic-convergence` on existing content: repair only discovered defects and view again. An unchanged view converges; a blocking question keeps the quality gate `blocked`. Lenses do not require separate reports, empty sections or duplicate decision maps.
 
 ## 16. Related Specifications / Further Reading
 

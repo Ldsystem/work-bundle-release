@@ -27,9 +27,9 @@ Settled active work can be amended at its existing ordinary spec/plan identities
 2. Run project metadata preflight. Record each target repository, expected and actual branch/commit, cleanliness trust, and CodeGraph index or `no-index` state. Repository blockers limit source inspection but do not stop bounded knowledge-gateway classification when it remains accessible.
 3. Through `ks-what-is-helpful`, discover with polarity-neutral and stage/perspective/status-neutral query anchors. `implementation_spec` is classification and output-grouping intent, not a discovery-stage lifecycle filter.
 4. Classify results as authority, candidate, background, or blocked. Only authority shapes requirements and only accepted authority enters front-matter `source_knowledge` as `path` plus the already-reconciled `constraint`; keep candidate, background, blocked, superseded, supporting, opposing, constraining, unresolved/open-question, obsolete, and irrelevant-with-reason evidence in Source Context when material. Downstream planning allocates `AUTH-NNN` aliases from the accepted list so execution does not require `.work-bundle/knowledge/` reads or expose knowledge paths.
-5. Build one bounded current-state impact basis from the requested surface, material upstream dependencies or producers, downstream consumers, validation/test surfaces, and relevant dirty work. Treat a relation as material only when its disposition could change a requirement, constraint, acceptance criterion, user-observable or contractual outcome, architectural boundary, measurable quality target, validation target, or declared boundary. Record `impact_decisions` and give each material relation exactly one disposition: `accepted | excluded | blocking`. An accepted relation must use `projects_to` to name stable requirement, constraint, interface, acceptance-criterion, or validation-target IDs. An excluded relation requires evidence and a reason stronger than user omission. A blocking relation creates a blocking open question. When no material relation exists, record `none_relevant` with the searched boundary, reason, and `stopping_reason`.
+5. Build one bounded impact basis from the requested surface, material producers/dependencies, consumers, validation and relevant dirty work. A relation is material when its disposition could change an obligation, interface, outcome, architectural boundary, quality/validation target or scope. In existing Source Context or the relevant requirement, concisely resolve each material relation as included, excluded with evidence, or blocking through Open Questions. Connect included effects to stable obligation IDs; prose or a table is sufficient, without separate relation IDs, YAML or a duplicate projection map. User omission alone does not justify exclusion. Keep a brief searched boundary and stopping reason; do not inventory irrelevant relations.
 6. Stop when further exploration could change none of those surfaces and record the reason. Escalate to targeted Git history, prior work artifacts, execution evidence, or durable knowledge only when current-state evidence is contradictory, ownership is unresolved, regression or causality is material, or a governing legacy decision is suspected. Do not require full-history archaeology or broad knowledge retrieval by default. For WorkBundle scope, include related active defects by ID, severity, deviation, scope, required resolution, and expected review closure. Exact-current-work conflicts may remain specification-owned.
-7. Within Design Interrogation, run one compact, evidence-routed product-excellence applicability pass. Record exactly one `excellence_applicability` result: `no_material_opportunity` with a non-empty reason, or `material_opportunities` with one or more proposals. Select dimensions from the task evidence and change shape rather than a universal checklist. Surface an option only when accepting or rejecting it could change a requirement, constraint, acceptance criterion, user-observable or contractual outcome, architectural boundary, measurable quality target, validation target, or declared boundary. Each proposal records user value, evidence, cost, risk, recommendation, and one disposition: `accepted | rejected | deferred | not_material`; unanswered proposals become deferred. Only accepted proposals may project through stable `projects_to` IDs into authoritative requirements, constraints, interfaces, acceptance criteria, or validation targets. Keep all other proposals traceable but excluded from planning, executor briefs, and acceptance obligations. Stop after one compact pass when further exploration could change none of those surfaces, record the reason, and ensure every surfaced proposal has a disposition. Optional proposals do not block unless accepted without complete projection or they expose an unresolved safety or authority conflict governed by existing open-question rules.
+7. Consider evidence-backed improvements while resolving the design; surface only options that could materially change those same authority surfaces. For a surfaced option, retain enough evidence, user value, cost/risk and disposition to explain the decision in existing context. Unanswered options remain deferred; only accepted options become stable authoritative obligations. Unaccepted proposals stay outside plans, executor briefs and acceptance. Omit non-material ideas; no opportunity means no separate applicability/no-op report. Do not add a universal excellence checklist or exploration round. An unresolved safety/authority conflict still follows Open Questions.
 8. Ask Design Interrogation questions only for unresolved intent that changes requirements, architecture, workflow, API, persistence, validation, execution safety, or user purpose. Evidence class alone does not make an open question blocking.
 9. Normalize stable IDs, requirements, constraints, interfaces, acceptance criteria, decisions, open questions, and Knowledge Base Update disposition.
 10. Decide execution-workspace policy without provisioning it:
@@ -51,7 +51,7 @@ Apply `orch-artifact-authoring` for creation and malformed-active repair. Do not
 
 ## Independent semantic review
 
-Before marking the specification `verified`, give the exact candidate, original user purpose, accepted authority, and current workspace evidence to a distinct reviewer agent. The reviewer provides an advisory assessment of whether the specification:
+For initial qualification, give the exact candidate, original user purpose, accepted authority, and current workspace evidence to a distinct reviewer agent. The reviewer provides an advisory assessment of whether the specification:
 
 - matches the user purpose and accepted authority;
 - covers all requirements, constraints, interfaces, acceptance criteria, validation targets, and open questions;
@@ -59,7 +59,11 @@ Before marking the specification `verified`, give the exact candidate, original 
 - uses the current specification family and workspace-root anchor; and
 - stays within scope without absorbing later implementation stages.
 
-The controller/orchestrator assesses that advice and owns qualification, repair routing, blocking, and continuation; reviewer advice is neither an automatic veto nor automatic acceptance. Repair findings the controller accepts at their first owning layer, then ask the reviewer to check the complete repaired candidate against the original purpose and all accepted authority. Do not narrow review to the changed passages or inherit acceptance from an earlier version. Supporting evidence files do not issue the semantic decision. Missing ceremony, receipts, indexes, handoffs, or perfect evidence files is not a semantic rejection unless the candidate becomes ambiguous, unsafe, unreadable, or impossible to review.
+The controller/orchestrator assesses the advice and owns qualification, repair routing and continuation. For a repair, assess what authority actually changed. A material change needs distinct advice on the complete affected authority closure: the corrected obligations, applicable purpose/decisions, interfaces, acceptance/validation and affected consumers. Global changes expand that closure to the complete specification. A textual-delta-only check cannot qualify changed meaning; unaffected advice and historical acceptance remain valid.
+
+For editorial correction, mechanical publication or recording unchanged accepted content, the controller may reuse still-applicable advice after comparing the exact current candidate and relevant evidence with what was assessed. Record the brief impact/reuse rationale in existing context, not a new record. If semantic equivalence or coverage is uncertain, obtain affected-closure advice. Native `write-spec` still returns content updates to `draft`; the controller explicitly requalifies through `set-spec-status` when the current semantics and required advice support it. A draft reset alone neither requires another review call nor invalidates historical acceptance. Do not rewrite old reviews or rebind stale freshness identities.
+
+Supporting evidence supplies observations, not the semantic decision. Missing ceremony is not a finding unless it makes authority ambiguous, unsafe, unreadable or impossible to assess.
 
 ## Semantic convergence
 
@@ -69,8 +73,8 @@ Use `dev-semantic-convergence` with these lenses:
 - authority and evidence support;
 - requirement, constraint, and open-question consistency;
 - impact radius;
-- impact-decision view, including disposition and `projects_to` agreement;
-- excellence-applicability view, including proposal disposition, accepted projection, and non-authoritative exclusion agreement;
+- material impact coverage and traceability to stable obligations;
+- surfaced options' dispositions, accepted obligations and unaccepted-scope exclusion, when present;
 - Knowledge Base Update disposition;
 - execution-workspace policy when applicable.
 - outline role, current-stage completeness and explicit future uncertainty when grouped;
@@ -88,7 +92,7 @@ semantic_loop:
 
 Do not preserve verbose per-round transcripts.
 
-The caller materializes the impact-decision view. Use `dev-semantic-convergence` to compare and repair it, but keep repository traversal out of `dev-semantic-convergence`.
+Compare existing content through these lenses; do not create separate views, empty sections or duplicate decision maps merely for convergence. Repository traversal stays with the caller, outside `dev-semantic-convergence`.
 
 ## Completion gate
 
@@ -116,7 +120,8 @@ Follow `orch-orchestration-boundary`.
 - [ ] Requirements, constraints, interfaces, acceptance criteria, validation targets, conflicts, scope boundaries, and open questions are complete and mutually consistent.
 - [ ] The artifact uses the canonical `.spec.md` family path and contains no caller-authored structural override or filename.
 - [ ] Repairs retained the canonical specification identity, returned its qualification to `draft`, and did not create intermediate revision copies.
-- [ ] A distinct reviewer assessed the complete current semantics directly, and the controller/orchestrator evaluated that advice before qualification; no delta-only, inherited, or automatic reviewer verdict qualified the repaired specification.
+- [ ] Initial or materially changed authority received distinct advice on the complete relevant scope; the controller assessed its sufficiency. Qualification-neutral reuse has a current evidence-backed rationale, with no stale rebinding or rewritten history.
+- [ ] Material relations and surfaced options are resolved and traceable to obligations without redundant forms or no-op reports.
 - [ ] The quality gate, semantic loop, execution-workspace policy, and Knowledge Base Update disposition agree.
 - [ ] Optional grouping reserves then creates/selects an ordinary spec; future roadmap rows contain no executable task DAG, phase-delivery requirement or whole-outline freshness gate.
 - [ ] A mixed stage's controller-chosen path consumes the same ordinary scope; light execution imports no full-plan ceremony and v1 remains unchanged.
