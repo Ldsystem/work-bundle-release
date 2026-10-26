@@ -69,6 +69,27 @@ def test_snapshot_replacement_before_open_is_rejected_without_reading_target(tmp
     assert swapped
 
 
+def test_hardlinked_snapshot_is_refused_before_content_read(tmp_path, monkeypatch):
+    root = tmp_path / "store"
+    root.mkdir()
+    protected = tmp_path / "synthetic-protected.json"
+    protected.write_text(json.dumps({"schema": "completion-provenance-store-v1"}))
+    path = root / "completion-provenance-v1.json"
+    os.link(protected, path)
+    target = protected.stat()
+    original_fdopen = os.fdopen
+
+    def guarded_fdopen(descriptor, *args, **kwargs):
+        opened = os.fstat(descriptor)
+        if (opened.st_dev, opened.st_ino) == (target.st_dev, target.st_ino):
+            pytest.fail("attempted snapshot content stream for a synthetic hard-link alias")
+        return original_fdopen(descriptor, *args, **kwargs)
+
+    monkeypatch.setattr(os, "fdopen", guarded_fdopen)
+    with pytest.raises(CompletionProvenanceError):
+        completion_provenance.read_provenance_snapshot(root)
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "orchestration"))
 
 from completion_provenance import (  # noqa: E402

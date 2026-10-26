@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import time
 from typing import Any
@@ -19,7 +18,7 @@ import yaml
 import artifact_store as store
 from completion_provenance import (
     CompletionProvenanceError, ID_RE,
-    read_provenance_snapshot, validate_ownership_shape,
+    open_record_snapshot, read_provenance_snapshot, validate_ownership_shape,
 )
 from core import _infrastructure as infra
 from invocation_observation import report_workspace
@@ -159,21 +158,12 @@ class ReadContext:
     def read(self, path: Path, anchor: Path) -> bytes:
         if self.files >= MAX_FILES or time.monotonic() > self.deadline or self.remaining <= 0:
             raise ObservationError("LIMIT_EXCEEDED")
-        if contains_link_like_component(path, anchor=anchor):
-            raise ObservationError("IDENTITY_MISMATCH")
         self.files += 1
-        before = path.stat(follow_symlinks=False)
-        if not stat.S_ISREG(before.st_mode):
-            raise ObservationError("RECORD_INVALID")
-        with path.open("rb") as stream:
-            opened = os.fstat(stream.fileno())
-            if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
-                raise ObservationError("OBSERVATION_CHANGED")
-            raw = stream.read(self.remaining + 1)
-        after = path.stat(follow_symlinks=False)
-        if ((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
-                != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)):
-            raise ObservationError("OBSERVATION_CHANGED")
+        try:
+            with open_record_snapshot(path, anchor=anchor) as stream:
+                raw = stream.read(self.remaining + 1)
+        except CompletionProvenanceError:
+            raise ObservationError("RECORD_INVALID") from None
         if len(raw) > self.remaining:
             raise ObservationError("LIMIT_EXCEEDED")
         self.remaining -= len(raw)

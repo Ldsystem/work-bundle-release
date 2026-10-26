@@ -3,9 +3,11 @@ from __future__ import annotations
 import importlib
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
@@ -145,6 +147,78 @@ def test_exhausted_read_budget_reports_partial_instead_of_known_absence(case, mo
     assert data["counts"]["coverage"]["state"] == "partial"
     assert data["coverage"]["owner_chains"]["state"] == "not-loaded"
     assert any(row["code"] == "WB_EXECUTION_INVENTORY_LIMIT_EXCEEDED" for row in data["diagnostics"])
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="native FIFO unavailable")
+def test_record_replaced_with_fifo_cannot_block_the_reader(tmp_path, monkeypatch):
+    path, fifo = tmp_path / "record.json", tmp_path / "replacement-fifo"
+    path.write_text("{}")
+    os.mkfifo(fifo)
+    original_open, original_path_open = os.open, Path.open
+    swapped = False
+    errors = []
+
+    def swap():
+        nonlocal swapped
+        if not swapped:
+            swapped = True
+            os.replace(fifo, path)
+
+    def racing_open(file, *args, **kwargs):
+        if Path(file) == path:
+            swap()
+        return original_open(file, *args, **kwargs)
+
+    def racing_path_open(file, *args, **kwargs):
+        if file == path:
+            swap()
+        return original_path_open(file, *args, **kwargs)
+
+    def read():
+        try:
+            reader().ReadContext(tmp_path).read(path, tmp_path)
+        except reader().ObservationError as error:
+            errors.append(error.code)
+
+    monkeypatch.setattr(os, "open", racing_open)
+    monkeypatch.setattr(Path, "open", racing_path_open)
+    worker = threading.Thread(target=read, daemon=True)
+    worker.start()
+    worker.join(5)  # Test safety bound, not a throughput assertion.
+    blocked = worker.is_alive()
+    if blocked:
+        # Release the old blocking open so a failing test leaves no live reader.
+        descriptor = original_open(path, os.O_WRONLY | os.O_NONBLOCK)
+        os.close(descriptor)
+        worker.join(5)
+    assert swapped
+    assert not worker.is_alive()
+    assert not blocked, "record read blocked after a FIFO replacement"
+    assert errors
+
+
+def test_hardlinked_record_is_refused_before_content_read(tmp_path, monkeypatch):
+    protected, alias = tmp_path / "synthetic-protected.json", tmp_path / "record.json"
+    protected.write_text("{}")
+    os.link(protected, alias)
+    original_open, original_fdopen = Path.open, os.fdopen
+    target = protected.stat()
+
+    def guarded_open(file, *args, **kwargs):
+        if file == alias:
+            pytest.fail("attempted content open of a synthetic hard-link alias")
+        return original_open(file, *args, **kwargs)
+
+    def guarded_fdopen(descriptor, *args, **kwargs):
+        opened = os.fstat(descriptor)
+        if (opened.st_dev, opened.st_ino) == (target.st_dev, target.st_ino):
+            pytest.fail("attempted content stream for a synthetic hard-link alias")
+        return original_fdopen(descriptor, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    monkeypatch.setattr(os, "fdopen", guarded_fdopen)
+    with pytest.raises(reader().ObservationError):
+        reader().ReadContext(tmp_path).read(alias, tmp_path)
 
 
 def test_binding_only_retains_task_refs_after_cleanup(case):
