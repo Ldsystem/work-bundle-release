@@ -5,11 +5,13 @@ import json
 import copy
 import datetime as dt
 from pathlib import Path
+import subprocess
 
 import pytest
 
 from test_orchestration_stage5_current_path import (
     workspace, _args, _write_yaml, _write_finalization_case, _write_peer_task, _executor_semantics,
+    _plan_integrated_review_reference,
 )
 from test_orchestration_binding_renewal import case, git, renewal_args
 from artifact_store import write_artifact, transition_artifact
@@ -103,6 +105,106 @@ def _update_final(root: Path, data: dict) -> dict:
 
 def _settle(root: Path) -> None:
     plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage5", final_review_id="final-stage5"))
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_exact_reviewed_uncommitted_stage_settles(workspace: Path, version: int) -> None:
+    (workspace / "src/current.py").write_text("print('reviewed uncommitted slice')\n")
+    final = _group(workspace, version=version)
+    _binding(workspace)
+    before = Path(final["path"]).read_bytes()
+    _settle(workspace)
+    assert execution_context._iter_task_bindings(workspace)[0]["ownership"]["state"] == "released"
+    assert Path(final["path"]).read_bytes() == before
+    assert (workspace / "src/current.py").read_text() == "print('reviewed uncommitted slice')\n"
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("dirty_source", [False, True])
+def test_multi_repository_stage_settles_exact_source_without_reviewing_clean_peer(
+    workspace: Path, tmp_path: Path, version: int, dirty_source: bool,
+) -> None:
+    peer = tmp_path / ".work-bundle/peer"
+    subprocess.run(["git", "clone", "-q", str(workspace), str(peer)], check=True)
+    if dirty_source:
+        (workspace / "src/current.py").write_text("print('reviewed multi-repository slice')\n")
+    final = _group(workspace, version=version)
+    data = _semantic(final)
+    data["repository_finalization"]["repositories"].append(
+        {"repository_id": "peer", "root": str(peer), "head": git(peer, "rev-parse", "HEAD")}
+    )
+    _update_final(workspace, data)
+    _binding(workspace)
+    _settle(workspace)
+    assert execution_context._iter_task_bindings(workspace)[0]["ownership"]["state"] == "released"
+    assert git(peer, "status", "--porcelain") == ""
+
+
+def test_review_for_one_repository_does_not_admit_dirty_peer(workspace: Path) -> None:
+    peer = workspace / ".work-bundle/peer"
+    subprocess.run(["git", "clone", "-q", str(workspace), str(peer)], check=True)
+    final = _group(workspace)
+    data = _semantic(final)
+    data["repository_finalization"]["repositories"].append(
+        {"repository_id": "peer", "root": str(peer), "head": git(peer, "rev-parse", "HEAD")}
+    )
+    _update_final(workspace, data)
+    owner = _binding(workspace)
+    (peer / "src/current.py").write_text("print('unreviewed peer change')\n")
+    parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    before = Path(parent["path"]).read_bytes()
+    with pytest.raises(SystemExit):
+        _settle(workspace)
+    assert Path(parent["path"]).read_bytes() == before
+    assert execution_context._iter_task_bindings(workspace)[0]["ownership"] == owner.to_dict()
+
+
+def test_integrated_review_requires_unambiguous_repository_basis(workspace: Path) -> None:
+    peer = workspace / ".work-bundle/peer"
+    subprocess.run(["git", "clone", "-q", str(workspace), str(peer)], check=True)
+    final = _group(workspace)
+    _plan_integrated_review_reference(workspace)
+    data = _semantic(final)
+    data["repository_finalization"]["repositories"].append(
+        {"repository_id": "peer", "root": str(peer), "head": git(peer, "rev-parse", "HEAD")}
+    )
+    _update_final(workspace, data)
+    owner = _binding(workspace)
+    parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    before = Path(parent["path"]).read_bytes()
+    with pytest.raises(SystemExit, match="association is ambiguous"):
+        _settle(workspace)
+    assert Path(parent["path"]).read_bytes() == before
+    assert execution_context._iter_task_bindings(workspace)[0]["ownership"] == owner.to_dict()
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("drift", ["candidate", "outside", "reset"])
+def test_unreviewed_stage_drift_refuses_before_settlement(workspace: Path, version: int, drift: str) -> None:
+    if drift == "reset":
+        (workspace / "src/current.py").write_text("print('reviewed dirty candidate')\n")
+    _group(workspace, version=version)
+    owner = _binding(workspace)
+    parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    before = Path(parent["path"]).read_bytes()
+    if drift == "candidate":
+        (workspace / "src/current.py").write_text("print('unreviewed drift')\n")
+    elif drift == "outside":
+        (workspace / "unreviewed.txt").write_text("unreviewed additional scope\n")
+    else:
+        git(workspace, "checkout", "--", "src/current.py")
+    with pytest.raises(SystemExit):
+        _settle(workspace)
+    assert Path(parent["path"]).read_bytes() == before
+    assert execution_context._iter_task_bindings(workspace)[0]["ownership"] == owner.to_dict()
+
+
+def test_standalone_finalization_still_requires_clean_repository(workspace: Path) -> None:
+    _write_finalization_case(workspace)
+    (workspace / "src/current.py").write_text("print('uncommitted standalone')\n")
+    with pytest.raises(SystemExit, match="not exact and clean"):
+        _settle(workspace)
+    assert outlines._located_record(workspace, "root-plan", "plan-stage5", {"source_spec": "spec-stage5"})["state"] == "active"
 
 
 def test_mixed_outline_navigation_and_exact_group_archive(workspace, monkeypatch):

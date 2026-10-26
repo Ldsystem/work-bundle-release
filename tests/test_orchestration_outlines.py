@@ -265,7 +265,7 @@ def test_bootstrap_round_trip_and_ordinary_spec_schema(tmp_path):
 
 
 @pytest.mark.parametrize("damage", ["schema", "stage-id", "source-id", "source-kind", "unknown-source",
-                                      "spec-duplicate", "missing-selected", "verified-reservation", "closed-selected", "date"])
+                                      "spec-duplicate", "missing-selected", "closed-selected", "date"])
 def test_invalid_outline_rejected_before_mutation(tmp_path, damage):
     data = outline()
     if damage == "schema":
@@ -283,8 +283,6 @@ def test_invalid_outline_rejected_before_mutation(tmp_path, damage):
         data["stages"].append(other)
     elif damage == "missing-selected":
         data["stages"][0]["disposition"] = "selected"
-    elif damage == "verified-reservation":
-        data["status"] = "verified"
     elif damage == "date":
         data["date_created"] = "not-a-date"
     else:
@@ -293,6 +291,37 @@ def test_invalid_outline_rejected_before_mutation(tmp_path, damage):
     with pytest.raises(SystemExit):
         write(tmp_path, data)
     assert not list(tmp_path.rglob("*.outline.md"))
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_verified_outline_retains_missing_future_reservation(workspace, version):
+    def write_current(data):
+        return store.write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
+                                    data, state="active", body="# Program\n")
+
+    fixture_tree(workspace)
+    data = outline(schema_version=version, status="verified")
+    data["stages"][0]["disposition"] = "selected"
+    future = {**data["stages"][0], "id": "stage-future", "specification_id": "spec-future",
+              "disposition": "proposed"}
+    if version == 2:
+        data["stages"][0]["execution_path"] = "full"
+        future["execution_path"] = None
+    data["stages"].append(future)
+    written = write_current(data)
+    before = Path(written["path"]).read_bytes()
+    assert outlines.specification_association(workspace, "spec-future")["stage"]["disposition"] == "proposed"
+    future["disposition"] = "selected"
+    if version == 2:
+        future["execution_path"] = "full"
+    with pytest.raises(SystemExit, match="does not resolve"):
+        write_current(data)
+    assert Path(written["path"]).read_bytes() == before
+    duplicate = copy.deepcopy(data)
+    duplicate["stages"][1]["specification_id"] = "spec-stage5"
+    with pytest.raises(SystemExit, match="Duplicate outline specification"):
+        write_current(duplicate)
+    assert Path(written["path"]).read_bytes() == before
 
 
 def test_duplicate_association_project_and_identity_collisions(tmp_path):

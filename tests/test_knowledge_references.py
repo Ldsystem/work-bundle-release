@@ -2,6 +2,7 @@
 import copy
 import importlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,13 +15,24 @@ from test_knowledge_transactions import modules, local_projections, note_request
 REPO = Path(__file__).resolve().parents[1]
 
 
-def create_artifact(refs, workspace, family="specification", plan="plan-one"):
+def create_artifact(refs, workspace, family="specification", plan="plan-one", *, outline_version=1):
     if family == "specification":
         data = {"artifact_type": family, "schema_version": 1, "id": "spec-one", "title": "One",
                 "status": "verified", "project": "fixture", "date_created": "2026-10-13", "last_updated": "2026-10-13",
                 "purpose": "Reference behavior", "component": "fixture", "version": "1", "source_knowledge": [],
                 "related_handoffs": [], "tags": [], "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"}}
         bindings = {}
+    elif family == "outline-specification":
+        data = {"artifact_type": family, "schema_version": outline_version, "id": "outline-one", "project": "fixture",
+                "title": "Outline", "purpose": "Reference behavior", "status": "draft",
+                "date_created": "2026-10-13", "last_updated": "2026-10-13", "source_knowledge": [],
+                "outcomes": [{"id": "OUT-001", "statement": "A bounded outcome"}], "boundaries": [],
+                "stages": [{"id": "stage-one", "title": "One", "intended_outcome": "A bounded outcome",
+                            "source_ids": ["OUT-001"], "disposition": "proposed", "specification_id": None,
+                            "closure": None, "reason": None}], "completion": {"state": "open", "summary": None}}
+        bindings = {}
+        if outline_version == 2:
+            data["stages"][0]["execution_path"] = None
     else:
         data = {"artifact_type": "task", "schema_version": 3, "id": "task-one", "plan_id": plan, "phase_id": "phase-one",
                 "name": "One", "status": "planned", "order": 1, "task_type": "implementation", "date_created": "2026-10-13",
@@ -38,11 +50,66 @@ def create_artifact(refs, workspace, family="specification", plan="plan-one"):
                 "acceptance_review": {"required": True}, "allocated_rules": [], "allocated_skills": [], "handoff_contract": "executor-result-v2"}
         bindings = {"plan": plan, "phase": "phase-one"}
     code = "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from artifact_store import write_artifact;print(json.dumps(write_artifact(Path(sys.argv[2]),sys.argv[3],{'workspace_root':Path(sys.argv[4])},json.loads(sys.argv[5]),state='active',bindings=json.loads(sys.argv[6]),body='Reference fixture',rebuild=False)))"
-    if family != "specification":
+    if family == "task":
         code = code.replace("body='Reference fixture'", "body=None")
     observed = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/orchestration"), str(refs.CATALOG_PATH), family,
                                str(workspace), json.dumps(data), json.dumps(bindings)], check=True, capture_output=True, text=True)
     return json.loads(observed.stdout)
+
+
+def test_outline_reference_restores_caller_modules_and_path(modules, tmp_path):
+    refs = modules["references"]
+    knowledge = tmp_path / ".work-bundle/knowledge"
+    artifact = create_artifact(refs, tmp_path, "outline-specification")
+    reference = {"type": "outline-specification", "id": "outline-one", "relation": "confirms"}
+    names = ("core", "artifact_store", "outlines")
+    prior = {name: sys.modules.get(name) for name in names}
+    prior_path = sys.path[:]
+    before = snapshot(tmp_path)
+    assert refs.resolve_reference(knowledge, reference)["resolved"]["path"] == artifact["path"]
+    assert sys.path == prior_path
+    assert all(sys.modules.get(name) is module for name, module in prior.items())
+    assert snapshot(tmp_path) == before
+    # Structurally invalid bytes remain invalid, rather than borrowing a caller's
+    # module or bypassing the outline owner's cross-field checks.
+    path = Path(artifact["path"])
+    path.write_text(path.read_text().replace("source_ids:\n  - OUT-001", "source_ids:\n  - OUT-404"))
+    assert refs.resolve_reference(knowledge, reference)["status"] == "invalid"
+    assert sys.path == prior_path
+    assert all(sys.modules.get(name) is module for name, module in prior.items())
+
+
+def test_public_ks_outline_reference_without_import_path_injection(modules, tmp_path):
+    refs = modules["references"]
+    workspace = tmp_path / "workspace"
+    knowledge = workspace / ".work-bundle/knowledge"
+    artifact = create_artifact(refs, workspace, "outline-specification", outline_version=2)
+    request = note_request()
+    request["record"]["evidence"] = [{"type": "outline-specification", "id": "outline-one", "relation": "confirms"}]
+    content = tmp_path / "request.yaml"
+    content.write_text(yaml.safe_dump(request), encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    argv = [sys.executable, str(REPO / "scripts/ks.py"), "mutate-knowledge", "--project", "fixture",
+            "--knowledge-root", str(knowledge), "--request-file", str(content), "--dry-run"]
+    before = snapshot(tmp_path)
+    observed = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert observed.returncode == 0, observed.stdout + observed.stderr
+    assert json.loads(observed.stdout)["canonical_status"] == "unchanged"
+    assert snapshot(tmp_path) == before
+    path = Path(artifact["path"])
+    valid_bytes = path.read_bytes()
+    path.write_bytes(valid_bytes.replace(b"source_ids:\n  - OUT-001", b"source_ids:\n  - OUT-404"))
+    before = snapshot(tmp_path)
+    observed = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert observed.returncode == 2 and json.loads(observed.stdout)["error"] == "KS_REFERENCE_TARGET"
+    assert snapshot(tmp_path) == before
+    # The same identity in another workspace grants no local reference.
+    path.unlink()
+    create_artifact(refs, tmp_path / "other-workspace", "outline-specification", outline_version=2)
+    before = snapshot(tmp_path)
+    observed = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert observed.returncode == 2 and json.loads(observed.stdout)["error"] == "KS_REFERENCE_MISSING"
+    assert snapshot(tmp_path) == before
 
 
 def archive_native(refs, workspace, family, identity, bindings):

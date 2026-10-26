@@ -8,7 +8,10 @@ from typing import Any
 
 from artifact_store import canonical_artifact_path, family_policy, load_catalog, read_artifact
 from core import resolve_workspace_root
-from review_identity import _specification_source_records, load_canonical_plan_tree
+from review_identity import (
+    _specification_source_records, canonical_plan_tree_identity,
+    canonical_task_authority_identity, load_canonical_plan_tree,
+)
 
 
 # Deliberate feature boundary: adding a catalog family does not add a scaffold.
@@ -19,7 +22,7 @@ SUPPORTED_FAMILIES = {
     "outline-specification-v2": ("outline-specification", "write-outline"),
     "specification-v1": ("specification", "write-spec"),
     "plan-v1": ("root-plan", "write-plan"),
-    "phase-v2": ("phase", "write-phase"),
+    "phase-v1": ("phase", "write-phase"),
     "task-v3": ("task", "write-task"),
     "executor-result-v2": ("executor-result", "write-executor-result"),
     "implementation-review-v3": ("implementation-review", "write-implementation-review"),
@@ -109,7 +112,9 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     catalog = load_catalog(CATALOG.with_name("artifact-family-catalog-v9.yaml")
                            if requested == "outline-specification-v1" else CATALOG)
     policy = family_policy(catalog, family)
-    if policy["schema"]["id"] != requested:
+    # The phase writer authors v1; the released v2 reader also admits retained v1.
+    reader_schemas = {"phase-v1", "phase-v2"} if requested == "phase-v1" else {requested}
+    if policy["schema"]["id"] not in reader_schemas:
         raise SystemExit(f"Scaffold requires its explicit supported schema: {requested}")
     allowed = set() if family in {"phase", "task"} else {"id"}
     if family == "outline-specification":
@@ -231,10 +236,20 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         if not supplied.get("task_id"):
             invocation.pop("task_id", None)
     semantic = _semantic_shell(family)
+    if family == "implementation-review":
+        task_id = supplied.get("task_id")
+        authority = (canonical_task_authority_identity(root, str(supplied["plan_id"]), str(task_id))
+                     if task_id else canonical_plan_tree_identity(root, str(supplied["plan_id"])))
+        context["authority_identity"] = authority
+        semantic.update(scope="task" if task_id else "integrated",
+                        specification_id=source_spec_id, authority_identity=dict(authority))
     if family in {"phase", "task"} and source_ids:
         semantic["source_ids"] = source_ids
     if family == "task" and source_ids:
-        semantic["source_obligations"] = [{"source_id": item, "semantic": "<agent-authored-obligation>"} for item in source_ids]
+        semantic["source_obligations"] = [
+            {"source_id": item["id"], "semantic": item["semantic"]}
+            for item in context["source_ids"]
+        ]
     result = {"artifact_family": requested, "writer_command": command,
               "invocation_inputs": invocation, "semantic_input": semantic,
               "resolved_context": context, "script_owned_fields": sorted(_structural_fields(family))}

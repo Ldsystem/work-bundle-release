@@ -35,8 +35,9 @@ Outcomes and boundaries have stable, unique OUT/CON IDs, respectively. Roadmap
 order is array order, not a task dependency graph. Each stage has a stable ID,
 title, intended outcome, nonempty references to real outline source IDs,
 disposition, nullable ordinary `specification_id`, nullable closure and nullable
-reason. A specification belongs to one exact stage association. Proposed draft
-rows can reserve an ID before its child exists. Selected rows require an
+reason. A specification belongs to one exact stage association. Proposed
+rows can reserve an ID before its child exists, including in a qualified outline.
+Selected rows require an
 existing ordinary canonical specification in the same workspace and project.
 An omitted row needs the controller's reason. A closed outline has no proposed
 or selected rows and has a nonempty completion summary.
@@ -71,6 +72,13 @@ actually affect meaning through the existing affected specification/plan repair
 policy. There is no automatic whole-program requalification or test replay.
 
 Settlement retains grouped canonical records while releasing task bindings.
+First full settlement checks exact accepted authority, repository baselines,
+reviewed candidate bytes and current binding ownership. Reviewed uncommitted
+bytes can settle when their exact candidate and scope remain unchanged.
+Task review manifests bind through their executor repository observations;
+integrated advice requires an unambiguous declared Git basis. Each dirty repository needs
+exact manifest coverage; clean peers need no additional review. Missing or
+ambiguous candidate associations leave settlement unapplied.
 The controller can amend settled active specifications/plans in place or assign
 an integration adjustment to current-stage tasks. If the earlier completion
 claim materially changes, reopen only that row as selected with closure null

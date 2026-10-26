@@ -6,6 +6,7 @@ correctness, evidence sufficiency, qualification, review, or acceptance.
 from __future__ import annotations
 
 import copy
+from contextlib import contextmanager
 import hashlib
 import importlib
 import json
@@ -39,6 +40,36 @@ def _planning_owner():
         return importlib.import_module("planning")
     finally:
         sys.path[:] = prior_path
+
+
+@contextmanager
+def _outline_owner():
+    """Use the outline sibling while preserving the knowledge CLI's core."""
+    directory = Path(__file__).resolve().parent
+    owner = sys.modules[__name__]
+    core = sys.modules.get("core")
+    if (sys.modules.get("artifact_store") is owner and core is not None
+            and Path(core.__file__).resolve() == directory / "core.py"):
+        yield importlib.import_module("outlines")
+        return
+    # Follow the existing cross-family scoped import pattern. Both siblings use
+    # absolute imports, so retain the caller's bindings throughout the operation.
+    names = ("core", "artifact_store", "outlines")
+    prior = {name: sys.modules.get(name) for name in names}
+    prior_path = sys.path[:]
+    try:
+        sys.path.insert(0, str(directory))
+        for name in names:
+            sys.modules.pop(name, None)
+        sys.modules["artifact_store"] = owner
+        yield importlib.import_module("outlines")
+    finally:
+        sys.path[:] = prior_path
+        for name, module in prior.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
 
 
 class ArtifactError(SystemExit):
@@ -418,8 +449,8 @@ def validate_artifact(
     checker = jsonschema.FormatChecker() if policy["name"] in {"outline-specification", "agenda", "sprint"} else None
     _raise_schema(policy, jsonschema.Draft202012Validator(schema, format_checker=checker).iter_errors(dict(data)))
     if policy["name"] == "outline-specification":
-        from outlines import _structure
-        _structure(data)
+        with _outline_owner() as owner:
+            owner._structure(data)
     elif policy["name"] in {"agenda", "sprint"}:
         _planning_owner().validate_structure(data)
     return _validated_bindings(
@@ -600,14 +631,14 @@ def write_artifact(
     validate_artifact(policy, staged_data, catalog_path=catalog_path, bindings=validated)
     _check_target_conflicts(catalog_path, policy, anchors, path, identity, validated)
     if family == "outline-specification":
-        from outlines import validate_outline_write
-        validate_outline_write(anchors, data)
+        with _outline_owner() as owner:
+            owner.validate_outline_write(anchors, data)
     elif family == "specification":
-        from outlines import validate_specification_association
-        validate_specification_association(anchors, data)
+        with _outline_owner() as owner:
+            owner.validate_specification_association(anchors, data)
     if state == "archived":
-        from outlines import require_archive_allowed
-        require_archive_allowed(anchors, family, data)
+        with _outline_owner() as owner:
+            owner.require_archive_allowed(anchors, family, data)
     if family in {"agenda", "sprint"}:
         if state != "active":
             _fail("Planning authoring writes active records; archive through transition", code="planning.archived")
@@ -673,8 +704,8 @@ def transition_artifact(
     if target_state not in allowed:
         _fail(f"Artifact lifecycle transition is not allowed: {current_state} -> {target_state}")
     if target_state == "archived":
-        from outlines import require_archive_allowed
-        require_archive_allowed(anchors, family, data, group_archive_id=group_archive_id)
+        with _outline_owner() as owner:
+            owner.require_archive_allowed(anchors, family, data, group_archive_id=group_archive_id)
         if family in {"agenda", "sprint"}:
             _planning_owner().validate_archive(Path(anchors["workspace_root"]), data, source, expected_digest)
     target = canonical_artifact_path(policy, anchors, identity=identity, state=target_state, bindings=validated)

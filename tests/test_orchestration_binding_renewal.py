@@ -137,6 +137,91 @@ def release(case, *, cleanup=True):
     return old
 
 
+def test_cleanup_uses_released_current_owner_despite_stale_terminal_snapshot(case):
+    ew = case["ew"]
+    ew.mark_terminal(case["runtime"], "wb-test", "old", "repo-main",
+        lifecycle_status="integrated", evidence="controller integrated task",
+        completion_binding_ownership=case["binding"]["ownership"])
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    released = cp.release_completion_binding(store, case["binding"]["ownership"]["binding_id"], owner=TASK).to_dict()
+    ec._persist_binding({**case["binding"], "ownership": released}, case["root"])
+    canonical = {path: path.read_bytes() for path in [ec._binding_path(case["root"], PLAN, TASK), store.path]}
+    result = ew.cleanup_owned(case["runtime"], "wb-test", "old", "repo-main")
+    assert result["status"] == "cleaned"
+    assert result["completion_binding_ownership"] == released
+    assert all(path.read_bytes() == before for path, before in canonical.items())
+
+
+@pytest.mark.parametrize("current", ["active", "foreign"])
+def test_cleanup_refuses_live_current_owner_despite_released_snapshot(case, current):
+    ew = case["ew"]
+    ew.mark_terminal(case["runtime"], "wb-test", "old", "repo-main",
+        lifecycle_status="integrated", evidence="controller disposition")
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    released = copy.deepcopy(case["binding"]["ownership"])
+    released.update(state="released", releasable=True)
+    record = Path(case["binding"]["state_path"])
+    document = json.loads(record.read_text())
+    document["execution_workspace_state"]["completion_binding_ownership"] = released
+    record.write_text(json.dumps(document))
+    if current == "foreign":
+        owner = cp.retain_binding_owner(store, case["binding"]["ownership"]["binding_id"],
+            repair_owner="foreign-worker", reason="Live repair").to_dict()
+        ec._persist_binding({**case["binding"], "ownership": owner}, case["root"])
+    before = record.read_bytes()
+    with pytest.raises(ew.ExecutionWorkspaceError):
+        ew.cleanup_owned(case["runtime"], "wb-test", "old", "repo-main")
+    assert record.read_bytes() == before
+    assert Path(case["binding"]["execution_path"]).is_dir()
+
+
+def test_orphan_retirement_consumes_released_current_canonical_owner(case):
+    old = release(case, cleanup=False)
+    record = Path(old["state_path"])
+    document = json.loads(record.read_text())
+    document["execution_workspace_state"]["completion_binding_ownership"] = case["binding"]["ownership"]
+    record.write_text(json.dumps(document))
+    git(case["source"], "worktree", "remove", old["execution_path"])
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    canonical = {path: path.read_bytes() for path in [ec._binding_path(case["root"], PLAN, TASK), store.path]}
+    terminal = case["ew"].mark_terminal(case["runtime"], "wb-test", "old", "repo-main",
+        lifecycle_status="retired", evidence="selected orphan retirement")
+    assert terminal["execution_workspace_state"]["completion_binding_ownership"] == old["ownership"]
+    result = case["ew"].cleanup_owned(case["runtime"], "wb-test", "old", "repo-main")
+    assert result["removed"] == "runtime-state-only"
+    assert all(path.read_bytes() == before for path, before in canonical.items())
+
+
+@pytest.mark.parametrize("damage", ["missing-binding", "mismatched-binding", "mismatched-uncached", "store-mismatch", "live-owner", "foreign-owner"])
+def test_orphan_retirement_refuses_uncertain_or_live_canonical_owner(case, damage):
+    ew = case["ew"]
+    ew.mark_terminal(case["runtime"], "wb-test", "old", "repo-main",
+        lifecycle_status="integrated", evidence="retained runtime disposition")
+    path = ec._binding_path(case["root"], PLAN, TASK)
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    if damage == "missing-binding": path.unlink()
+    if damage == "mismatched-binding":
+        ec._persist_binding({**case["binding"], "execution_id": "foreign"}, case["root"])
+    if damage == "mismatched-uncached":
+        ec._persist_binding({**case["binding"], "execution_id": "foreign",
+            "execution_path": str(case["runtime"] / "foreign")}, case["root"])
+        record = Path(case["binding"]["state_path"])
+        document = json.loads(record.read_text())
+        document["execution_workspace_state"].pop("completion_binding_ownership", None)
+        record.write_text(json.dumps(document))
+    if damage in {"store-mismatch", "foreign-owner"}:
+        owner = cp.retain_binding_owner(store, case["binding"]["ownership"]["binding_id"],
+            repair_owner="foreign", reason="Live repair").to_dict()
+        if damage == "foreign-owner": ec._persist_binding({**case["binding"], "ownership": owner}, case["root"])
+    git(case["source"], "worktree", "remove", case["binding"]["execution_path"])
+    record = Path(case["binding"]["state_path"])
+    before = record.read_bytes()
+    with pytest.raises(ew.ExecutionWorkspaceError):
+        ew.mark_terminal(case["runtime"], "wb-test", "old", "repo-main",
+            lifecycle_status="retired", evidence="selected orphan retirement")
+    assert record.read_bytes() == before
+
+
 @pytest.mark.parametrize('policy_owner', ['root-plan', 'specification'])
 def test_required_isolation_checks_new_binding_not_existing_acceptance(case, policy_owner):
     root = case['root']

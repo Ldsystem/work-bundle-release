@@ -129,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
                 planning.add_argument("--offset", type=int, default=0)
                 planning.add_argument("--limit", type=int, default=100)
     from scaffolds import SUPPORTED_FAMILIES
-    scaffold = sub.add_parser("scaffold", parents=[parent], help="Print a read-only semantic-input shell for an explicit current family")
+    scaffold = sub.add_parser("scaffold", parents=[parent], help="Print current semantic input and canonical review authority identities without writes")
     scaffold.add_argument("--family", choices=tuple(SUPPORTED_FAMILIES), required=True)
     for option in ("id", "title", "purpose", "component", "version", "status", "source-spec-id", "plan-id", "phase-id", "task-id", "source-root"):
         scaffold.add_argument("--" + option, observation_safe=option.endswith("-id") or option == "id")

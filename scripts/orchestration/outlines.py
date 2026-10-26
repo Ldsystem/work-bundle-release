@@ -188,7 +188,7 @@ def validate_outline_write(anchors: Mapping[str, Path], data: Mapping[str, Any],
             _fail("Specification already has an outline association", code="outline.association-duplicate")
         spec = _located_record(root, "specification", spec_id)
         if spec is None:
-            if data["status"] != "draft" or stage["disposition"] != "proposed":
+            if stage["disposition"] != "proposed":
                 _fail("Outline specification association does not resolve in this workspace", code="outline.specification-missing")
         elif spec["data"]["project"] != data["project"]:
             _fail("Outline specification project mismatch", code="outline.project-mismatch")
@@ -508,6 +508,70 @@ def preflight_stage_bindings(root: Path, plan_id: str, *, task_ids: set[str], ac
     return bindings
 
 
+def _preflight_stage_candidate(source: Path, baseline: Mapping[str, Any],
+                               repositories: list[dict[str, Any]], chain: Mapping[str, Any],
+                               candidate: Mapping[str, Any], *, dirty: bool) -> None:
+    from execution_context import build_implementation_review_candidate
+
+    paths: set[str] = set()
+    if dirty:
+        changed = subprocess.run(["git", "-C", str(source), "diff", "--name-only", "--no-renames", "-z", "HEAD"], capture_output=True, text=True)
+        untracked = subprocess.run(["git", "-C", str(source), "ls-files", "--others", "--exclude-standard", "-z"], capture_output=True, text=True)
+        if changed.returncode or untracked.returncode:
+            _fail("Stage repository changes are unavailable", code="outline.repository-candidate")
+        paths = set((changed.stdout + untracked.stdout).split("\0")) - {""}
+    covered: set[str] = set()
+    checked: set[tuple[str, str]] = set()
+    for record in chain["review_records"]:
+        reviewed = record["data"]
+        target = reviewed["target"]
+        final_candidate = all(target[key] == candidate[key] for key in ("kind", "sha256"))
+        if not dirty and not final_candidate:
+            continue
+        repository_ids = {
+            repository_id
+            for executor, bindings, _state in chain["executor_records"]
+            if reviewed.get("scope") == "task" and bindings["task"] == reviewed.get("task_id")
+            for repository_id in [executor["data"]["repository_observations"].get("repository_id")]
+            if isinstance(repository_id, str) and repository_id
+        }
+        if len(repository_ids) == 1:
+            if baseline["repository_id"] not in repository_ids:
+                continue
+        else:
+            # An unscoped review is usable only where its exact Git basis has
+            # one declared repository; equal file bytes alone do not bind it.
+            roots = {
+                Path(item["root"]).expanduser().resolve() for item in repositories
+                if subprocess.run(["git", "-C", str(item["root"]), "cat-file", "-e",
+                                   target["base_commit"] + "^{commit}"], capture_output=True).returncode == 0
+            }
+            if roots != {source}:
+                if source in roots and final_candidate:
+                    _fail("Stage candidate repository association is ambiguous", code="outline.repository-candidate")
+                continue
+        identity = (target["base_commit"], target["sha256"])
+        if identity in checked:
+            continue
+        checked.add(identity)
+        try:
+            current = build_implementation_review_candidate(
+                source_root=source, kind="worktree", base_commit=target["base_commit"],
+                changed_paths=[item["path"] for item in target["manifest"]],
+            )
+        except (ValueError, SystemExit):
+            if not dirty:
+                _fail("Stage reviewed candidate is not exact", code="outline.repository-candidate")
+            continue
+        if current["manifest"] == target["manifest"] and current["sha256"] == target["sha256"]:
+            covered.update(item["path"] for item in target["manifest"])
+        elif not dirty:
+            _fail("Stage reviewed candidate is not exact", code="outline.repository-candidate")
+    if dirty and (not paths or not paths.issubset(covered)):
+        _fail("Stage dirty repository lacks an exact repository-bound candidate covering its changes",
+              code="outline.repository-candidate")
+
+
 def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, Any], review: Mapping[str, Any]) -> dict[str, Any]:
     from plans import _release_plan_bindings, _raise_finalization_partial
     from review_runtime import validate_final_workflow_chain
@@ -521,13 +585,17 @@ def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, An
     if closure is None:
         chain = validate_final_workflow_chain(args, review["data"], finalization=True)
         tree = chain["tree"]
-        for baseline in review["data"]["repository_finalization"]["repositories"]:
+        repositories = review["data"]["repository_finalization"]["repositories"]
+        accepted = review["data"]["stage_outcome"] == "accepted"
+        for baseline in repositories:
             source = Path(baseline["root"]).expanduser().resolve()
             head = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, text=True)
             dirty = subprocess.run(["git", "-C", str(source), "status", "--porcelain"], capture_output=True, text=True)
-            if (head.returncode or dirty.returncode or head.stdout.strip() != baseline["head"]
-                    or (review["data"]["stage_outcome"] == "accepted" and dirty.stdout)):
+            if head.returncode or dirty.returncode or head.stdout.strip() != baseline["head"]:
                 _fail("Stage settlement repository baseline is not exact and safely retained", code="outline.repository-baseline")
+            if accepted:
+                _preflight_stage_candidate(source, baseline, repositories, chain,
+                                           review["data"]["candidate_identity"], dirty=bool(dirty.stdout))
     else:
         # Settlement is historical. Read structural task membership only; never
         # renew old acceptance/source authority just to retry resource release.

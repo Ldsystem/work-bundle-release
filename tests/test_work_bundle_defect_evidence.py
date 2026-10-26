@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+
+import pytest
+import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +118,121 @@ def test_defect_create_evidence_writes_active_record_with_supplied_evidence_only
     assert 'path: "visible.txt"' in text
     assert 'surface: "runtime output already visible"' in text
     assert "not-supplied.txt" not in text
+
+
+def test_defect_create_evidence_preserves_long_literal_and_normalizes_real_files(tmp_path: Path) -> None:
+    cwd = prepare_cwd(tmp_path)
+    supplied = cwd / "visible.txt"
+    supplied.write_text("visible", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside", encoding="utf-8")
+    literal = "  " + "Observed long prose remains supplied evidence. " * 30 + "Trailing text.  "
+
+    created = create_active(tmp_path, "long-literal", literal, str(supplied), str(outside))
+
+    record = yaml.safe_load(Path(created["path"]).read_text(encoding="utf-8"))
+    assert record["evidence"] == [
+        {"surface": literal, "role": "first-evidence"},
+        {"path": "visible.txt", "role": "first-evidence"},
+        {"path": str(outside.resolve()), "role": "first-evidence"},
+    ]
+
+
+def test_long_multiline_literals_roundtrip_through_index_and_archive(tmp_path: Path) -> None:
+    literal = "  " + "Observed long prose. " * 30 + '\n"Quoted" C:\\temp\\new\\report; literal \\n\t尾部🙂\r\n'
+    literal += "Other line separators: \u0085\u2028\u2029End.  "
+    deviation = 'A "quoted" deviation\nwith C:\\temp\\new and literal \\n.  '
+    occurrence = "  First line.\r\nSecond line.\t尾部🙂  "
+    result = run_wb(
+        tmp_path, "defect-create-evidence", "--status", "active", "--short-description", "multiline",
+        "--deviation", deviation, "--occurrence", occurrence, "--evidence", literal, "--severity", "p3",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    created = json.loads(result.stdout)
+    active = Path(created["path"])
+    expected = {"deviation": deviation, "occurrence": occurrence,
+                "evidence": [{"surface": literal, "role": "first-evidence"}],
+                "status": "active", "action": None, "severity": "p3"}
+    assert yaml.safe_load(active.read_text(encoding="utf-8")) == expected
+    before = active.read_bytes()
+    index = run_wb(tmp_path, "defect-write-index")
+    assert index.returncode == 0, index.stdout + index.stderr
+    indexed = yaml.safe_load(Path(json.loads(index.stdout)["path"]).read_text(encoding="utf-8"))
+    assert indexed["active"][created["id"]]["deviation"] == deviation
+    assert active.read_bytes() == before
+    archived = run_wb(tmp_path, "defect-archive-evidence", created["id"], "--action", "completed")
+    assert archived.returncode == 0, archived.stdout + archived.stderr
+    archive = Path(json.loads(archived.stdout)["archived_path"])
+    assert not active.exists()
+    assert yaml.safe_load(archive.read_text(encoding="utf-8")) == {**expected, "status": "archived", "action": "completed"}
+    built = run_wb(tmp_path, "defect-build-index")
+    assert built.returncode == 0, built.stdout + built.stderr
+    assert yaml.safe_load(built.stdout)["archived"][created["id"]]["deviation"] == deviation
+    before = archive.read_bytes()
+    retry = run_wb(tmp_path, "defect-archive-evidence", created["id"], "--action", "completed")
+    assert retry.returncode == 0 and json.loads(retry.stdout)["changed"] is False
+    assert archive.read_bytes() == before
+
+
+def test_native_historical_quotes_and_backslashes_keep_semantics(tmp_path: Path) -> None:
+    created = create_active(tmp_path, "historical-quotes")
+    active = Path(created["path"])
+    # Exact single-line scalar spelling emitted by the previous native writer.
+    historical = r'''deviation: "A \"quoted\" deviation at C:\\work\\new."
+occurrence: "Literal \\n and \\t stay text; <TAB>café🙂."
+evidence:
+  - surface: "A backslash \\ followed by \"quote\"; \\\\server\\share."
+    role: "first-evidence"
+status: active
+action: null
+severity: p3
+'''.replace("<TAB>", "\t")
+    active.write_text(historical, encoding="utf-8")
+    expected = yaml.safe_load(historical)
+    index = run_wb(tmp_path, "defect-build-index")
+    assert index.returncode == 0, index.stdout + index.stderr
+    assert yaml.safe_load(index.stdout)["active"][created["id"]]["deviation"] == expected["deviation"]
+    assert active.read_text(encoding="utf-8") == historical
+    archived = run_wb(tmp_path, "defect-archive-evidence", created["id"], "--action", "completed")
+    assert archived.returncode == 0, archived.stdout + archived.stderr
+    archive = Path(json.loads(archived.stdout)["archived_path"])
+    assert yaml.safe_load(archive.read_text(encoding="utf-8")) == {**expected, "status": "archived", "action": "completed"}
+
+
+@pytest.mark.parametrize("probe_errno", [errno.ENAMETOOLONG, errno.EACCES])
+def test_evidence_path_probe_oserror_remains_exact_literal(tmp_path: Path, probe_errno: int) -> None:
+    literal = "  An explicitly supplied observation.  "
+    code = """import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from defects import _evidence_item
+def failed_probe(self):
+    raise OSError(int(sys.argv[2]), 'synthetic path probe failure')
+Path.is_file = failed_probe
+print(json.dumps(_evidence_item(sys.argv[3])))
+"""
+    observed = subprocess.run(
+        [sys.executable, "-c", code, str(REPO_ROOT / "scripts/work-bundle"), str(probe_errno), literal],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert observed.returncode == 0, observed.stdout + observed.stderr
+    assert json.loads(observed.stdout) == {"surface": literal, "role": "first-evidence"}
+
+
+def test_invalid_long_literal_record_preserves_existing_store_bytes(tmp_path: Path) -> None:
+    create_active(tmp_path, "retained-evidence")
+    index = run_wb(tmp_path, "defect-write-index")
+    assert index.returncode == 0, index.stdout + index.stderr
+    store = tmp_path / ".work-bundle/defect"
+    before = {path.relative_to(store): path.read_bytes() for path in store.rglob("*") if path.is_file()}
+    result = run_wb(
+        tmp_path, "defect-create-evidence", "--status", "active", "--short-description", "invalid-long-literal",
+        "--deviation", "Invalid severity.", "--occurrence", "Pre-write observation.",
+        "--evidence", "Long supplied prose. " * 30, "--severity", "p11",
+    )
+    assert result.returncode == 1
+    assert "invalid severity: p11" in json.loads(result.stdout)["error"]
+    assert {path.relative_to(store): path.read_bytes() for path in store.rglob("*") if path.is_file()} == before
 
 
 def test_defect_create_evidence_rejects_invalid_severity(tmp_path: Path) -> None:

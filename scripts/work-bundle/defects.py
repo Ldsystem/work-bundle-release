@@ -125,8 +125,10 @@ def _ensure_store() -> dict[str, object]:
 
 
 def _quote(value: str) -> str:
-    escaped = value.replace('\\', '\\\\').replace('"', '\\"')
-    return f'"{escaped}"'
+    # JSON strings are YAML scalars. Escape every physical line separator while
+    # retaining ordinary UTF-8, including characters outside the BMP.
+    return (json.dumps(value, ensure_ascii=False).replace('\u0085', '\\u0085')
+            .replace('\u2028', '\\u2028').replace('\u2029', '\\u2029'))
 
 
 def _unquote(value: str) -> str | None:
@@ -134,7 +136,11 @@ def _unquote(value: str) -> str | None:
     if value == 'null':
         return None
     if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-        return value[1:-1].replace('\\"', '"').replace('\\\\', '\\')
+        try:
+            # Historical native scalars can contain unescaped tabs.
+            return json.loads(value, strict=False)
+        except json.JSONDecodeError as exc:
+            raise DefectError('invalid quoted scalar') from exc
     return value
 
 
@@ -197,7 +203,11 @@ def _evidence_path(status: str, evidence_id: str, root: Path | None = None) -> P
 
 def _evidence_item(value: str) -> dict[str, str]:
     candidate = Path(value).expanduser()
-    if candidate.is_file():
+    try:
+        is_file = candidate.is_file()
+    except OSError:
+        is_file = False
+    if is_file:
         resolved = candidate.resolve()
         try:
             rel = resolved.relative_to(Path.cwd().resolve())

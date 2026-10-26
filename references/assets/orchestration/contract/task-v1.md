@@ -8,6 +8,11 @@ Semantic input requires:
 order: 1
 task_type: implementation
 source_ids: [REQ-001A, AC-001]
+source_obligations:
+  - source_id: REQ-001A
+    semantic: <complete allocated requirement meaning>
+  - source_id: AC-001
+    semantic: <complete allocated acceptance meaning>
 truth_basis:
   purpose: <bounded outcome>
   as_is_evidence: [<exact current evidence>]
@@ -54,6 +59,8 @@ allocated_rules: []
 allocated_skills: []
 handoff_contract: executor-result-v2
 ```
+
+`source_obligations` is required and binds every `source_ids` entry exactly once to a non-empty `semantic` value. The task scaffold fills known values from its resolved source context into this editable input. The existing source-unit extractor recognizes headings, list bullets and table first cells containing named IDs, plus ordered authority aliases from `source_knowledge`. Carry each allocated unit's complete meaning; the compiler consumes this task-local snapshot rather than reparsing the specification body. The author remains responsible for semantic completeness and allocation.
 
 Every current `kind: process` validation requires its canonical `id` and one closed `process` descriptor. `argv` is an argument vector, not shell text; repository, working directory, and timeout bind the target and bound. Inspection uses its named `mechanism` instead. Select `tdd`, `systematic-debugging`, `direct`, or `loop-coding` and only applicable required skills; the template does not select a method for the agent.
 
