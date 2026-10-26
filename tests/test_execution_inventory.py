@@ -371,6 +371,37 @@ def test_foreign_binding_does_not_attach_to_the_selected_repository(case):
     assert data["coverage"]["bindings"]["state"] == "complete"
 
 
+@pytest.mark.parametrize("changes", [
+    {"workspace_id": None}, {"repository_id": None},
+    {"workspace_id": 42}, {"repository_id": ""},
+    {"workspace_id": "wb-foreign", "repository_id": []},
+    {"workspace_id": "bad whitespace"},
+])
+def test_unclassifiable_binding_is_partial_and_counted_not_assumed_foreign(case, changes):
+    path = case["root"] / f".work-bundle/runtime/execution/{PLAN}/{TASK}/execution-binding.json"
+    binding = json.loads(path.read_text())
+    binding.update(changes)
+    path.write_text(json.dumps(binding))
+    data = observe(case)
+    validate(data)
+    assert data["records"] == []
+    assert data["coverage"]["bindings"]["state"] == "partial"
+    assert data["counts"]["coverage"]["state"] == "partial"
+    assert data["counts"]["invalid_candidates"] == 1
+    assert any(row["code"] == "WB_EXECUTION_INVENTORY_RECORD_INVALID" for row in data["diagnostics"])
+
+
+def test_invalid_selected_binding_is_counted_separately_from_valid_native_records(case):
+    path = case["root"] / f".work-bundle/runtime/execution/{PLAN}/{TASK}/execution-binding.json"
+    binding = json.loads(path.read_text())
+    binding["ownership"]["original_owner"] = "task-not-the-bound-task"
+    path.write_text(json.dumps(binding))
+    data = observe(case)
+    validate(data)
+    assert data["coverage"]["bindings"]["state"] == "partial"
+    assert data["counts"]["invalid_candidates"] == 1
+
+
 @pytest.mark.parametrize("field", ["source_repository", "git_common_dir", "git_dir"])
 def test_mismatched_git_tuple_cannot_revoke_the_exact_binding(case, field, tmp_path):
     path = Path(case["binding"]["state_path"])

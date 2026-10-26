@@ -4,6 +4,7 @@ import sys
 import threading
 import json
 import importlib.util
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,6 +24,49 @@ def test_pure_snapshot_read_does_not_create_store_or_touch_lock(tmp_path):
     assert read_provenance_snapshot(root) == store._read_unlocked()
     assert all(path.read_bytes() == content and path.stat().st_mtime_ns == stamp
                for path, (content, stamp) in before.items())
+
+
+@pytest.mark.parametrize("replacement", ["link", "file"])
+def test_snapshot_replacement_before_open_is_rejected_without_reading_target(tmp_path, monkeypatch, replacement):
+    root = tmp_path / "store"
+    root.mkdir()
+    path = root / "completion-provenance-v1.json"
+    path.write_text(json.dumps({"schema": "completion-provenance-store-v1"}))
+    protected = tmp_path / "synthetic-protected.json"
+    protected.write_text(json.dumps({"schema": "completion-provenance-store-v1", "secret": "synthetic-canary"}))
+    original_open, original_path_open = os.open, Path.open
+    swapped = False
+
+    def swap():
+        nonlocal swapped
+        if swapped:
+            return
+        swapped = True
+        if replacement == "link":
+            link = tmp_path / "replacement-link"
+            try:
+                link.symlink_to(protected)
+            except OSError:
+                pytest.skip("native symlink creation unavailable")
+            os.replace(link, path)
+        else:
+            os.replace(protected, path)
+
+    def racing_open(file, *args, **kwargs):
+        if Path(file) == path:
+            swap()
+        return original_open(file, *args, **kwargs)
+
+    def racing_path_open(file, *args, **kwargs):
+        if file == path:
+            swap()
+        return original_path_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", racing_open)
+    monkeypatch.setattr(Path, "open", racing_path_open)
+    with pytest.raises(CompletionProvenanceError):
+        completion_provenance.read_provenance_snapshot(root)
+    assert swapped
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "orchestration"))

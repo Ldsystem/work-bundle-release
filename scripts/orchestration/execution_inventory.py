@@ -419,10 +419,15 @@ def read_execution_inventory(workspace_root: Path, repository_id: str, *, detail
     roots = {default_root}
     bindings: list[dict] = []
     binding_partial = False
+    binding_invalid = 0
     for path in (root / ".work-bundle/runtime/execution").glob("*/*/execution-binding.json"):
         try:
             data = json.loads(ctx.read(path, root))
-            if isinstance(data, dict) and (data.get("workspace_id") != wid or data.get("repository_id") != repository_id):
+            if not isinstance(data, dict) or not all(
+                    _text(data.get(field)) and ID_RE.fullmatch(data[field])
+                    for field in ("workspace_id", "repository_id")):
+                raise ObservationError("RECORD_INVALID")
+            if data["workspace_id"] != wid or data["repository_id"] != repository_id:
                 continue
             binding = _valid_binding(ctx, path, data, wid, repository_id, source, identity)
             if execution_id is not None and binding["execution_id"] != execution_id:
@@ -432,6 +437,7 @@ def read_execution_inventory(workspace_root: Path, repository_id: str, *, detail
         except (OSError, ValueError, KeyError, TypeError, CompletionProvenanceError) as error:
             ctx.issue(error.code if isinstance(error, ObservationError) else "RECORD_INVALID")
             binding_partial = True
+            binding_invalid += 1
             if isinstance(error, ObservationError) and error.code == "LIMIT_EXCEEDED":
                 break
     groups: dict[tuple, dict] = {}
@@ -525,7 +531,7 @@ def read_execution_inventory(workspace_root: Path, repository_id: str, *, detail
     result["counts"] = {"observed_records": len(result["records"]),
         "observed_missing": sum(r["checkout_presence"] == known("missing") for r in result["records"]),
         "observed_retired": sum(r["lifecycle_status"] == known("retired") for r in result["records"]),
-        "invalid_candidates": invalid, "coverage": coverage("partial", "RECORD_INVALID")
+        "invalid_candidates": invalid + binding_invalid, "coverage": coverage("partial", "RECORD_INVALID")
         if binding_partial or runtime_partial else coverage()}
     if len(json.dumps(result).encode()) > LIMIT:
         result["records"] = []

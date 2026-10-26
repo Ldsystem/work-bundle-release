@@ -9,6 +9,7 @@ import json
 import os
 import platform
 import re
+import stat
 import sys
 import uuid
 from contextlib import contextmanager
@@ -92,9 +93,35 @@ def _canonical_digest(value: Any) -> str:
     ).hexdigest()
 
 
-def _read_provenance_file(path: Path, *, max_bytes: int | None = None) -> dict[str, Any] | None:
+@contextmanager
+def _open_provenance_snapshot(path: Path):
+    before = path.lstat()
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if (not stat.S_ISREG(before.st_mode)
+            or getattr(before, "st_file_attributes", 0) & reparse):
+        raise CompletionProvenanceError("managed provenance snapshot is not a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags)
     try:
-        with path.open("rb") as stream:
+        opened = os.fstat(descriptor)
+        after = path.lstat()
+        identity = lambda item: (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns)
+        # The descriptor is checked before any content is read. The identity
+        # comparison also protects platforms without a native O_NOFOLLOW flag.
+        if (not stat.S_ISREG(opened.st_mode)
+                or getattr(opened, "st_file_attributes", 0) & reparse
+                or identity(opened) != identity(before) or identity(after) != identity(before)
+                or contains_link_like_component(path, anchor=path.parent.parent)):
+            raise CompletionProvenanceError("managed provenance snapshot changed during admission")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(descriptor)
+
+
+def _read_provenance_file(path: Path, *, max_bytes: int | None = None, snapshot: bool = False) -> dict[str, Any] | None:
+    try:
+        with _open_provenance_snapshot(path) if snapshot else path.open("rb") as stream:
             raw = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
     except FileNotFoundError:
         return None
@@ -117,7 +144,7 @@ def read_provenance_snapshot(root: str | Path, *, max_bytes: int = 8 * 1024 * 10
     path = root / "completion-provenance-v1.json"
     if contains_link_like_component(path, anchor=root.parent):
         raise CompletionProvenanceError("managed provenance store uses a link")
-    return _read_provenance_file(path, max_bytes=max_bytes)
+    return _read_provenance_file(path, max_bytes=max_bytes, snapshot=True)
 
 
 class ManagedProvenanceStore:
