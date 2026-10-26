@@ -92,6 +92,34 @@ def _canonical_digest(value: Any) -> str:
     ).hexdigest()
 
 
+def _read_provenance_file(path: Path, *, max_bytes: int | None = None) -> dict[str, Any] | None:
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise CompletionProvenanceError("managed provenance store is unreadable") from error
+    if max_bytes is not None and len(raw) > max_bytes:
+        raise CompletionProvenanceError("managed provenance store exceeds read limit")
+    try:
+        state = json.loads(raw)
+    except (ValueError, UnicodeError) as error:
+        raise CompletionProvenanceError("managed provenance store is unreadable") from error
+    if not isinstance(state, dict) or state.get("schema") != "completion-provenance-store-v1":
+        raise CompletionProvenanceError("managed provenance store schema is invalid")
+    return state
+
+
+def read_provenance_snapshot(root: str | Path, *, max_bytes: int = 8 * 1024 * 1024) -> dict[str, Any] | None:
+    """Observe an existing atomic snapshot without creating a store or a lock."""
+    root = Path(root).expanduser().absolute()
+    path = root / "completion-provenance-v1.json"
+    if contains_link_like_component(path, anchor=root.parent):
+        raise CompletionProvenanceError("managed provenance store uses a link")
+    return _read_provenance_file(path, max_bytes=max_bytes)
+
+
 class ManagedProvenanceStore:
     """One lock-protected store owning IDs, bindings, observations and epochs."""
 
@@ -109,15 +137,10 @@ class ManagedProvenanceStore:
                 yield
 
     def _read_unlocked(self) -> dict[str, Any]:
-        if not self.path.exists():
+        state = _read_provenance_file(self.path)
+        if state is None:
             return {"schema": "completion-provenance-store-v1", "mutation_epoch": 0,
                     "identities": {}, "bindings": {}, "observations": [], "consumptions": {}}
-        try:
-            state = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            raise CompletionProvenanceError("managed provenance store is unreadable") from error
-        if state.get("schema") != "completion-provenance-store-v1":
-            raise CompletionProvenanceError("managed provenance store schema is invalid")
         return state
 
     @contextmanager

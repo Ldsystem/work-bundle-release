@@ -11,6 +11,20 @@ from pathlib import Path
 import pytest
 
 
+def test_pure_snapshot_read_does_not_create_store_or_touch_lock(tmp_path):
+    from completion_provenance import read_provenance_snapshot
+    root = tmp_path / "absent"
+    assert read_provenance_snapshot(root) is None
+    assert not root.exists()
+    store = ManagedProvenanceStore(root)
+    with store.locked():
+        store._write_unlocked(store._read_unlocked())
+    before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in root.iterdir()}
+    assert read_provenance_snapshot(root) == store._read_unlocked()
+    assert all(path.read_bytes() == content and path.stat().st_mtime_ns == stamp
+               for path, (content, stamp) in before.items())
+
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "orchestration"))
 
 from completion_provenance import (  # noqa: E402

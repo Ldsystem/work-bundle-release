@@ -31,6 +31,16 @@ Orchestration artifacts resolve from the containing `workspace_root`, including 
 
 Pass `--config-root <directory>` before or after the subcommand to select an alternate WorkBundle configuration and project registry, for example `orch.py --config-root <directory> --workspace-root <workspace> list-agendas`. Workspace/member resolution and sprint policy/history use that same selector; omission keeps the existing `~/.work-bundle` default. Clients do not need to rewrite `HOME` or access runtime stores directly.
 
+## Optional execution observations
+
+`execution-inventory --workspace-root <workspace> --repository-id <source-id> [--detail summary|owners] [--execution-id <id>]` returns the JSON response defined by `references/execution-inventory-v1.schema.json`. The workspace and source member must match portable v4 metadata and the device registry. A fixed, bounded local `git rev-parse` checks the member's current repository identity; this command does not refresh registration or inspect live branches, worktrees, status, history or files. Git runs without inherited credential or Git-redirection settings. There is no arbitrary runtime-root or Git-command input.
+
+The default `summary` observes only matching native sidecars and task bindings under the configured runtime root and roots admitted by those bindings. Owner and accepted-result collections are explicitly `not-loaded`. `owners` resolves canonical task ancestors and exact stored result/review references with an operation-local read context. It returns references and provenance, never artifact bodies, manifests, free-text runtime evidence or exception output. A retained binding can supply task links after its sidecar is removed; missing native owner/lifecycle facts remain unknown. A historical full branch ref is recorded association, not proof of current branch ownership.
+
+Known acceptance commits require an exact accepted-result → task review reference/digest and matching commit product identity. A worktree review's baseline, creation HEAD or manifest cannot supply one. Historical acceptance is observed without replaying current authority validation. Actual UTC acceptance/transition instants carry their source; legacy dates stay dates. Unknown facts and partial/unavailable collections remain distinct from complete empty observations. Counts describe only the observed subset; unregistered custom runtime roots are outside discovery coverage.
+
+The reader creates no workspace/runtime files, locks, indexes, bindings or repairs, and introduces no workflow or acceptance gate. It bounds file count, bytes, Git time/output and response size; linked, invalid or conflicting candidates reduce coverage with closed safe diagnostic codes. Existing fail-open CLI usage telemetry remains separate from this read-only observation.
+
 ## Private invocation observations
 
 After managed-runtime readiness, the public wrapper records one local best-effort invocation. Native routing supplies the selected spelling, including aliases and accepted selector placement; known commands remain known on argument errors. `__no_command__` denotes top-level help or absent command, and `__unknown__` denotes failed selection. Set `WORK_BUNDLE_INVOCATION_LOG=0` to disable capture. Recorder failures are silent and do not change native output, returns, exceptions, or dispatch count.

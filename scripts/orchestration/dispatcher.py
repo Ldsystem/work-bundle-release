@@ -83,6 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     parent.add_argument("--repository-id", observation_safe=True)
     parent.add_argument("--execution-runtime-root")
     sub = parser.add_subparsers(dest="command", required=True)
+    inventory = sub.add_parser("execution-inventory", parents=[parent], help="Observe selected native execution records without changing workspace state")
+    inventory.add_argument("--detail", choices=("summary", "owners"), default="summary")
+    inventory.set_defaults(func=_lazy_command("execution_inventory", "cmd_execution_inventory"))
     sub.add_parser("sprint-policy", parents=[parent], help="Read effective optional sprint availability without opening history").set_defaults(
         func=_lazy_command("planning", "cmd_sprint_policy"))
     append_entry = sub.add_parser("append-sprint-entry", parents=[parent], help="Append one explicitly supplied sprint-history annotation")
