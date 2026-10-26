@@ -213,6 +213,7 @@ rules:
   - id: rule-work-bundle-security-exclusion
     path: security-exclusion.md
     applies_when:
+      - workspace credential registration/import is requested or a local script will read or write protected credential material
       - a task, script index entry, plan, or handoff identifies a credential requirement
       - initialization, doctor, migration, discovery, indexing, or validation touches credential-store structure or redacted credential-use evidence
       - an operation could expose credential material through agent-visible or tracked surfaces
@@ -249,6 +250,7 @@ rules:
   - id: wb-credential-use
     path: work-bundle/wb-credential-use.md
     applies_when:
+      - a user requests workspace credential registration or import, or an agent designs its local script
       - a user explicitly requests an operation that requires a named workspace credential ID
       - a script/index.yaml entry declares one or more credential IDs for a requested utility
       - an orchestration plan or task declares a credential ID, target, and requested operation
