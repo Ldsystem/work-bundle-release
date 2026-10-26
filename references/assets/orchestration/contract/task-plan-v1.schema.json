@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-plan-v1",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "project",
+    "title",
+    "source_spec_id",
+    "status",
+    "date_created",
+    "last_updated",
+    "outcome"
+  ],
+  "properties": {
+    "artifact_type": {
+      "const": "task-plan"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^task-plan-[a-z0-9][a-z0-9-]*$"
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_spec_id": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^spec-[a-z0-9][a-z0-9-]*$"
+        }
+      ]
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "active",
+        "completed",
+        "stopped",
+        "superseded"
+      ]
+    },
+    "date_created": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "last_updated": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "outcome": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/outcome"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "completed",
+              "stopped",
+              "superseded"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/$defs/outcome"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "outcome": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "outcome": {
+      "type": "object",
+      "required": [
+        "summary",
+        "validation_outcomes",
+        "controller_assessment",
+        "knowledge_disposition"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "validation_outcomes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "controller_assessment": {
+          "type": "string",
+          "minLength": 1
+        },
+        "knowledge_disposition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "advice": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

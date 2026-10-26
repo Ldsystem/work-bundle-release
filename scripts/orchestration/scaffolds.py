@@ -22,6 +22,7 @@ SUPPORTED_FAMILIES = {
     "outline-specification-v2": ("outline-specification", "write-outline"),
     "specification-v1": ("specification", "write-spec"),
     "plan-v1": ("root-plan", "write-plan"),
+    "task-plan-v1": ("task-plan", "write-task-plan"),
     "phase-v1": ("phase", "write-phase"),
     "task-v3": ("task", "write-task"),
     "executor-result-v2": ("executor-result", "write-executor-result"),
@@ -29,7 +30,7 @@ SUPPORTED_FAMILIES = {
     "accepted-task-result-v3": ("accepted-task-result", "write-accepted-task-result"),
     "final-workflow-review-v2": ("final-workflow-review", "write-final-workflow-review"),
 }
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
 
 
 def _placeholder(field: str) -> str:
@@ -70,6 +71,9 @@ def _structural_fields(family: str) -> set[str]:
     if family in {"agenda", "sprint"}:
         from planning import STRUCTURAL_FIELDS
         return set(STRUCTURAL_FIELDS)
+    if family == "task-plan":
+        from task_plans import STRUCTURAL_FIELDS
+        return set(STRUCTURAL_FIELDS)
     if family == "outline-specification":
         from outlines import STRUCTURAL_INPUT_FIELDS
         return set(STRUCTURAL_INPUT_FIELDS)
@@ -96,6 +100,47 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     family, command = SUPPORTED_FAMILIES[requested]
     root = resolve_workspace_root(args)
     anchors = {"workspace_root": root}
+    if family == "task-plan":
+        from task_plans import STATUSES, source_specification
+        unsupported = [key for key in ("purpose", "component", "version", "plan_id", "phase_id",
+                                       "task_id", "source_root") if getattr(args, key, None) is not None]
+        if unsupported or getattr(args, "source_id", []):
+            raise SystemExit("Task-plan scaffold accepts only --id, --title, --status and --source-spec-id")
+        identity = getattr(args, "id", None)
+        source_spec_id = getattr(args, "source_spec_id", None)
+        status = getattr(args, "status", None) or "draft"
+        if status not in STATUSES:
+            raise SystemExit("Unsupported task-plan status")
+        bindings = {"source_spec": source_spec_id} if source_spec_id is not None else {}
+        canonical_artifact_path(family_policy(load_catalog(CATALOG), family), anchors,
+                                identity=identity or "task-plan-placeholder", state="active", bindings=bindings)
+        context = {}
+        if source_spec_id is not None:
+            source = source_specification(root, source_spec_id)
+            context["specification"] = {"id": source_spec_id, "artifact": source["path"],
+                                        "status": source["data"]["status"], "state": source["state"]}
+        invocation = {"title": getattr(args, "title", None) or _placeholder("title"), "status": status}
+        if identity is not None:
+            invocation["id"] = identity
+        if source_spec_id is not None:
+            invocation["source_spec_id"] = source_spec_id
+        outcome = None if status in {"draft", "active"} else {
+            "summary": _placeholder("summary"), "validation_outcomes": [],
+            "controller_assessment": _placeholder("controller_assessment"),
+            "knowledge_disposition": _placeholder("knowledge_disposition"),
+        }
+        return {"artifact_family": requested, "writer_command": command,
+                "invocation_inputs": invocation, "semantic_input": {"outcome": outcome},
+                "semantic_body": "# Lightweight execution plan\n\n## Goal\n[Bounded outcome]\n\n"
+                "## Truth Basis\n- Purpose: [why]\n- As-is evidence: [current facts]\n"
+                "- Decision authority: [carried authority]\n- Expected delta: [observable change]\n"
+                "- Conflict status: clear | escalate\n\n## Method\n[tdd | systematic-debugging | direct | loop-coding]\n\n"
+                "## Capability and files\n[Required tools; exact read/write envelope; forbidden effects]\n\n"
+                "## Interfaces\n[Consumed inputs and produced outputs]\n\n## Steps\n[Concrete bounded steps]\n\n"
+                "## Essential checks and stopping conditions\n[Capable checks, optional diagnostics and stopping boundary]\n\n"
+                "## Completion evidence\n[Actual changes, observations and limitations; populate when known]\n\n"
+                "## Knowledge disposition\n[Action and reason]\n",
+                "resolved_context": context, "script_owned_fields": sorted(_structural_fields(family))}
     if family in {"agenda", "sprint"}:
         unsupported = [key for key in ("title", "purpose", "component", "version", "status", "source_spec_id", "plan_id",
                                      "phase_id", "task_id", "source_root") if getattr(args, key, None) is not None]
