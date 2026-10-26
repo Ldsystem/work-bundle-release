@@ -2472,3 +2472,94 @@ def test_dispatcher_registers_result_and_review_commands() -> None:
     assert current <= registered
     help_text = parser.format_help()
     assert "write-executor-result" in help_text
+
+
+def test_final_review_context_is_resolved_once_and_not_retained(workspace, monkeypatch):
+    _write_finalization_case(workspace, review_required=False, review_reference="none")
+    stored = read_artifact(CATALOG, "final-workflow-review", {"workspace_root": workspace},
+        identity="final-stage5", state="active", bindings={"plan": "plan-stage5"})["data"]
+    semantic = {key: value for key, value in stored.items()
+                if key not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    payload = _write_yaml(workspace / ".work-bundle", "final-input.yaml", semantic)
+    calls = []
+    def resolve(args):
+        calls.append(args.workspace_root)
+        return workspace
+    monkeypatch.setattr(review_runtime, "resolve_workspace_root", resolve)
+    args = _args(workspace, id="final-stage5", plan_id="plan-stage5", content_file=str(payload))
+    review_runtime.write_final_workflow_review(args)
+    assert len(calls) == 1
+    def missing_context(args):
+        raise SystemExit("workspace no longer admitted")
+    monkeypatch.setattr(review_runtime, "resolve_workspace_root", missing_context)
+    before = next(workspace.rglob("*.final-workflow-review.yaml")).read_bytes()
+    with pytest.raises(SystemExit, match="workspace no longer admitted"):
+        review_runtime.write_final_workflow_review(args)
+    assert next(workspace.rglob("*.final-workflow-review.yaml")).read_bytes() == before
+
+
+def test_finalizer_projects_each_family_once_after_moves(workspace, monkeypatch):
+    _write_finalization_case(workspace, review_required=False, review_reference="none")
+    for index in range(2):
+        payload = _write_yaml(workspace / ".work-bundle", f"extra-{index}.yaml", _executor_semantics())
+        handoffs.cmd_write_executor_result(_args(workspace, id=f"result-extra-{index}",
+            plan_id="plan-stage5", task_id="task-stage5", content_file=str(payload)))
+    before = {path.name: path.read_bytes() for path in
+              (workspace / ".work-bundle/orchestration").rglob("*") if path.is_file() and not path.name.endswith(".jsonl")}
+    rebuilt = []
+    original = plans.rebuild_index
+    def rebuild(catalog, family, anchors):
+        if not any("active" in path.relative_to(workspace).parts for path in
+                   (workspace / ".work-bundle/orchestration").rglob("*.executor-result.yaml")):
+            rebuilt.append((catalog.resolve(), family))
+        return original(catalog, family, anchors)
+    monkeypatch.setattr(plans, "rebuild_index", rebuild)
+    plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
+    assert len(rebuilt) == len(set(rebuilt))
+    assert [family for _catalog, family in rebuilt].count("executor-result") == 1
+    after = {path.name: path.read_bytes() for path in
+             (workspace / ".work-bundle/orchestration").rglob("*") if path.is_file() and not path.name.endswith(".jsonl")}
+    assert before == after
+
+
+def test_finalizer_reuses_only_its_current_workspace_context(workspace, monkeypatch):
+    _write_finalization_case(workspace, review_required=False, review_reference="none")
+    calls = []
+    def resolve(args):
+        calls.append(args.workspace_root)
+        return workspace
+    def redundant_context(args):
+        pytest.fail("Finalization resolved the review context again")
+    monkeypatch.setattr(plans, "resolve_workspace_root", resolve)
+    monkeypatch.setattr(review_runtime, "resolve_workspace_root", redundant_context)
+    args = _args(workspace, plan_id="plan-stage5", final_review_id="final-stage5")
+    plans.cmd_finalize_reviewed_plan(args)
+    assert len(calls) == 1
+    def missing_context(args):
+        raise SystemExit("workspace no longer admitted")
+    monkeypatch.setattr(plans, "resolve_workspace_root", missing_context)
+    with pytest.raises(SystemExit, match="workspace no longer admitted"):
+        plans.cmd_finalize_reviewed_plan(args)
+
+
+def test_deduplicated_projection_failure_retries_without_rewriting_acceptance(workspace, monkeypatch):
+    _write_finalization_case(workspace, review_required=False, review_reference="none")
+    accepted = next(workspace.rglob("*.accepted-task-result.yaml"))
+    before = accepted.read_bytes()
+    rebuild = plans.rebuild_index
+    failed = False
+    def fail_once(catalog, family, anchors):
+        nonlocal failed
+        if family == "executor-result" and not failed:
+            failed = True
+            raise OSError("injected projection failure after moves")
+        return rebuild(catalog, family, anchors)
+    monkeypatch.setattr(plans, "rebuild_index", fail_once)
+    args = _args(workspace, plan_id="plan-stage5", final_review_id="final-stage5")
+    with pytest.raises(SystemExit) as error:
+        plans.cmd_finalize_reviewed_plan(args)
+    assert json.loads(str(error.value))["failed_operation"]["operation"] == "index-rebuild"
+    plans.cmd_finalize_reviewed_plan(args)
+    archived = next(workspace.rglob("*.accepted-task-result.yaml"))
+    assert "archived" in archived.relative_to(workspace).parts
+    assert archived.read_bytes() == before

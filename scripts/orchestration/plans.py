@@ -846,26 +846,26 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     from review_runtime import validate_final_workflow_chain, _reference
 
     anchors = _plan_anchors(args)
-    review = _reference(args, "final-workflow-review", str(args.final_review_id), {"plan": str(args.plan_id)})
+    review = _reference(args, "final-workflow-review", str(args.final_review_id), {"plan": str(args.plan_id)}, anchors=anchors)
     data = review["data"]
-    all_plan_rows = _index_rows(args, "root-plan")
+    all_plan_rows = _index_rows(args, "root-plan", anchors=anchors)
     plan_rows = [row for row in all_plan_rows if row.get("id") == args.plan_id]
     if len(plan_rows) != 1:
         raise SystemExit("Finalization requires one canonical plan identity")
     plan_row = plan_rows[0]
     plan_bindings = _family_bindings("root-plan", plan_row)
-    plan_record = _reference(args, "root-plan", str(args.plan_id), plan_bindings)
+    plan_record = _reference(args, "root-plan", str(args.plan_id), plan_bindings, anchors=anchors)
     if data.get("specification_id") != plan_record["data"]["source_spec_id"]:
         raise SystemExit("Final workflow review specification binding mismatch")
     if plan_record["state"] == "archived" and review["state"] == "archived":
         # Historical closure is already recorded. Retention cannot requalify it
         # against later specification/source changes or retire that newer scope.
-        result = _archive_plan_bundle(args, plan_record, archive_specification=False)
+        result = _archive_plan_bundle(args, plan_record, archive_specification=False, anchors=anchors)
         result["final_review_id"] = str(args.final_review_id)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return
     from outlines import specification_association, settle_reviewed_stage, require_archive_allowed
-    association = specification_association(resolve_workspace_root(args), str(data.get("specification_id") or ""))
+    association = specification_association(anchors["workspace_root"], str(data.get("specification_id") or ""))
     if association is not None:
         result = settle_reviewed_stage(args, association, review)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
@@ -876,7 +876,7 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     if not isinstance(knowledge, dict) or knowledge.get("status") not in {"completed", "not-needed"}:
         raise SystemExit("Final workflow review knowledge return is not closed")
     require_archive_allowed(anchors, "root-plan", plan_record["data"])
-    validate_final_workflow_chain(args, data, finalization=True)
+    validate_final_workflow_chain(args, data, finalization=True, anchors=anchors)
 
     repository = data.get("repository_finalization")
     repositories = repository.get("repositories") if isinstance(repository, dict) else None
@@ -889,13 +889,14 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         if head.returncode or dirty.returncode or head.stdout.strip() != baseline.get("head") or dirty.stdout:
             raise SystemExit(f"Finalization repository baseline is not exact and clean: {baseline.get('repository_id')}")
 
-    result = _archive_plan_bundle(args, plan_record, archive_specification=True)
+    result = _archive_plan_bundle(args, plan_record, archive_specification=True, anchors=anchors)
     result["final_review_id"] = str(args.final_review_id)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
 
 def _archive_plan_bundle(
     args: argparse.Namespace, plan_record: dict[str, object], *, archive_specification: bool,
+    anchors: dict[str, Path] | None = None,
 ) -> dict[str, object]:
     """Retain exact standalone members after the caller supplies closure scope."""
     from artifact_store import plan_descendants, transition_artifact
@@ -905,11 +906,11 @@ def _archive_plan_bundle(
     plan_id = str(plan_record["data"]["id"])
     # set-plan-status identifies its target with --id, not --plan-id.
     args = argparse.Namespace(**{**vars(args), "plan_id": plan_id})
-    anchors = _plan_anchors(args)
+    anchors = _plan_anchors(args) if anchors is None else anchors
     plan_bindings = _family_bindings("root-plan", plan_record["data"])
     if plan_record["state"] != "archived":
         require_archive_allowed(anchors, "root-plan", plan_record["data"])
-    workspace_root = resolve_workspace_root(args)
+    workspace_root = anchors["workspace_root"]
     bindings = [binding for binding in _iter_task_bindings(workspace_root) if binding.get("plan_id") == args.plan_id]
     for binding in bindings:
         ownership = binding.get("ownership")
@@ -959,8 +960,8 @@ def _archive_plan_bundle(
         # that have not themselves been archived through their owner.
         retained_specification = any(
             row["id"] != args.plan_id and row["source_spec_id"] == spec_id
-            and _reference(args, "root-plan", str(row["id"]), _family_bindings("root-plan", row))["state"] == "active"
-            for row in _index_rows(args, "root-plan")
+            and _reference(args, "root-plan", str(row["id"]), _family_bindings("root-plan", row), anchors=anchors)["state"] == "active"
+            for row in _index_rows(args, "root-plan", anchors=anchors)
         )
         if not retained_specification:
             transitions.append((CURRENT_CATALOG, "specification", spec_id, {}))
@@ -1039,7 +1040,12 @@ def _archive_plan_bundle(
         except (Exception, SystemExit) as error:
             _raise_finalization_partial(completed_operations, operation, error)
         completed_operations.append(operation)
+    projected: set[tuple[Path, str]] = set()
     for catalog, family, _identity, _bindings_for_item in transitions:
+        projection = (catalog.resolve(), family)
+        if projection in projected:
+            continue
+        projected.add(projection)
         operation = {
             "operation": "index-rebuild",
             "family": family,

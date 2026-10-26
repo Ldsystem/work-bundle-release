@@ -112,11 +112,13 @@ def _bindings(family: str, *, plan_id: str, task_id: str | None = None) -> dict[
 
 
 def _active_or_none(
-    args: argparse.Namespace, family: str, bindings: Mapping[str, str]
+    args: argparse.Namespace, family: str, bindings: Mapping[str, str],
+    *, anchors: Mapping[str, Path] | None = None,
 ) -> dict[str, Any] | None:
+    anchors = _anchors(args) if anchors is None else anchors
     policy = _policy(family)
     active = canonical_artifact_path(
-        policy, _anchors(args), identity=str(args.id), state="active", bindings=bindings
+        policy, anchors, identity=str(args.id), state="active", bindings=bindings
     )
     if active.is_file():
         # Only recover immutable metadata. Replacement content is independently
@@ -129,10 +131,14 @@ def _active_or_none(
     return None
 
 
-def _write(args: argparse.Namespace, family: str, data: Mapping[str, Any], bindings: Mapping[str, str]) -> dict[str, Any]:
+def _write(
+    args: argparse.Namespace, family: str, data: Mapping[str, Any], bindings: Mapping[str, str],
+    *, anchors: Mapping[str, Path] | None = None,
+) -> dict[str, Any]:
     from artifact_store import write_artifact
 
-    existing = _active_or_none(args, family, bindings)
+    anchors = _anchors(args) if anchors is None else anchors
+    existing = _active_or_none(args, family, bindings, anchors=anchors)
     if family == "implementation-review" and existing is not None:
         existing_data = existing["data"]
         if (
@@ -143,7 +149,7 @@ def _write(args: argparse.Namespace, family: str, data: Mapping[str, Any], bindi
                 "Implementation review update cannot change scope or task binding"
             )
     document = _document(args, family, data, existing=existing)
-    return write_artifact(CURRENT_CATALOG, family, _anchors(args), document, state="active", bindings=bindings)
+    return write_artifact(CURRENT_CATALOG, family, anchors, document, state="active", bindings=bindings)
 
 
 def _document(args: argparse.Namespace, family: str, data: Mapping[str, Any], *, existing: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -177,11 +183,15 @@ def _document(args: argparse.Namespace, family: str, data: Mapping[str, Any], *,
     return document
 
 
-def _validate_plan_authority(args: argparse.Namespace, data: Mapping[str, Any], *, finalization: bool = False) -> dict[str, Any]:
+def _validate_plan_authority(
+    args: argparse.Namespace, data: Mapping[str, Any], *, finalization: bool = False,
+    anchors: Mapping[str, Path] | None = None,
+) -> dict[str, Any]:
+    anchors = _anchors(args) if anchors is None else anchors
     plan_id = str(args.plan_id)
-    current = canonical_plan_tree_identity(_workspace(args), plan_id, finalization=finalization)
+    current = canonical_plan_tree_identity(anchors["workspace_root"], plan_id, finalization=finalization)
     supplied = data.get("plan_identity")
-    tree = load_canonical_plan_tree(_workspace(args), plan_id, finalization=finalization)
+    tree = load_canonical_plan_tree(anchors["workspace_root"], plan_id, finalization=finalization)
     if (
         not isinstance(supplied, dict)
         or supplied != current
@@ -238,12 +248,17 @@ def _rows(args: argparse.Namespace, family: str) -> list[dict[str, Any]]:
     return [row for row in rows if (not plan_id or row.get("plan_id") == plan_id) and (not task_id or row.get("task_id") == task_id)]
 
 
-def _reference(args: argparse.Namespace, family: str, identity: str, bindings: Mapping[str, str]) -> dict[str, Any]:
+def _reference(
+    args: argparse.Namespace, family: str, identity: str, bindings: Mapping[str, str],
+    *, anchors: Mapping[str, Path] | None = None,
+) -> dict[str, Any]:
+    anchors = _anchors(args) if anchors is None else anchors
+    policy = _policy(family)
     matches = []
-    for state in _policy(family)["lifecycle"]["states"]:
-        path = canonical_artifact_path(_policy(family), _anchors(args), identity=identity, state=str(state), bindings=bindings)
+    for state in policy["lifecycle"]["states"]:
+        path = canonical_artifact_path(policy, anchors, identity=identity, state=str(state), bindings=bindings)
         if path.is_file():
-            matches.append(read_artifact(CURRENT_CATALOG, family, _anchors(args), identity=identity, state=str(state), bindings=bindings))
+            matches.append(read_artifact(CURRENT_CATALOG, family, anchors, identity=identity, state=str(state), bindings=bindings))
     if len(matches) != 1:
         raise SystemExit(f"Current {family} reference is not canonical: {identity}")
     return matches[0]
@@ -330,10 +345,12 @@ def list_accepted_task_results(args: argparse.Namespace) -> list[dict[str, Any]]
 
 def validate_final_workflow_chain(
     args: argparse.Namespace, data: Mapping[str, Any], *, finalization: bool = False,
+    anchors: Mapping[str, Path] | None = None,
 ) -> dict[str, Any]:
     """Validate current mechanical references before storing or finalizing a decision."""
 
-    tree = _validate_plan_authority(args, data, finalization=finalization)
+    anchors = _anchors(args) if anchors is None else anchors
+    tree = _validate_plan_authority(args, data, finalization=finalization, anchors=anchors)
     task_ids = set(tree["tasks"])
     accepted_refs = data.get("accepted_results")
     if not isinstance(accepted_refs, list):
@@ -376,7 +393,7 @@ def validate_final_workflow_chain(
         task_id = str(reference["task_id"])
         bindings = {"plan": str(args.plan_id), "task": task_id}
         accepted = _reference(
-            args, "accepted-task-result", str(reference.get("id")), bindings
+            args, "accepted-task-result", str(reference.get("id")), bindings, anchors=anchors
         )
         if accepted["digest"] != reference.get("sha256"):
             raise SystemExit("Final workflow review accepted-result digest mismatch")
@@ -387,7 +404,7 @@ def validate_final_workflow_chain(
             if not isinstance(recorded_authority, dict) or recorded_authority.get("id") != task_id:
                 raise SystemExit("Accepted task result authority binding mismatch")
             current_authority = canonical_task_authority_identity(
-                _workspace(args), str(args.plan_id), task_id, finalization=finalization,
+                anchors["workspace_root"], str(args.plan_id), task_id, finalization=finalization,
             )
             if recorded_authority != current_authority:
                 stale_authority_error = "Accepted task result authority is stale"
@@ -395,7 +412,7 @@ def validate_final_workflow_chain(
         executor_ref = accepted_data.get("executor_result")
         if not isinstance(executor_ref, dict):
             raise SystemExit("Accepted task result executor reference is invalid")
-        executor = _reference(args, "executor-result", str(executor_ref.get("id")), bindings)
+        executor = _reference(args, "executor-result", str(executor_ref.get("id")), bindings, anchors=anchors)
         if executor["digest"] != executor_ref.get("sha256"):
             raise SystemExit("Accepted task result executor reference is stale")
         executor_records.append((executor, bindings, str(executor["state"])))
@@ -412,7 +429,7 @@ def validate_final_workflow_chain(
         elif isinstance(review_ref, dict):
             review_identity = (str(review_ref.get("id")), str(review_ref.get("sha256")))
             reviewed = _reference(
-                args, "implementation-review", review_identity[0], {"plan": str(args.plan_id)}
+                args, "implementation-review", review_identity[0], {"plan": str(args.plan_id)}, anchors=anchors
             )
             if reviewed["digest"] != review_identity[1]:
                 raise SystemExit("Accepted task result implementation review is stale")
@@ -425,7 +442,7 @@ def validate_final_workflow_chain(
                 ):
                     raise SystemExit("Accepted task result and implementation review authority binding mismatch")
                 current_authority = canonical_task_authority_identity(
-                    _workspace(args), str(args.plan_id), task_id, finalization=finalization,
+                    anchors["workspace_root"], str(args.plan_id), task_id, finalization=finalization,
                 )
                 if review_authority != current_authority:
                     if recorded_authority is None:
@@ -444,7 +461,7 @@ def validate_final_workflow_chain(
     integrated_refs = declared_review_refs - expected_review_refs
     for identity, digest in sorted(integrated_refs):
         reviewed = _reference(
-            args, "implementation-review", identity, {"plan": str(args.plan_id)}
+            args, "implementation-review", identity, {"plan": str(args.plan_id)}, anchors=anchors
         )
         if reviewed["digest"] != digest or (not finalization and reviewed["state"] != "active"):
             raise SystemExit("Final workflow review integrated review reference is not current")
@@ -462,7 +479,7 @@ def validate_final_workflow_chain(
     if stale_authority_error and not integrated_refs:
         raise SystemExit(stale_authority_error)
     review_records = [
-        _reference(args, "implementation-review", identity, {"plan": str(args.plan_id)})
+        _reference(args, "implementation-review", identity, {"plan": str(args.plan_id)}, anchors=anchors)
         for identity, _digest in sorted(declared_review_refs)
     ]
     return {
@@ -474,12 +491,13 @@ def validate_final_workflow_chain(
 
 
 def _current_plan_integrated_review_refs(
-    args: argparse.Namespace, data: Mapping[str, Any]
+    args: argparse.Namespace, data: Mapping[str, Any],
+    *, anchors: Mapping[str, Path] | None = None,
 ) -> list[dict[str, str]]:
     """Find current plan-wide advice as canonical candidates, not verdicts."""
 
     policy = _policy("implementation-review")
-    anchors = _anchors(args)
+    anchors = _anchors(args) if anchors is None else anchors
     bindings = {"plan": str(args.plan_id)}
     directory = canonical_artifact_path(
         policy, anchors, identity="review-probe", state="active",
@@ -522,8 +540,10 @@ def _current_plan_integrated_review_refs(
 
 def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
     data = _semantic_input(args, "final-workflow-review")
+    # Reuse admission context only; canonical records below are still freshly read.
+    anchors = _anchors(args)
     from outlines import specification_association, refresh_stage_reference, preflight_stage_reference, execution_path
-    association = specification_association(_workspace(args), str(data.get("specification_id") or ""))
+    association = specification_association(anchors["workspace_root"], str(data.get("specification_id") or ""))
     if association is not None:
         if execution_path(association["outline"], association["stage"]) != "full":
             raise SystemExit("Final workflow review requires a full stage path")
@@ -544,7 +564,7 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
     # current product authority or requiring its former source checkout.
     closure = association["stage"]["closure"] if association else None
     if closure is not None and closure["final_review"]["id"] == args.id:
-        old = _reference(args, "final-workflow-review", str(args.id), {"plan": str(args.plan_id)})
+        old = _reference(args, "final-workflow-review", str(args.id), {"plan": str(args.plan_id)}, anchors=anchors)
         data["target_sha256"] = candidate["sha256"]
         if closure["plan_id"] != args.plan_id:
             raise SystemExit("Stage settlement reference is stale")
@@ -556,18 +576,18 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
             if ({key: value for key, value in document.items() if key not in {"date_created", "last_updated"}}
                     != {key: value for key, value in old["data"].items() if key not in {"date_created", "last_updated"}}):
                 raise SystemExit("Stage settlement reference is stale")
-            return refresh_stage_reference(_workspace(args), association, old)
+            return refresh_stage_reference(anchors["workspace_root"], association, old)
         closure_fields = {"knowledge_return", "knowledge_disposition", "archive_ready", "reasons", "delivery", "repository_finalization"}
         product_fields = set(old["data"]) - CURRENT_STRUCTURAL_FIELDS - closure_fields
         if any(data.get(field) != old["data"].get(field) for field in product_fields):
             raise SystemExit("Product amendment requires reopening the affected stage with closure null")
         import hashlib
         predicted = {"data": document, "digest": hashlib.sha256(serialize_artifact(_policy("final-workflow-review"), document)).hexdigest()}
-        preflight_stage_reference(_workspace(args), association, predicted)
-        result = _write(args, "final-workflow-review", data, {"plan": str(args.plan_id)})
+        preflight_stage_reference(anchors["workspace_root"], association, predicted)
+        result = _write(args, "final-workflow-review", data, {"plan": str(args.plan_id)}, anchors=anchors)
         try:
-            refresh_stage_reference(_workspace(args), association,
-                                    _reference(args, "final-workflow-review", str(args.id), {"plan": str(args.plan_id)}))
+            refresh_stage_reference(anchors["workspace_root"], association,
+                                    _reference(args, "final-workflow-review", str(args.id), {"plan": str(args.plan_id)}, anchors=anchors))
         except (Exception, SystemExit) as error:
             from plans import _raise_finalization_partial
             _raise_finalization_partial([{"operation": "final-review-write", "identity": str(args.id)}],
@@ -580,13 +600,13 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
     data["accepted_reviews"] = [
         *declared_reviews,
         *(
-            reference for reference in _current_plan_integrated_review_refs(args, data)
+            reference for reference in _current_plan_integrated_review_refs(args, data, anchors=anchors)
             if reference["id"] not in declared_ids
         ),
     ]
-    validate_final_workflow_chain(args, data)
+    validate_final_workflow_chain(args, data, anchors=anchors)
     data["target_sha256"] = candidate["sha256"]
-    return _write(args, "final-workflow-review", data, _bindings("final-workflow-review", plan_id=str(args.plan_id)))
+    return _write(args, "final-workflow-review", data, _bindings("final-workflow-review", plan_id=str(args.plan_id)), anchors=anchors)
 
 
 def list_final_workflow_reviews(args: argparse.Namespace) -> list[dict[str, Any]]:
