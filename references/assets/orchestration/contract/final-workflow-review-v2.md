@@ -10,7 +10,7 @@ The maintained catalog selects `final-workflow-review-v2.schema.json` for curren
 scaffolds at `.work-bundle/orchestration/review/final/{active|archived}/<plan-id>/<id>.final-workflow-review.yaml`.
 Its explicit final-v1 branch preserves supported existing reads without
 rewriting records. New/repair writes use schema_version 2. Active repairs retain
-identity; archived records and released schemas are immutable.
+identity; archived final-review records and released schemas are immutable. Ordinary specification terminal metadata follows its own lifecycle contract without rewriting these historical decisions.
 
 The required common fields remain `artifact_type`, `schema_version`, `id`,
 `plan_id`, `specification_id`, `plan_identity`, `candidate_identity`,

@@ -27,6 +27,8 @@ One distinct auditor advises on coverage, accepted decisions, relevant current t
 
 ## Grouped settlement and closure
 
+The controller declares the scope’s final disposition before archival; scripts check the existing family-specific status/closure, not a universal status list. Keep planned tasks and partial/blocked results unchanged as history. For direct standalone spec archival, resolve draft disposition first (`superseded` for retired intent); verified qualification alone is not implementation acceptance. Explicit supersession of an archived spec uses `set-spec-status --id <id> --status superseded` for terminal metadata only, without unarchiving, content edits, acceptance changes or another review.
+
 Run `finalize-reviewed-plan` after controller-declared standalone closure. It archives the source specification, plan/phase/task files and every plan-bound result/review, including unaccepted or superseded evidence; a spec consumed by another active plan remains active. These are retained records, not cleanup targets. The lifecycle rule owns mandatory retention: never replace archive operations with file deletion or manual moves, and never purge already-archived records. Temporary worktree/build/cache cleanup is a separate permitted effect.
 
 For an explicitly selected v2 lightweight stage, assess direct advice against the complete current stage product and ordinary spec, then use `settle-lightweight-stage` for the supplied inline outcome. It needs no implementation/final review record, separate final auditor, retained runtime plan or Git-clean gate. Material repair may need fresh affected-closure advice; unchanged observations stay valid. The steps below retain the full-stage procedure and shared group closure.

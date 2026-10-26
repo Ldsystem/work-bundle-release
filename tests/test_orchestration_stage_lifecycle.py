@@ -19,6 +19,7 @@ import review_runtime
 import execution_context
 import scaffolds
 import dispatcher
+import specs
 from completion_provenance import FailureOwnershipV1, ManagedProvenanceStore
 
 
@@ -317,7 +318,10 @@ def test_group_archive_enumerates_unaccepted_superseded_and_reserved_draft_child
     # Both extra unaccepted records belong by canonical bindings, not closure lists.
     executor = review_runtime._reference(_args(workspace), "executor-result", "result-stage5", {"plan": "plan-stage5", "task": "task-stage5"})["data"]
     for identity, state in (("result-extra", "active"), ("result-old", "superseded")):
-        write_artifact(outlines.CATALOG_PATH, "executor-result", anchors, {**executor, "id": identity},
+        historical = {**executor, "id": identity}
+        if identity == "result-extra":
+            historical.update(result_state="blocked", unresolved_product_blockers=["Stopped historical attempt"])
+        write_artifact(outlines.CATALOG_PATH, "executor-result", anchors, historical,
                        state=state, bindings={"plan": "plan-stage5", "task": "task-stage5"})
     review = review_runtime._reference(_args(workspace), "implementation-review", "review-stage5", {"plan": "plan-stage5"})["data"]
     write_artifact(outlines.CATALOG_PATH, "implementation-review", anchors, {**review, "id": "review-old"},
@@ -347,7 +351,19 @@ def test_group_archive_enumerates_unaccepted_superseded_and_reserved_draft_child
         assert review_runtime._reference(_args(workspace), "executor-result", identity, {"plan": "plan-stage5", "task": "task-stage5"})["state"] == "archived"
     assert outlines._located_record(workspace, "root-plan", "plan-draft", {"source_spec": "spec-reserved"})["state"] == "archived"
     assert Path(unrelated["path"]).read_bytes() == untouched
+    assert review_runtime._reference(_args(workspace), "executor-result", "result-extra", {"plan": "plan-stage5", "task": "task-stage5"})["data"]["result_state"] == "blocked"
+    parent = outlines.read_outline(_args(workspace, id="outline-program"))
+    members = outlines._group_members(workspace, parent["data"], parent)
+    protected = {Path(item["path"]): Path(item["path"]).read_bytes() for item in members
+                 if not (item["family"] == "specification" and item["data"]["id"] == "spec-reserved")}
+    monkeypatch.setattr(specs, "resolve_workspace_root", lambda _args: workspace)
+    specs.cmd_set_spec_status(_args(workspace, id="spec-reserved", status="superseded"))
+    reserved = outlines._located_record(workspace, "specification", "spec-reserved")
+    assert reserved["state"] == "archived" and reserved["data"]["status"] == "superseded"
+    assert all(path.read_bytes() == content for path, content in protected.items())
+    assert not (workspace / ".work-bundle/orchestration/spec/active/spec-reserved.spec.md").exists()
     outlines.cmd_finalize_outline(_args(workspace, id="outline-program"))
+    assert all(path.read_bytes() == content for path, content in protected.items())
 
 
 def test_group_archive_refuses_destination_before_any_move(workspace: Path) -> None:

@@ -244,6 +244,7 @@ def test_archive_reports_partial_effect_when_index_rebuild_fails(
     _content(content)
     args = _args(workspace, content)
     specs.cmd_write_spec(args)
+    specs.cmd_set_spec_status(_args(workspace, id=args.id, status="superseded"))
     original = specs.rebuild_index
     calls = 0
 
@@ -310,6 +311,19 @@ def test_current_public_entrypoint_writes_canonical_family(tmp_path: Path) -> No
     )
     assert result.returncode == 0, result.stderr
     assert (control / "orchestration/spec/active/spec-20990101-002b.spec.md").is_file()
+    for status, expected_code in (("archived", 1), ("verified", 0), ("archived", 0), ("superseded", 0)):
+        changed = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts/orch.py"), "set-spec-status",
+             "--workspace-root", str(tmp_path), "--id", "spec-20990101-002b", "--status", status],
+            cwd=REPO_ROOT, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
+            text=True, capture_output=True, check=False,
+        )
+        assert changed.returncode == expected_code, changed.stdout + changed.stderr
+        if expected_code:
+            assert "draft" in changed.stderr and "superseded" in changed.stderr
+    stored = read_artifact(CATALOG, "specification", {"workspace_root": tmp_path},
+                           identity="spec-20990101-002b", state="archived")
+    assert stored["data"]["status"] == "superseded"
     doctor = subprocess.run(
         [
             sys.executable, str(REPO_ROOT / "scripts/orch.py"), "doctor",
@@ -326,3 +340,91 @@ def test_current_public_entrypoint_writes_canonical_family(tmp_path: Path) -> No
     assert "spec index identity lacks one canonical artifact" not in doctor_output
     assert "spec index does not match canonical current family" not in doctor_output
     assert "index path escapes orchestration root" not in doctor_output
+
+
+def test_direct_draft_archive_requires_disposition_before_any_effect(workspace: Path, tmp_path: Path) -> None:
+    content = tmp_path / "content.md"
+    _content(content)
+    args = _args(workspace, content)
+    specs.cmd_write_spec(args)
+    active = workspace / f".work-bundle/orchestration/spec/active/{args.id}.spec.md"
+    index = workspace / ".work-bundle/orchestration/spec/index.jsonl"
+    before, index_before = active.read_bytes(), index.read_bytes()
+    with pytest.raises(SystemExit, match="draft.*superseded"):
+        specs.cmd_set_spec_status(_args(workspace, id=args.id, status="archived"))
+    assert active.read_bytes() == before and index.read_bytes() == index_before
+    assert not (active.parent.parent / "archived" / active.name).exists()
+
+
+@pytest.mark.parametrize("status", ["draft", "verified"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_archived_spec_explicit_supersession_preserves_body_and_fields(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, newline: str,
+) -> None:
+    content = tmp_path / "content.md"
+    _content(content, body="# Historical content\n\n```yaml\nstatus: draft\n```\nUnicode: é 中文\n\n\n")
+    args = _args(workspace, content)
+    specs.cmd_write_spec(args)
+    if status == "verified":
+        specs.cmd_set_spec_status(_args(workspace, id=args.id, status="verified"))
+    active = workspace / f".work-bundle/orchestration/spec/active/{args.id}.spec.md"
+    # Seed a retained historical archive through the byte-preserving store primitive.
+    active.write_bytes(active.read_bytes().replace(b"\n", newline.encode()))
+    result = specs.transition_artifact(CATALOG, "specification", {"workspace_root": workspace},
+                                     identity=args.id, current_state="active", target_state="archived")
+    archived = Path(result["path"])
+    old = read_artifact(CATALOG, "specification", {"workspace_root": workspace}, identity=args.id, state="archived")
+    separator = b"\n---" + newline.encode()
+    body_before = archived.read_bytes().split(separator, 1)[1]
+    monkeypatch.setattr(specs, "now_date", lambda: "2099-02-03")
+    specs.cmd_set_spec_status(_args(workspace, id=args.id, status="superseded"))
+    current = read_artifact(CATALOG, "specification", {"workspace_root": workspace}, identity=args.id, state="archived")
+    expected = {**old["data"], "status": "superseded", "last_updated": "2099-02-03"}
+    assert current["data"] == expected
+    assert archived.read_bytes().split(b"\n---\n", 1)[1] == body_before
+    assert not active.exists()
+    assert specs.index_specs(args)[0]["status"] == "superseded"
+    before_retry = archived.read_bytes()
+    monkeypatch.setattr(specs, "now_date", lambda: "2099-03-04")
+    specs.cmd_set_spec_status(_args(workspace, id=args.id, status="superseded"))
+    assert archived.read_bytes() == before_retry
+
+
+@pytest.mark.parametrize("status", ["draft", "verified"])
+def test_archived_spec_cannot_be_requalified(workspace: Path, tmp_path: Path, status: str) -> None:
+    content = tmp_path / "content.md"
+    _content(content)
+    args = _args(workspace, content)
+    specs.cmd_write_spec(args)
+    result = specs.transition_artifact(CATALOG, "specification", {"workspace_root": workspace},
+                                     identity=args.id, current_state="active", target_state="archived")
+    archived = Path(result["path"])
+    before = archived.read_bytes()
+    with pytest.raises(SystemExit, match="Archived specification"):
+        specs.cmd_set_spec_status(_args(workspace, id=args.id, status=status))
+    assert archived.read_bytes() == before
+    assert not (workspace / f".work-bundle/orchestration/spec/active/{args.id}.spec.md").exists()
+
+
+def test_archived_supersession_reports_index_failure_and_retry_without_rewrite(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = tmp_path / "content.md"
+    _content(content)
+    args = _args(workspace, content)
+    specs.cmd_write_spec(args)
+    result = specs.transition_artifact(CATALOG, "specification", {"workspace_root": workspace},
+                                     identity=args.id, current_state="active", target_state="archived")
+    archived = Path(result["path"])
+    original_rebuild = specs.rebuild_index
+    def fail_index(*a, **k):
+        raise SystemExit("index unavailable")
+    monkeypatch.setattr(specs, "rebuild_index", fail_index)
+    with pytest.raises(SystemExit, match="updated.*index rebuild failed.*partial effect"):
+        specs.cmd_set_spec_status(_args(workspace, id=args.id, status="superseded"))
+    assert read_artifact(CATALOG, "specification", {"workspace_root": workspace}, identity=args.id, state="archived")["data"]["status"] == "superseded"
+    before_retry = archived.read_bytes()
+    monkeypatch.setattr(specs, "rebuild_index", original_rebuild)
+    specs.cmd_set_spec_status(_args(workspace, id=args.id, status="superseded"))
+    assert archived.read_bytes() == before_retry
+    assert specs.index_specs(args)[0]["status"] == "superseded"

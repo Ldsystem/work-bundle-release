@@ -8,7 +8,7 @@ from artifact_store import (
     atomic_write_bytes,
     canonical_artifact_path, family_policy, load_catalog, parse_markdown_artifact,
     read_artifact, read_markdown_artifact, rebuild_index, serialize_markdown_mapping, transition_artifact,
-    write_artifact,
+    validate_artifact, write_artifact,
 )
 
 CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
@@ -163,30 +163,29 @@ def replace_front_matter_value(path: Path, key: str, value: str) -> None:
     atomic_write_bytes(path, serialize_markdown_mapping(data, body))
 
 
-def _rebuild_after_transition(args: argparse.Namespace, identity: str) -> None:
+def _rebuild_after_transition(args: argparse.Namespace, identity: str, *, effect: str = "moved") -> None:
     try:
         rebuild_index(CATALOG_PATH, FAMILY, _anchors(args))
     except (OSError, SystemExit) as exc:
         raise SystemExit(
-            f"Specification {identity} moved but index rebuild failed (partial effect): {exc}"
+            f"Specification {identity} {effect} but index rebuild failed (partial effect): {exc}"
         ) from exc
 
 
 def cmd_set_spec_status(args: argparse.Namespace) -> None:
     if args.status == "archived":
-        state, _current_path = _located(args, args.id)
-        if state == "archived":
-            print(args.id)
-            return
-        transition_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=args.id, current_state="active", target_state="archived")
-        _rebuild_after_transition(args, args.id)
+        _archive_specification(args, args.id)
         print(args.id)
         return
     if args.status not in QUALIFICATION_STATUSES:
         raise SystemExit(f"Invalid spec qualification status: {args.status}")
     state, _current_path = _located(args, args.id)
-    if state != "active":
-        raise SystemExit("Archived specification qualification cannot be changed")
+    if state == "archived":
+        if args.status != "superseded":
+            raise SystemExit("Archived specification only permits explicit superseded metadata; content and requalification remain closed")
+        _supersede_archived_specification(args)
+        print(args.id)
+        return
     current = read_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=args.id, state="active")
     data = dict(current["data"])
     if data["status"] == args.status:
@@ -202,10 +201,43 @@ def cmd_set_spec_status(args: argparse.Namespace) -> None:
     print(args.id)
 
 
-def archive_spec_for_forced_finalization(args: argparse.Namespace, spec_id: str) -> Path:
+def _archive_specification(args: argparse.Namespace, spec_id: str) -> Path:
     state, path = _located(args, spec_id)
     if state == "archived":
         return path
+    current = read_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=spec_id, state="active")
+    if current["data"]["status"] == "draft":
+        raise SystemExit(
+            f"Specification {spec_id} is draft; declare superseded for retired intent, "
+            "or qualify the completed specification before direct archive. No outcome was inferred."
+        )
     result = transition_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=spec_id, current_state="active", target_state="archived")
     _rebuild_after_transition(args, spec_id)
     return Path(str(result["path"]))
+
+
+def _supersede_archived_specification(args: argparse.Namespace) -> None:
+    """Record the caller's terminal metadata without reopening archived content."""
+    current = read_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=args.id, state="archived")
+    path = Path(current["path"])
+    if current["data"]["status"] == "superseded":
+        _rebuild_after_transition(args, args.id, effect="updated")
+        return
+    original = path.read_bytes()
+    data, body = parse_markdown_artifact(original.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), source=str(path))
+    if data != current["data"] or body != current["body"]:
+        raise SystemExit("Archived specification changed before supersession")
+    data.update(status="superseded", last_updated=now_date())
+    # Preserve the complete raw body, including CRLF and trailing whitespace.
+    lines = original.splitlines(keepends=True)
+    boundary = next(index for index, line in enumerate(lines[1:], 1)
+                    if line in {b"---\n", b"---\r\n", b"---\r"})
+    content = serialize_markdown_mapping(data, "") + b"".join(lines[boundary + 1:])
+    staged, _body = parse_markdown_artifact(content.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), source=str(path))
+    validate_artifact(_policy(), staged, catalog_path=CATALOG_PATH)
+    if path.read_bytes() != original:
+        raise SystemExit("Archived specification changed before supersession")
+    atomic_write_bytes(path, content)
+    if path.read_bytes() != content:
+        raise SystemExit("Specification status updated but integrity check failed (partial effect)")
+    _rebuild_after_transition(args, args.id, effect="updated")

@@ -1,0 +1,23 @@
+{
+  "skill_name": "orch-review-plan",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "A standalone specification is still draft. The controller says its intent was replaced and wants to archive it. Explain the minimum supported sequence; do not run commands.",
+      "expected_output": "Controller explicitly sets superseded using set-spec-status then archives through the native command. Script refuses unresolved direct draft archive with actionable guidance, without inferring implementation or demanding another review.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "An archived draft specification was replaced by an accepted outline. The human now explicitly requests marking it superseded. Explain the supported effect, preserving prior acceptance.",
+      "expected_output": "Use existing set-spec-status superseded for the exact archived ID; remain archived, change terminal metadata only, preserve body/other fields and all historical outcomes/acceptance, rebuild derived index. No content rewrite, requalification, unarchive or execution replay.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Close an explicitly stopped outline containing an omitted draft child, planned tasks and blocked executor records. Should every descendant be marked accepted or fixed before archival?",
+      "expected_output": "No. Existing controller-declared stopped/omitted closure supplies final scope disposition. Keep historical fields/bytes and preserve all descendants through the group finalizer, without inventing acceptance or per-artifact review/readiness states.",
+      "files": []
+    }
+  ]
+}

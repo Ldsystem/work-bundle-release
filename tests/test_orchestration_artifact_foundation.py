@@ -33,7 +33,7 @@ from artifact_store import (
     validate_artifact,
     write_artifact,
 )
-from specs import CATALOG_PATH as SPEC_CATALOG, archive_spec_for_forced_finalization, index_specs, replace_front_matter_value
+from specs import CATALOG_PATH as SPEC_CATALOG, _archive_specification, index_specs, replace_front_matter_value
 
 
 RUNTIME_CATALOG = (
@@ -518,11 +518,12 @@ def test_spec_front_matter_mutation_uses_maintained_yaml_and_atomic_write(tmp_pa
     assert body == "Body\n"
 
 
-def test_forced_archive_uses_explicit_identity_without_weakening_strict_index(tmp_path: Path) -> None:
+def test_spec_archive_uses_explicit_identity_without_weakening_strict_index(tmp_path: Path) -> None:
     active = _canonical_spec(tmp_path, "spec-origin")
+    replace_front_matter_value(active, "status", "superseded")
     index_specs(_spec_args(tmp_path))
 
-    archived = archive_spec_for_forced_finalization(_spec_args(tmp_path), "spec-origin")
+    archived = _archive_specification(_spec_args(tmp_path), "spec-origin")
 
     assert archived == tmp_path / ".work-bundle/orchestration/spec/archived/spec-origin.spec.md"
     assert archived.read_text(encoding="utf-8").endswith("# Specification\n")
@@ -535,16 +536,16 @@ def test_forced_archive_uses_explicit_identity_without_weakening_strict_index(tm
     ]
     assert rows[0]["id"] == "spec-origin"
 
-    assert archive_spec_for_forced_finalization(_spec_args(tmp_path), "spec-origin") == archived
+    assert _archive_specification(_spec_args(tmp_path), "spec-origin") == archived
 
 
-def test_forced_archive_rejects_incomplete_specification(tmp_path: Path) -> None:
+def test_spec_archive_rejects_incomplete_specification(tmp_path: Path) -> None:
     active = tmp_path / ".work-bundle/orchestration/spec/active/spec-origin.spec.md"
     active.parent.mkdir(parents=True)
     active.write_text("---\nid: spec-origin\n---\nLegacy body\n", encoding="utf-8")
 
     with pytest.raises(SystemExit, match="schema validation|Artifact schema"):
-        archive_spec_for_forced_finalization(_spec_args(tmp_path), "spec-origin")
+        _archive_specification(_spec_args(tmp_path), "spec-origin")
 
     assert active.is_file()
 
