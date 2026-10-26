@@ -1027,3 +1027,17 @@ def test_public_entrypoint_writes_and_lists_canonical_plan_tree(tmp_path: Path) 
         cwd=REPO_ROOT, env=env, text=True, capture_output=True, check=False,
     )
     assert "invalid current planning families" not in doctor.stdout + doctor.stderr
+
+
+def test_plan_listing_resolves_workspace_once_per_call(workspace, tmp_path, monkeypatch):
+    _create_tree(workspace, tmp_path)
+    calls = []
+    def resolve(args):
+        calls.append(args.workspace_root)
+        return workspace
+    monkeypatch.setattr(plans, "resolve_workspace_root", resolve)
+    first = plans.index_plans(_args(workspace))
+    assert len(first) == 3
+    assert len(calls) == 1
+    assert plans.index_plans(_args(workspace)) == first
+    assert len(calls) == 2  # No context retained across operations.

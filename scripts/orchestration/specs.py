@@ -48,8 +48,13 @@ def _path(args: argparse.Namespace, identity: str, state: str) -> Path:
     return canonical_artifact_path(_policy(), _anchors(args), identity=identity, state=state)
 
 
-def _located(args: argparse.Namespace, identity: str) -> tuple[str, Path]:
-    candidates = [(state, _path(args, identity, state)) for state in ("active", "archived")]
+def _located(
+    args: argparse.Namespace, identity: str, *, anchors: dict[str, Path] | None = None,
+) -> tuple[str, Path]:
+    anchors = _anchors(args) if anchors is None else anchors
+    policy = _policy()
+    candidates = [(state, canonical_artifact_path(policy, anchors, identity=identity, state=state))
+                  for state in ("active", "archived")]
     existing = [(state, path) for state, path in candidates if path.is_file()]
     if len(existing) > 1:
         raise SystemExit(f"Specification canonical identity collision: {identity}")
@@ -58,33 +63,37 @@ def _located(args: argparse.Namespace, identity: str) -> tuple[str, Path]:
     return existing[0]
 
 
-def _row(args: argparse.Namespace, data: dict[str, object], *, path: Path | None = None) -> dict[str, object]:
+def _row(
+    args: argparse.Namespace, data: dict[str, object], *, path: Path | None = None,
+    anchors: dict[str, Path],
+) -> dict[str, object]:
     identity = str(data["id"])
     if path is None:
-        _state, path = _located(args, identity)
+        _state, path = _located(args, identity, anchors=anchors)
     return {
         "type": "spec", "id": identity, "title": data["title"],
-        "status": data["status"], "path": rel(path, args),
+        "status": data["status"], "path": path.resolve().relative_to(anchors["workspace_root"]).as_posix(),
         "purpose": data["purpose"], "component": data["component"],
         "created_at": data["date_created"], "updated_at": data["last_updated"],
     }
 
 
 def index_specs(args: argparse.Namespace) -> list[dict[str, object]]:
+    anchors = _anchors(args)
     try:
-        result = rebuild_index(CATALOG_PATH, FAMILY, _anchors(args))
+        result = rebuild_index(CATALOG_PATH, FAMILY, anchors)
     except ArtifactError as error:
         print(json.dumps({"family": FAMILY, "index_effect": "stale",
                           "index_diagnostics": error.diagnostics,
                           "index_diagnostic_count": error.diagnostic_count}, sort_keys=True), file=sys.stderr)
         policy = _policy()
-        observations = _scan_candidates(CATALOG_PATH, policy, _anchors(args), policy["index"]["source_states"])
-        return sorted([_row(args, item["data"], path=item["path"])
+        observations = _scan_candidates(CATALOG_PATH, policy, anchors, policy["index"]["source_states"])
+        return sorted([_row(args, item["data"], path=item["path"], anchors=anchors)
                        for item in observations if "diagnostic" not in item],
                       key=lambda row: str(row["id"]))
     else:
         raw_rows = [json.loads(line) for line in Path(str(result["path"])).read_text(encoding="utf-8").splitlines() if line.strip()]
-    return [_row(args, row) for row in raw_rows]
+    return [_row(args, row, anchors=anchors) for row in raw_rows]
 
 
 def cmd_index_specs(args: argparse.Namespace) -> None:

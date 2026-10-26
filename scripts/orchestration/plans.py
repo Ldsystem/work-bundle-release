@@ -101,13 +101,16 @@ def _family_bindings(family: str, row: dict[str, object]) -> dict[str, str]:
     return {"plan": str(row["plan_id"]), "phase": str(row["phase_id"])}
 
 
-def _canonical_row(args: argparse.Namespace, family: str, row: dict[str, object]) -> dict[str, object]:
+def _canonical_row(
+    args: argparse.Namespace, family: str, row: dict[str, object],
+    *, anchors: dict[str, Path], policy: dict[str, object],
+) -> dict[str, object]:
     identity = str(row["id"])
     bindings = _family_bindings(family, row)
     matches: list[tuple[str, Path]] = []
     for state in ("active", "archived"):
         path = canonical_artifact_path(
-            _plan_policy(family), _plan_anchors(args), identity=identity,
+            policy, anchors, identity=identity,
             state=state, bindings=bindings,
         )
         if path.is_file():
@@ -118,21 +121,22 @@ def _canonical_row(args: argparse.Namespace, family: str, row: dict[str, object]
         )
     state, path = matches[0]
     stored = read_artifact(
-        CATALOG_PATH, family, _plan_anchors(args), identity=identity,
+        CATALOG_PATH, family, anchors, identity=identity,
         state=state, bindings=bindings,
     )["data"]
-    return _presentation_row(args, family, stored, state, path)
+    return _presentation_row(args, family, stored, state, path, anchors=anchors)
 
 
 def _presentation_row(
     args: argparse.Namespace, family: str, stored: dict[str, object], state: str, path: Path,
+    *, anchors: dict[str, Path],
 ) -> dict[str, object]:
     presentation = dict(stored)
     presentation.update(
         {
             "type": "plan" if family == "root-plan" else family,
             "title": stored.get("goal") or stored.get("name"),
-            "path": rel(path, args),
+            "path": path.resolve().relative_to(anchors["workspace_root"]).as_posix(),
             "state": state,
             "created_at": stored["date_created"],
             "updated_at": stored["last_updated"],
@@ -141,17 +145,21 @@ def _presentation_row(
     return presentation
 
 
-def _index_rows(args: argparse.Namespace, family: str, *, presentation: bool = False) -> list[dict[str, object]]:
+def _index_rows(
+    args: argparse.Namespace, family: str, *, presentation: bool = False,
+    anchors: dict[str, Path] | None = None,
+) -> list[dict[str, object]]:
+    anchors = _plan_anchors(args) if anchors is None else anchors
+    policy = _plan_policy(family)
     try:
-        result = rebuild_index(CATALOG_PATH, family, _plan_anchors(args))
+        result = rebuild_index(CATALOG_PATH, family, anchors)
     except ArtifactError as error:
         print(json.dumps({"family": family, "index_effect": "stale",
                           "index_diagnostics": error.diagnostics,
                           "index_diagnostic_count": error.diagnostic_count}, sort_keys=True), file=sys.stderr)
-        policy = _plan_policy(family)
-        observations = _scan_candidates(CATALOG_PATH, policy, _plan_anchors(args), policy["index"]["source_states"])
+        observations = _scan_candidates(CATALOG_PATH, policy, anchors, policy["index"]["source_states"])
         if presentation:
-            return sorted([_presentation_row(args, family, item["data"], item["state"], item["path"])
+            return sorted([_presentation_row(args, family, item["data"], item["state"], item["path"], anchors=anchors)
                            for item in observations if "diagnostic" not in item],
                           key=lambda row: str(row["id"]))
         rows = [{key: item["data"][key] for key in policy["index"]["projection"]}
@@ -163,7 +171,7 @@ def _index_rows(args: argparse.Namespace, family: str, *, presentation: bool = F
         for line in index_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    return [_canonical_row(args, family, row) for row in rows] if presentation else rows
+    return [_canonical_row(args, family, row, anchors=anchors, policy=policy) for row in rows] if presentation else rows
 
 
 def _identity_collision(
@@ -458,10 +466,11 @@ def _mechanically_affected_tasks(
 
 
 def index_plans(args: argparse.Namespace) -> list[dict[str, object]]:
+    anchors = _plan_anchors(args)
     rows = [
         row
         for family in PLAN_FAMILIES
-        for row in _index_rows(args, family, presentation=True)
+        for row in _index_rows(args, family, presentation=True, anchors=anchors)
     ]
     return sorted(rows, key=lambda row: (str(row["artifact_type"]), str(row["id"])))
 

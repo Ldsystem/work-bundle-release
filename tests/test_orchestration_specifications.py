@@ -428,3 +428,20 @@ def test_archived_supersession_reports_index_failure_and_retry_without_rewrite(
     specs.cmd_set_spec_status(_args(workspace, id=args.id, status="superseded"))
     assert archived.read_bytes() == before_retry
     assert specs.index_specs(args)[0]["status"] == "superseded"
+
+
+def test_spec_listing_resolves_workspace_once_per_call(workspace, tmp_path, monkeypatch):
+    content = tmp_path / "content.md"
+    _content(content)
+    specs.cmd_write_spec(_args(workspace, content))
+    specs.cmd_write_spec(_args(workspace, content, id="spec-20990101-002"))
+    calls = []
+    def resolve(args):
+        calls.append(args.workspace_root)
+        return workspace
+    monkeypatch.setattr(specs, "resolve_workspace_root", resolve)
+    first = specs.index_specs(_args(workspace))
+    assert len(first) == 2
+    assert len(calls) == 1
+    assert specs.index_specs(_args(workspace)) == first
+    assert len(calls) == 2

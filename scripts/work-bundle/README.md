@@ -216,3 +216,12 @@ Workspace-root `AGENTS.md` is wholly script-managed from the installed template;
 To reconstruct another device, clone the canonical control-plane repository as `<workspace-root>/.work-bundle`, then attach with source materialization enabled. Attach materializes source repositories as declared direct members, preserves the cloned control plane and pre-existing user paths, and rolls back only transaction-created member state on failure.
 
 The runtime skill registry resolved from `~/.work-bundle/bootstrap.yaml` field `skill_registry` is external-only. Built-in skills under `$work_bundle_root/skills/`, including `wb-credential-use` and `wb-migrate-to-multi-repository`, are toolkit-owned and must not be registered. For external candidates only, inspect and validate a compact `type: external` proposal first; `register-skill --confirmed` is forbidden until the user explicitly confirms its role, stage, and output mappings.
+
+## Current project registration
+
+`wb.py register-project <workspace-or-member>` resolves the existing metadata-v4
+workspace identity and device binding without rewriting registry entries. Optional
+`--name` must match the portable workspace slug; it is not a rename operation.
+Use `init-workspace` for creation and `attach-workspace --materialize none --apply`
+for an explicit local observation refresh. Historical locators remain migration
+input, never a template for current registration.

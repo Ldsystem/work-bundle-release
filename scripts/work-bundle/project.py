@@ -641,208 +641,30 @@ def _project_blocks(path: Path) -> list[dict[str, object]]:
     return loaded
 
 
-def _normalize_registry_path(value: object) -> str:
-    raw = str(value or "").strip()
-    if not raw:
-        return ""
-    return str(Path(raw).expanduser().resolve())
-
-
-def _normalize_source_repositories(sources: object) -> list[tuple[str, str, bool, str, str, str]]:
-    if not isinstance(sources, list):
-        return []
-    normalized: list[tuple[str, str, bool, str, str, str]] = []
-    for source in sources:
-        if not isinstance(source, dict):
-            continue
-        raw_path = source.get("path")
-        path = str(Path(str(raw_path)).expanduser().resolve()) if raw_path else ""
-        normalized.append((
-            path,
-            _checkout_role(source),
-            bool(source.get("work_dir")),
-            str(source.get("remote", "")),
-            str(source.get("id", "")),
-            str(bool(source.get("git_repository"))),
-        ))
-    return sorted(normalized)
-
-
-def _source_identity(source: dict[str, object]) -> tuple[str, str]:
-    source_id = str(source.get("id", "") or "")
-    raw_path = source.get("path")
-    path = str(Path(str(raw_path)).expanduser().resolve()) if raw_path else ""
-    return source_id, path
-
-
-def _same_source_repository(left: dict[str, object], right: dict[str, object]) -> bool:
-    left_id, left_path = _source_identity(left)
-    right_id, right_path = _source_identity(right)
-    if left_path and right_path:
-        return left_path == right_path
-    return bool(left_id and right_id and left_id == right_id)
-
-
-def _unique_source_repository_id(slug: str, source: dict[str, object], used_ids: set[str]) -> str:
-    source_id = str(source.get("id") or "")
-    if source_id and source_id not in used_ids:
-        return source_id
-    raw_path = str(source.get("path") or "")
-    path_name = Path(raw_path).expanduser().name if raw_path else "repository"
-    base = f"{slug}-{_slug_from_root(Path(path_name))}"
-    candidate = base
-    index = 2
-    while candidate in used_ids:
-        candidate = f"{base}-{index}"
-        index += 1
-    return candidate
-
-
-def _merge_registry_source_lists(existing_sources: object, incoming_sources: object, slug: str) -> list[dict[str, object]]:
-    merged: list[dict[str, object]] = []
-    if isinstance(existing_sources, list):
-        merged.extend(source for source in existing_sources if isinstance(source, dict))
-    incoming = [source for source in incoming_sources if isinstance(source, dict)] if isinstance(incoming_sources, list) else []
-    for source in incoming:
-        if any(_same_source_repository(existing, source) for existing in merged):
-            continue
-        next_source = dict(source)
-        used_ids = {str(existing.get("id") or "") for existing in merged}
-        next_source["id"] = _unique_source_repository_id(slug, next_source, used_ids)
-        merged.append(next_source)
-    return merged
-
-
-def _registry_entries_equivalent(left: dict[str, object], right: dict[str, object]) -> bool:
-    for key in ("slug", "name", "status"):
-        if str(left.get(key, "")) != str(right.get(key, "")):
-            return False
-    for key in ("work_bundle_root", "knowledge_root"):
-        if _normalize_registry_path(left.get(key)) != _normalize_registry_path(right.get(key)):
-            return False
-    left_aliases = left.get("aliases") if isinstance(left.get("aliases"), list) else []
-    right_aliases = right.get("aliases") if isinstance(right.get("aliases"), list) else []
-    if left_aliases != right_aliases:
-        return False
-    return _normalize_source_repositories(left.get("source_repositories")) == _normalize_source_repositories(
-        right.get("source_repositories")
-    )
-
-
-def _merge_registry_entry(
-    existing: dict[str, object],
-    incoming: dict[str, object],
-    *,
-    aliases: list[str] | None,
-    source_repositories: list[dict[str, object]] | None = None,
-) -> tuple[dict[str, object], bool]:
-    merged: dict[str, object] = {
-        "slug": incoming.get("slug", existing.get("slug")),
-        "name": incoming.get("name", existing.get("name")),
-        "work_bundle_root": existing.get("work_bundle_root", incoming.get("work_bundle_root")),
-        "knowledge_root": existing.get("knowledge_root", incoming.get("knowledge_root")),
-        "status": existing.get("status", incoming.get("status", "active")),
-        "updated_at": existing.get("updated_at", incoming.get("updated_at")),
-    }
-    if aliases is None:
-        existing_aliases = existing.get("aliases")
-        merged["aliases"] = list(existing_aliases) if isinstance(existing_aliases, list) else incoming.get("aliases", [])
-    else:
-        merged["aliases"] = aliases
-    if source_repositories is None:
-        existing_sources = existing.get("source_repositories")
-        merged["source_repositories"] = _merge_registry_source_lists(
-            existing_sources,
-            incoming.get("source_repositories", []),
-            str(merged.get("slug") or "project"),
-        )
-    else:
-        merged["source_repositories"] = source_repositories
-    if existing.get("layout_version") not in {None, ''}:
-        merged["layout_version"] = existing.get("layout_version")
-    for key, value in existing.items():
-        if key not in merged:
-            merged[key] = value
-    changed = not _registry_entries_equivalent(existing, merged)
-    if changed:
-        merged["updated_at"] = utc_now_rfc3339()[:10]
-    return merged, changed
-
-
-def registry_entry(project_root: Path, name: str | None = None, aliases: list[str] | None = None) -> dict[str, object]:
-    resolved = project_root.expanduser().resolve()
-    slug = _slug_from_root(resolved, name)
-    repo = _source_repository_state(resolved, slug)
-    return {
-        "slug": slug,
-        "name": name or slug,
-        "work_bundle_root": str(resolved / ".work-bundle"),
-        "knowledge_root": str(resolved / ".work-bundle" / "knowledge"),
-        "aliases": aliases if aliases is not None else [],
-        "source_repositories": [{
-            "id": repo["id"],
-            "path": str(resolved),
-            "checkout_role": "truth",
-            "work_dir": True,
-            "remote": repo["remote"],
-            "git_repository": repo["git_repository"],
-        }],
-        "status": "active",
-        "updated_at": utc_now_rfc3339()[:10],
-    }
-
-
 def upsert_project_registry(
     project_root: Path,
     name: str | None = None,
     aliases: list[str] | None = None,
     source_repositories: list[dict[str, object]] | None = None,
 ) -> tuple[dict[str, object], bool, Path]:
-    path = project_registry_path()
-    document = load_project_registry()
-    raw_projects = document.get("projects")
-    projects = [dict(item) for item in raw_projects if isinstance(item, dict)] if isinstance(raw_projects, list) else []
-    incoming = registry_entry(project_root, name, aliases if aliases is not None else None)
-    entry = incoming
-    changed = False
-    replaced = False
-    next_projects: list[dict[str, object]] = []
-    resolved_root = str(project_root.resolve())
-    for project in projects:
-        sources = project.get("source_repositories")
-        source_paths = [
-            str(Path(str(source.get("path", ""))).expanduser().resolve())
-            for source in sources
-            if isinstance(sources, list) for source in sources if isinstance(source, dict) and source.get("path")
-        ] if isinstance(sources, list) else []
-        same_slug = project.get("slug") == incoming["slug"]
-        same_root = (
-            resolved_root in source_paths
-            or _normalize_registry_path(project.get("work_bundle_root")) == _normalize_registry_path(incoming["work_bundle_root"])
+    """Resolve current registration; attachment owns device-binding publication."""
+    if project_root.expanduser().is_symlink():
+        raise InfrastructureError("WB_WORKSPACE_LAYOUT_NONCANONICAL", "Linked workspace selector")
+    selected = project_root.expanduser().resolve()
+    is_workspace = (selected / ".work-bundle/project.yaml").is_file()
+    context = resolve_anchor_context(
+        workspace_root=selected if is_workspace else None,
+        project_root=None if is_workspace else selected,
+        cwd=selected,
+    )
+    document = load_project_registry(config_root=context.config_root)
+    binding = document["device_bindings"][context.workspace_id]
+    if (name is not None and name != binding["slug"]) or aliases or source_repositories is not None:
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_ANCHOR_CONFLICT",
+            "Registration must use the portable workspace slug and existing topology; use the owning workspace commands for changes.",
         )
-        if same_slug or same_root:
-            entry, entry_changed = _merge_registry_entry(
-                project,
-                incoming,
-                aliases=aliases,
-                source_repositories=source_repositories,
-            )
-            next_projects.append(entry)
-            replaced = True
-            changed = changed or entry_changed
-        else:
-            next_projects.append(project)
-    if not replaced:
-        next_projects.append(incoming)
-        entry = incoming
-        changed = True
-    document["projects"] = next_projects
-    validate_infrastructure_document(document, family="project-registry")
-    rendered = dump_canonical_yaml(document)
-    if read(path) != rendered:
-        atomic_write_text(path, rendered)
-        changed = True
-    return entry, changed, path
+    return {"workspace_id": context.workspace_id, **binding}, False, project_registry_path()
 
 
 def find_registry_entry(project_root: Path) -> tuple[dict[str, object] | None, Path]:
@@ -937,11 +759,7 @@ def cmd_register_project_command(args: list[str]) -> int:
         return 1
     selected_root = selected_root.resolve()
     try:
-        context = resolve_anchor_context(
-            workspace_root=selected_root if (selected_root / '.work-bundle/project.yaml').is_file() else None,
-            project_root=selected_root if not (selected_root / '.work-bundle/project.yaml').is_file() else None,
-            cwd=selected_root,
-        )
+        entry, registry_changed, registry = upsert_project_registry(selected_root, parsed.name)
     except InfrastructureError as exc:
         out({
             'command': 'register-project',
@@ -950,9 +768,7 @@ def cmd_register_project_command(args: list[str]) -> int:
             'changed_files': [],
         })
         return 1
-    project_root = context.workspace_root
-    metadata_path = project_root / '.work-bundle/project.yaml'
-    entry, registry_changed, registry = upsert_project_registry(project_root, parsed.name)
+    metadata_path = Path(str(entry["workspace_root"])) / '.work-bundle/project.yaml'
     changed_files: list[str] = []
     if registry_changed:
         changed_files.append(str(registry))

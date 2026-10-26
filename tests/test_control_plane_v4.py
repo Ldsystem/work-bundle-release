@@ -2622,19 +2622,35 @@ def test_attach_rejects_undeclared_remote_before_mutation_with_aliases(tmp_path:
     assert registry.read_bytes() == registry_before
 
 
-def test_register_project_uses_structured_v4_registry_without_binding_loss(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", [None, "single-demo"])
+def test_register_project_uses_portable_identity_without_rewriting_registry(tmp_path: Path, name: str | None) -> None:
     config, workspace, _, workspace_id = init_one_member_v4(tmp_path, attach=False)
     registry = config / "registry/projects.yaml"
-    before = yaml.safe_load(registry.read_text(encoding="utf-8"))
+    before = registry.read_bytes()
+    metadata = workspace / ".work-bundle/project.yaml"
+    metadata_before = metadata.read_bytes()
 
-    registered = run_wb(config, "register-project", str(workspace), "--name", "renamed-demo")
+    registered = run_wb(config, "register-project", str(workspace), *(["--name", name] if name else []))
 
     assert registered.returncode == 0, registered.stdout + registered.stderr
-    after = yaml.safe_load(registry.read_text(encoding="utf-8"))
-    assert after["device_bindings"][workspace_id] == before["device_bindings"][workspace_id]
-    matching = [entry for entry in after["projects"] if entry["slug"] == "renamed-demo"]
-    assert len(matching) == 1
-    assert matching[0]["name"] == "renamed-demo"
+    result = json.loads(registered.stdout)
+    assert result["status"] == "skipped"
+    assert result["changed_files"] == []
+    assert result["registry_entry"]["workspace_id"] == workspace_id
+    assert result["registry_entry"]["slug"] == "single-demo"
+    assert result["registry_entry"]["workspace_root"] == str(workspace)
+    assert registry.read_bytes() == before
+    assert metadata.read_bytes() == metadata_before
+
+
+def test_register_project_rejects_name_rebinding_before_writes(tmp_path: Path) -> None:
+    config, workspace, _, _ = init_one_member_v4(tmp_path, attach=False)
+    registry = config / "registry/projects.yaml"
+    before = registry.read_bytes()
+    registered = run_wb(config, "register-project", str(workspace), "--name", "renamed-demo")
+    assert registered.returncode == 1
+    assert json.loads(registered.stdout)["failure_code"] == "WB_INFRASTRUCTURE_ANCHOR_CONFLICT"
+    assert registry.read_bytes() == before
 
 
 def test_register_project_rejects_malformed_v4_before_registry_mutation(tmp_path: Path) -> None:
