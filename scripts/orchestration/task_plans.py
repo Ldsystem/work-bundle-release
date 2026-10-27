@@ -12,7 +12,7 @@ from uuid import uuid4
 from artifact_store import (
     ArtifactError, _fail, _scan_candidates, _validated_bindings, canonical_artifact_path, family_policy,
     load_catalog, parse_markdown_artifact, read_artifact, read_markdown_artifact,
-    rebuild_index, validate_artifact, write_artifact,
+    rebuild_index, transition_artifact, validate_artifact, write_artifact,
 )
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from core import _infrastructure, now_date, resolve_workspace_root
@@ -110,7 +110,11 @@ def cmd_write_task_plan(args: argparse.Namespace) -> None:
 
 
 def cmd_read_task_plan(args: argparse.Namespace) -> None:
-    print(json.dumps(read_task_plan(args), ensure_ascii=False, sort_keys=True))
+    from documents import canonical_graph
+    record = read_task_plan(args)
+    navigation = next(row for row in canonical_graph(args)["artifacts"]
+                      if row["family"] == FAMILY and row["path"] == record["path"])
+    print(json.dumps({**record, "navigation": navigation}, ensure_ascii=False, sort_keys=True))
 
 
 def index_task_plans(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -142,3 +146,53 @@ def cmd_list_task_plans(args: argparse.Namespace) -> None:
     for row in index_task_plans(args):
         if (not args.status or row["status"] == args.status) and (not args.state or row["state"] == args.state):
             print(json.dumps(row, ensure_ascii=False, sort_keys=True))
+
+
+def associated_task_plans(root: Path, specification_id: str, *, states=("active", "archived")) -> list[dict[str, Any]]:
+    """Find exact declared consumers, not title/path matches or index rows."""
+    policy = family_policy(load_catalog(CATALOG), FAMILY)
+    records = []
+    for item in _scan_candidates(CATALOG, policy, {"workspace_root": root}, policy["lifecycle"]["states"]):
+        if not isinstance(item.get("data"), dict) or item["data"].get("source_spec_id") != specification_id:
+            continue
+        if "diagnostic" in item:
+            raise ArtifactError("Invalid associated task plan", [item["diagnostic"]])
+        record = located(root, FAMILY, item["data"]["id"], catalog=CATALOG, bindings=item["bindings"])
+        if record["state"] in states:
+            records.append(record)
+    return records
+
+
+def preflight_archive(root: Path, record: dict[str, Any], *, group_archive_id: str | None = None) -> None:
+    if record["state"] == "archived":
+        return
+    from outlines import require_archive_allowed
+    anchors = {"workspace_root": root}
+    require_archive_allowed(anchors, FAMILY, record["data"], group_archive_id=group_archive_id)
+    target = canonical_artifact_path(family_policy(load_catalog(CATALOG), FAMILY), anchors,
+                                     identity=record["data"]["id"], state="archived",
+                                     bindings=record["validated_bindings"])
+    if target.exists():
+        _fail("Task plan archive destination already exists", code="task-plan.archive-destination")
+
+
+def archive_record(root: Path, record: dict[str, Any]) -> dict[str, Any]:
+    preflight_archive(root, record)
+    current_state = record["state"]
+    result = transition_artifact(CATALOG, FAMILY, {"workspace_root": root},
+                                 identity=record["data"]["id"], current_state=current_state,
+                                 target_state="archived", bindings=record["validated_bindings"])
+    result["archive_effect"] = "already-archived" if current_state == "archived" else "moved"
+    try:
+        rebuild_index(CATALOG, FAMILY, {"workspace_root": root})
+        result["index_effect"] = "rebuilt"
+    except (ArtifactError, OSError) as error:
+        result.update(index_effect="stale", partial_effect=True,
+                      index_diagnostics=getattr(error, "diagnostics", [{"code": "index.io"}]),
+                      index_diagnostic_count=getattr(error, "diagnostic_count", 1))
+    return result
+
+
+def cmd_archive_task_plan(args: argparse.Namespace) -> None:
+    print(json.dumps(archive_record(resolve_workspace_root(args), read_task_plan(args)),
+                     ensure_ascii=False, sort_keys=True))

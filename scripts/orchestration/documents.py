@@ -166,11 +166,11 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
             break
         invalid_parents = affected
     for record in records:
-        if record["family"] == "root-plan" and record["path"] not in invalid_parents:
+        if record["family"] in {"root-plan", "task-plan"} and record["path"] not in invalid_parents:
             spec = find("specification", record["data"]["source_spec_id"])
             if spec and spec["path"] in grouping:
                 group = dict(grouping[spec["path"]])
-                if group["closure"] is not None and (group["execution_path"] != "full"
+                if record["family"] == "root-plan" and group["closure"] is not None and (group["execution_path"] != "full"
                         or group["closure"]["plan_id"] != record["identity"]):
                     group["lifecycle_state"] = "unsettled"
                 grouping[record["path"]] = group
@@ -262,6 +262,7 @@ def cmd_state(args: argparse.Namespace) -> None:
     state = {
         "specs": count_by_status([row for row in rows if row["family"] == "specification"]),
         "plans": count_by_status([row for row in rows if row["family"] in {"root-plan", "phase", "task"}]),
+        "task_plans": count_by_status([row for row in rows if row["family"] == "task-plan"]),
         "executor_results": count_by_status([row for row in rows if row["family"] == "executor-result"], status_key="result_state"),
         "lifecycle": count_by_status(rows, status_key="lifecycle_state"),
         "docs": len(list((orchestration_root(args) / "docs").glob("*.md"))),

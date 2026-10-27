@@ -205,13 +205,16 @@ def validate_specification_association(anchors: Mapping[str, Path], data: Mappin
         _fail("Outline specification project mismatch", code="outline.project-mismatch")
 
 
-def _require_no_active_specification_consumer(root: Path, specification_id: str) -> None:
-    policy = _policy("root-plan")
-    for item in _scan_candidates(CATALOG_PATH, policy, {"workspace_root": root}, ["active"]):
-        if isinstance(item["data"], dict) and item["data"].get("source_spec_id") == specification_id:
-            if "diagnostic" in item:
-                raise ArtifactError("Invalid active specification consumer", [item["diagnostic"]])
-            _fail("Cannot archive specification while an active plan consumes it", code="specification.active-plan")
+def _require_no_active_specification_consumer(root: Path, specification_id: str, *,
+                                              closing_task_plans: set[str] = frozenset()) -> None:
+    for family in ("root-plan", "task-plan"):
+        for item in _scan_candidates(CATALOG_PATH, _policy(family), {"workspace_root": root}, ["active"]):
+            if isinstance(item["data"], dict) and item["data"].get("source_spec_id") == specification_id:
+                if "diagnostic" in item:
+                    raise ArtifactError("Invalid active specification consumer", [item["diagnostic"]])
+                if family == "task-plan" and item["data"]["id"] in closing_task_plans:
+                    continue  # Preflight only; the real spec transition rechecks without exclusions.
+                _fail("Cannot archive specification while an active plan consumes it", code="specification.active-plan")
 
 
 def require_archive_allowed(anchors: Mapping[str, Path], family: str, data: Mapping[str, Any], *, group_archive_id: str | None = None) -> None:
@@ -219,6 +222,14 @@ def require_archive_allowed(anchors: Mapping[str, Path], family: str, data: Mapp
     if "workspace_root" not in anchors:
         return
     root = Path(anchors["workspace_root"])
+    if family == "task-plan":
+        from task_plans import TERMINAL_STATUSES, source_specification
+        if data["status"] not in TERMINAL_STATUSES:
+            _fail("Task plan requires a supplied terminal disposition before archive", code="task-plan.nonterminal")
+        if data["source_spec_id"] is not None:
+            spec = source_specification(root, data["source_spec_id"])
+            if spec["data"]["project"] != data["project"]:
+                _fail("Task plan specification project mismatch", code="relationship.project-mismatch")
     if family == FAMILY:
         if data["completion"]["state"] == "open":
             _fail("Cannot archive outline while it is open", code="outline.retained")
@@ -236,8 +247,12 @@ def require_archive_allowed(anchors: Mapping[str, Path], family: str, data: Mapp
         return
     if family == "specification":
         spec_id = str(data["id"])
-    elif family == "root-plan":
-        spec_id = str(data["source_spec_id"])
+    elif family in {"root-plan", "task-plan"}:
+        spec_id = data["source_spec_id"]
+        if spec_id is None:
+            if group_archive_id is not None:
+                _fail("Unbound task plan has no group membership", code="outline.archive-scope")
+            return
     elif family in {"phase", "task", "executor-result", "implementation-review",
                     "accepted-task-result", "final-workflow-review"}:
         plan_id = str(data["plan_id"])
@@ -650,6 +665,10 @@ def _group_members(root: Path, outline: Mapping[str, Any], outline_record: Mappi
         members.append({**item, "family": "root-plan"})
     from artifact_store import plan_descendants
     members.extend(plan_descendants(CATALOG_PATH, anchors, plan_ids))
+    from task_plans import associated_task_plans
+    for spec_id in sorted(specs):
+        members.extend({**record, "family": "task-plan", "bindings": record["validated_bindings"]}
+                       for record in associated_task_plans(root, spec_id))
     members.append({**outline_record, "family": FAMILY, "bindings": {}})
     return members
 
@@ -696,6 +715,7 @@ def cmd_finalize_outline(args: argparse.Namespace) -> None:
     for item in members:
         if item["state"] == "archived":
             continue
+        require_archive_allowed(anchors, item["family"], item["data"], group_archive_id=outline["id"])
         policy = _policy(item["family"])
         if "archived" not in policy["lifecycle"]["transitions"].get(item["state"], []):
             _fail("Grouped member cannot be archived from its current state", code="outline.group-transition")

@@ -35,7 +35,7 @@ integrated advice requires an unambiguous declared Git basis. Each dirty reposit
 exact manifest coverage; clean peers need no additional review. Missing or
 ambiguous candidate associations leave settlement unapplied.
 
-Lightweight uses the existing disposable development task plan and carries the
+Lightweight uses one retained canonical task-plan and carries the
 qualified stage context. Its closure is:
 
 ```yaml
@@ -55,8 +55,10 @@ knowledge_disposition:
 ```
 
 Accepted light scope requires delivery; stopped light scope may use null.
-The row's disposition/reason owns the decision. No ephemeral plan, review
-receipt, full-plan record or evidence digest is needed. Tests and independent
+The row's disposition/reason remains the sole stage decision. The actual canonical
+task-plan retains its execution account; neither it nor a plan digest is a new
+settlement prerequisite. No review receipt, full-plan record or evidence digest
+is needed, and old inline settlements require no plan backfill. Tests and independent
 advice inform controller acceptance; the script does not interpret sufficiency.
 
 ## Supplied settlement and lifecycle
@@ -73,7 +75,9 @@ uncommitted work is not a Git-clean gate; the operation performs no Git write.
 Exact unchanged retry reports unchanged without old runtime files, product
 replay or a new review. Applied canonical and stale index effects are separate.
 Current read/list/state/related views expose the actual path and lifecycle.
-Light closures have a spec edge and inline facts, never invented plan edges.
+Light closures have a spec edge and inline facts, never invented full-plan edges.
+Actual retained task-plans resolve independently through their exact optional
+source_spec association; their outcomes do not issue another stage verdict.
 
 Reopen a materially changed completion claim as selected/closure null and repair
 its existing scope in place. Preserve unaffected acceptance. Light work may
@@ -83,6 +87,7 @@ its stage to light. Deferred knowledge has its existing owner, not a new gate.
 
 `finalize-outline` consumes supplied terminal rows and exact actual group
 membership, retaining records until explicit completed/stopped closure. Archive
-ordinary specs, actual full descendants and the outline's inline light facts.
+ordinary specs, actual full descendants, canonical task-plans associated with
+those specs and the outline's inline light facts.
 Do not require old runtime plans, replay historical product evidence, or add a
 group review. Publication and installation remain separately authorized.

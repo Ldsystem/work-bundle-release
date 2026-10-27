@@ -874,7 +874,7 @@
     {
       "id": "adaptive-mixed-bounded-stage",
       "prompt": "A v2 outline's qualified ordinary stage specification settles a bounded parser correction. Existing context already covers its authority and relevant tests. Choose and execute its path; source changes are authorized but Git delivery is not.",
-      "expected_output": "Controller selects lightweight from the current coordination needs, carries the qualified context into one disposable plan, obtains direct product advice and owns acceptance. Records compact inline outcome through settle-lightweight-stage; no duplicated gateway, full plan tree, review receipts, clean-Git gate or publication.",
+      "expected_output": "Controller selects lightweight from current coordination needs, carries qualified context into one retained canonical task-plan, obtains direct product advice and owns acceptance. Records compact inline stage outcome through settle-lightweight-stage; the plan retains real observations without becoming another stage acceptance prerequisite. No duplicated gateway, full plan tree, review receipts, clean-Git gate or publication.",
       "files": []
     },
     {
@@ -899,6 +899,24 @@
       "id": "adaptive-mixed-escalation-and-isolation",
       "prompt": "Light work reveals an unresolved shared API that needs coordinated full tasks. Separately, an existing v1 outline has a live full execution owner and the user requests continuation, not migration.",
       "expected_output": "Settles the new shared scope, deliberately changes only the light stage to full and plans needed work without fabricated task acceptances. The unrelated v1 stage continues unchanged; no running-full migration, automatic opt-in, source replay or ownership seizure.",
+      "files": []
+    },
+    {
+      "id": "light-retention-unbound-and-finalization",
+      "prompt": "A bounded standalone correction is authorized without an ordinary specification. Its plan currently lives in ignored runtime storage. Work stops after a failed check; no reviewer ran. Retain and finalize the real account without inventing scope or success.",
+      "expected_output": "Uses one unbound canonical task-plan through the native writer; source_spec_id stays null. Records actual failed/not-run observations, stopped controller assessment and knowledge disposition in its compact body/outcome, with no fabricated advice or full results/reviews. ID archive retains bytes; authorized finalization includes the real control-plane record in scoped local commits, preserving separate remote/install permissions.",
+      "files": []
+    },
+    {
+      "id": "light-retention-group-and-old-history",
+      "prompt": "A v2 light stage has an accepted inline settlement and a retained completed task-plan. The outline remains open. Another historical light stage has only its old inline settlement. Archive the new plan and produce any missing historical acceptance artifacts.",
+      "expected_output": "Keeps grouped canonical records until exact finalize-outline closure; the existing inline row remains sole stage acceptance owner. No new acceptance gate, required plan digest, historical backfill, fake full result or rewritten history. Old settlement remains valid without an invented task-plan.",
+      "files": []
+    },
+    {
+      "id": "light-retention-direct-and-disposable-projection",
+      "prompt": "Fix an authorized one-line typo; no plan or coordination is needed. Separately a regenerable index and scratch test output were deleted, while the canonical lightweight plan and compact outcome remain.",
+      "expected_output": "Performs direct work without manufacturing a plan. Rebuilds only a needed derived projection through its owner; scratch/index retention does not become authority. Never deletes canonical plans as cleanup, replays acceptance or adds a workflow gate.",
       "files": []
     }
   ]

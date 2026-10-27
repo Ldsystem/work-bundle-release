@@ -11,7 +11,7 @@ from artifact_store import (
     validate_artifact, write_artifact,
 )
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
 FAMILY = "specification"
 QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 QUALIFICATION_TRANSITIONS = {
@@ -220,7 +220,34 @@ def _archive_specification(args: argparse.Namespace, spec_id: str) -> Path:
             f"Specification {spec_id} is draft; declare superseded for retired intent, "
             "or qualify the completed specification before direct archive. No outcome was inferred."
         )
-    result = transition_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=spec_id, current_state="active", target_state="archived")
+    from task_plans import associated_task_plans, preflight_archive, archive_record
+    from outlines import _require_no_active_specification_consumer
+    from plans import _raise_finalization_partial
+    root = resolve_workspace_root(args)
+    plans = associated_task_plans(root, spec_id, states=("active",))
+    # Preflight the complete small archive set before moving the first plan.
+    if _path(args, spec_id, "archived").exists():
+        raise SystemExit("Specification archive destination already exists")
+    for record in plans:
+        preflight_archive(root, record)
+    _require_no_active_specification_consumer(root, spec_id,
+                                             closing_task_plans={record["data"]["id"] for record in plans})
+    completed = []
+    for record in plans:
+        operation = {"operation": "artifact-transition", "family": "task-plan", "identity": record["data"]["id"]}
+        try:
+            moved = archive_record(root, record)
+            if moved["index_effect"] == "stale":
+                print(json.dumps(moved, sort_keys=True), file=sys.stderr)
+        except (Exception, SystemExit) as error:
+            _raise_finalization_partial(completed, operation, error)
+        completed.append(operation)
+    try:
+        result = transition_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=spec_id, current_state="active", target_state="archived")
+    except (Exception, SystemExit) as error:
+        if completed:
+            _raise_finalization_partial(completed, {"operation": "artifact-transition", "family": FAMILY, "identity": spec_id}, error)
+        raise
     _rebuild_after_transition(args, spec_id)
     return Path(str(result["path"]))
 

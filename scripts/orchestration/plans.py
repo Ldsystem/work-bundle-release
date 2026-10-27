@@ -625,30 +625,6 @@ def cmd_set_plan_status(args: argparse.Namespace) -> None:
     print(args.id)
 
 
-def cmd_archive_task_plan(args: argparse.Namespace) -> None:
-    """Retain an exact lightweight plan; no product or acceptance conclusion."""
-    root = resolve_workspace_root(args)
-    active = root / ".work-bundle/runtime/dev-plans"
-    raw = Path(args.path)
-    source = raw if raw.is_absolute() else root / raw
-    if source.parent != active or source.resolve() != source or source.suffix != ".md":
-        raise SystemExit("Task plan must be an exact Markdown file under runtime/dev-plans")
-    target = active / "archived" / source.name
-    if target.parent.resolve() != target.parent:
-        raise SystemExit("Task plan archive destination is unsafe")
-    if not source.exists() and target.is_file() and not target.is_symlink():
-        print(json.dumps({"status": "already-archived", "path": str(target.relative_to(root))}))
-        return
-    if not source.is_file() or source.is_symlink() or target.exists():
-        raise SystemExit("Task plan source is unavailable or archive destination already exists")
-    content = source.read_bytes()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    os.rename(source, target)
-    if target.read_bytes() != content:
-        raise SystemExit("Task plan moved but archive integrity check failed (partial effect)")
-    print(json.dumps({"status": "archived", "path": str(target.relative_to(root))}))
-
-
 def _raise_finalization_partial(
     completed_operations: list[dict[str, str]],
     failed_operation: dict[str, str],
@@ -953,6 +929,7 @@ def _archive_plan_bundle(
     spec_id = str(plan_record["data"]["source_spec_id"])
     retained_specification = True
     if archive_specification:
+        from task_plans import associated_task_plans, TERMINAL_STATUSES
         specification = _located_record(workspace_root, "specification", spec_id)
         if specification is None:
             raise SystemExit("Finalization source specification is unavailable")
@@ -963,7 +940,15 @@ def _archive_plan_bundle(
             and _reference(args, "root-plan", str(row["id"]), _family_bindings("root-plan", row), anchors=anchors)["state"] == "active"
             for row in _index_rows(args, "root-plan", anchors=anchors)
         )
+        light_plans = associated_task_plans(workspace_root, spec_id, states=("active",))
+        retained_specification = retained_specification or any(
+            record["data"]["status"] not in TERMINAL_STATUSES for record in light_plans
+        )
         if not retained_specification:
+            for record in light_plans:
+                transitions.append((CURRENT_CATALOG, "task-plan", record["data"]["id"],
+                                    record["validated_bindings"]))
+                transition_states[("task-plan", record["data"]["id"])] = record["state"]
             transitions.append((CURRENT_CATALOG, "specification", spec_id, {}))
             transition_states[("specification", spec_id)] = specification["state"]
     seen_transitions: set[tuple[str, str]] = set()

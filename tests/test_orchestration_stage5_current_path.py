@@ -1441,6 +1441,37 @@ def test_finalizer_keeps_spec_consumed_by_another_active_plan(workspace: Path) -
     assert (workspace / ".work-bundle/orchestration/plan/active/plan-pending.plan.yaml").is_file()
 
 
+@pytest.mark.parametrize("status", ["completed", "active"])
+def test_full_finalizer_respects_light_consumer_disposition(workspace: Path, monkeypatch, status) -> None:
+    _write_finalization_case(workspace)
+    data = {"artifact_type": "task-plan", "schema_version": 1, "id": "task-plan-peer",
+            "project": "test", "title": "Light peer", "source_spec_id": "spec-stage5", "status": status,
+            "date_created": "2026-10-26", "last_updated": "2026-10-26",
+            "outcome": ({"summary": "Observed result", "validation_outcomes": [],
+                         "controller_assessment": "Completed", "knowledge_disposition": "none"}
+                        if status == "completed" else None)}
+    light = write_artifact(plans.CATALOG_PATH, "task-plan", {"workspace_root": workspace}, data,
+                           state="active", body="# Light peer\n", bindings={"source_spec": "spec-stage5"})
+    original = Path(light["path"]).read_bytes()
+    native = artifact_store.transition_artifact
+    moved = []
+    def transition(*args, **kwargs):
+        moved.append(args[1])
+        return native(*args, **kwargs)
+    monkeypatch.setattr(artifact_store, "transition_artifact", transition)
+    plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
+    root = workspace / ".work-bundle/orchestration"
+    assert (root / "plan/archived/plan-stage5.plan.yaml").is_file()
+    if status == "active":
+        assert Path(light["path"]).read_bytes() == original
+        assert (root / "spec/active/spec-stage5.spec.md").is_file()
+        assert "specification" not in moved and "task-plan" not in moved
+    else:
+        assert moved[-2:] == ["task-plan", "specification"]
+        assert (root / "plan/archived/task-plan-peer.task-plan.md").read_bytes() == original
+        assert (root / "spec/archived/spec-stage5.spec.md").is_file()
+
+
 def test_specification_archive_refuses_active_plan_before_movement(workspace: Path) -> None:
     _write_finalization_case(workspace)
     root = workspace / ".work-bundle/orchestration"
@@ -1633,24 +1664,28 @@ def test_archived_finalizer_retry_does_not_requalify_later_source_or_spec(worksp
     assert all(path.read_bytes() == content for path, content in archived.items())
 
 
-def test_archive_task_plan_moves_without_rewriting_and_refuses_collision(workspace: Path) -> None:
-    source = workspace / ".work-bundle/runtime/dev-plans/bounded.md"
-    source.parent.mkdir(parents=True)
-    content = b"# Settled work\n\nObserved result.\n"
-    source.write_bytes(content)
-    args = dispatcher.build_parser().parse_args(["archive-task-plan", "--path", str(source)])
+def test_archive_task_plan_moves_without_rewriting_and_refuses_collision(workspace: Path, monkeypatch) -> None:
+    import task_plans
+    monkeypatch.setattr(task_plans, "resolve_workspace_root", lambda _args: workspace)
+    data = {"artifact_type": "task-plan", "schema_version": 1, "id": "task-plan-bounded",
+            "project": "test", "title": "Settled work", "source_spec_id": None, "status": "stopped",
+            "date_created": "2026-10-26", "last_updated": "2026-10-26",
+            "outcome": {"summary": "Observed result", "validation_outcomes": [],
+                        "controller_assessment": "Stopped", "knowledge_disposition": "none"}}
+    created = write_artifact(plans.CATALOG_PATH, "task-plan", {"workspace_root": workspace}, data,
+                             state="active", body="# Settled work\n\nObserved result.\n")
+    source = Path(created["path"])
+    content = source.read_bytes()
+    args = dispatcher.build_parser().parse_args(["archive-task-plan", "--id", data["id"]])
     args.func(args)
-    target = source.parent / "archived" / source.name
-    assert not source.exists()
-    assert target.read_bytes() == content
+    target = Path(str(source).replace("/active/", "/archived/"))
+    assert not source.exists() and target.read_bytes() == content
     args.func(args)
-    source.write_bytes(b"A different pending plan\n")
-    with pytest.raises(SystemExit, match="destination already exists"):
+    source.write_bytes(content + b"A different pending plan\n")
+    with pytest.raises(SystemExit):
         args.func(args)
-    assert source.read_bytes() == b"A different pending plan\n"
+    assert source.read_bytes() == content + b"A different pending plan\n"
     assert target.read_bytes() == content
-    with pytest.raises(SystemExit, match="exact Markdown"):
-        plans.cmd_archive_task_plan(_args(workspace, path=str(workspace / "src/current.py")))
 
 
 def test_finalizer_rejects_plan_tree_change_after_final_review(

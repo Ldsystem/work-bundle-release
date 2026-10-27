@@ -13,7 +13,7 @@ import yaml
 
 from core import FILE_EVIDENCE_TYPES, read_front_matter, skill_root, is_relative_to
 
-CATALOG_PATH = skill_root() / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
+CATALOG_PATH = skill_root() / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
 NOTE_SCHEMA_PATH = skill_root() / "references/assets/keep-summarizing/contract/note-contract-v2.schema.json"
 
 

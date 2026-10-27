@@ -40,7 +40,7 @@ Route orchestration access to durable project knowledge through the approved `ks
 - Treat non-material `candidate`, `background`, or `blocked` context as source context or omit it from the artifact; do not resolve non-material unsettled notes during `create-specification`.
 - Treat `blocked` context as non-shaping evidence that must not drive downstream work; when material, surface its unresolved scope impact in Open Questions and determine blocking status through `orch-open-questions` instead of silently deciding from the classification alone.
 - Carry accepted authority context into orchestration artifacts so downstream executors do not need future knowledge-base lookup.
-- A selected v2 lightweight stage reuses that qualified context for its disposable plan, execution, and direct product review; it does not repeat retrieval solely because it changes lifecycle steps. Material new facts or authority conflicts return to the controller for bounded reassessment, not automatic ceremony.
+- A selected v2 lightweight stage reuses that qualified context for its retained canonical task-plan, execution, and direct product review; it does not repeat retrieval solely because it changes lifecycle steps. Material new facts or authority conflicts return to the controller for bounded reassessment, not automatic ceremony.
 - Treat repository metadata preflight blockers as blockers for broad repository evidence gathering, source inspection, impact-radius traversal, downstream implementation planning, and execution trust, not as automatic blockers for bounded durable-knowledge discovery.
 
 ## Must Not

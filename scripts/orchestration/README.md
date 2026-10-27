@@ -24,7 +24,10 @@ python3 scripts/orch.py read-outline --id outline-example
 python3 scripts/orch.py list-outlines
 python3 scripts/orch.py finalize-reviewed-plan --plan-id plan-example --final-review-id final-example
 python3 scripts/orch.py finalize-outline --id outline-example
-python3 scripts/orch.py archive-task-plan --path .work-bundle/runtime/dev-plans/example.md
+python3 scripts/orch.py write-task-plan --title "Bounded work" --content-file /tmp/task-plan-input.md
+python3 scripts/orch.py read-task-plan --id task-plan-example
+python3 scripts/orch.py list-task-plans --state active
+python3 scripts/orch.py archive-task-plan --id task-plan-example
 ```
 
 Orchestration artifacts resolve from the containing `workspace_root`, including when invoked inside a nested member. Repository inspection, tests, preflight, commits, and CodeGraph remain scoped to each selected member `project_root`. Execution consumes carried specification, plan, and task context and never reads `.work-bundle/knowledge/` or credential values directly.
@@ -60,7 +63,7 @@ Writers enforce schema, identity, bindings, and canonical location before mutati
 
 Use `build-implementation-review-candidate`, `write-implementation-review`, `write-accepted-task-result`, and `write-final-workflow-review` for the direct review path. Use `finalize-reviewed-plan` only after the required canonical review artifacts exist. Current final writes/scaffolds use v2; the reader's explicit v1 branch preserves supported existing records.
 
-Finalization retains workflow history. Standalone finalization archives its source specification, complete plan tree and all plan-bound results/reviews, including superseded/unaccepted evidence; a spec still used by another active plan stays active. Group archive remains `finalize-outline`. Lightweight plan files use `archive-task-plan` for byte-preserving movement to `runtime/dev-plans/archived`, without full workflow artifacts. Cleanup may release eligible temporary workspaces/builds/caches, never delete specifications, plans, evidence or their archives. Controllers choose the scope’s final disposition; scripts check existing family-specific closure and own safe movement/projection rebuilding. Direct draft spec archive refuses until disposition is settled; `set-spec-status --status superseded` also supports an explicitly selected archived spec without reopening execution or changing its content/history. Retained planned/partial/blocked descendants are not rewritten into accepted states. See the specification lifecycle contract.
+Finalization retains workflow history. Standalone finalization archives its source specification, complete plan tree and all plan-bound results/reviews, including superseded/unaccepted evidence; a spec still used by another active plan stays active. Group archive remains `finalize-outline`. Lightweight `task-plan-v1` records use `archive-task-plan --id <id>` for byte-preserving canonical archive movement, without full workflow artifacts. Standalone spec finalization preflights/archives terminal light plans first and preserves nonterminal/full consumer protection; grouped light plans stay retained until the exact outline finalizer. Actual plans/outcomes are included in authorized scoped control-plane commits; only runtime projections/caches remain disposable. Old dev-plans locations are migration inputs, not ordinary producers. Cleanup may release eligible temporary workspaces/builds/caches, never delete specifications, plans, evidence or their archives. Controllers choose the scope’s final disposition; scripts check existing family-specific closure and own safe movement/projection rebuilding. Direct draft spec archive refuses until disposition is settled; `set-spec-status --status superseded` also supports an explicitly selected archived spec without reopening execution or changing its content/history. Retained planned/partial/blocked descendants are not rewritten into accepted states. See the specification lifecycle contract.
 
 User-authorized finalization also authorizes scoped local source/control-plane commits after those record effects, unless explicitly excluded or forbidden by repository policy. The agent uses normal Git to persist owned changes and reports commits/limitations; no automatic permission inference is added to finalizer scripts. Push, PR, merge, release and installation remain separately directed.
 
@@ -72,7 +75,7 @@ For optional outline grouping, reserve a normal spec ID in a proposed draft row,
 
 Mixed stages explicitly adopt `outline-specification-v2` through its scaffold and
 `write-outline --schema-version 2`. Each row carries the controller's path choice.
-Light stages reuse qualified ordinary scope and one disposable dev plan, then
+Light stages reuse qualified ordinary scope and one retained canonical task-plan, then
 `settle-lightweight-stage --outline-id … --stage-id … --content-file …` records
 compact inline facts. Full stages retain their current pipeline. Existing v1
 writer/scaffold calls remain valid; no installation or edit automatically upgrades
@@ -93,6 +96,7 @@ Result/review `--id` values follow the current catalog shapes: `result-[a-z0-9][
 ```bash
 python3 scripts/orch.py scaffold --family task-v3 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001
 python3 scripts/orch.py scaffold --family plan-v1 --source-spec-id spec-example
+python3 scripts/orch.py scaffold --family task-plan-v1 --source-spec-id spec-example
 python3 scripts/orch.py scaffold --family phase-v1 --plan-id plan-example --phase-id phase-new
 python3 scripts/orch.py scaffold --family implementation-review-v3 --plan-id plan-example --task-id task-example
 python3 scripts/orch.py scaffold --family implementation-review-v3 --plan-id plan-example

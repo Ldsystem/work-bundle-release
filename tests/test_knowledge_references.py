@@ -15,7 +15,7 @@ from test_knowledge_transactions import modules, local_projections, note_request
 REPO = Path(__file__).resolve().parents[1]
 
 
-def create_artifact(refs, workspace, family="specification", plan="plan-one", *, outline_version=1):
+def create_artifact(refs, workspace, family="specification", plan="plan-one", *, outline_version=1, source_spec_id=None):
     if family == "specification":
         data = {"artifact_type": family, "schema_version": 1, "id": "spec-one", "title": "One",
                 "status": "verified", "project": "fixture", "date_created": "2026-10-13", "last_updated": "2026-10-13",
@@ -33,6 +33,13 @@ def create_artifact(refs, workspace, family="specification", plan="plan-one", *,
         bindings = {}
         if outline_version == 2:
             data["stages"][0]["execution_path"] = None
+    elif family == "task-plan":
+        data = {"artifact_type": family, "schema_version": 1, "id": "task-plan-one", "project": "fixture",
+                "title": "Retained light plan", "source_spec_id": source_spec_id, "status": "stopped",
+                "date_created": "2026-10-26", "last_updated": "2026-10-26",
+                "outcome": {"summary": "Actual stopped work", "validation_outcomes": [],
+                            "controller_assessment": "Stopped", "knowledge_disposition": "none"}}
+        bindings = {"source_spec": source_spec_id} if source_spec_id else {}
     else:
         data = {"artifact_type": "task", "schema_version": 3, "id": "task-one", "plan_id": plan, "phase_id": "phase-one",
                 "name": "One", "status": "planned", "order": 1, "task_type": "implementation", "date_created": "2026-10-13",
@@ -117,6 +124,35 @@ def archive_native(refs, workspace, family, identity, bindings):
     code = "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from artifact_store import transition_artifact;transition_artifact(Path(sys.argv[2]),sys.argv[3],{'workspace_root':Path(sys.argv[4])},identity=sys.argv[5],current_state='active',target_state='archived',bindings=json.loads(sys.argv[6]))"
     subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/orchestration"), str(refs.CATALOG_PATH), family,
                     str(workspace), identity, json.dumps(bindings)], check=True, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_note_task_plan_reference_needs_no_optional_spec_namespace_and_survives_archive(
+    modules, local_projections, tmp_path, linked,
+):
+    refs = modules["references"]
+    knowledge = tmp_path / ".work-bundle/knowledge"
+    if linked:
+        create_artifact(refs, tmp_path)
+    created = create_artifact(refs, tmp_path, "task-plan", source_spec_id="spec-one" if linked else None)
+    reference = {"type": "task-plan", "id": "task-plan-one", "relation": "confirms"}
+    request = note_request("Retained")
+    request["record"]["evidence"] = [reference]
+    assert local_projections.mutate_record(knowledge, "fixture", request)["canonical_status"] == "replaced"
+    note = knowledge / request["path"]
+    original = note.read_bytes()
+    before = refs.resolve_reference(knowledge, reference)
+    assert before["status"] == "resolved" and before["bindings"] == {}
+    assert before["resolved"]["path"] == created["path"]
+    archive_native(refs, tmp_path, "task-plan", "task-plan-one", {"source_spec": "spec-one"} if linked else {})
+    after = refs.resolve_reference(knowledge, reference)
+    assert after["status"] == "resolved" and after["bindings"] == {}
+    assert after["resolved"]["state"] == "archived" and note.read_bytes() == original
+    duplicate = Path(created["path"])
+    duplicate.parent.mkdir(parents=True, exist_ok=True)
+    duplicate.write_bytes(Path(after["resolved"]["path"]).read_bytes())
+    assert refs.resolve_reference(knowledge, reference)["status"] == "ambiguous"
+    assert note.read_bytes() == original
 
 
 def test_archive_changes_resolution_not_note_bytes(modules, local_projections, tmp_path):
