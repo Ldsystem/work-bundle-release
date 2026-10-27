@@ -31,6 +31,7 @@ from execution_workspace import cmd_execution_workspace
 from codegraph import cmd_prepare_codegraph
 from control_plane import (
     cmd_add_workspace_member,
+    cmd_set_repository_branch_policy,
     cmd_attach_deferred_remote,
     cmd_attach_workspace,
     cmd_defer_workspace_member,
@@ -104,6 +105,7 @@ def command_routes():
         'attach-workspace': cmd_attach_workspace,
         'doctor-workspace': cmd_doctor_workspace,
         'add-workspace-member': cmd_add_workspace_member,
+        'set-repository-branch-policy': cmd_set_repository_branch_policy,
         'defer-workspace-member': cmd_defer_workspace_member,
         'attach-deferred-remote': cmd_attach_deferred_remote,
         'detach-workspace': cmd_detach_workspace,
@@ -139,7 +141,7 @@ def command_routes():
         'register-skill': cmd_registry,
         'merge-skill-hints': cmd_merge_skill_hints,
     }
-    for action in ('prepare', 'status', 'mark-terminal', 'cleanup-owned', 'doctor-stale'):
+    for action in ('prepare', 'status', 'mark-terminal', 'cleanup-owned', 'doctor-stale', 'integrate'):
         routes[f'execution-workspace-{action}'] = lambda args, action=action: cmd_execution_workspace(action, args)
     for command in ('evaluation-identity-freeze', 'evaluation-identity-complete', 'evaluation-identity-transition'):
         routes[command] = lambda args, command=command: _load_evaluation_identity().cmd_evaluation_identity(command, args)

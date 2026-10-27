@@ -20,12 +20,12 @@ def initialize(tmp_path: Path) -> tuple[Path, Path]:
     return config, workspace
 
 
-def assert_empty_source(source: Path) -> None:
+def assert_empty_source(source: Path, branch: str = "loc-sou") -> None:
     assert (source / ".git").is_file()
     store = source.parent / '.work-bundle/git' / f'{source.name}.git'
     assert Path(git(source, 'rev-parse', '--path-format=absolute', '--git-common-dir')) == store
     assert git(store, 'rev-parse', '--is-bare-repository') == 'true'
-    assert git(source, "branch", "--show-current") == "main"
+    assert git(source, "branch", "--show-current") == branch
     assert git(source, "remote") == ""
     assert git(source, "status", "--porcelain=v1") == ""
     assert git(source, "ls-files") == ""
@@ -75,13 +75,13 @@ def test_init_local_source_and_exact_unborn_observation(tmp_path: Path) -> None:
 
 def test_add_local_source_replay_preserves_unregistered_origin(tmp_path: Path) -> None:
     config, workspace = initialize(tmp_path)
-    args = ("add-workspace-member", str(workspace), "--repository-id", "extra", "--name", "extra", "--path", "extra", "--default-branch", "main")
+    args = ("add-workspace-member", str(workspace), "--repository-id", "extra", "--name", "extra", "--path", "extra", "--default-branch", "work")
     preview = run_wb(config, *args, "--dry-run")
     assert preview.returncode == 0, preview.stdout + preview.stderr
     proposal = json.loads(preview.stdout)["proposal_id"]
     applied = run_wb(config, *args, "--accepted-proposal-id", proposal, "--apply")
     assert applied.returncode == 0, applied.stdout + applied.stderr
-    assert_empty_source(workspace / "extra")
+    assert_empty_source(workspace / "extra", "work")
     git(workspace / "extra", "remote", "add", "origin", "https://example.com/user-owned.git")
     metadata_before = (workspace / ".work-bundle/project.yaml").read_bytes()
     registry_before = (config / "registry/projects.yaml").read_bytes()
@@ -232,3 +232,71 @@ def test_explicit_metadata_migration_preserves_remote_less_source(tmp_path: Path
     assert git(source, "rev-parse", "HEAD") == head
     doctor = run_wb(config, "doctor-workspace", str(workspace))
     assert doctor.returncode == 0, doctor.stdout + doctor.stderr
+
+
+def test_new_registration_separates_working_and_release_roles(tmp_path: Path) -> None:
+    config = config_root(tmp_path)
+    workspace = tmp_path / 'workspace'
+    args = ('init-workspace', str(workspace), '--slug', 'local', '--repository', 'source',
+            '--working-branch', 'source=wb', '--release-branch', 'source=master',
+            '--protected-pattern', 'source=team/release/*')
+    preview = run_wb(config, *args, '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    applied = run_wb(config, *args, '--apply')
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    repository = yaml.safe_load((workspace / '.work-bundle/project.yaml').read_text())['source_repositories'][0]
+    assert repository['default_branch'] == 'wb'
+    assert repository['branch_policy'] == {'schema_version': 1, 'release_branch': 'master', 'protected_patterns': ['team/release/*']}
+    source = workspace / 'source'
+    assert git(source, 'symbolic-ref', 'HEAD') == 'refs/heads/wb'
+    assert git_head_observation(source) == ''
+    assert git(source, 'ls-files') == git(source, 'remote') == ''
+
+
+@pytest.mark.parametrize('branch', ['main', 'release/v1', 'team/release/v1'])
+def test_new_registration_protected_branch_refusal_is_inert(tmp_path: Path, branch: str) -> None:
+    config = config_root(tmp_path)
+    workspace = tmp_path / 'workspace'
+    registry = (config / 'registry/projects.yaml').read_bytes()
+    for action in ('--dry-run', '--apply'):
+        result = run_wb(config, 'init-workspace', str(workspace), '--slug', 'local', '--repository', 'source',
+                        '--working-branch', f'source={branch}', '--protected-pattern', 'source=team/release/*', action)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert json.loads(result.stdout)['failure_code'] == 'WB_WORKING_BRANCH_PROTECTED'
+        assert not workspace.exists()
+        assert (config / 'registry/projects.yaml').read_bytes() == registry
+
+
+def test_native_unborn_capability_refuses_preview_and_apply_before_effects(tmp_path: Path, monkeypatch, capsys) -> None:
+    import worktree
+    config = config_root(tmp_path)
+    monkeypatch.setenv('HOME', str(config.parent))
+    monkeypatch.setenv('USERPROFILE', str(config.parent))
+    monkeypatch.setattr(worktree, 'native_unborn_supported', lambda: False)
+    workspace = tmp_path / 'workspace'
+    before = (config / 'registry/projects.yaml').read_bytes()
+    for action in ('--dry-run', '--apply'):
+        assert control_plane.cmd_init_workspace([str(workspace), '--slug', 'local', '--repository', 'source', action]) == 1
+        assert json.loads(capsys.readouterr().out)['failure_code'] == 'WB_MANAGED_SOURCE_UNBORN_UNSUPPORTED'
+        assert not workspace.exists()
+        assert (config / 'registry/projects.yaml').read_bytes() == before
+
+
+def test_supplied_remote_facts_are_distinct_from_unknown_evidence(tmp_path: Path) -> None:
+    config = config_root(tmp_path)
+    for supplied in (False, True):
+        workspace = tmp_path / ('known' if supplied else 'unknown')
+        args = ['init-workspace', str(workspace), '--slug', 'evidence', '--repository', 'source=https://example.test/source.git']
+        if supplied:
+            args += ['--remote-default-branch', 'source=trunk', '--remote-protected-pattern', 'source=team/*']
+        preview = run_wb(config, *args, '--dry-run')
+        assert preview.returncode == 0, preview.stdout + preview.stderr
+        evidence = json.loads(preview.stdout)['branch_evidence']['source']
+        assert evidence['default_evidence'] == ('supplied' if supplied else 'unknown')
+        assert evidence['protection_evidence'] == ('supplied-additions' if supplied else 'unknown')
+        applied = run_wb(config, *args, '--apply')
+        assert applied.returncode == 0, applied.stdout + applied.stderr
+        selected = yaml.safe_load((workspace / '.work-bundle/project.yaml').read_text())['source_repositories'][0]
+        assert selected['branch_policy']['release_branch'] == ('trunk' if supplied else 'main')
+        assert selected['branch_policy']['protected_patterns'] == (['team/*'] if supplied else [])
+        assert not (workspace / 'source').exists()

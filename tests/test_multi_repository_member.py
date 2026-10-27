@@ -39,7 +39,7 @@ def apply(config, workspace, remote, proposal, **kwargs):
                   "--accepted-proposal-id", proposal["proposal_id"], "--apply")
 
 
-def deferred_args(workspace, *, replay_key="replay-c02", default_branch="main"):
+def deferred_args(workspace, *, replay_key="replay-c02", default_branch="work"):
     return [
         "defer-workspace-member", str(workspace),
         "--repository-id", "execution-flow",
@@ -113,7 +113,7 @@ def test_deferred_remote_apply_replay_and_attach_are_portable_and_idempotent(mul
     assert set(record["device_binding"]) == {
         "device_id", "checkout_path_token", "remote_fingerprint", "observed_revision", "observed_tree"
     }
-    assert git(member_path, "branch", "--show-current") == "main"
+    assert git(member_path, "branch", "--show-current") == "work"
     assert yaml.safe_load(metadata.read_text())["source_repositories"][-1]["materialization"]["state"] == "attached"
 
 
@@ -229,7 +229,7 @@ def test_multi_member_add_preserves_mode_and_replays_without_root_git(multi, ado
     config, workspace, remote = multi
     member = workspace / "execution-flow"
     if adopt:
-        materialize_source(workspace, member, 'execution-flow', str(remote), 'main')
+        materialize_source(workspace, member, 'execution-flow', str(remote), 'work')
     metadata = workspace / ".work-bundle/project.yaml"
     registry = config / "registry/projects.yaml"
     original = metadata.read_text()
@@ -271,7 +271,7 @@ def test_multi_member_failure_preserves_existing_and_removes_only_owned_checkout
     config, workspace, remote = multi
     member = workspace / "execution-flow"
     if adopt:
-        materialize_source(workspace, member, 'execution-flow', str(remote), 'main')
+        materialize_source(workspace, member, 'execution-flow', str(remote), 'work')
     proposal = propose(config, workspace, remote)
     metadata = workspace / ".work-bundle/project.yaml"
     registry = config / "registry/projects.yaml"
@@ -293,6 +293,7 @@ def test_new_member_publication_refuses_ordinary_checkout_without_converting_it(
     config, workspace, remote = multi
     member = workspace / 'execution-flow'
     subprocess.run(['git', 'clone', '-q', str(remote), str(member)], check=True)
+    git(member, 'checkout', '-b', 'work')
     metadata, registry = workspace / '.work-bundle/project.yaml', config / 'registry/projects.yaml'
     before = metadata.read_bytes(), registry.read_bytes(), git(member, 'rev-parse', 'HEAD')
     result = run_wb(config, *add_workspace_member_args(workspace, remote), '--dry-run')
@@ -402,3 +403,123 @@ def test_multi_member_add_only_and_collisions(multi, tmp_path):
     assert result.returncode == 1
     assert before == metadata.read_bytes()
     assert len(yaml.safe_load(before)["source_repositories"]) == 3
+
+
+def test_selected_policy_adoption_preserves_release_other_members_and_unknown_data(multi):
+    config, workspace, remote = multi
+    added = apply(config, workspace, remote, propose(config, workspace, remote))
+    assert added.returncode == 0, added.stdout + added.stderr
+    # Build an old readable member declaration on its release branch.
+    metadata = workspace / '.work-bundle/project.yaml'
+    document = yaml.safe_load(metadata.read_text())
+    selected = document['source_repositories'][0]
+    source = workspace / selected['workspace_binding']['name']
+    git(source, 'checkout', 'main')
+    selected['default_branch'] = 'main'
+    selected.pop('branch_policy', None)
+    selected['owner_extension'] = {'preserve': [1, 2]}
+    document['owner_extension'] = {'portable': True}
+    metadata.write_text(yaml.safe_dump(document, sort_keys=False))
+    refresh = run_wb(config, 'attach-workspace', str(workspace), '--materialize', 'none', '--apply')
+    assert refresh.returncode == 0, refresh.stdout + refresh.stderr
+    release = git(source, 'rev-parse', 'main')
+    git(source, 'worktree', 'add', '-b', 'isolated-descendant', str(workspace.parent / 'descendant'), 'main')
+    git(source, 'config', 'custom.owner', 'keep')
+    registry = config / 'registry/projects.yaml'
+    before_registry = yaml.safe_load(registry.read_text())
+    args = ('set-repository-branch-policy', str(workspace), '--repository-id', selected['id'],
+            '--working-branch', 'wb', '--release-branch', 'main', '--protected-pattern', 'team/release/*')
+    preview = run_wb(config, *args, '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    proposal = json.loads(preview.stdout)['proposal_id']
+    assert git(source, 'branch', '--show-current') == 'main'
+    applied = run_wb(config, *args, '--accepted-proposal-id', proposal, '--apply')
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    after = yaml.safe_load(metadata.read_text())
+    assert after['owner_extension'] == document['owner_extension']
+    assert after['source_repositories'][0]['owner_extension'] == selected['owner_extension']
+    assert after['source_repositories'][1:] == document['source_repositories'][1:]
+    assert after['source_repositories'][0]['default_branch'] == 'wb'
+    assert after['source_repositories'][0]['branch_policy']['protected_patterns'] == ['team/release/*']
+    assert git(source, 'branch', '--show-current') == 'wb'
+    assert git(source, 'rev-parse', 'main') == git(source, 'rev-parse', 'HEAD') == release
+    assert git(source, 'status', '--porcelain') == ''
+    assert git(source, 'config', 'custom.owner') == 'keep'
+    assert git(workspace.parent / 'descendant', 'branch', '--show-current') == 'isolated-descendant'
+    after_registry = yaml.safe_load(registry.read_text())
+    binding = next(iter(after_registry['device_bindings'].values()))
+    assert binding['repositories'][selected['id']]['observed_branch'] == 'wb'
+    assert before_registry['projects'] == after_registry['projects']
+    previous_binding = next(iter(before_registry['device_bindings'].values()))
+    assert binding['repositories']['execution-flow'] == previous_binding['repositories']['execution-flow']
+
+
+def test_policy_adoption_refuses_dirty_and_stale_without_effects(multi):
+    config, workspace, _ = multi
+    metadata = workspace / '.work-bundle/project.yaml'
+    selected = yaml.safe_load(metadata.read_text())['source_repositories'][0]
+    source = workspace / selected['workspace_binding']['name']
+    args = ('set-repository-branch-policy', str(workspace), '--repository-id', selected['id'], '--working-branch', 'wb')
+    preview = run_wb(config, *args, '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    proposal = json.loads(preview.stdout)['proposal_id']
+    old = git(source, 'symbolic-ref', 'HEAD'), metadata.read_bytes(), (config / 'registry/projects.yaml').read_bytes()
+    (source / 'DIRTY').write_text('preserve')
+    refused = run_wb(config, *args, '--accepted-proposal-id', proposal, '--apply')
+    assert refused.returncode == 1
+    assert 'CHECKOUT_DIRTY' in refused.stdout
+    assert old == (git(source, 'symbolic-ref', 'HEAD'), metadata.read_bytes(), (config / 'registry/projects.yaml').read_bytes())
+    (source / 'DIRTY').unlink()
+    git(source, 'branch', 'wb', 'HEAD')
+    stale = run_wb(config, *args, '--accepted-proposal-id', proposal, '--apply')
+    assert stale.returncode == 1
+    assert 'PROPOSAL_STALE' in stale.stdout
+    assert old == (git(source, 'symbolic-ref', 'HEAD'), metadata.read_bytes(), (config / 'registry/projects.yaml').read_bytes())
+
+
+def test_new_dispatch_routes_use_current_handler_protocol(monkeypatch):
+    import dispatcher
+    calls = []
+    monkeypatch.setattr(dispatcher, 'cmd_execution_workspace', lambda action, args: calls.append((action, args)) or 17)
+    monkeypatch.setattr(dispatcher, 'cmd_set_repository_branch_policy', lambda args: calls.append(('policy', args)) or 19)
+    routes = dispatcher.command_routes()
+    assert routes['execution-workspace-integrate'](['payload']) == 17
+    assert routes['set-repository-branch-policy'](['selected']) == 19
+    assert calls == [('integrate', ['payload']), ('policy', ['selected'])]
+
+
+def test_policy_adoption_publication_failure_restores_checkout_and_metadata(multi, monkeypatch, capsys):
+    import control_plane
+    config, workspace, _ = multi
+    metadata = workspace / '.work-bundle/project.yaml'
+    selected = yaml.safe_load(metadata.read_text())['source_repositories'][0]
+    source = workspace / selected['workspace_binding']['name']
+    args = [str(workspace), '--repository-id', selected['id'], '--working-branch', 'rollback-work']
+    monkeypatch.setenv('HOME', str(config.parent))
+    monkeypatch.setenv('USERPROFILE', str(config.parent))
+    assert control_plane.cmd_set_repository_branch_policy([*args, '--dry-run']) == 0
+    proposal = json.loads(capsys.readouterr().out)['proposal_id']
+    registry = config / 'registry/projects.yaml'
+    common = Path(git(source, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    before = metadata.read_bytes(), registry.read_bytes(), git(source, 'show-ref'), git(source, 'symbolic-ref', 'HEAD'), (common / 'config').read_bytes()
+    def fail_publish(_):
+        assert git(source, 'branch', '--show-current') == 'rollback-work'
+        raise OSError('publication failed')
+    monkeypatch.setattr(control_plane, '_atomic_publish', fail_publish)
+    assert control_plane.cmd_set_repository_branch_policy([*args, '--accepted-proposal-id', proposal, '--apply']) == 1
+    assert json.loads(capsys.readouterr().out)['failure_code'] == 'WB_CONTROL_PLANE_TRANSACTION_FAILED'
+    assert before == (metadata.read_bytes(), registry.read_bytes(), git(source, 'show-ref'), git(source, 'symbolic-ref', 'HEAD'), (common / 'config').read_bytes())
+    assert git(source, 'status', '--porcelain') == ''
+
+
+def test_member_declared_release_and_repository_additions_cannot_be_omitted(multi):
+    config, workspace, remote = multi
+    metadata = workspace / '.work-bundle/project.yaml'
+    registry = config / 'registry/projects.yaml'
+    before = metadata.read_bytes(), registry.read_bytes()
+    for extras in (('--release-branch', 'work'), ('--protected-pattern', 'work')):
+        result = run_wb(config, *add_workspace_member_args(workspace, remote), *extras, '--dry-run')
+        assert result.returncode == 1
+        assert json.loads(result.stdout)['failure_code'] == 'WB_WORKING_BRANCH_PROTECTED'
+        assert before == (metadata.read_bytes(), registry.read_bytes())
+        assert not (workspace / 'execution-flow').exists()

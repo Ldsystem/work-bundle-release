@@ -194,6 +194,15 @@ def contain_v3_checkout(workspace: Path) -> Path:
     return checkout
 
 
+def adopt_fixture_working_branch(config: Path, workspace: Path) -> None:
+    args = ('set-repository-branch-policy', str(workspace), '--repository-id', 'source-main',
+            '--working-branch', 'fixture-work', '--release-branch', 'main')
+    preview = run_wb(config, *args, '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    applied = run_wb(config, *args, '--accepted-proposal-id', json.loads(preview.stdout)['proposal_id'], '--apply')
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+
+
 def place_fixture_checkout(workspace: Path, checkout: Path) -> Path:
     member = workspace / "source-main"
     if member.exists() and member != checkout:
@@ -411,7 +420,8 @@ def test_explicit_managed_conversion_preserves_dirty_checkout(tmp_path: Path) ->
     assert result.returncode == 0, result.stdout + result.stderr
     member = workspace / 'source'
     member.mkdir()
-    git(member, 'init', '-q', '-b', 'main')
+    declared = yaml.safe_load((workspace / '.work-bundle/project.yaml').read_text())['source_repositories'][0]['default_branch']
+    git(member, 'init', '-q', '-b', declared)
     git(member, 'config', 'user.name', 'Test')
     git(member, 'config', 'user.email', 'test@example.invalid')
     git(member, 'remote', 'add', 'origin', 'ssh://git@example.test/source.git')
@@ -1468,6 +1478,7 @@ def test_attach_reconstructs_distinct_device_binding_without_portable_diff(tmp_p
     config_a = config_root(tmp_path / "device-a")
     workspace_a, _, _ = make_v3_workspace(tmp_path / "origin-fixture")
     migrate(config_a, workspace_a)
+    adopt_fixture_working_branch(config_a, workspace_a)
     portable = (workspace_a / ".work-bundle/project.yaml").read_bytes()
 
     workspace_b = tmp_path / "device-b/workspace-renamed"
@@ -1931,6 +1942,7 @@ def test_attach_materializes_missing_repository_idempotently_without_portable_mu
     config_a = config_root(tmp_path / "config-a")
     workspace_a, _, _ = make_v3_workspace(tmp_path / "fixture")
     migrate(config_a, workspace_a)
+    adopt_fixture_working_branch(config_a, workspace_a)
     portable = (workspace_a / ".work-bundle/project.yaml").read_bytes()
     workspace_b = tmp_path / "device-b/workspace"
     (workspace_b / ".work-bundle").mkdir(parents=True)
@@ -2425,6 +2437,7 @@ def test_attach_refreshes_whole_workspace_awareness(tmp_path: Path) -> None:
     config_a = config_root(tmp_path / "config-a")
     workspace_a, _, _ = make_v3_workspace(tmp_path / "fixture")
     migrate(config_a, workspace_a)
+    adopt_fixture_working_branch(config_a, workspace_a)
     workspace_b = tmp_path / "device-b/workspace"
     (workspace_b / ".work-bundle").mkdir(parents=True)
     (workspace_b / ".work-bundle/project.yaml").write_bytes((workspace_a / ".work-bundle/project.yaml").read_bytes())
@@ -2460,6 +2473,8 @@ def init_one_member_v4(
     assert initialized.returncode == 0, initialized.stdout + initialized.stderr
     workspace_id = json.loads(initialized.stdout)["workspace_id"]
     checkout.rename(workspace / "source-main")
+    declared = yaml.safe_load((workspace / '.work-bundle/project.yaml').read_text())['source_repositories'][0]['default_branch']
+    git(workspace / 'source-main', 'checkout', '-b', declared)
     if attach:
         attached = run_wb(
             config,
@@ -2677,7 +2692,7 @@ def add_workspace_member_args(
     repository_id: str = "execution-flow",
     name: str = "execution-flow",
     path: str = "execution-flow",
-    default_branch: str = "main",
+    default_branch: str = "work",
 ) -> list[str]:
     return [
         "add-workspace-member",
@@ -2862,7 +2877,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual(proposal["member"]["name"], "execution-flow")
         self.assertEqual(proposal["member"]["path"], "execution-flow")
         self.assertEqual(proposal["member"]["remote"], str(member_remote.resolve()))
-        self.assertEqual(proposal["member"]["default_branch"], "main")
+        self.assertEqual(proposal["member"]["default_branch"], "work")
         self.assertEqual(proposal["exclude_patterns"], [])
         self.assertEqual(proposal["device_binding_delta"]["checkout_kind"], "managed-worktree")
         self.assertEqual(
@@ -3120,7 +3135,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
             "--path",
             "execution-flow",
             "--default-branch",
-            "main",
+            "work",
             "--replay-key",
             "replay-alias",
         ]
@@ -3447,11 +3462,12 @@ class DirectMemberLifecycleTests(unittest.TestCase):
             json.loads(proposed.stdout)["proposal_id"],
             "--apply",
         )
-        self.assertEqual(applied.returncode, 1, applied.stdout + applied.stderr)
-        self.assertEqual(json.loads(applied.stdout)["failure_code"], "WB_CONTROL_PLANE_BRANCH_MISMATCH:execution-flow")
-        self.assertEqual(metadata.read_bytes(), metadata_before)
-        self.assertFalse((workspace / "execution-flow").exists())
-        self.assertIn("  mode: multi-repository", metadata.read_text(encoding="utf-8"))
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        member = workspace / 'execution-flow'
+        self.assertEqual(git(member, 'branch', '--show-current'), 'develop')
+        self.assertEqual(git(member, 'rev-parse', 'main'), git(member_remote, 'rev-parse', 'main'))
+        self.assertEqual(git(member, 'rev-parse', 'develop'), git(member, 'rev-parse', 'main'))
+        self.assertNotEqual(metadata.read_bytes(), metadata_before)
 
     def _apply_first_member(self, config: Path, workspace: Path, member_remote: Path) -> None:
         proposed = json.loads(run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run").stdout)

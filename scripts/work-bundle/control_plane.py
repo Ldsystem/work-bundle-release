@@ -42,8 +42,9 @@ from infrastructure import (
     sync_workspace_agents,
     validate_agents_sync_paths,
 )
+from branch_policy import BranchPolicyError, require_nonprotected_working_branch, resolve_branch_policy, working_branch_candidate
 from invocation_observation import report_workspace
-from worktree import materialize_source, managed_source_layout, discard_materialized_source, source_store, convert_source_store
+from worktree import materialize_source, managed_source_layout, discard_materialized_source, source_store, convert_source_store, preflight_materialize_source
 
 
 VERSION = "4"
@@ -1221,7 +1222,11 @@ def _render_new_v4_for_mode(
             f"      canonical: {_quote(canonical_remote(repository.get('remote')))}",
             "      aliases: []",
             *(["    locator:", "      type: manual", f"      value: {_quote(repository.get('id'))}"] if not repository.get("remote") else []),
-            "    default_branch: main",
+            f"    default_branch: {_quote(repository['default_branch'])}",
+            "    branch_policy:",
+            "      schema_version: 1",
+            f"      release_branch: {_quote(repository['branch_policy']['release_branch'])}",
+            "      protected_patterns: " + json.dumps(repository['branch_policy']['protected_patterns']),
             "    workspace_binding:",
             "      type: member",
             f"      name: {_quote(repository.get('id'))}",
@@ -1246,6 +1251,74 @@ def _parse_repository_specs(values: list[str], *, required: bool = True) -> list
     return repositories
 
 
+def _branch_policy_inputs(parser, *, per_repository: bool = False, working: bool = True) -> None:
+    """Remote facts are supplied observations; omitted facts stay unknown/offline."""
+    for name in (("working-branch",) if working else ()) + ("release-branch", "protected-pattern", "remote-default-branch", "remote-protected-pattern"):
+        parser.add_argument('--' + name, action='append' if per_repository or 'pattern' in name else 'store',
+                            default=[] if per_repository or 'pattern' in name else None,
+                            metavar='ID=VALUE' if per_repository else 'VALUE')
+
+
+def _new_repository_policy(repository: dict, working: str, release: str | None = None,
+                           patterns=(), remote_default: str | None = None, remote_patterns=()) -> dict:
+    extension = {'schema_version': 1, 'release_branch': release or remote_default or ('master' if working.strip().removeprefix('refs/heads/') == 'master' else 'main'),
+                 'protected_patterns': list(dict.fromkeys([*patterns, *remote_patterns]))}
+    validate_infrastructure_document(extension, family='repository-branch-policy')
+    # Git validates release names too; they can never be revision expressions.
+    chosen_release = extension['release_branch'].strip().removeprefix('refs/heads/')
+    result = subprocess.run(['git', 'check-ref-format', '--branch', chosen_release], capture_output=True, text=True)
+    if result.returncode or result.stdout.strip() != chosen_release:
+        raise ControlPlaneError('WB_BRANCH_NAME_INVALID', {'branch': chosen_release})
+    extension['release_branch'] = chosen_release
+    repository['default_branch'] = require_nonprotected_working_branch(working, release_branch=chosen_release, protected_patterns=extension['protected_patterns'])
+    repository['branch_policy'] = extension
+    return {'remote_default_branch': remote_default, 'remote_protected_patterns': list(remote_patterns),
+            'default_evidence': 'supplied' if remote_default else 'unknown',
+            'protection_evidence': 'supplied-additions' if remote_patterns else 'unknown'}
+
+
+def _init_repository_policies(parsed, repositories: list[dict]) -> dict:
+    ids = {repository['id'] for repository in repositories}
+    choices = {}
+    for field in ('working_branch', 'release_branch', 'protected_pattern', 'remote_default_branch', 'remote_protected_pattern'):
+        values = {}
+        for item in getattr(parsed, field):
+            repository_id, separator, value = item.partition('=')
+            if not separator or repository_id not in ids or not value or ('pattern' not in field and repository_id in values):
+                raise ControlPlaneError('WB_CONTROL_PLANE_REPOSITORY_SPEC_INVALID')
+            if 'pattern' in field:
+                values.setdefault(repository_id, []).append(value)
+            else:
+                values[repository_id] = value
+        choices[field] = values
+    evidence = {}
+    for repository in repositories:
+        repository_id = repository['id']
+        evidence[repository_id] = _new_repository_policy(repository,
+            choices['working_branch'].get(repository_id, working_branch_candidate(parsed.slug, repository_id)),
+            choices['release_branch'].get(repository_id), choices['protected_pattern'].get(repository_id, ()),
+            choices['remote_default_branch'].get(repository_id), choices['remote_protected_pattern'].get(repository_id, ()))
+        if not repository['remote']:
+            _preflight_materialization(repository['remote'], repository)
+    return evidence
+
+
+def _preflight_materialization(remote: str, repository: dict) -> None:
+    policy = resolve_branch_policy(repository)
+    try:
+        preflight_materialize_source(remote, policy['working_branch'], release_branch=policy['release_branch'], protected_patterns=policy['protected_patterns'])
+    except BranchPolicyError as exc:
+        details = {**exc.details}
+        if exc.code == 'WB_WORKING_BRANCH_PROTECTED':
+            details['required_action'] = 'set-repository-branch-policy'
+            details['repository_id'] = repository.get('id') or repository.get('repository_id')
+        raise ControlPlaneError(exc.code, details) from exc
+    except ValueError as exc:
+        raise ControlPlaneError(str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise ControlPlaneError('WB_BRANCH_NAME_INVALID') from exc
+
+
 def cmd_init_workspace(args: list[str]) -> int:
     parser = WBArgumentParser(prog="wb.py init-workspace")
     parser.add_argument("workspace_root")
@@ -1253,6 +1326,7 @@ def cmd_init_workspace(args: list[str]) -> int:
     parser.add_argument("--mode", choices=["single-repository", "multi-repository"], default="multi-repository")
     parser.add_argument("--repository", action="append", default=[], metavar="ID[=REMOTE]")
     parser.add_argument("--optional-repository", action="append", default=[], metavar="ID[=REMOTE]")
+    _branch_policy_inputs(parser, per_repository=True)
     parser.add_argument("--perspective-source", choices=["registry", "override", "bundled"], help="Optional exact origin; omit both selectors for the offline default without a binding.")
     parser.add_argument("--perspective-id", help="Exact catalog ID; use bundled/software-development for the offline default.")
     action = parser.add_mutually_exclusive_group(required=True)
@@ -1274,6 +1348,7 @@ def cmd_init_workspace(args: list[str]) -> int:
         repositories = _parse_repository_specs(parsed.repository) + _parse_repository_specs(parsed.optional_repository, required=False)
         if not repositories or len({str(item["id"]) for item in repositories}) != len(repositories):
             raise ControlPlaneError("WB_CONTROL_PLANE_REPOSITORIES_MISSING" if not repositories else "WB_CONTROL_PLANE_REPOSITORY_SPEC_INVALID")
+        branch_evidence = _init_repository_policies(parsed, repositories)
         rendered, workspace_id = _render_new_v4_for_mode(parsed.slug, repositories, parsed.mode)
         from perspectives import resolve_catalog_selection, selection_payload, _contained
         selection = None
@@ -1295,12 +1370,12 @@ def cmd_init_workspace(args: list[str]) -> int:
         if any(path.exists() or path.is_symlink() for path in local_members):
             raise ControlPlaneError("WB_CONTROL_PLANE_MATERIALIZATION_PATH_EXISTS")
         gitignore_text = _merged_local_only_gitignore(read(workspace_root / ".work-bundle/.gitignore"))
-    except (ControlPlaneError, InfrastructureError) as exc:
+    except (ControlPlaneError, InfrastructureError, BranchPolicyError) as exc:
         out({"command": "init-workspace", "status": "issues-found", "failure_code": exc.code, "details": exc.details, "changed_files": []})
         return 1
     report_workspace(workspace_root)
     if parsed.dry_run:
-        out({"command": "init-workspace", "status": "passed", "dry_run": True, "workspace_id": workspace_id, "changed_files": []})
+        out({"command": "init-workspace", "status": "passed", "dry_run": True, "workspace_id": workspace_id, "branch_evidence": branch_evidence, "changed_files": []})
         return 0
     bindings = _registry_bindings()
     control = workspace_root / ".work-bundle"
@@ -1311,7 +1386,7 @@ def cmd_init_workspace(args: list[str]) -> int:
         local_repositories[repository_id] = {
             "project_root": str(project_root),
             "checkout_kind": "manual" if not repository["remote"] else "unmaterialized-member",
-            "observed_branch": "main" if not repository["remote"] else (_git(project_root, "branch", "--show-current") if project_root.exists() else ""),
+            "observed_branch": repository["default_branch"] if not repository["remote"] else (_git(project_root, "branch", "--show-current") if project_root.exists() else ""),
             "observed_head": _git(project_root, "rev-parse", "HEAD") if project_root.exists() else "",
             "observed_at": utc_now_rfc3339(),
             "git_common_dir": ".git" if not repository["remote"] else (_git(project_root, "rev-parse", "--git-common-dir") if project_root.exists() else ""),
@@ -1355,7 +1430,8 @@ def cmd_init_workspace(args: list[str]) -> int:
     created_members: list[Path] = []
     try:
         for path in local_members:
-            _materialize("", path)
+            repository = next(item for item in repositories if item["id"] == path.name)
+            _materialize("", path, default_branch=repository["default_branch"], branch_policy=repository["branch_policy"])
             created_members.append(path)
             local_repositories[path.name].update(_git_checkout_observation(path) or {})
         payloads[registry] = _bindings_document(bindings, read(registry) or "projects: []\n")
@@ -1391,7 +1467,7 @@ def cmd_init_workspace(args: list[str]) -> int:
     changed.extend(str(path) for path in created_members)
     credential_file.parent.chmod(0o700)
     credential_file.chmod(0o600)
-    out({"command": "init-workspace", "status": "passed", "dry_run": False, "workspace_id": workspace_id, "changed_files": sorted(set(changed))})
+    out({"command": "init-workspace", "status": "passed", "dry_run": False, "workspace_id": workspace_id, "branch_evidence": branch_evidence, "changed_files": sorted(set(changed))})
     return 0
 
 
@@ -1937,9 +2013,12 @@ def _parse_repository_paths(values: list[str]) -> dict[str, Path]:
     return result
 
 
-def _materialize(remote: str, path: Path, *, default_branch: str = "main", repository_id: str | None = None) -> None:
+def _materialize(remote: str, path: Path, *, default_branch: str = "main", repository_id: str | None = None, branch_policy: dict | None = None) -> None:
     try:
-        materialize_source(path.parent, path, repository_id or path.name, remote, default_branch)
+        policy = resolve_branch_policy({"default_branch": default_branch, **({"branch_policy": branch_policy} if branch_policy else {})})
+        materialize_source(path.parent, path, repository_id or path.name, remote, default_branch, release_branch=policy["release_branch"], protected_patterns=policy["protected_patterns"])
+    except BranchPolicyError as exc:
+        raise ControlPlaneError(exc.code, exc.details) from exc
     except ValueError as exc:
         if str(exc) == 'WB_MANAGED_SOURCE_BRANCH_MISSING':
             raise ControlPlaneError(f'WB_CONTROL_PLANE_BRANCH_MISMATCH:{repository_id or path.name}') from exc
@@ -1993,6 +2072,7 @@ def _classify_workspace_member(
             and same_path
             and _remote_matches_declared(member["remote"], repository)
             and branch == member["default_branch"]
+            and (not member.get("branch_policy") or resolve_branch_policy(repository) == resolve_branch_policy(member))
         ):
             return "match"
         return "collision"
@@ -2011,6 +2091,8 @@ def _member_metadata_record(member: dict[str, str]) -> dict[str, object]:
         "materialization": {"required": True},
         "operation_policy": "inherit",
     }
+    if member.get("branch_policy"):
+        record["branch_policy"] = member["branch_policy"]
     if not member["remote"] and not state:
         record["locator"] = {"type": "manual", "value": member["name"]}
     if state:
@@ -2045,7 +2127,7 @@ def _replace_member_metadata(text: str, repository_id: str, member: dict[str, st
     for index, repository in enumerate(repositories):
         if not isinstance(repository, dict) or str(repository.get("id") or "") != repository_id:
             continue
-        repositories[index] = _member_metadata_record(member)
+        repositories[index] = {**repository, **_member_metadata_record(member)}
         validate_infrastructure_document(document, family="workspace-project-metadata")
         return dump_canonical_yaml(document)
     raise ControlPlaneError("WB_CONTROL_PLANE_DEFERRED_REMOTE_MISSING")
@@ -2175,7 +2257,7 @@ def _require_multi_member_checkout(workspace_root: Path, path: Path, member: dic
 
 
 def _materialize_member_checkout(member_path: Path, member: dict[str, str]) -> None:
-    _materialize(member["remote"], member_path, default_branch=member["default_branch"], repository_id=member['repository_id'])
+    _materialize(member["remote"], member_path, default_branch=member["default_branch"], repository_id=member['repository_id'], branch_policy=member.get('branch_policy'))
     current_branch = _git(member_path, "branch", "--show-current")
     if current_branch != member["default_branch"]:
         try:
@@ -2229,6 +2311,7 @@ def _deferred_member_record(
 def _deferred_member_from_repository(repository: dict[str, object]) -> dict[str, object]:
     name = str(repository.get("workspace_binding_name") or repository.get("id") or "")
     return {
+        **({'branch_policy': repository['branch_policy']} if repository.get('branch_policy') else {}),
         "repository_id": str(repository.get("id") or ""),
         "name": name,
         "path": _member_segment(repository, name),
@@ -2262,6 +2345,7 @@ def _deferred_proposal(workspace_root: Path, text: str, member: dict[str, str]) 
             and current["name"] == member["name"]
             and current["path"] == member["path"]
             and current["default_branch"] == member["default_branch"]
+            and resolve_branch_policy(current) == resolve_branch_policy(member)
             and current["replay_key"] == member["replay_key"]
         ):
             return {"proposal_id": current["proposal_id"], "member": current, "replay": True}
@@ -2269,7 +2353,7 @@ def _deferred_proposal(workspace_root: Path, text: str, member: dict[str, str]) 
     facts = {
         "workspace_id": _workspace_id(text),
         "metadata_digest": _metadata_digest(text),
-        "member": {key: member[key] for key in ("repository_id", "name", "path", "default_branch", "replay_key")},
+        "member": {key: member[key] for key in ("repository_id", "name", "path", "default_branch", "replay_key", "branch_policy")},
     }
     digest = hashlib.sha256(json.dumps(facts, sort_keys=True).encode("utf-8")).hexdigest()
     completed = {
@@ -2415,6 +2499,7 @@ def _attach(
                 if default_candidate.exists() or default_candidate.is_symlink():
                     candidate = default_candidate
             if candidate is None and materialize in {"missing", "all"}:
+                _preflight_materialization(remote, repository)
                 if apply:
                     candidate = (workspace_root / _member_segment(repository, binding_name)).resolve()
                     if candidate.parent != workspace_root or candidate.name == ".work-bundle":
@@ -2422,7 +2507,7 @@ def _attach(
                             "WB_CONTROL_PLANE_MATERIALIZATION_PATH_INVALID",
                             {"repository_id": repository_id},
                         )
-                    _materialize(remote, candidate, default_branch=str(repository.get("default_branch") or "main"), repository_id=repository_id)
+                    _materialize(remote, candidate, default_branch=str(repository.get("default_branch") or "main"), repository_id=repository_id, branch_policy=repository.get("branch_policy"))
                     owned_member_paths.append(candidate)
             state = "absent"
             if candidate is not None and candidate.exists():
@@ -2465,8 +2550,10 @@ def _attach(
             else:
                 local_repositories.pop(repository_id, None)
             states.append({"id": repository_id, "state": state, "required": bool(repository.get("required"))})
-    except ControlPlaneError:
+    except (ControlPlaneError, BranchPolicyError) as exc:
         rollback_attach()
+        if isinstance(exc, BranchPolicyError):
+            raise ControlPlaneError(exc.code, exc.details) from exc
         raise
     except OSError as exc:
         rollback_attach()
@@ -2853,6 +2940,7 @@ def cmd_defer_workspace_member(args: list[str]) -> int:
     parser.add_argument("--path", required=True)
     parser.add_argument("--default-branch", required=True)
     parser.add_argument("--replay-key", required=True)
+    _branch_policy_inputs(parser, working=False)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--apply", action="store_true")
@@ -2885,6 +2973,8 @@ def cmd_defer_workspace_member(args: list[str]) -> int:
         if _portable_failures(text, workspace_root):
             raise ControlPlaneError(_portable_failures(text, workspace_root)[0])
         _add_workspace_member_preflight(workspace_root, text, portable_valid=True)
+        _new_repository_policy(member, member['default_branch'], parsed.release_branch,
+            parsed.protected_pattern, parsed.remote_default_branch, parsed.remote_protected_pattern)
         if (workspace_root / member["path"]).exists() or (workspace_root / member["path"]).is_symlink():
             raise ControlPlaneError("WB_CONTROL_PLANE_MEMBER_COLLISION")
         proposal = _deferred_proposal(workspace_root, text, member)
@@ -2907,7 +2997,7 @@ def cmd_defer_workspace_member(args: list[str]) -> int:
         changed = _atomic_publish({metadata_path: rendered})
         out({**payload, "status": "passed", "dry_run": False, "replay": False, "changed_files": changed})
         return 0
-    except ControlPlaneError as exc:
+    except (ControlPlaneError, InfrastructureError, BranchPolicyError) as exc:
         out({"command": "defer-workspace-member", "status": "issues-found", "failure_code": exc.code, "changed_files": []})
         return 1
 
@@ -2928,6 +3018,7 @@ def _deferred_attachment_preflight(
     workspace_root: Path, text: str, member: dict[str, str]
 ) -> tuple[dict[str, object], Path]:
     binding = _add_workspace_member_preflight(workspace_root, text)
+    _preflight_materialization(member['remote'], member)
     member_path = workspace_root / member["path"]
     if member_path.exists() or member_path.is_symlink():
         if not member_path.is_dir() or not (member_path / ".git").exists():
@@ -3031,6 +3122,7 @@ def cmd_add_workspace_member(args: list[str]) -> int:
     parser.add_argument("--name", required=True)
     parser.add_argument("--path", required=True)
     parser.add_argument("--default-branch", required=True)
+    _branch_policy_inputs(parser, working=False)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--apply", action="store_true")
@@ -3068,6 +3160,12 @@ def cmd_add_workspace_member(args: list[str]) -> int:
             raise ControlPlaneError(portable[0])
         _add_workspace_member_preflight(workspace_root, text, portable_valid=True)
         repositories = _v4_repositories(text)
+        _require_add_workspace_member_request(member)
+        existing_policy = next((resolve_branch_policy(item) for item in repositories if item['id'] == member['repository_id']), {})
+        branch_evidence = _new_repository_policy(member, member['default_branch'],
+            parsed.release_branch or existing_policy.get('release_branch'),
+            [*existing_policy.get('protected_patterns', ()), *parsed.protected_pattern],
+            parsed.remote_default_branch, parsed.remote_protected_pattern)
         classification = _classify_workspace_member(repositories, member)
         if classification == "collision":
             raise ControlPlaneError("WB_CONTROL_PLANE_MEMBER_COLLISION")
@@ -3081,10 +3179,13 @@ def cmd_add_workspace_member(args: list[str]) -> int:
         if member_path.exists() or member_path.is_symlink():
             _inspect_existing_member_checkout(member_path, checkout_member)
             _require_multi_member_checkout(workspace_root, member_path, checkout_member)
+        else:
+            _preflight_materialization(remote, member)
         _require_add_workspace_member_target(text, member, classification)
         proposal = _add_workspace_member_proposal(workspace_root, text, member)
         payload = {
             "command": "add-workspace-member",
+            "branch_evidence": branch_evidence,
             "proposal_id": proposal["proposal_id"],
             "proposal": {key: value for key, value in proposal.items() if key != "proposal_id"},
         }
@@ -3112,7 +3213,7 @@ def cmd_add_workspace_member(args: list[str]) -> int:
         applied = _apply_add_workspace_member(workspace_root, live_text, member)
         out({**payload, **applied})
         return 0
-    except ControlPlaneError as exc:
+    except (ControlPlaneError, InfrastructureError, BranchPolicyError) as exc:
         out(
             {
                 "command": "add-workspace-member",
@@ -3122,4 +3223,141 @@ def cmd_add_workspace_member(args: list[str]) -> int:
                 **exc.details,
             }
         )
+        return 1
+
+
+def _selected_policy_proposal(workspace_root: Path, parsed) -> tuple[dict, dict, dict, Path, dict]:
+    text = read(workspace_root / '.work-bundle/project.yaml')
+    failures = _portable_failures(text, workspace_root)
+    if failures:
+        raise ControlPlaneError(failures[0])
+    repositories = _v4_repositories(text)
+    selected = next((item for item in repositories if item['id'] == parsed.repository_id), None)
+    if selected is None or selected['workspace_binding_type'] != 'member':
+        raise ControlPlaneError('WB_CONTROL_PLANE_REPOSITORY_MISSING')
+    bindings = _registry_bindings()
+    binding = bindings.get(_workspace_id(text), {})
+    if not binding.get('workspace_root') or Path(str(binding['workspace_root'])).resolve() != workspace_root:
+        raise ControlPlaneError('WB_CONTROL_PLANE_BINDING_ROOT_MISMATCH')
+    local = binding.get('repositories', {}).get(parsed.repository_id)
+    path = workspace_root / _member_segment(selected, selected['workspace_binding_name'])
+    if not isinstance(local, dict) or not local.get('project_root') or Path(str(local['project_root'])).resolve() != path or path.is_symlink():
+        raise ControlPlaneError('WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH')
+    _require_multi_member_checkout(workspace_root, path, {
+        'repository_id': parsed.repository_id, 'default_branch': str(selected['default_branch']),
+        'remote': str(selected.get('canonical_remote') or ''), 'remote_aliases': selected['remote_aliases'],
+    }, require_managed=False)
+    observation = _git_checkout_observation(path)
+    if observation is None or any(local.get(key) != observation[key] for key in ('observed_branch', 'observed_head')):
+        raise ControlPlaneError('WB_INFRASTRUCTURE_OBSERVATION_STALE')
+    common = Path(_git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    administrative = Path(_git(path, 'rev-parse', '--absolute-git-dir'))
+    if any((administrative / name).exists() for name in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock')):
+        raise ControlPlaneError('WB_CONTROL_PLANE_RESOURCE_LOCKED')
+    previous_policy = resolve_branch_policy(selected, remote_default_branch=parsed.remote_default_branch)
+    replacement = dict(selected)
+    additions = [*previous_policy['protected_patterns'], *parsed.protected_pattern]
+    release = parsed.release_branch or previous_policy['release_branch']
+    if release.strip().removeprefix('refs/heads/') != previous_policy['release_branch']:
+        additions.append(previous_policy['release_branch'])
+    evidence = _new_repository_policy(replacement, parsed.working_branch, release, additions,
+                                       parsed.remote_default_branch, parsed.remote_protected_pattern)
+    target = replacement['default_branch']
+    current = observation['observed_branch']
+    target_head = _git(path, 'rev-parse', '--verify', f'refs/heads/{target}^{{commit}}')
+    # Other isolated descendants are harmless. Only a checkout of our exact
+    # target blocks switching to that target; Git repeats this check on apply.
+    for entry in _git(path, 'worktree', 'list', '--porcelain').split('\n\n'):
+        if f'branch refs/heads/{target}' in entry.splitlines() and f'worktree {path}' not in entry.splitlines():
+            raise ControlPlaneError('WB_CONTROL_PLANE_WORKING_BRANCH_IN_USE')
+    if not observation['observed_head']:
+        _preflight_materialization('', replacement)
+    facts = {
+        'workspace_id': _workspace_id(text), 'repository_id': parsed.repository_id,
+        'metadata_digest': _metadata_digest(text), 'binding': local, 'checkout': observation,
+        'git_dir': str(administrative), 'git_common_dir': str(common),
+        'git_config_digest': hashlib.sha256((common / 'config').read_bytes()).hexdigest(),
+        'current_ref': f'refs/heads/{current}', 'target_head': target_head,
+        'working_branch': target, 'branch_policy': replacement['branch_policy'], 'branch_evidence': evidence,
+    }
+    proposal_id = 'rbp-' + hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()[:24]
+    return {'proposal_id': proposal_id, **facts}, replacement, bindings, path, parse_yaml_mapping(text, source='project metadata')
+
+
+def cmd_set_repository_branch_policy(args: list[str]) -> int:
+    parser = WBArgumentParser(prog='wb.py set-repository-branch-policy')
+    parser.add_argument('workspace_root')
+    parser.add_argument('--repository-id', required=True, observation_safe=True)
+    parser.add_argument('--working-branch', required=True)
+    _branch_policy_inputs(parser, working=False)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--dry-run', action='store_true')
+    action.add_argument('--apply', action='store_true')
+    parser.add_argument('--accepted-proposal-id', observation_safe=True)
+    parsed = parser.parse_args(args)
+    if parsed.apply and not parsed.accepted_proposal_id:
+        parser.error('--accepted-proposal-id is required with --apply')
+    root = Path(parsed.workspace_root).expanduser()
+    try:
+        if root.is_symlink():
+            raise ControlPlaneError('WB_WORKSPACE_LAYOUT_NONCANONICAL')
+        root = root.resolve()
+        proposal, selected, bindings, source, document = _selected_policy_proposal(root, parsed)
+        payload = {'command': 'set-repository-branch-policy', 'proposal_id': proposal['proposal_id'],
+                   'proposal': {key: value for key, value in proposal.items() if key != 'proposal_id'}}
+        if parsed.dry_run:
+            out({**payload, 'status': 'passed', 'dry_run': True, 'changed_files': []})
+            return 0
+        if parsed.accepted_proposal_id != proposal['proposal_id']:
+            raise ControlPlaneError('WB_CONTROL_PLANE_PROPOSAL_STALE')
+        # Re-observe immediately before effects; never create/reset implementation history.
+        live, selected, bindings, source, document = _selected_policy_proposal(root, parsed)
+        if live != proposal:
+            raise ControlPlaneError('WB_CONTROL_PLANE_PROPOSAL_STALE')
+        original = proposal['checkout']['observed_branch']
+        target = selected['default_branch']
+        created = not proposal['target_head']
+        switched = False
+        try:
+            if target != original:
+                if proposal['target_head']:
+                    _run_git_checked(source, 'switch', '--no-guess', target)
+                elif proposal['checkout']['observed_head']:
+                    _run_git_checked(source, 'switch', '--no-track', '-c', target, proposal['checkout']['observed_head'])
+                else:
+                    _run_git_checked(source, 'symbolic-ref', 'HEAD', f'refs/heads/{target}')
+                switched = True
+            observation = _git_checkout_observation(source)
+            if observation is None or observation['observed_branch'] != target:
+                raise ControlPlaneError('WB_CONTROL_PLANE_SOURCE_GIT_INVALID')
+            for item in document['source_repositories']:
+                if item['id'] == parsed.repository_id:
+                    item['default_branch'] = target
+                    item['branch_policy'] = selected['branch_policy']
+            validate_infrastructure_document(document, family='workspace-project-metadata')
+            bindings[proposal['workspace_id']]['repositories'][parsed.repository_id].update({**observation, 'observed_at': utc_now_rfc3339()})
+            registry = resolve_project_registry_path()
+            changed = _atomic_publish({root / '.work-bundle/project.yaml': dump_canonical_yaml(document),
+                                       registry: _bindings_document(bindings, read(registry))})
+        except BaseException:
+            if switched:
+                if proposal['checkout']['observed_head']:
+                    _run_git_checked(source, 'switch', '--no-guess', original)
+                    if created:
+                        _run_git_checked(source, 'branch', '-D', target)
+                else:
+                    if proposal['target_head']:
+                        _run_git_checked(source, 'switch', '--orphan', original)
+                    else:
+                        _run_git_checked(source, 'symbolic-ref', 'HEAD', f'refs/heads/{original}')
+            raise
+        out({**payload, 'status': 'passed', 'dry_run': False, 'changed_files': sorted(changed)})
+        return 0
+    except (ControlPlaneError, InfrastructureError, BranchPolicyError) as exc:
+        out({'command': 'set-repository-branch-policy', 'status': 'issues-found', 'failure_code': exc.code,
+             'details': exc.details, 'changed_files': []})
+        return 1
+    except OSError:
+        out({'command': 'set-repository-branch-policy', 'status': 'issues-found',
+             'failure_code': 'WB_CONTROL_PLANE_TRANSACTION_FAILED', 'changed_files': []})
         return 1

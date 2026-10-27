@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from workspace import WorkspaceTransaction
+from branch_policy import require_nonprotected_working_branch
 
 
 class ProvisionMemberError(RuntimeError):
@@ -81,17 +82,29 @@ def discard_materialized_source(workspace_root: Path, member: Path, repository_i
         shutil.rmtree(store)
 
 
-def materialize_source(workspace_root: Path, member: Path, repository_id: str, remote: str, branch: str) -> None:
+def native_unborn_supported() -> bool:
+    result = subprocess.run(['git', 'worktree', 'add', '-h'], capture_output=True, text=True)
+    return '--orphan' in result.stdout + result.stderr
+
+
+def preflight_materialize_source(remote: str, branch: str, *, release_branch: str = 'main', protected_patterns=()) -> str:
+    branch = require_nonprotected_working_branch(branch, release_branch=release_branch, protected_patterns=protected_patterns)
+    _git('check-ref-format', '--branch', release_branch)
+    if not remote and not native_unborn_supported():
+        raise ValueError('WB_MANAGED_SOURCE_UNBORN_UNSUPPORTED')
+    return branch
+
+
+def materialize_source(workspace_root: Path, member: Path, repository_id: str, remote: str, branch: str,
+                       *, release_branch: str = 'main', protected_patterns=()) -> None:
     """Create the independent source store and its permanent member, without commits."""
     store = source_store(workspace_root, repository_id)
     if member.resolve().parent != workspace_root.resolve() or _link_like(member):
         raise ValueError('WB_MANAGED_SOURCE_PATH_INVALID')
     if member.exists() or store.exists():
         raise ValueError('WB_MANAGED_SOURCE_COLLISION')
+    branch = preflight_materialize_source(remote, branch, release_branch=release_branch, protected_patterns=protected_patterns)
     _git('check-ref-format', '--branch', branch)
-    help_result = subprocess.run(['git', 'worktree', 'add', '-h'], capture_output=True, text=True)
-    if not remote and '--orphan' not in help_result.stdout + help_result.stderr:
-        raise ValueError('WB_MANAGED_SOURCE_UNBORN_UNSUPPORTED')
     store.parent.mkdir(parents=True, exist_ok=True)
     # Exclusive creation establishes this invocation's rollback scope. A failed
     # reservation is outside the cleanup block and owns no existing store.
@@ -111,8 +124,22 @@ def materialize_source(workspace_root: Path, member: Path, repository_id: str, r
             _git('--git-dir', str(store), 'worktree', 'add', str(member), branch)
         else:
             if _git('--git-dir', str(store), 'for-each-ref', '--format=%(refname)'):
-                raise ValueError('WB_MANAGED_SOURCE_BRANCH_MISSING')
-            _git('--git-dir', str(store), 'worktree', 'add', '--orphan', '-b', branch, str(member))
+                # Resolve only concrete existing local heads; never reset the release.
+                observed_default = _git('--git-dir', str(store), 'symbolic-ref', '--short', 'HEAD')
+                base = None
+                for name in dict.fromkeys((release_branch, observed_default)):
+                    _git('check-ref-format', '--branch', name)
+                    head = subprocess.run(['git', '--git-dir', str(store), 'rev-parse', '--verify', f'refs/heads/{name}^{{commit}}'], capture_output=True, text=True)
+                    if head.returncode == 0:
+                        base = head.stdout.strip()
+                        break
+                if base is None:
+                    raise ValueError('WB_MANAGED_SOURCE_BRANCH_MISSING')
+                _git('--git-dir', str(store), 'worktree', 'add', '-b', branch, str(member), base)
+            else:
+                if not native_unborn_supported():
+                    raise ValueError('WB_MANAGED_SOURCE_UNBORN_UNSUPPORTED')
+                _git('--git-dir', str(store), 'worktree', 'add', '--orphan', '-b', branch, str(member))
         if not managed_source_layout(workspace_root, member, repository_id)['valid']:
             raise ValueError('WB_MANAGED_SOURCE_IDENTITY_INVALID')
     except (OSError, RuntimeError, ValueError):

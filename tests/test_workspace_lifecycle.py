@@ -71,9 +71,9 @@ def test_two_workspaces_have_independent_git_control(tmp_path: Path) -> None:
 
 def test_managed_source_materialization_keeps_unborn_local_source(tmp_path: Path) -> None:
     member = tmp_path / 'workspace' / 'source'
-    worktree.materialize_source(member.parent, member, 'source', '', 'main')
+    worktree.materialize_source(member.parent, member, 'source', '', 'work')
     assert worktree.managed_source_layout(member.parent, member, 'source')['valid']
-    assert git(member, 'symbolic-ref', 'HEAD') == 'refs/heads/main'
+    assert git(member, 'symbolic-ref', 'HEAD') == 'refs/heads/work'
     assert subprocess.run(['git', '-C', str(member), 'rev-parse', '--verify', 'HEAD'], capture_output=True).returncode != 0
     assert git(member, 'remote') == ''
     assert git(member, 'status', '--porcelain') == ''
@@ -83,11 +83,11 @@ def test_managed_source_remote_materialization_preserves_branch_and_remote(tmp_p
     origin = tmp_path / 'origin'
     seed(origin)
     member = tmp_path / 'workspace' / 'named-member'
-    worktree.materialize_source(member.parent, member, 'source-id', str(origin), 'main')
+    worktree.materialize_source(member.parent, member, 'source-id', str(origin), 'work')
     assert worktree.managed_source_layout(member.parent, member, 'source-id')['valid']
     assert git(member, 'rev-parse', 'HEAD') == git(origin, 'rev-parse', 'HEAD')
     assert git(member, 'remote', 'get-url', 'origin') == str(origin)
-    assert git(member, 'rev-parse', '@{upstream}') == git(origin, 'rev-parse', 'HEAD')
+    assert git(member, 'rev-parse', 'main') == git(origin, 'rev-parse', 'HEAD')
     assert (member / 'README.md').read_text() == 'seed\n'
 
 
@@ -124,7 +124,7 @@ def test_managed_materialization_refuses_existing_source_before_effects(tmp_path
     seed(member)
     before = git(member, 'rev-parse', 'HEAD')
     with pytest.raises(ValueError, match='COLLISION'):
-        worktree.materialize_source(tmp_path, member, 'source', '', 'main')
+        worktree.materialize_source(tmp_path, member, 'source', '', 'work')
     assert git(member, 'rev-parse', 'HEAD') == before
     assert not (tmp_path / '.work-bundle/git').exists()
 
@@ -142,7 +142,7 @@ def test_materialization_collision_does_not_rollback_another_creator(tmp_path: P
         return result
     monkeypatch.setattr(worktree, '_git', concurrent_create)
     with pytest.raises(FileExistsError):
-        worktree.materialize_source(tmp_path, member, 'source', '', 'main')
+        worktree.materialize_source(tmp_path, member, 'source', '', 'work')
     assert (store / 'other-owner').read_text() == 'preserve'
     assert git(member, 'status', '--porcelain') == ''
 
@@ -319,3 +319,34 @@ def test_workspace_transaction_is_atomic_recoverable_and_bounded(tmp_path: Path)
         assert str(exc) == 'WB_TRANSACTION_PATH_ESCAPE'
     else:
         raise AssertionError('transaction path escape was not rejected')
+
+
+def test_missing_remote_working_branch_derives_from_release_without_moving_it(tmp_path: Path) -> None:
+    origin = tmp_path / 'origin'
+    seed(origin)
+    release_head = git(origin, 'rev-parse', 'main')
+    member = tmp_path / 'workspace/source'
+    worktree.materialize_source(member.parent, member, 'source', str(origin), 'wb', release_branch='main')
+    assert git(member, 'branch', '--show-current') == 'wb'
+    assert git(member, 'rev-parse', 'wb') == release_head
+    assert git(member, 'rev-parse', 'main') == release_head
+    assert git(origin, 'rev-parse', 'main') == release_head
+    assert git(member, 'status', '--porcelain') == ''
+    assert git(member, 'ls-files') == 'README.md'
+
+
+def test_existing_nonprotected_remote_branch_is_preserved(tmp_path: Path) -> None:
+    origin = tmp_path / 'origin'
+    seed(origin)
+    release = git(origin, 'rev-parse', 'main')
+    git(origin, 'checkout', '-b', 'chosen')
+    (origin / 'feature').write_text('existing work')
+    git(origin, 'add', 'feature')
+    git(origin, 'commit', '-qm', 'existing')
+    chosen = git(origin, 'rev-parse', 'chosen')
+    member = tmp_path / 'workspace/source'
+    worktree.materialize_source(member.parent, member, 'source', str(origin), 'chosen')
+    assert git(member, 'branch', '--show-current') == 'chosen'
+    assert git(member, 'rev-parse', 'chosen') == chosen != release
+    assert git(member, 'rev-parse', 'main') == release
+    assert git(member, 'status', '--porcelain') == ''
