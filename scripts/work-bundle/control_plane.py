@@ -3236,24 +3236,42 @@ def _selected_policy_proposal(workspace_root: Path, parsed) -> tuple[dict, dict,
     if selected is None or selected['workspace_binding_type'] != 'member':
         raise ControlPlaneError('WB_CONTROL_PLANE_REPOSITORY_MISSING')
     bindings = _registry_bindings()
-    binding = bindings.get(_workspace_id(text), {})
-    if not binding.get('workspace_root') or Path(str(binding['workspace_root'])).resolve() != workspace_root:
+    binding = bindings.get(_workspace_id(text))
+    if binding is not None and (not binding.get('workspace_root') or Path(str(binding['workspace_root'])).resolve() != workspace_root):
         raise ControlPlaneError('WB_CONTROL_PLANE_BINDING_ROOT_MISMATCH')
-    local = binding.get('repositories', {}).get(parsed.repository_id)
+    local = binding.get('repositories', {}).get(parsed.repository_id) if binding else None
     path = workspace_root / _member_segment(selected, selected['workspace_binding_name'])
-    if not isinstance(local, dict) or not local.get('project_root') or Path(str(local['project_root'])).resolve() != path or path.is_symlink():
+    if path.is_symlink() or path.resolve().parent != workspace_root:
         raise ControlPlaneError('WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH')
-    _require_multi_member_checkout(workspace_root, path, {
-        'repository_id': parsed.repository_id, 'default_branch': str(selected['default_branch']),
-        'remote': str(selected.get('canonical_remote') or ''), 'remote_aliases': selected['remote_aliases'],
-    }, require_managed=False)
-    observation = _git_checkout_observation(path)
-    if observation is None or any(local.get(key) != observation[key] for key in ('observed_branch', 'observed_head')):
-        raise ControlPlaneError('WB_INFRASTRUCTURE_OBSERVATION_STALE')
-    common = Path(_git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
-    administrative = Path(_git(path, 'rev-parse', '--absolute-git-dir'))
-    if any((administrative / name).exists() for name in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock')):
-        raise ControlPlaneError('WB_CONTROL_PLANE_RESOURCE_LOCKED')
+    if local is not None and (not isinstance(local, dict) or not local.get('project_root') or Path(str(local['project_root'])).resolve() != path):
+        raise ControlPlaneError('WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH')
+    observation = None
+    common = administrative = None
+    if path.exists():
+        if local is None:
+            raise ControlPlaneError('WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH')
+        _require_multi_member_checkout(workspace_root, path, {
+            'repository_id': parsed.repository_id, 'default_branch': str(selected['default_branch']),
+            'remote': str(selected.get('canonical_remote') or ''), 'remote_aliases': selected['remote_aliases'],
+        }, require_managed=False)
+        observation = _git_checkout_observation(path)
+        if observation is None or any(local.get(key) != observation[key] for key in ('observed_branch', 'observed_head')):
+            raise ControlPlaneError('WB_INFRASTRUCTURE_OBSERVATION_STALE')
+        common = Path(_git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+        administrative = Path(_git(path, 'rev-parse', '--absolute-git-dir'))
+        if any((administrative / name).exists() for name in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock')):
+            raise ControlPlaneError('WB_CONTROL_PLANE_RESOURCE_LOCKED')
+    else:
+        # No checkout means no observed HEAD, ref, or Git configuration. A prior
+        # materialization is stale, not permission to bless a vanished source.
+        if local is not None and (local.get('checkout_kind') != 'unmaterialized-member' or
+                any(local.get(key) != '' for key in ('observed_branch', 'observed_head', 'git_common_dir'))):
+            raise ControlPlaneError('WB_INFRASTRUCTURE_OBSERVATION_STALE')
+        try:
+            if source_store(workspace_root, parsed.repository_id).exists():
+                raise ControlPlaneError('WB_MANAGED_SOURCE_COLLISION')
+        except ValueError as exc:
+            raise ControlPlaneError(str(exc)) from exc
     from execution_workspace import ExecutionWorkspaceError, _require_no_target_writer
     try:
         _require_no_target_writer(workspace_root, path)
@@ -3268,21 +3286,25 @@ def _selected_policy_proposal(workspace_root: Path, parsed) -> tuple[dict, dict,
     evidence = _new_repository_policy(replacement, parsed.working_branch, release, additions,
                                        parsed.remote_default_branch, parsed.remote_protected_pattern)
     target = replacement['default_branch']
-    current = observation['observed_branch']
-    target_head = _git(path, 'rev-parse', '--verify', f'refs/heads/{target}^{{commit}}')
-    # Other isolated descendants are harmless. Only a checkout of our exact
-    # target blocks switching to that target; Git repeats this check on apply.
-    for entry in _git(path, 'worktree', 'list', '--porcelain').split('\n\n'):
-        if f'branch refs/heads/{target}' in entry.splitlines() and f'worktree {path}' not in entry.splitlines():
-            raise ControlPlaneError('WB_CONTROL_PLANE_WORKING_BRANCH_IN_USE')
-    if not observation['observed_head']:
-        _preflight_materialization('', replacement)
+    current = observation['observed_branch'] if observation is not None else None
+    target_head = None
+    if observation is not None:
+        target_head = _git(path, 'rev-parse', '--verify', f'refs/heads/{target}^{{commit}}')
+        # Only a checkout of the exact target blocks switching, not descendants.
+        for entry in _git(path, 'worktree', 'list', '--porcelain').split('\n\n'):
+            if f'branch refs/heads/{target}' in entry.splitlines() and f'worktree {path}' not in entry.splitlines():
+                raise ControlPlaneError('WB_CONTROL_PLANE_WORKING_BRANCH_IN_USE')
+        if not observation['observed_head']:
+            _preflight_materialization('', replacement)
     facts = {
         'workspace_id': _workspace_id(text), 'repository_id': parsed.repository_id,
         'metadata_digest': _metadata_digest(text), 'binding': local, 'checkout': observation,
-        'git_dir': str(administrative), 'git_common_dir': str(common),
-        'git_config_digest': hashlib.sha256((common / 'config').read_bytes()).hexdigest(),
-        'current_ref': f'refs/heads/{current}', 'target_head': target_head,
+        'workspace_binding_present': binding is not None,
+        'checkout_state': 'materialized' if observation is not None else 'unmaterialized',
+        'git_dir': str(administrative) if administrative is not None else None,
+        'git_common_dir': str(common) if common is not None else None,
+        'git_config_digest': hashlib.sha256((common / 'config').read_bytes()).hexdigest() if common is not None else None,
+        'current_ref': f'refs/heads/{current}' if current is not None else None, 'target_head': target_head,
         'working_branch': target, 'branch_policy': replacement['branch_policy'], 'branch_evidence': evidence,
     }
     proposal_id = 'rbp-' + hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()[:24]
@@ -3319,12 +3341,12 @@ def cmd_set_repository_branch_policy(args: list[str]) -> int:
         live, selected, bindings, source, document = _selected_policy_proposal(root, parsed)
         if live != proposal:
             raise ControlPlaneError('WB_CONTROL_PLANE_PROPOSAL_STALE')
-        original = proposal['checkout']['observed_branch']
+        original = proposal['checkout']['observed_branch'] if proposal['checkout'] is not None else None
         target = selected['default_branch']
         created = not proposal['target_head']
         switched = False
         try:
-            if target != original:
+            if proposal['checkout'] is not None and target != original:
                 if proposal['target_head']:
                     _run_git_checked(source, 'switch', '--no-guess', target)
                 elif proposal['checkout']['observed_head']:
@@ -3332,18 +3354,20 @@ def cmd_set_repository_branch_policy(args: list[str]) -> int:
                 else:
                     _run_git_checked(source, 'symbolic-ref', 'HEAD', f'refs/heads/{target}')
                 switched = True
-            observation = _git_checkout_observation(source)
-            if observation is None or observation['observed_branch'] != target:
+            observation = _git_checkout_observation(source) if proposal['checkout'] is not None else None
+            if proposal['checkout'] is not None and (observation is None or observation['observed_branch'] != target):
                 raise ControlPlaneError('WB_CONTROL_PLANE_SOURCE_GIT_INVALID')
             for item in document['source_repositories']:
                 if item['id'] == parsed.repository_id:
                     item['default_branch'] = target
                     item['branch_policy'] = selected['branch_policy']
             validate_infrastructure_document(document, family='workspace-project-metadata')
-            bindings[proposal['workspace_id']]['repositories'][parsed.repository_id].update({**observation, 'observed_at': utc_now_rfc3339()})
-            registry = resolve_project_registry_path()
-            changed = _atomic_publish({root / '.work-bundle/project.yaml': dump_canonical_yaml(document),
-                                       registry: _bindings_document(bindings, read(registry))})
+            writes = {root / '.work-bundle/project.yaml': dump_canonical_yaml(document)}
+            if observation is not None:
+                bindings[proposal['workspace_id']]['repositories'][parsed.repository_id].update({**observation, 'observed_at': utc_now_rfc3339()})
+                registry = resolve_project_registry_path()
+                writes[registry] = _bindings_document(bindings, read(registry))
+            changed = _atomic_publish(writes)
         except BaseException:
             if switched:
                 if proposal['checkout']['observed_head']:
