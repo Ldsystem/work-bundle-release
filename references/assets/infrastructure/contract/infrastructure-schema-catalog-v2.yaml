@@ -12,6 +12,10 @@ families:
     version: 1
     representation: yaml
     schema: workspace-project-metadata-v4.schema.json
+  repository-branch-policy:
+    version: 1
+    representation: yaml
+    schema: repository-branch-policy-v1.schema.json
   perspective-catalog:
     version: 1
     representation: yaml

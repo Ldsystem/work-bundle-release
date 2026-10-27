@@ -331,6 +331,10 @@ def validate_infrastructure_document(
             root_count = 0
             member_names: set[str] = set()
             for repository in repositories:
+                if "branch_policy" in repository:
+                    validate_infrastructure_document(
+                        repository["branch_policy"], family="repository-branch-policy", toolkit_root=toolkit_root
+                    )
                 binding = repository.get("workspace_binding", {})
                 binding_type = binding.get("type") if isinstance(binding, Mapping) else None
                 if binding_type == "root":

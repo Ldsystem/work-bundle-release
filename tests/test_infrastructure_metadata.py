@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -156,6 +158,7 @@ def test_catalog_has_separate_immutable_infrastructure_families() -> None:
     assert set(catalog["families"]) == {
         "bootstrap-config",
         "workspace-project-metadata",
+        "repository-branch-policy",
         "project-registry",
         "perspective-catalog",
         "perspective-registry",
@@ -177,6 +180,73 @@ def test_invalid_optional_sprint_block_is_not_a_base_metadata_gate() -> None:
                  'sprint': metadata['sprint']}
     assert infrastructure.validate_infrastructure_document(
         bootstrap, family='bootstrap-config')['sprint'] == metadata['sprint']
+
+
+def test_branch_policy_extension_preserves_legacy_reads_and_unknown_metadata() -> None:
+    infrastructure = load_infrastructure()
+    metadata = portable_metadata()
+    repository = metadata["source_repositories"][0]
+    repository["custom_observation"] = {"unchanged": True}
+    assert infrastructure.validate_infrastructure_document(
+        metadata, family="workspace-project-metadata"
+    ) == metadata
+    repository["branch_policy"] = {
+        "schema_version": 1, "release_branch": "main", "protected_patterns": ["deploy/**"]
+    }
+    validated = infrastructure.validate_infrastructure_document(
+        metadata, family="workspace-project-metadata"
+    )
+    assert validated == metadata
+    assert validated["source_repositories"][0]["default_branch"] == "main"
+    validated["source_repositories"][0]["branch_policy"]["protected_patterns"].append("other")
+    assert repository["branch_policy"]["protected_patterns"] == ["deploy/**"]
+
+
+@pytest.mark.parametrize("policy", [
+    None,
+    {},
+    {"schema_version": 2, "release_branch": "main", "protected_patterns": []},
+    {"schema_version": 1, "release_branch": "", "protected_patterns": []},
+    {"schema_version": 1, "release_branch": "  ", "protected_patterns": []},
+    {"schema_version": 1, "release_branch": "main", "protected_patterns": [""]},
+    {"schema_version": 1, "release_branch": "main", "protected_patterns": "deploy/*"},
+    {"schema_version": 1, "release_branch": "main", "protected_patterns": [12]},
+    {"schema_version": 1, "release_branch": "main", "protected_patterns": [], "working_branch": "wb"},
+])
+def test_present_branch_policy_is_validated_by_the_extension_family(policy: object) -> None:
+    infrastructure = load_infrastructure()
+    metadata = portable_metadata()
+    metadata["source_repositories"][0]["branch_policy"] = policy
+    with pytest.raises(infrastructure.InfrastructureError) as invalid:
+        infrastructure.validate_infrastructure_document(metadata, family="workspace-project-metadata")
+    assert invalid.value.code == "WB_INFRASTRUCTURE_SCHEMA_INVALID"
+    assert invalid.value.details["family"] == "repository-branch-policy"
+
+
+def test_branch_policy_uses_the_selected_toolkit_catalog(tmp_path: Path) -> None:
+    infrastructure = load_infrastructure()
+
+    contract = tmp_path / infrastructure.CATALOG_RELATIVE_PATH.parent
+    shutil.copytree(REPO_ROOT / infrastructure.CATALOG_RELATIVE_PATH.parent, contract)
+    schema_path = contract / "repository-branch-policy-v1.schema.json"
+    # A selected catalog schema change must affect extension validation, rather
+    # than an embedded parallel validator silently accepting the old shape.
+    schema = json.loads(schema_path.read_text())
+    schema["properties"]["release_branch"] = {"const": "selected-target"}
+    schema_path.write_text(json.dumps(schema))
+    metadata = portable_metadata()
+    metadata["source_repositories"][0]["branch_policy"] = {
+        "schema_version": 1, "release_branch": "main", "protected_patterns": []
+    }
+    with pytest.raises(infrastructure.InfrastructureError) as invalid:
+        infrastructure.validate_infrastructure_document(
+            metadata, family="workspace-project-metadata", toolkit_root=tmp_path
+        )
+    assert invalid.value.code == "WB_INFRASTRUCTURE_SCHEMA_INVALID"
+    metadata["source_repositories"][0]["branch_policy"]["release_branch"] = "selected-target"
+    assert infrastructure.validate_infrastructure_document(
+        metadata, family="workspace-project-metadata", toolkit_root=tmp_path
+    ) == metadata
 
 
 @pytest.mark.parametrize("layout", ["root", "composite", "grouped", "escape", "overlap"])

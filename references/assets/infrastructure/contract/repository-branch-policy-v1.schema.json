@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://work-bundle.dev/schemas/infrastructure/repository-branch-policy-v1",
+  "title": "Repository working and release branch policy v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "release_branch", "protected_patterns"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "release_branch": {"type": "string", "pattern": "\\S"},
+    "protected_patterns": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "\\S"}
+    }
+  }
+}
