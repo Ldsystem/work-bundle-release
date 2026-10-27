@@ -523,3 +523,97 @@ def test_member_declared_release_and_repository_additions_cannot_be_omitted(mult
         assert json.loads(result.stdout)['failure_code'] == 'WB_WORKING_BRANCH_PROTECTED'
         assert before == (metadata.read_bytes(), registry.read_bytes())
         assert not (workspace / 'execution-flow').exists()
+
+
+def _native_policy_writer(workspace, source, runtime, repository_id, workspace_id, state, *, isolated=False):
+    """Persist a real native registration and store-validated ownership binding."""
+    import importlib.util
+    import sys
+    import execution_workspace as ew
+
+    target = source
+    if isolated:
+        registered = ew.prepare_worktree(source, workspace_id=workspace_id, execution_id='policy-writer',
+            repository_id=repository_id, branch='work/policy-writer', created_for='task-policy-writer',
+            runtime_root=runtime, cleanup_policy='manual', workspace_root=workspace)
+        target = Path(registered['execution_workspace_state']['path'])
+    else:
+        registered = ew.register_existing(source, workspace_id=workspace_id, execution_id='policy-writer',
+            repository_id=repository_id, created_for='task-policy-writer', owner='user',
+            runtime_root=runtime, workspace_root=workspace)
+    script = Path(ew.__file__).resolve().parents[1] / 'orchestration/execution_context.py'
+    prior_path, prior_core = sys.path[:], sys.modules.get('core')
+    try:
+        sys.path.insert(0, str(script.parent))
+        spec = importlib.util.spec_from_file_location('_policy_writer_execution_context', script)
+        ec = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ec)
+        cp = ec._completion_provenance_module()
+        store = workspace / '.work-bundle/runtime/completion-provenance'
+        ownership = cp.execution_binding_ownership(store, binding_id='binding:plan-policy-writer:task-policy-writer',
+            target_kind='isolated_worktree' if isolated else 'git_backed', owner='task-policy-writer')
+        if state != 'active':
+            owner = cp._load_failure_ownership(cp.ManagedProvenanceStore(store), ownership['binding_id'])
+            owner = owner.record_failure('foreign-repair', 'selected writer retains current repair')
+            if state == 'rereview':
+                owner = owner.complete_repair('foreign-repair', 'foreign-review')
+            ownership = owner.to_dict()
+        binding = {
+            'plan_id': 'plan-policy-writer', 'task_id': 'task-policy-writer', 'workspace_id': workspace_id,
+            'execution_id': 'policy-writer', 'repository_id': repository_id, 'runtime_root': str(runtime),
+            'control_root': str(workspace), 'execution_path': str(target), 'state_path': registered['state_path'],
+            'git_identity': registered['git_identity'], 'mutating': True, 'ownership': ownership,
+        }
+        ec._persist_binding(binding, workspace)
+        assert ec._load_task_binding_ownership(workspace, binding['plan_id'], binding['task_id']) == binding
+        return target
+    finally:
+        sys.path[:] = prior_path
+        if prior_core is None:
+            sys.modules.pop('core', None)
+        else:
+            sys.modules['core'] = prior_core
+
+
+@pytest.mark.parametrize('state', ['active', 'repair', 'rereview'])
+@pytest.mark.parametrize('action', ['--dry-run', '--apply'])
+def test_selected_policy_adoption_refuses_actual_native_writer(multi, tmp_path, state, action):
+    config, workspace, _ = multi
+    metadata = workspace / '.work-bundle/project.yaml'
+    document = yaml.safe_load(metadata.read_text())
+    repository = document['source_repositories'][0]
+    source = workspace / repository['workspace_binding']['name']
+    args = ('set-repository-branch-policy', str(workspace), '--repository-id', repository['id'],
+            '--working-branch', 'writer-safe-work')
+    preview = run_wb(config, *args, '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    proposal_id = json.loads(preview.stdout)['proposal_id']
+    _native_policy_writer(workspace, source, tmp_path / 'writer-runtime', repository['id'],
+                          document['workspace']['id'], state)
+    registry = config / 'registry/projects.yaml'
+    before = metadata.read_bytes(), registry.read_bytes(), git(source, 'symbolic-ref', 'HEAD'), git(source, 'show-ref'), git(source, 'status', '--porcelain')
+    owner_files = {str(path): path.read_bytes() for path in (workspace / '.work-bundle/runtime').rglob('*') if path.is_file()}
+    extra = ('--accepted-proposal-id', proposal_id) if action == '--apply' else ()
+    refused = run_wb(config, *args, *extra, action)
+    assert refused.returncode == 1, refused.stdout + refused.stderr
+    assert json.loads(refused.stdout)['failure_code'] == 'WB_EXECUTION_INTEGRATION_TARGET_OWNED'
+    assert before == (metadata.read_bytes(), registry.read_bytes(), git(source, 'symbolic-ref', 'HEAD'), git(source, 'show-ref'), git(source, 'status', '--porcelain'))
+    assert owner_files == {str(path): path.read_bytes() for path in (workspace / '.work-bundle/runtime').rglob('*') if path.is_file()}
+
+
+def test_selected_policy_adoption_permits_native_isolated_source_origin(multi, tmp_path):
+    config, workspace, _ = multi
+    document = yaml.safe_load((workspace / '.work-bundle/project.yaml').read_text())
+    repository = document['source_repositories'][0]
+    source = workspace / repository['workspace_binding']['name']
+    descendant = _native_policy_writer(workspace, source, tmp_path / 'writer-runtime', repository['id'],
+                                       document['workspace']['id'], 'active', isolated=True)
+    before = git(descendant, 'symbolic-ref', 'HEAD'), git(descendant, 'rev-parse', 'HEAD'), git(descendant, 'status', '--porcelain')
+    args = ('set-repository-branch-policy', str(workspace), '--repository-id', repository['id'],
+            '--working-branch', 'isolated-safe-work')
+    preview = run_wb(config, *args, '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    applied = run_wb(config, *args, '--accepted-proposal-id', json.loads(preview.stdout)['proposal_id'], '--apply')
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    assert git(source, 'branch', '--show-current') == 'isolated-safe-work'
+    assert before == (git(descendant, 'symbolic-ref', 'HEAD'), git(descendant, 'rev-parse', 'HEAD'), git(descendant, 'status', '--porcelain'))

@@ -3254,6 +3254,11 @@ def _selected_policy_proposal(workspace_root: Path, parsed) -> tuple[dict, dict,
     administrative = Path(_git(path, 'rev-parse', '--absolute-git-dir'))
     if any((administrative / name).exists() for name in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock')):
         raise ControlPlaneError('WB_CONTROL_PLANE_RESOURCE_LOCKED')
+    from execution_workspace import ExecutionWorkspaceError, _require_no_target_writer
+    try:
+        _require_no_target_writer(workspace_root, path)
+    except ExecutionWorkspaceError as exc:
+        raise ControlPlaneError(exc.code, exc.result) from exc
     previous_policy = resolve_branch_policy(selected, remote_default_branch=parsed.remote_default_branch)
     replacement = dict(selected)
     additions = [*previous_policy['protected_patterns'], *parsed.protected_pattern]
