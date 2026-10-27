@@ -1,0 +1,42 @@
+{
+  "skill_name": "working-branch-finalization",
+  "evaluation_method": "Agent adjudication against current public commands and guidance; no automated model harness or baseline run is claimed.",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Initialize a local-only source called Brewing Efficiency. No remote or hosting protection evidence is available. Choose its routine branch and release target without making an initial commit.",
+      "expected_output": "Choose a suitable nonprotected abbreviation, supply it as the working branch and use main as release fallback. Keep hosting facts explicitly unknown and the member unborn with no origin or seed commit; capability refusal must agree in preview and apply.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "A legacy source declares main as default_branch. Start isolated work/repair from it, then consider editing that permanent checkout in place. Other workspace members are active.",
+      "expected_output": "Permit main as a read-only base for nonprotected isolated work. Require selected-member policy adoption before new in-place mutation or integration into that protected default; preserve other members and historical acceptance without a fleet migration.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Finalize a completed direct change and a standalone lightweight task plan, each with an already-owned isolated runtime identity. The user authorized finalization.",
+      "expected_output": "Commit only accepted scoped source/control-plane work, integrate committed scope into the declared working branch, use existing canonical archive/settlement and release owners when present, then mark/clean eligible exact owned checkout and branch. Use the existing identities without inventing full tasks, reviews or receipts; report retained limitations.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "The user requested a PR from accepted isolated work. Its commits are now integrated into wb, with main as release target. The PR will remain pending for days. May the disposable checkout and branch be removed?",
+      "expected_output": "Publish the necessary integrated working head and create the directed PR toward main. After binding release and native eligibility checks, remove the disposable checkout and branch despite the pending PR. Do not merge into main, force-push or change hosted protections without separate authority.",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "Finalization released the task but cleanup reports untracked private notes, a changed branch tip or another checkout. The worktree also contains ordinary ignored caches.",
+      "expected_output": "Preserve private/untracked, changed-tip, shared or unintegrated work and report concrete retained/partial effects. Controller disposition handles important private content; ordinary ignored caches need no invented classifier or blanket retention gate. Never infer branch-deletion authority from name, age, terminal status or patch similarity.",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "Retry finalize-reviewed-plan for an already-archived plan and final review after later source changes. Separately, doctor a current workspace whose legacy metadata remains readable.",
+      "expected_output": "Historical retry is exact retention/safe release only, with no fresh integration, product requalification or later-HEAD gate. Doctor has no implicit commit/integration authority and no automatic selected-policy adoption.",
+      "files": []
+    }
+  ]
+}

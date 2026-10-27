@@ -82,6 +82,57 @@ Recognized v1 rows are discarded atomically once for a fresh v2 store, without m
 
 Command examples:
 
+`source_repositories[].default_branch` is the persistent routine working/integration
+branch; optional `branch_policy` v1 keeps `release_branch` and additional
+`protected_patterns` separate. Agents choose a suitable abbreviation and supply
+known actual remote default/protection facts; unknown facts remain explicit,
+without provider credentials, an SDK or a repeated network gate. Programmatic
+omission uses a deterministic guarded name candidate, not an appropriateness verdict.
+Local-only release fallback is `main` unless `master` is established/selected.
+The shared guard includes conventional main/master/trunk, release namespaces/dashes,
+stable/support/maintenance and deployment branches, plus declared/supplied protection.
+
+`init-workspace` accepts repeated per-repository `--working-branch <id=branch>`,
+`--release-branch <id=branch>`, `--protected-pattern <id=pattern>`,
+`--remote-default-branch <id=branch>` and `--remote-protected-pattern <id=pattern>`.
+`add-workspace-member --default-branch <working>` keeps its existing role and takes
+the corresponding scalar release/protection/hosting options. Missing remote-backed
+working refs may be created from the selected existing release/default head without
+moving the release ref. Native unborn capability refusals agree in preview/apply;
+empty local-only members receive no origin or seed commit.
+
+For one existing member, preview `set-repository-branch-policy <workspace-root>
+--repository-id <id> --working-branch <abbreviation> [--release-branch <target>]
+[--protected-pattern <pattern>] [--remote-default-branch <branch>]
+[--remote-protected-pattern <pattern>] --dry-run`, then use the same inputs with
+`--apply --accepted-proposal-id <returned-id>`. This preserves release/history,
+unknown metadata and other memberships. A protected legacy default remains readable
+and may base nonprotected isolated work; selected adoption precedes new in-place
+mutation or integration targeting it, without a workspace-wide upgrade gate.
+
+For accepted committed execution scope, use `execution-workspace-integrate
+--workspace-root <workspace> --source-repository <exact-recorded-origin>
+--target-repository <persistent-member> --workspace-id <id> --execution-id <id>
+--repository-id <id> --expected-source-head <commit> --expected-target-head <commit>
+[--runtime-root <root>] [--dry-run]`. Native provenance/current-tip, clean checkout,
+operation-policy and Git merge checks precede effects. It stages no files or
+implementation commits; a safe merge commit is part of integration. Custom policy
+that cannot be resolved refuses explicitly. Repeating integrated scope is idempotent.
+
+Authorized finalization commits accepted scoped work, integrates into the declared
+nonprotected working branch, performs existing canonical archive/settlement and
+binding release, then marks/cleans exact eligible owned runtime checkout and branch.
+Full active finalization composes these from exact task bindings; direct/lightweight
+paths pass their existing native identities without full artifacts. Cleanup requires
+terminal disposition, released owners, common-store identity, clean/untracked state,
+integrated exact tip and no other checkout. Preserve private/user/harness, shared,
+active and unintegrated work and report concrete retained/partial effects. Normal
+ignored caches may disappear; important private content uses controller disposition
+or manual policy. Native proof uses the persistent target, surviving disposable-origin
+removal; legacy cleanup without proof retains its branch. A pending PR alone does
+not retain eligible runtime. Initialization/doctor/repair have no commit/integration
+authority; historical archived finalizer retry is retention-only.
+
 The examples use the macOS/Linux `python3` launcher. On Windows, use `py -3.13` or a resolved `python` executable instead.
 
 Current workspaces are nonsource containers with one or more source repositories as distinct direct named children. Use `multi-repository` even for one source; ordinary workspace operations reject root/single/composite/grouped/linked or escaping layouts, and doctor repair does not convert them. Explicit `migrate-control-plane` is the bounded legacy-single conversion path described below.

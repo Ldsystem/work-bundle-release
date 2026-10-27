@@ -43,7 +43,7 @@ LEGACY_COMMAND_MIGRATIONS = {
 ROLE_NAMES = ['project-manager', 'solution-architect', 'domain-analyst', 'ui-designer', 'frontend-developer', 'backend-developer', 'database-engineer', 'qa-reviewer', 'devops-engineer']
 
 CLI_HELP_EPILOG = '''Canonical consolidated command surface:
-  init-workspace <workspace-root> --slug <slug> --repository <id[=remote]> --mode multi-repository (--dry-run|--apply)
+  init-workspace <workspace-root> --slug <slug> --repository <id[=remote]> [--working-branch <id=branch>] [--release-branch <id=branch>] [--protected-pattern <id=pattern>] [--remote-default-branch <id=branch>] [--remote-protected-pattern <id=pattern>] --mode multi-repository (--dry-run|--apply)
   show-project [--workspace-root <workspace-root> | --project-root <project-root>]
   validate-project <project-root> --dry-run
   doctor-project <project-root> [--repair] [--force]
@@ -52,16 +52,20 @@ CLI_HELP_EPILOG = '''Canonical consolidated command surface:
   publish-control-plane <workspace-root> --remote <git-remote> (--dry-run|--apply)
   attach-workspace <workspace-root> [--materialize none|missing|all] (--dry-run|--apply)
   doctor-workspace <workspace-root> [--repair]
-  add-workspace-member <workspace-root> --repository-id <id> [--remote <observed-url>] --name <binding-name> --path <relative-path> --default-branch <branch> (--dry-run|--accepted-proposal-id <id> --apply)
+  add-workspace-member <workspace-root> --repository-id <id> [--remote <observed-url>] --name <binding-name> --path <relative-path> --default-branch <working> [--release-branch <branch>] [--protected-pattern <pattern>] [--remote-default-branch <branch>] [--remote-protected-pattern <pattern>] (--dry-run|--accepted-proposal-id <id> --apply)
+  set-repository-branch-policy <workspace-root> --repository-id <id> --working-branch <branch> [--release-branch <branch>] [--protected-pattern <pattern>] [--remote-default-branch <branch>] [--remote-protected-pattern <pattern>] (--dry-run|--apply --accepted-proposal-id <id>)
   detach-workspace <workspace-root> --apply
   prepare-codegraph --project-root <graph-root> [--runtime-root <root> --workspace-id <id> --execution-id <id> --repository-id <id>]
   execution-workspace-prepare --workspace-root <workspace-root> --source-repository <repo> ...
   Workspace: nonsource container with one or more direct named source members.
   Navigation: prepared source baseline + actual execution Git/source deltas; local index is controller-selected.
   execution-workspace-status --runtime-root <runtime-root> --workspace-id <id> ...
+  execution-workspace-integrate --workspace-root <workspace-root> --source-repository <recorded-origin> --target-repository <persistent-member> --workspace-id <id> --execution-id <id> --repository-id <id> --expected-source-head <commit> --expected-target-head <commit> [--runtime-root <root>] [--dry-run]
   execution-workspace-mark-terminal --runtime-root <runtime-root> --workspace-id <id> --status <integrated|discarded|retired> --evidence <reference>
   execution-workspace-cleanup-owned --runtime-root <runtime-root> --workspace-id <id> ...
   execution-workspace-doctor-stale [--runtime-root <runtime-root>] [--cleanup]
+  Branch roles: default_branch is routine working; branch_policy supplies release/protection. Unknown hosting facts stay explicit.
+  Finalization: scoped accepted commits, working integration, canonical archive/settlement + binding release, eligible owned checkout/branch cleanup.
   instruction-audit --root <toolkit-root> [--soft-threshold-words <count>]
   generate-project-metadata-profile --input <authority-context> --output <output-path>
   merge-project-metadata-profile --current <current-profile> --incoming <incoming-profile> --output <output-path>

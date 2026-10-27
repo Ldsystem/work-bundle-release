@@ -25,6 +25,7 @@ Use the smallest sufficient execution path without waiting for the user to reque
 - For work needing planning or a material scope decision, state the selected path and brief reason in existing task context or a progress update. Honor an explicit user path choice; report material conflicts before proposing a different path.
 - Reassess only when scope, authority, uncertainty or coordination changes materially. Workers consume the controller's accepted packet rather than repeat controller-wide path selection.
 - Apply `verification-evidence-before-claim` for capable checks and knowledge closure on every path, including direct work. A durable decision alone does not require a full orchestration lifecycle.
+- Complete user-authorized finalization on every path: scoped accepted source/control-plane commits, local integration into the declared nonprotected working branch, existing canonical archive/settlement and binding release, then eligible exact owned checkout/branch cleanup. Reuse current commits and observations, report concrete retained limitations, and add no full artifacts or review merely for direct/lightweight cleanup. Use `orch-execute-plan` for the native integration/resource procedure when an execution identity exists.
 
 ## Must Not
 

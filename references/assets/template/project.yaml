@@ -3,7 +3,7 @@ authority: canonical
 workspace:
   id: <stable-workspace-id>
   slug: <workspace-slug>
-  mode: <single-repository|multi-repository|composite>
+  mode: multi-repository
 control_plane:
   schema_version: 1
   repository:
@@ -16,10 +16,14 @@ source_repositories:
     remote:
       canonical: <canonical-repository-remote>
       aliases: []
-    default_branch: <default-branch>
+    default_branch: <nonprotected-working-branch>
+    branch_policy: # optional repository-branch-policy v1; metadata v4 is unchanged
+      schema_version: 1
+      release_branch: <intended-release-or-pr-target>
+      protected_patterns: [] # repository additions to the shared conventional guard
     workspace_binding:
-      type: <root|member>
-      name: <workspace-relative-member-name-or-empty>
+      type: member
+      name: <direct-member-name>
     materialization:
       required: true
     operation_policy: inherit

@@ -58,7 +58,9 @@ and a nonempty reason. Accepted references plus missing IDs must partition the
 current plan; omitted work never becomes fabricated acceptance.
 
 `finalize-reviewed-plan` validates the current exact chain and safe release
-ownership, releases task bindings, records the row's exact
+ownership, preflights exact bound execution resources and integrates accepted
+committed scope into the persistent nonprotected working branch before releasing
+task bindings. It records the row's exact
 `{plan_id, final_review: {id, sha256}}` and reports `settled-retained`.
 Grouped records stay active until group closure; archive_ready false describes
 retention, not unfinished product. Pending/blocked knowledge follow-up stays
@@ -66,6 +68,16 @@ with its approved owner and does not veto acceptance, safe release or authorized
 next-stage continuation. Refresh closure-only fields and the exact parent
 reference through the owning writer/finalizer without reopening unaffected
 product advice. Retry consumes that settlement after old worktree cleanup.
+
+After canonical settlement/archive and binding release, the full active finalizer
+marks and cleans eligible exact owned runtime checkouts and integrated branches.
+Native checks preserve working/release refs, permanent source/store, live/shared,
+dirty/untracked, changed-tip, user/harness and unintegrated resources. Report actual
+retained/partial limits; a pending PR alone does not require retention. Normal
+ignored caches may disappear with an eligible checkout; important private content
+uses controller disposition/manual policy. Direct/lightweight paths use the same
+order with existing identities and lifecycle owners, without full records solely
+for cleanup. Existing historical archived retry remains retention-only.
 
 First standalone finalization retains its existing archive-ready, knowledge-return
 and current baseline prerequisites. Eligible temporary workspaces use their
@@ -93,12 +105,18 @@ acceptance to later source/specification changes or archive the specification.
 
 User permission to finalize authorizes scoped local source/control-plane commits
 under `rule-work-bundle-repository-boundary`. Reuse valid implementation commits;
-commit accepted implementation before archival where the existing baseline check
-requires it, then persist archive and projection changes. `archive_ready` is the
+commit accepted implementation before working integration and archival where required,
+then persist archive and projection changes. The controller uses ordinary scoped
+Git; native integration stages no files or implementation commits, while its safe
+Git merge may create a merge commit. `archive_ready` is the
 controller's scope-level decision, not a state propagated into each artifact.
 Explicit no-commit instructions and repository operation restrictions prevail.
 Report commits or concrete limitations; no extra receipt or product gate is added.
-Remote push, PR, merge, release and installation require separate direction.
+Necessary local integration into the declared nonprotected working branch is
+included. A requested PR additionally permits directed publication of that integrated
+working head toward its intended release target. Local finalization alone permits
+no push/PR; protected/release merges, unrelated publication, force pushes, protection
+edits, release and installation require separate direction.
 
 At controller-declared outline completion or stopping, `finalize-outline`
 preflights canonical membership, exact terminal references, remaining-stage

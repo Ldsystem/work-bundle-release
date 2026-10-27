@@ -48,7 +48,7 @@ Use the same native worktree/navigation procedure described in `skills/orch-exec
 2. Make the scoped owning change.
 3. Run essential checks; name optional checks and when they would be needed.
 4. Stop or route the actual failure; state completion conditions.
-5. When the user authorizes finalization, commit scoped accepted source and control-plane changes under `rule-work-bundle-repository-boundary`; explicit no-commit instructions and repository restrictions still apply. Remote actions require separate direction.
+5. On user-authorized finalization, commit accepted scoped source/control-plane work, integrate committed scope into the declared nonprotected working branch, use existing archive/settlement and binding-release owners, then clean the eligible exact owned checkout and integrated branch. Reuse existing identities and report retained limitations; explicit no-commit instructions and repository restrictions still apply. Use the native procedure in `orch-execute-plan` without adding full artifacts.
 
 ## Completion evidence
 [Claim, actual observation/command/result, baseline comparison, limits.]
@@ -75,6 +75,8 @@ Archive a terminal standalone task-plan through `archive-task-plan --id <id>`; t
 Follow `rule-work-bundle-lifecycle-authority`: archive a completed standalone ordinary specification through `set-spec-status --id <id> --status archived` only after the controller declares closure. The native operation preflights and archives its terminal light plans first; nonterminal light or active full consumers still protect the specification. Direct archival requires `verified` or `superseded`; for replaced/abandoned draft intent, explicitly set `superseded` first. The script refuses unresolved draft disposition without choosing an outcome. An already-archived spec may be explicitly marked `superseded` through the same status command without reopening execution or editing content. The archive script retains the active-consumer guard. Grouped ordinary specifications stay retained until `finalize-outline`. Do not delete plan files or canonical orchestration evidence as cleanup; archive movement belongs to scripts.
 
 Finish user-authorized finalization by persisting the scoped source/control-plane changes in their local repositories after archive movement and projection updates. Include the actual canonical task-plan and retained orchestration outcomes in scoped control-plane commits; exclude disposable runtime projections/caches, protected/local-only data and unrelated dirt. Report commit identities or a concrete limitation; do not ask again for local commit permission already supplied by finalization.
+
+Before archive/settlement and release, integrate accepted committed isolated work through the native `orch-execute-plan` procedure into the persistent working branch; afterward clean only eligible exact owned checkout/branch resources. Standalone light plans use `archive-task-plan`; selected light stages use their inline settlement and retained grouped plan. Direct work needs no plan just for completion. Pending PRs do not force runtime retention. A requested PR includes necessary working-head publication toward its release target; protected/release propagation and unrelated remote actions need separate authority.
 
 ## Self-check
 

@@ -743,6 +743,84 @@ def _adopt_case_working(case):
     case['registry'].write_text(yaml.safe_dump(registry))
 
 
+def test_working_branch_finalization_public_commands_preserve_history_and_remove_owned_resources(case, tmp_path):
+    """Join selected adoption, preparation, integration and full closure via public routes."""
+    import yaml
+    from test_control_plane_v4 import run_wb, run_orch
+
+    root, source = case['root'], case['source']
+    toolkit = Path(__file__).resolve().parents[1]
+    config = tmp_path / 'public-home/.work-bundle'
+    config.mkdir(parents=True)
+    (config / 'bootstrap.yaml').write_text(yaml.safe_dump({
+        'bootstrap_version': 'v1', 'authority': 'canonical', 'work_bundle_root': str(toolkit),
+        'project_registry': str(case['registry']), 'skill_registry': str(config / 'skills.yaml'),
+    }))
+    metadata = root / '.work-bundle/project.yaml'
+    document = yaml.safe_load(metadata.read_text())
+    document['execution_workspace_profiles'] = {'default': {'hydrate': []}}
+    metadata.write_text(yaml.safe_dump(document))
+
+    def public(surface, *arguments):
+        result = (run_wb if surface == 'wb' else run_orch)(config, *map(str, arguments))
+        assert result.returncode == 0, result.stdout + result.stderr
+        return json.loads(result.stdout)
+
+    # The established fixture has a legacy protected main and one isolated task.
+    # Its declared hosting locator is supplied evidence only: no network is used.
+    git(source, 'remote', 'add', 'origin', 'https://example.com/repo.git')
+    release_head = git(source, 'rev-parse', 'main')
+    common_store = Path(git(source, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    git(source, 'branch', 'other-preserved')
+    adoption = ('set-repository-branch-policy', root, '--repository-id', 'repo-main',
+                '--working-branch', 'wb', '--release-branch', 'main')
+    proposal = public('wb', *adoption, '--dry-run')
+    assert git(source, 'branch', '--show-current') == 'main'
+    public('wb', *adoption, '--apply', '--accepted-proposal-id', proposal['proposal_id'])
+    assert git(source, 'branch', '--show-current') == 'wb'
+    assert git(source, 'rev-parse', 'main') == release_head
+
+    selectors = ('--runtime-root', case['runtime'], '--workspace-id', 'wb-test',
+                 '--execution-id', 'public-finalization', '--repository-id', 'repo-main')
+    prepared = public('wb', 'execution-workspace-prepare', *selectors, '--workspace-root', root,
+                      '--source-repository', source, '--branch', 'work/public-finalization',
+                      '--created-for', 'task-sibling')
+    execution = Path(prepared['execution_workspace_state']['path'])
+    execution_context.create_or_load_task_execution_binding(control_root=root, plan_id='plan-stage4',
+        task_id='task-sibling', workspace_id='wb-test', execution_id='public-finalization',
+        repository_id='repo-main', runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    (execution / 'src/sibling.py').write_text('accepted_public_feature = True\n')
+    git(execution, 'add', 'src/sibling.py')
+    git(execution, 'commit', '-qm', 'accepted public fixture change')
+    accepted_head = git(execution, 'rev-parse', 'HEAD')
+    integration = ('execution-workspace-integrate', *selectors, '--workspace-root', root,
+                   '--source-repository', source, '--target-repository', source,
+                   '--expected-source-head', accepted_head, '--expected-target-head', release_head)
+    assert public('wb', *integration, '--dry-run')['status'] == 'integration-ready'
+    assert git(source, 'rev-parse', 'HEAD') == release_head
+    assert public('wb', *integration)['status'] == 'integrated'
+    assert public('wb', *integration)['status'] == 'already-integrated'
+    assert execution_context._iter_task_bindings(root)[0]['ownership']['state'] == 'active'
+    final = _write_case_final(case, baseline_root=execution, archive_ready=True,
+                             additional_roots=[Path(case['binding']['execution_path'])])
+    final_bytes = Path(final['path']).read_bytes()
+    closed = public('orch', 'finalize-reviewed-plan', '--workspace-root', root,
+                    '--plan-id', 'plan-stage4', '--final-review-id', 'final-repair')
+    assert all(row['cleanup']['status'] == 'cleaned' for row in closed['execution_resources'])
+    assert all(row['ownership']['state'] == 'released' for row in execution_context._iter_task_bindings(root))
+    assert not execution.exists()
+    assert not Path(case['binding']['execution_path']).exists()
+    assert git(source, 'branch', '--list', 'work/public-finalization', 'work/old') == ''
+    assert git(source, 'merge-base', '--is-ancestor', accepted_head, 'wb') == ''
+    assert git(source, 'rev-parse', 'main') == git(source, 'rev-parse', 'other-preserved') == release_head
+    assert common_store.is_dir() and source.is_dir()
+    assert git(source, 'status', '--porcelain') == ''
+    archived = outlines._located_record(root, 'final-workflow-review', 'final-repair', {'plan': 'plan-stage4'})
+    assert archived['state'] == 'archived' and Path(archived['path']).read_bytes() == final_bytes
+    assert outlines._located_record(root, 'specification', 'spec-stage4')['state'] == 'archived'
+    assert public('wb', 'execution-workspace-cleanup-owned', *selectors)['status'] == 'already-cleaned'
+
+
 @pytest.mark.parametrize('grouped', [False, True])
 def test_native_finalization_integrates_before_release_and_cleans_after_canonical_disposition(case, monkeypatch, capsys, grouped):
     root, ew = case['root'], case['ew']
