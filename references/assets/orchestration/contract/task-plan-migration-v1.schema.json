@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-plan-migration-v1",
+  "type": "object",
+  "required": ["schema_version", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}}
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": ["workspace_id", "workspace_root", "path", "expected_sha256", "classification", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "workspace_id": {"type": "string", "pattern": "^wb-[A-Za-z0-9][A-Za-z0-9._-]*$"},
+        "workspace_root": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "classification": {"enum": ["lightweight", "excluded", "ambiguous"]},
+        "reason": {"type": "string", "minLength": 1},
+        "original_content": {"type": "string"},
+        "plan": {"$ref": "#/$defs/plan"}
+      },
+      "if": {"properties": {"classification": {"const": "lightweight"}}},
+      "then": {"required": ["original_content", "plan"]},
+      "else": {"not": {"anyOf": [{"required": ["plan"]}, {"required": ["original_content"]}]}}
+    },
+    "plan": {
+      "type": "object",
+      "required": ["id", "title", "source_spec_id", "status", "state", "body", "outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^task-plan-[a-z0-9][a-z0-9-]*$"},
+        "title": {"type": "string", "minLength": 1},
+        "source_spec_id": {"type": ["string", "null"]},
+        "status": {"enum": ["draft", "active", "completed", "stopped", "superseded"]},
+        "state": {"enum": ["active", "archived"]},
+        "body": {"type": "string", "minLength": 1},
+        "outcome": {"type": ["object", "null"]}
+      }
+    }
+  }
+}
