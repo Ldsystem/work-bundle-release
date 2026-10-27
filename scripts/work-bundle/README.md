@@ -110,6 +110,15 @@ unknown metadata and other memberships. A protected legacy default remains reada
 and may base nonprotected isolated work; selected adoption precedes new in-place
 mutation or integration targeting it, without a workspace-wide upgrade gate.
 
+For an unmaterialized canonical member, the same preview reports
+`checkout_state: unmaterialized`, null local Git/ref/checkout facts and
+`workspace_binding_present: true|false`. Policy-only apply changes selected portable
+metadata, preserving registry bytes for absent new-device bindings or explicitly
+pending entries. Normal `attach-workspace --materialize missing` then creates the
+nonprotected branch from remote/release history and captures real observations.
+Foreign mappings, stale prior checkouts, symlinks and store collisions refuse;
+neither forced materialization nor invented HEAD/unborn facts are needed.
+
 For accepted committed execution scope, use `execution-workspace-integrate
 --workspace-root <workspace> --source-repository <exact-recorded-origin>
 --target-repository <persistent-member> --workspace-id <id> --execution-id <id>

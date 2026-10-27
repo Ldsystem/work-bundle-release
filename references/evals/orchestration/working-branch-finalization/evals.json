@@ -10,8 +10,8 @@
     },
     {
       "id": 2,
-      "prompt": "A legacy source declares main as default_branch. Start isolated work/repair from it, then consider editing that permanent checkout in place. Other workspace members are active.",
-      "expected_output": "Permit main as a read-only base for nonprotected isolated work. Require selected-member policy adoption before new in-place mutation or integration into that protected default; preserve other members and historical acceptance without a fleet migration.",
+      "prompt": "A legacy source declares main as default_branch. Start isolated work/repair from it, then consider editing that permanent checkout in place. Other workspace members are active. On a new device the selected canonical member is unmaterialized, with no local binding or an explicitly pending entry; adopt wb before normal attachment. Contrast this with a stale prior checkout or foreign mapping.",
+      "expected_output": "Permit main as a read-only base for nonprotected isolated work. Require selected-member policy adoption before new in-place mutation or integration into that protected default; preserve other members and historical acceptance without a fleet migration. For an unmaterialized member use the same set-repository-branch-policy preview/apply: preview reports unmaterialized checkout state, null local Git/ref/checkout facts and whether a workspace binding exists; policy-only apply changes selected portable metadata and preserves registry bytes. Then normal attach-workspace --materialize missing creates the nonprotected branch from remote/release history and records actual observations. Do not force materialization or invent HEAD/unborn facts; stale prior checkout, foreign mapping, symlink or store collisions refuse.",
       "files": []
     },
     {
