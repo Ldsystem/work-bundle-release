@@ -1125,6 +1125,12 @@ def create_or_load_task_execution_binding(
                                 capture_output=True, text=True, check=False)
         if common.returncode or Path(common.stdout.strip()).resolve() != Path(str(identity['git_common_dir'])).resolve():
             raise SystemExit('Task execution binding source Git identity does not match the selected repository')
+    repository = selected[0]["metadata"] if (control_root / '.work-bundle/project.yaml').is_file() and selected else None
+    ew = _execution_workspace_module()
+    try:
+        ew._require_working_branch(str(state["branch"]), repository)
+    except ew.ExecutionWorkspaceError as error:
+        raise SystemExit(error.code) from error
     source_spec = read_artifact(PLAN_CATALOG, 'specification', {'workspace_root': control_root},
                                 identity=str(plan['source_spec_id']), state='active')['data']
     required = any((authority.get('execution_workspace') or {}).get('isolation') == 'required'
@@ -1292,7 +1298,7 @@ def renew_task_execution_binding(
     ew = _execution_workspace_module()
     try:
         loaded = ew.preflight_fresh_binding(runtime_root, workspace_id, execution_id, repository_id,
-            created_for=task_id, source_repository=selected_source)
+            created_for=task_id, source_repository=selected_source, repository=targets[0]["metadata"])
     except ew.ExecutionWorkspaceError as error:
         raise SystemExit(f"Task binding renewal workspace refused: {error.code}") from error
     state, identity = loaded["execution_workspace_state"], loaded["git_identity"]

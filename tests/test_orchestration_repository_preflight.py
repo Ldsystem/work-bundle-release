@@ -468,3 +468,19 @@ def test_repository_preflight_help_describes_accepted_baseline_contract() -> Non
     assert "--accepted-baseline" in result.stdout
     assert "JSON file" in result.stdout
     assert "accepted repository baselines" in result.stdout
+
+
+def test_selected_repository_mapping_preserves_optional_branch_policy(tmp_path, monkeypatch):
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    repo = repository(workspace, 'repo-main')
+    write_workspace_metadata_v4(workspace)
+    metadata = workspace / '.work-bundle/project.yaml'
+    metadata.write_text(metadata.read_text().replace('    default_branch: main',
+        '    default_branch: working\n    branch_policy:\n      schema_version: 1\n      release_branch: publish\n      protected_patterns: [frozen/*]'))
+    registry = tmp_path / 'registry.yaml'
+    write_v4_registry(registry, workspace, repo, observed_head=git(repo, 'rev-parse', 'HEAD'))
+    use_registry(monkeypatch, registry)
+    entry = preflight_module._metadata_repository_entries(workspace)[0]
+    assert entry['branch_policy'] == {'schema_version': 1, 'release_branch': 'publish', 'protected_patterns': ['frozen/*']}
+    assert entry['default_branch'] == 'working'

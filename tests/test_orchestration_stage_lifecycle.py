@@ -604,7 +604,7 @@ def test_group_archive_reports_partial_moves_and_retries_without_replay(workspac
     assert json.loads(capsys.readouterr().out)["status"] == "archived"
 
 
-def _write_case_final(case: dict, *, final_id="final-repair", plan_id="plan-stage4", spec_id="spec-stage4") -> dict:
+def _write_case_final(case: dict, *, final_id="final-repair", plan_id="plan-stage4", spec_id="spec-stage4", baseline_root=None, archive_ready=False, additional_roots=()) -> dict:
     root = case["root"]
     anchors = {"workspace_root": root}
     tree = review_runtime.load_canonical_plan_tree(root, plan_id)
@@ -632,6 +632,7 @@ def _write_case_final(case: dict, *, final_id="final-repair", plan_id="plan-stag
             "date_created": "2026-10-09", "last_updated": "2026-10-09",
         }, state="active", bindings={"plan": plan_id, "task": task_id})
         refs.append({"id": f"accepted-{suffix}", "task_id": task_id, "sha256": accepted["digest"]})
+    baseline_root = baseline_root or case["source"]
     semantic = {
         "specification_id": spec_id, "plan_identity": review_runtime.canonical_plan_tree_identity(root, plan_id),
         "candidate_identity": {"kind": "commit", "sha256": "1" * 64},
@@ -639,11 +640,14 @@ def _write_case_final(case: dict, *, final_id="final-repair", plan_id="plan-stag
         "accepted_results": refs, "accepted_reviews": [], "test_outcomes": [], "unresolved_material_defects": [],
         "knowledge_disposition": {"action": "none", "reason": "No durable delta"},
         "knowledge_return": {"status": "not-needed", "reference": None},
-        "repository_finalization": {"repositories": [{"repository_id": "repo-main", "root": str(case["source"]), "head": git(case["source"], "rev-parse", "HEAD")}]},
-        "verdict": "accept", "archive_ready": False, "reasons": ["Controller accepted the observed slice"], "stage_outcome": "accepted",
+        "repository_finalization": {"repositories": [{"repository_id": "repo-main", "root": str(path), "head": git(path, "rev-parse", "HEAD")} for path in [baseline_root, *additional_roots]]},
+        "verdict": "accept", "archive_ready": archive_ready, "reasons": ["Controller accepted the observed slice"], "stage_outcome": "accepted",
         "delivery": {"reference": str(case["source"] / "src/current.py"), "instructions": "Inspect the product source",
                      "observable_result": "Useful slice", "limitations": []},
     }
+    if archive_ready and outlines.specification_association(root, spec_id) is None:
+        semantic['stage_outcome'] = None
+        semantic['delivery'] = None
     review_runtime.write_final_workflow_review(_args(root, id=final_id, plan_id=plan_id,
         content_file=str(_write_yaml(root / ".work-bundle", "case-final.yaml", semantic))))
     return review_runtime._reference(_args(root), "final-workflow-review", final_id, {"plan": plan_id})
@@ -657,16 +661,15 @@ def test_real_cleanup_exact_task_renewal_repair_and_later_stage_archive(case: di
     outline = _outline(root)
     outline["stages"][0]["specification_id"] = "spec-stage4"
     write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body="# Program\n")
+    _adopt_case_working(case)
     final = _write_case_final(case)
     plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
     old = execution_context._iter_task_bindings(root)[0]
     assert old["ownership"]["state"] == "released"
     case["released"] = old
-    case["ew"].mark_terminal(case["runtime"], "wb-test", "old", "repo-main", lifecycle_status="integrated",
-                              evidence="accepted stage settlement", completion_binding_ownership=old["ownership"])
-    case["ew"].cleanup_owned(case["runtime"], "wb-test", "old", "repo-main")
     assert not Path(old["execution_path"]).exists()
-    assert not Path(old["state_path"]).exists()
+    assert json.loads(Path(old['state_path']).read_text())['execution_workspace_state']['cleanup_complete'] is True
+    assert git(case['source'], 'branch', '--list', 'work/old') == ''
     # Retry succeeds after actual deletion of the execution checkout/provenance.
     plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
     sibling = review_runtime._reference(_args(root), "accepted-task-result", "accepted-sibling", {"plan": "plan-stage4", "task": "task-sibling"})
@@ -691,9 +694,8 @@ def test_real_cleanup_exact_task_renewal_repair_and_later_stage_archive(case: di
     (execution / "src/current.py").write_text("repaired = True\n")
     git(execution, "add", "src/current.py")
     git(execution, "commit", "-qm", "repair")
-    git(case["source"], "merge", "--ff-only", git(execution, "rev-parse", "HEAD"))
     # Existing sibling acceptance remains the same observation and is not rewritten.
-    repaired = _write_case_final(case)
+    repaired = _write_case_final(case, baseline_root=execution)
     assert repaired["digest"] != final["digest"]
     assert Path(sibling["path"]).read_bytes() == sibling_bytes
     plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
@@ -727,3 +729,171 @@ def test_real_cleanup_exact_task_renewal_repair_and_later_stage_archive(case: di
     outlines.cmd_finalize_outline(_args(root, id="outline-program"))
     assert outlines._located_record(root, "root-plan", "plan-stage4", {"source_spec": "spec-stage4"})["state"] == "archived"
     assert outlines._located_record(root, "root-plan", "plan-second", {"source_spec": "spec-second"})["state"] == "archived"
+
+
+def _adopt_case_working(case):
+    git(case['source'], 'checkout', '-qb', 'working')
+    metadata = case['root'] / '.work-bundle/project.yaml'
+    metadata.write_text(metadata.read_text().replace('default_branch: main',
+        'default_branch: working\n    branch_policy:\n      schema_version: 1\n      release_branch: main\n      protected_patterns: []'))
+    import yaml
+    registry = yaml.safe_load(case['registry'].read_text())
+    local = registry['device_bindings']['wb-test']['repositories']['repo-main']
+    local.update(observed_branch='working', observed_head=git(case['source'], 'rev-parse', 'HEAD'))
+    case['registry'].write_text(yaml.safe_dump(registry))
+
+
+@pytest.mark.parametrize('grouped', [False, True])
+def test_native_finalization_integrates_before_release_and_cleans_after_canonical_disposition(case, monkeypatch, capsys, grouped):
+    root, ew = case['root'], case['ew']
+    for module in (outlines, plans, review_runtime):
+        monkeypatch.setattr(module, 'resolve_workspace_root', lambda _args: root)
+    _adopt_case_working(case)
+    if grouped:
+        outline = _outline(root)
+        outline['stages'][0]['specification_id'] = 'spec-stage4'
+        write_artifact(outlines.CATALOG_PATH, 'outline-specification', {'workspace_root': root},
+                       outline, state='active', body='# Program\n')
+    execution = Path(case['binding']['execution_path'])
+    (execution / 'src/current.py').write_text('accepted_feature = True\n')
+    git(execution, 'add', 'src/current.py')
+    git(execution, 'commit', '-qm', 'accepted feature')
+    accepted_tip = git(execution, 'rev-parse', 'HEAD')
+    _write_case_final(case, baseline_root=execution, archive_ready=not grouped)
+    capsys.readouterr()
+    release = plans._release_plan_bindings
+    cleanup = ew.cleanup_owned
+    order = []
+    def observe_release(*args):
+        assert git(case['source'], 'merge-base', '--is-ancestor', accepted_tip, 'HEAD') == ''
+        assert execution_context._iter_task_bindings(root)[0]['ownership']['state'] == 'active'
+        if grouped:
+            assert outlines._located_record(root, outlines.FAMILY, 'outline-program')['data']['stages'][0]['closure'] is None
+        order.append('release-after-integration')
+        return release(*args)
+    def observe_cleanup(*args):
+        assert execution_context._iter_task_bindings(root)[0]['ownership']['state'] == 'released'
+        if grouped:
+            assert outlines._located_record(root, outlines.FAMILY, 'outline-program')['data']['stages'][0]['closure'] is not None
+        else:
+            assert outlines._located_record(root, 'root-plan', 'plan-stage4', {'source_spec': 'spec-stage4'})['state'] == 'archived'
+        order.append('cleanup-after-canonical-disposition')
+        return cleanup(*args)
+    monkeypatch.setattr(plans, '_release_plan_bindings', observe_release)
+    monkeypatch.setattr(ew, 'cleanup_owned', observe_cleanup)
+    args = _args(root, plan_id='plan-stage4', final_review_id='final-repair')
+    plans.cmd_finalize_reviewed_plan(args)
+    result = json.loads(capsys.readouterr().out)
+    assert order == ['release-after-integration', 'cleanup-after-canonical-disposition']
+    assert result['execution_resources'][0]['cleanup']['status'] == 'cleaned'
+    from repository_preflight import _metadata_repository_entries, inspect_repository_state
+    observed = inspect_repository_state(case['source'], metadata=_metadata_repository_entries(root)[0])
+    assert observed['metadata']['observation_head_status'] == 'matched'
+    assert observed['status'] == 'clean'
+    assert not execution.exists()
+    assert git(case['source'], 'branch', '--list', 'work/old') == ''
+    assert git(case['source'], 'rev-parse', 'main') == case['binding']['git_identity']['head']
+    # Historical retry retains the decision without integrating later source.
+    monkeypatch.setattr(plans, '_release_plan_bindings', release)
+    (case['source'] / 'later.txt').write_text('later independent work\n')
+    plans.cmd_finalize_reviewed_plan(args)
+    assert 'execution_resources' not in json.loads(capsys.readouterr().out)
+    assert order == ['release-after-integration', 'cleanup-after-canonical-disposition']
+
+
+def test_native_grouped_partial_settlement_reports_merge_and_retries_same_commits(case, monkeypatch, capsys):
+    root = case['root']
+    for module in (outlines, plans, review_runtime):
+        monkeypatch.setattr(module, 'resolve_workspace_root', lambda _args: root)
+    _adopt_case_working(case)
+    outline = _outline(root)
+    outline['stages'][0]['specification_id'] = 'spec-stage4'
+    write_artifact(outlines.CATALOG_PATH, 'outline-specification', {'workspace_root': root}, outline,
+                   state='active', body='# Program\n')
+    execution = Path(case['binding']['execution_path'])
+    (execution / 'src/current.py').write_text('accepted_feature = True\n')
+    git(execution, 'add', 'src/current.py')
+    git(execution, 'commit', '-qm', 'accepted feature')
+    tip = git(execution, 'rev-parse', 'HEAD')
+    _write_case_final(case, baseline_root=execution)
+    refresh = outlines.refresh_stage_reference
+    monkeypatch.setattr(outlines, 'refresh_stage_reference', lambda *args:
+                        (_ for _ in ()).throw(OSError('injected canonical settlement failure')))
+    args = _args(root, plan_id='plan-stage4', final_review_id='final-repair')
+    with pytest.raises(SystemExit) as caught:
+        plans.cmd_finalize_reviewed_plan(args)
+    partial = json.loads(str(caught.value))
+    assert partial['status'] == 'partial'
+    assert partial['completed_operations'][0]['operation'] == 'working-integration'
+    assert partial['failed_operation']['operation'] == 'outline-settlement'
+    assert git(case['source'], 'rev-parse', 'HEAD') == tip
+    assert execution.is_dir()
+    monkeypatch.setattr(outlines, 'refresh_stage_reference', refresh)
+    capsys.readouterr()
+    plans.cmd_finalize_reviewed_plan(args)
+    result = json.loads(capsys.readouterr().out)
+    assert result['execution_resources'][0]['status'] == 'already-integrated'
+    assert result['execution_resources'][0]['cleanup']['status'] == 'cleaned'
+    assert not execution.exists()
+
+
+@pytest.mark.parametrize('retain_child', [False, True])
+def test_native_nested_origin_cleanup_and_retry_survive_removed_origin(case, monkeypatch, capsys, retain_child):
+    root, ew = case['root'], case['ew']
+    for module in (outlines, plans, review_runtime):
+        monkeypatch.setattr(module, 'resolve_workspace_root', lambda _args: root)
+    _adopt_case_working(case)
+    outline = _outline(root)
+    outline['stages'][0]['specification_id'] = 'spec-stage4'
+    write_artifact(outlines.CATALOG_PATH, 'outline-specification', {'workspace_root': root}, outline,
+                   state='active', body='# Program\n')
+    origin = Path(case['binding']['execution_path'])
+    (origin / 'src/current.py').write_text('parent_feature = True\n')
+    git(origin, 'add', 'src/current.py')
+    git(origin, 'commit', '-qm', 'parent accepted feature')
+    prepared = ew.prepare_worktree(origin, workspace_root=root, workspace_id='wb-test', execution_id='child',
+        repository_id='repo-main', branch='work/child', created_for='task-sibling', runtime_root=case['runtime'])
+    child = Path(prepared['execution_workspace_state']['path'])
+    (child / 'src/sibling.py').write_text('child_feature = True\n')
+    git(child, 'add', 'src/sibling.py')
+    git(child, 'commit', '-qm', 'child accepted feature')
+    binding = execution_context.create_or_load_task_execution_binding(control_root=root, plan_id='plan-stage4',
+        task_id='task-sibling', workspace_id='wb-test', execution_id='child', repository_id='repo-main',
+        runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    original_identity = dict(binding['git_identity'])
+    _write_case_final(case, baseline_root=child, additional_roots=[origin])
+    original_bindings = plans._iter_task_bindings
+    monkeypatch.setattr(plans, '_iter_task_bindings', lambda root:
+        sorted(original_bindings(root), key=lambda row: row['execution_id'] != 'old'))
+    original_cleanup = ew.cleanup_owned
+    order = []
+    def observe_cleanup(*args):
+        order.append(args[2])
+        if args[2] == 'child':
+            assert not origin.exists()
+            assert ew.workspace_status(*args)['git_identity'] == 'matched'
+            if retain_child:
+                (child / 'retain.txt').write_text('current private work\n')
+        return original_cleanup(*args)
+    monkeypatch.setattr(ew, 'cleanup_owned', observe_cleanup)
+    capsys.readouterr()
+    plans.cmd_finalize_reviewed_plan(_args(root, plan_id='plan-stage4', final_review_id='final-repair'))
+    result = json.loads(capsys.readouterr().out)
+    assert order == ['old', 'child']
+    assert not origin.exists()
+    assert git(case['source'], 'branch', '--list', 'work/old') == ''
+    monkeypatch.setattr(ew, 'cleanup_owned', original_cleanup)
+    ids = (case['runtime'], 'wb-test', 'child', 'repo-main')
+    if retain_child:
+        assert child.is_dir()
+        assert result['execution_resources'][1]['cleanup']['reason'] == 'WB_EXECUTION_WORKSPACE_DIRTY'
+        assert ew.load_state(*ids)['git_identity'] == original_identity
+        (child / 'retain.txt').unlink()
+        assert ew.cleanup_owned(*ids)['status'] == 'cleaned'
+    else:
+        assert not child.exists()
+        assert result['execution_resources'][1]['cleanup']['status'] == 'cleaned'
+    assert ew.load_state(*ids)['git_identity'] == original_identity
+    assert ew.workspace_status(*ids)['status'] == 'cleaned'
+    assert ew.cleanup_owned(*ids)['status'] == 'already-cleaned'
+    assert git(case['source'], 'branch', '--list', 'work/child') == ''

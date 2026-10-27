@@ -116,6 +116,8 @@ def _v4_metadata_repository_entries(root: Path, text: str) -> list[dict[str, obj
             for key, value in raw.items()
             if not isinstance(value, Mapping)
         }
+        if isinstance(raw.get("branch_policy"), Mapping):
+            entry["branch_policy"] = dict(raw["branch_policy"])
         remote = raw.get("remote")
         if isinstance(remote, Mapping) and remote.get("canonical") is not None:
             entry["remote"] = remote["canonical"]

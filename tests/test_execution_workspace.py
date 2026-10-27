@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -414,6 +415,7 @@ def test_existing_workspace_provenance_is_statusable_but_never_cleanup_owned(tmp
     source = tmp_path / "source"
     runtime = tmp_path / "runtime"
     seed_repository(source)
+    git(source, "checkout", "-qb", "work/user")
     registered = register_existing(
         source,
         workspace_id="workspace-1",
@@ -587,3 +589,253 @@ def test_dispatcher_exposes_execution_workspace_doctor(tmp_path: Path) -> None:
     assert report["command"] == "execution-workspace-doctor-stale"
     assert report["stale_count"] == 0
     assert report["cleanup_permitted"] is False
+
+
+def test_prepare_protected_execution_refuses_before_runtime_or_branch(tmp_path: Path) -> None:
+    source = tmp_path / 'source'
+    seed_repository(source)
+    runtime = tmp_path / 'runtime'
+    with pytest.raises(ExecutionWorkspaceError, match='WB_WORKING_BRANCH_PROTECTED'):
+        prepare_worktree(source, workspace_id='w', execution_id='e', repository_id='r',
+                         branch='release/v1', created_for='task', runtime_root=runtime)
+    assert not runtime.exists()
+    assert git(source, 'branch', '--list', 'release/v1') == ''
+
+
+def working_integration(tmp_path, monkeypatch):
+    import execution_workspace as ew
+    source, runtime, prepared = prepare_fixture(tmp_path)
+    git(source, 'checkout', '-qb', 'working')
+    execution = Path(prepared['execution_workspace_state']['path'])
+    (execution / 'feature.txt').write_text('accepted implementation\n')
+    git(execution, 'add', 'feature.txt')
+    git(execution, 'commit', '-qm', 'implementation')
+    repository = {'id': 'repo-1', 'default_branch': 'working', 'operation_policy': 'inherit',
+                  'branch_policy': {'schema_version': 1, 'release_branch': 'main', 'protected_patterns': []}}
+    from test_orchestration_repository_preflight import write_v4_registry
+    registry_path = tmp_path / 'registry.yaml'
+    write_v4_registry(registry_path, tmp_path, source, workspace_id='workspace-1',
+                      observed_branch='working', observed_head=git(source, 'rev-parse', 'HEAD'))
+    registry_path.write_text(registry_path.read_text().replace('repo-main:', 'repo-1:'))
+    import infrastructure
+    monkeypatch.setattr(infrastructure, 'resolve_project_registry_path', lambda **kwargs: registry_path)
+    monkeypatch.setattr(ew, '_selected_repository', lambda *args, **kwargs:
+        (repository, infrastructure.load_infrastructure_document(registry_path, family='project-registry')['device_bindings']['workspace-1']['repositories']['repo-1']))
+    kwargs = dict(workspace_root=tmp_path, source_repository=source, target_repository=source,
+                  expected_source_head=git(execution, 'rev-parse', 'HEAD'),
+                  expected_target_head=git(source, 'rev-parse', 'HEAD'))
+    return ew, source, execution, runtime, kwargs, repository
+
+
+def test_integrate_committed_source_retry_and_exact_branch_cleanup(tmp_path, monkeypatch):
+    ew, source, execution, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    result = ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    assert result['status'] == 'integrated'
+    assert git(source, 'merge-base', '--is-ancestor', kwargs['expected_source_head'], 'HEAD') == ''
+    assert (source / 'feature.txt').read_text() == 'accepted implementation\n'
+    assert ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)['status'] == 'already-integrated'
+    mark_terminal(runtime, 'workspace-1', 'exec-1', 'repo-1', lifecycle_status='integrated', evidence='accepted')
+    cleaned = cleanup_owned(runtime, 'workspace-1', 'exec-1', 'repo-1')
+    assert cleaned['branch_removed'] == 'codex/exec-1'
+    assert not execution.exists()
+    assert git(source, 'branch', '--list', 'codex/exec-1') == ''
+    assert cleanup_owned(runtime, 'workspace-1', 'exec-1', 'repo-1')['status'] == 'already-cleaned'
+    assert git(source, 'branch', '--show-current') == 'working'
+
+
+@pytest.mark.parametrize(('damage', 'code'), [
+    ('source-dirty', 'WB_EXECUTION_WORKSPACE_DIRTY'), ('target-dirty', 'WB_EXECUTION_WORKSPACE_DIRTY'),
+    ('source-tip', 'WB_EXECUTION_SOURCE_TIP_CHANGED'), ('target-tip', 'WB_EXECUTION_TARGET_TIP_CHANGED'),
+    ('protected-target', 'WB_WORKING_BRANCH_PROTECTED'), ('policy', 'WB_EXECUTION_OPERATION_POLICY_UNRESOLVED'),
+    ('wrong-target', 'WB_EXECUTION_INTEGRATION_TARGET_MISMATCH'), ('foreign-origin', 'WB_EXECUTION_GIT_IDENTITY_MISMATCH'),
+])
+def test_integration_refuses_unsafe_current_facts_without_ref_or_index_effect(tmp_path, monkeypatch, damage, code):
+    ew, source, execution, runtime, kwargs, repository = working_integration(tmp_path, monkeypatch)
+    if damage.endswith('dirty'):
+        ((execution if damage == 'source-dirty' else source) / 'private.txt').write_text('retain\n')
+    elif damage in {'source-tip', 'target-tip'}:
+        root = execution if damage == 'source-tip' else source
+        git(root, 'commit', '--allow-empty', '-qm', 'concurrent advance')
+    elif damage == 'protected-target':
+        repository['default_branch'] = 'main'
+    elif damage == 'policy':
+        repository['operation_policy'] = 'site-specific'
+    elif damage == 'wrong-target':
+        kwargs['target_repository'] = execution
+    else:
+        kwargs['source_repository'] = execution
+    before = git(source, 'show-ref')
+    source_status, target_status = git(execution, 'status', '--porcelain'), git(source, 'status', '--porcelain')
+    with pytest.raises(ExecutionWorkspaceError, match=code):
+        ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    assert git(source, 'show-ref') == before
+    assert git(execution, 'status', '--porcelain') == source_status
+    assert git(source, 'status', '--porcelain') == target_status
+    assert 'working_integration' not in json.loads(state_path(runtime, 'workspace-1', 'exec-1', 'repo-1').read_text())['execution_workspace_state']
+
+
+def sync_native_target_observation(source):
+    import infrastructure
+    path = infrastructure.resolve_project_registry_path()
+    document = yaml.safe_load(path.read_text())
+    document['device_bindings']['workspace-1']['repositories']['repo-1']['observed_head'] = git(source, 'rev-parse', 'HEAD')
+    path.write_text(yaml.safe_dump(document))
+
+
+def test_conflict_preflight_preserves_checkout_and_divergent_success_preserves_both_parents(tmp_path, monkeypatch):
+    ew, source, execution, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    (source / 'feature.txt').write_text('different target work\n')
+    git(source, 'add', 'feature.txt')
+    git(source, 'commit', '-qm', 'target work')
+    kwargs['expected_target_head'] = git(source, 'rev-parse', 'HEAD')
+    sync_native_target_observation(source)
+    with pytest.raises(ExecutionWorkspaceError, match='WB_EXECUTION_MERGE_PREFLIGHT_FAILED'):
+        ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    assert git(source, 'rev-parse', 'HEAD') == kwargs['expected_target_head']
+    assert git(source, 'status', '--porcelain') == ''
+    assert not Path(git(source, 'rev-parse', '--git-path', 'MERGE_HEAD')).exists()
+    # A distinct target file makes the actual Git merge independently resolvable.
+    git(source, 'mv', 'feature.txt', 'target.txt')
+    git(source, 'commit', '-qm', 'separate target work')
+    kwargs['expected_target_head'] = git(source, 'rev-parse', 'HEAD')
+    sync_native_target_observation(source)
+    result = ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    assert result['status'] == 'integrated'
+    assert git(source, 'rev-list', '--parents', '-n', '1', 'HEAD').split()[1:] == [kwargs['expected_target_head'], kwargs['expected_source_head']]
+    assert (source / 'feature.txt').is_file() and (source / 'target.txt').is_file()
+
+
+def test_native_integrate_command_and_provenance_failure_report_actual_merge(tmp_path, monkeypatch, capsys):
+    ew, source, _, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    args = ['--runtime-root', str(runtime), '--workspace-id', 'workspace-1', '--execution-id', 'exec-1',
+            '--repository-id', 'repo-1']
+    args += [arg for key, value in kwargs.items() for arg in ('--' + key.replace('_', '-'), str(value))]
+    write = ew._write_state
+    monkeypatch.setattr(ew, '_write_state', lambda *args: (_ for _ in ()).throw(OSError('injected state write failure')))
+    assert ew.cmd_execution_workspace('integrate', args) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result['status'] == 'partial'
+    assert result['completed_operations'] == ['working-merge']
+    assert git(source, 'rev-parse', 'HEAD') == kwargs['expected_source_head']
+    monkeypatch.setattr(ew, '_write_state', write)
+    # Retry explicitly observes the new target tip after that partial effect.
+    kwargs['expected_target_head'] = git(source, 'rev-parse', 'HEAD')
+    sync_native_target_observation(source)
+    assert ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)['status'] == 'already-integrated'
+
+
+@pytest.mark.parametrize(('damage', 'code'), [
+    ('tip', 'WB_EXECUTION_SOURCE_TIP_CHANGED'), ('untracked', 'WB_EXECUTION_WORKSPACE_DIRTY'),
+    ('target', 'WB_EXECUTION_BRANCH_NOT_INTEGRATED'),
+    ('other-checkout', 'WB_EXECUTION_BRANCH_CHECKED_OUT'),
+])
+def test_cleanup_preserves_changed_private_or_unintegrated_resources(tmp_path, monkeypatch, damage, code):
+    ew, source, execution, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    mark_terminal(runtime, 'workspace-1', 'exec-1', 'repo-1', lifecycle_status='integrated', evidence='accepted')
+    if damage == 'tip':
+        git(execution, 'commit', '--allow-empty', '-qm', 'unaccepted advance')
+    elif damage == 'untracked':
+        (execution / 'private.txt').write_text('preserve private content\n')
+    elif damage == 'target':
+        git(source, 'update-ref', 'refs/heads/working', kwargs['expected_target_head'])
+    else:
+        git(source, 'worktree', 'add', '--force', str(tmp_path / 'other'), 'codex/exec-1')
+    before = git(source, 'show-ref')
+    with pytest.raises(ExecutionWorkspaceError, match=code):
+        cleanup_owned(runtime, 'workspace-1', 'exec-1', 'repo-1')
+    assert execution.is_dir()
+    assert git(source, 'show-ref') == before
+
+
+def test_cleanup_partial_branch_failure_can_retry_exact_resource(tmp_path, monkeypatch):
+    ew, source, execution, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    mark_terminal(runtime, 'workspace-1', 'exec-1', 'repo-1', lifecycle_status='integrated', evidence='accepted')
+    original = ew._git
+    def fail_delete(*args, **kwargs):
+        if 'update-ref' in args:
+            raise ExecutionWorkspaceError('injected-delete-failure')
+        return original(*args, **kwargs)
+    monkeypatch.setattr(ew, '_git', fail_delete)
+    with pytest.raises(ExecutionWorkspaceError, match='WB_EXECUTION_CLEANUP_PARTIAL_EFFECT') as caught:
+        cleanup_owned(runtime, 'workspace-1', 'exec-1', 'repo-1')
+    assert caught.value.result['completed_operations'] == ['worktree-remove']
+    assert not execution.exists()
+    assert git(source, 'branch', '--list', 'codex/exec-1')
+    monkeypatch.setattr(ew, '_git', original)
+    assert cleanup_owned(runtime, 'workspace-1', 'exec-1', 'repo-1')['status'] == 'cleaned'
+    assert git(source, 'branch', '--list', 'codex/exec-1') == ''
+
+
+def test_selected_observation_preserves_unrelated_data_and_registry_failure_is_retryable(tmp_path, monkeypatch):
+    ew, source, _, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    import infrastructure
+    path = infrastructure.resolve_project_registry_path()
+    document = yaml.safe_load(path.read_text())
+    document['unrelated_extension'] = {'preserve': [1, 2, 3]}
+    document['device_bindings']['workspace-1']['repositories']['repo-1']['unknown_extension'] = {'keep': True}
+    document['device_bindings']['foreign'] = {'slug': 'foreign', 'workspace_root': str(tmp_path / 'foreign'),
+                                             'repositories': {}, 'unknown_extension': 'retain'}
+    path.write_text(yaml.safe_dump(document))
+    publish = infrastructure.atomic_publish
+    monkeypatch.setattr(infrastructure, 'atomic_publish', lambda *args, **kwargs:
+                        (_ for _ in ()).throw(infrastructure.InfrastructureError('injected-publication-failure', 'fixture')))
+    with pytest.raises(ExecutionWorkspaceError, match='WB_EXECUTION_INTEGRATION_PARTIAL_EFFECT') as caught:
+        ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    assert caught.value.result['failed_operation'] == 'selected-device-observation'
+    assert caught.value.result['completed_operations'] == ['working-merge', 'integration-provenance']
+    assert yaml.safe_load(path.read_text()) == document
+    assert git(source, 'rev-parse', 'HEAD') == kwargs['expected_source_head']
+    monkeypatch.setattr(infrastructure, 'atomic_publish', publish)
+    result = ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    assert result['status'] == 'already-integrated'
+    after = yaml.safe_load(path.read_text())
+    expected_local = dict(document['device_bindings']['workspace-1']['repositories']['repo-1'])
+    actual_local = after['device_bindings']['workspace-1']['repositories']['repo-1']
+    assert actual_local['observed_head'] == kwargs['expected_source_head']
+    actual_local['observed_head'] = expected_local['observed_head']
+    actual_local['observed_at'] = expected_local['observed_at']
+    assert after == document
+
+
+def test_selected_observation_drift_refuses_before_merge(tmp_path, monkeypatch):
+    ew, source, _, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    import infrastructure
+    path = infrastructure.resolve_project_registry_path()
+    document = yaml.safe_load(path.read_text())
+    document['device_bindings']['workspace-1']['repositories']['repo-1']['observed_head'] = 'f' * 40
+    path.write_text(yaml.safe_dump(document))
+    before = git(source, 'show-ref')
+    with pytest.raises(ExecutionWorkspaceError, match='WB_EXECUTION_DEVICE_OBSERVATION_CHANGED'):
+        ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    assert git(source, 'show-ref') == before
+    assert yaml.safe_load(path.read_text()) == document
+
+
+def test_owned_cleanup_removes_normal_ignored_test_cache_without_force_or_classifier(tmp_path, monkeypatch):
+    ew, source, execution, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    mark_terminal(runtime, 'workspace-1', 'exec-1', 'repo-1', lifecycle_status='integrated', evidence='accepted')
+    cache = execution / '.pytest_cache'
+    cache.mkdir()
+    (cache / 'result.json').write_text('disposable fixture cache\n')
+    exclude = Path(git(execution, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'))
+    exclude.write_text(exclude.read_text() + '\n.pytest_cache/\n')
+    assert git(execution, 'status', '--porcelain') == ''
+    assert cleanup_owned(runtime, 'workspace-1', 'exec-1', 'repo-1')['status'] == 'cleaned'
+    assert not execution.exists()
+    assert git(source, 'branch', '--list', 'codex/exec-1') == ''
+
+
+def test_native_integration_preserves_relative_common_dir_observation(tmp_path, monkeypatch):
+    ew, source, _, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    import infrastructure
+    path = infrastructure.resolve_project_registry_path()
+    document = yaml.safe_load(path.read_text())
+    document['device_bindings']['workspace-1']['repositories']['repo-1']['git_common_dir'] = '.git'
+    path.write_text(yaml.safe_dump(document))
+    result = ew.integrate_working(runtime, 'workspace-1', 'exec-1', 'repo-1', **kwargs)
+    assert result['status'] == 'integrated'
+    assert yaml.safe_load(path.read_text())['device_bindings']['workspace-1']['repositories']['repo-1']['git_common_dir'] == '.git'
+    assert git(source, 'rev-parse', 'HEAD') == kwargs['expected_source_head']
