@@ -617,3 +617,107 @@ def test_selected_policy_adoption_permits_native_isolated_source_origin(multi, t
     assert applied.returncode == 0, applied.stdout + applied.stderr
     assert git(source, 'branch', '--show-current') == 'isolated-safe-work'
     assert before == (git(descendant, 'symbolic-ref', 'HEAD'), git(descendant, 'rev-parse', 'HEAD'), git(descendant, 'status', '--porcelain'))
+
+
+@pytest.mark.parametrize('device_state', ['unregistered', 'pending'])
+def test_legacy_unmaterialized_member_can_adopt_policy_then_attach(tmp_path, device_state):
+    config = config_root(tmp_path)
+    remote, _, release_head = make_remote(tmp_path, 'legacy-release')
+    workspace = tmp_path / 'workspace'
+    initialized = run_wb(config, 'init-workspace', str(workspace), '--slug', 'legacy',
+                         '--repository', f'source={remote}', '--apply')
+    assert initialized.returncode == 0, initialized.stdout + initialized.stderr
+    metadata = workspace / '.work-bundle/project.yaml'
+    document = yaml.safe_load(metadata.read_text())
+    selected = document['source_repositories'][0]
+    selected['default_branch'] = 'main'
+    selected.pop('branch_policy')
+    selected['owner_extension'] = {'preserve': [1, 2]}
+    document['owner_extension'] = {'portable': True}
+    document['source_repositories'].append({
+        'id': 'other', 'role': 'source', 'remote': {'canonical': None, 'aliases': []},
+        'default_branch': 'other-work', 'workspace_binding': {'type': 'member', 'name': 'other'},
+        'materialization': {'required': True, 'state': 'deferred'}, 'operation_policy': 'inherit',
+        'deferred_remote': {'proposal_id': 'drm-other', 'transaction_id': 'drt-other', 'replay_key': 'other'},
+        'owner_extension': {'keep': True},
+    })
+    metadata.write_text(yaml.safe_dump(document, sort_keys=False))
+    registry = config / 'registry/projects.yaml'
+    registry_document = yaml.safe_load(registry.read_text())
+    if device_state == 'unregistered':
+        registry_document['device_bindings'].pop(document['workspace']['id'])
+    registry_document['owner_extension'] = {'registry': True}
+    registry_document['device_bindings']['foreign-workspace'] = {
+        'slug': 'foreign', 'workspace_root': str(tmp_path / 'foreign'), 'repositories': {},
+        'owner_extension': 'retain',
+    }
+    registry.write_text(yaml.safe_dump(registry_document, sort_keys=False))
+    registry_before = registry.read_bytes()
+    rejected = run_wb(config, 'attach-workspace', str(workspace), '--materialize', 'missing', '--apply')
+    assert rejected.returncode == 1
+    assert json.loads(rejected.stdout)['failure_code'] == 'WB_WORKING_BRANCH_PROTECTED'
+    args = ('set-repository-branch-policy', str(workspace), '--repository-id', 'source',
+            '--working-branch', 'wb', '--release-branch', 'main')
+    preview = run_wb(config, *args, '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    proposal = json.loads(preview.stdout)
+    assert proposal['proposal']['checkout_state'] == 'unmaterialized'
+    assert all(proposal['proposal'][key] is None for key in ('checkout', 'current_ref', 'target_head', 'git_dir', 'git_common_dir', 'git_config_digest'))
+    assert not (workspace / 'source').exists()
+    assert registry.read_bytes() == registry_before
+    applied = run_wb(config, *args, '--accepted-proposal-id', proposal['proposal_id'], '--apply')
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    assert json.loads(applied.stdout)['changed_files'] == [str(metadata)]
+    assert registry.read_bytes() == registry_before
+    assert not (workspace / 'source').exists()
+    assert not (workspace / '.work-bundle/git/source.git').exists()
+    adopted = yaml.safe_load(metadata.read_text())
+    assert adopted['owner_extension'] == document['owner_extension']
+    assert adopted['source_repositories'][1:] == document['source_repositories'][1:]
+    assert adopted['source_repositories'][0]['owner_extension'] == selected['owner_extension']
+    assert adopted['source_repositories'][0]['default_branch'] == 'wb'
+    assert adopted['source_repositories'][0]['branch_policy']['release_branch'] == 'main'
+    attached = run_wb(config, 'attach-workspace', str(workspace), '--materialize', 'missing', '--apply')
+    assert attached.returncode == 0, attached.stdout + attached.stderr
+    source = workspace / 'source'
+    assert git(source, 'branch', '--show-current') == 'wb'
+    assert git(source, 'rev-parse', 'wb') == git(source, 'rev-parse', 'main') == git(remote, 'rev-parse', 'main') == release_head
+    assert git(source, 'status', '--porcelain') == ''
+    assert yaml.safe_load(metadata.read_text()) == adopted
+    after_registry = yaml.safe_load(registry.read_text())
+    assert after_registry['owner_extension'] == registry_document['owner_extension']
+    assert after_registry['device_bindings']['foreign-workspace'] == registry_document['device_bindings']['foreign-workspace']
+    local = after_registry['device_bindings'][document['workspace']['id']]['repositories']['source']
+    assert local['observed_branch'] == 'wb' and local['observed_head'] == release_head
+    assert not (workspace / 'other').exists()
+
+
+@pytest.mark.parametrize('damage', ['foreign-mapping', 'stale-observation', 'symlink'])
+def test_unmaterialized_policy_adoption_refuses_unsafe_absence(tmp_path, damage):
+    config = config_root(tmp_path)
+    workspace = tmp_path / 'workspace'
+    initialized = run_wb(config, 'init-workspace', str(workspace), '--slug', 'absent',
+                         '--repository', 'source=https://example.test/source.git', '--apply')
+    assert initialized.returncode == 0, initialized.stdout + initialized.stderr
+    metadata = workspace / '.work-bundle/project.yaml'
+    document = yaml.safe_load(metadata.read_text())
+    registry = config / 'registry/projects.yaml'
+    state = yaml.safe_load(registry.read_text())
+    local = state['device_bindings'][document['workspace']['id']]['repositories']['source']
+    if damage == 'foreign-mapping':
+        local['project_root'] = str(tmp_path / 'foreign-checkout')
+    elif damage == 'stale-observation':
+        local.update(checkout_kind='managed-worktree', observed_branch='main', observed_head='f' * 40,
+                     git_common_dir=str(workspace / '.work-bundle/git/source.git'))
+    else:
+        (workspace / 'source').symlink_to(tmp_path / 'absent-target', target_is_directory=True)
+    registry.write_text(yaml.safe_dump(state, sort_keys=False))
+    before = metadata.read_bytes(), registry.read_bytes()
+    for action in ('--dry-run', '--apply'):
+        extra = ('--accepted-proposal-id', 'unaccepted') if action == '--apply' else ()
+        refused = run_wb(config, 'set-repository-branch-policy', str(workspace), '--repository-id', 'source',
+                         '--working-branch', 'wb', *extra, action)
+        assert refused.returncode == 1, refused.stdout + refused.stderr
+        assert json.loads(refused.stdout)['failure_code'] in {'WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH', 'WB_INFRASTRUCTURE_OBSERVATION_STALE', 'WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:source', 'WB_WORKSPACE_LAYOUT_NONCANONICAL'}
+        assert before == (metadata.read_bytes(), registry.read_bytes())
+        assert not (workspace / '.work-bundle/git/source.git').exists()
