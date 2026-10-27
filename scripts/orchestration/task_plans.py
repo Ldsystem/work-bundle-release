@@ -36,6 +36,13 @@ def source_specification(root: Path, identity: str) -> dict[str, Any]:
     return record
 
 
+def project_context(root: Path, source_spec_id: str | None) -> str:
+    """Derive a child label from its exact parent, never use labels as identity."""
+    if source_spec_id is not None:
+        return source_specification(root, source_spec_id)["data"]["project"]
+    return _infrastructure.load_workspace_metadata(root)["workspace"]["slug"]
+
+
 def read_task_plan(args: argparse.Namespace, identity: str | None = None) -> dict[str, Any]:
     root = resolve_workspace_root(args)
     record = located(root, FAMILY, identity or args.id, catalog=CATALOG)
@@ -90,7 +97,7 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
         except ArtifactError:
             pass  # The shared writer still checks target identity and binding conflicts.
     today = now_date()
-    project = _infrastructure.load_workspace_metadata(root)["workspace"]["slug"]
+    project = project_context(root, source_spec_id)
     data = {
         "outcome": None, **semantic, "artifact_type": FAMILY, "schema_version": 1,
         "id": identity, "project": project, "title": args.title,
@@ -98,10 +105,6 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
         "date_created": _creation_date(existing, today), "last_updated": today,
     }
     validate_artifact(policy, data, catalog_path=CATALOG, bindings=bindings)
-    if source_spec_id is not None:
-        source = source_specification(root, source_spec_id)
-        if source["data"]["project"] != project:
-            _fail("Task plan source specification belongs to another project", code="relationship.project-mismatch")
     return write_artifact(CATALOG, FAMILY, anchors, data, state="active", bindings=bindings, body=body)
 
 

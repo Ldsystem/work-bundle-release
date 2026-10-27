@@ -313,11 +313,13 @@ def test_available_control_plane_does_not_require_a_materialized_source_checkout
     assert (roots[1] / ".work-bundle/orchestration/plan/active/task-plan-already.task-plan.md").is_file()
 
 
-def test_known_specification_binding_is_exact_and_does_not_rewrite_authority(fleet):
+@pytest.mark.parametrize("project", ["one", "dtm-rpg"])
+@pytest.mark.parametrize("parent_state", ["active", "archived"])
+def test_known_specification_binding_is_exact_and_does_not_rewrite_authority(fleet, project, parent_state):
     config, roots, _, _ = fleet
     request = batch(fleet, resolved=True)
     content = config.parent / "scope.md"
-    semantic = {"project": "one", "source_knowledge": [], "related_handoffs": [], "tags": [],
+    semantic = {"project": project, "source_knowledge": [], "related_handoffs": [], "tags": [],
                 "execution_workspace": {"isolation": "existing", "profile": "fixture", "cleanup": "manual"}}
     content.write_text("---\n" + yaml.safe_dump(semantic) + "---\n# Exact scope\n\n- REQ-001: Retain actual account.\n", encoding="utf-8")
     created = subprocess.run([sys.executable, str(REPO / "scripts/orch.py"), "--config-root", str(config),
@@ -325,13 +327,24 @@ def test_known_specification_binding_is_exact_and_does_not_rewrite_authority(fle
         "--purpose", "Bounded fixture", "--component", "test", "--content-file", str(content)],
         cwd=REPO, capture_output=True, text=True)
     assert created.returncode == 0, created.stdout + created.stderr
-    specification = roots[0] / ".work-bundle/orchestration/spec/active/spec-known.spec.md"
+    if parent_state == "archived":
+        for status in ("verified", "archived"):
+            changed = subprocess.run([sys.executable, str(REPO / "scripts/orch.py"), "--config-root", str(config),
+                "--workspace-root", str(roots[0]), "set-spec-status", "--id", "spec-known", "--status", status],
+                cwd=REPO, capture_output=True, text=True)
+            assert changed.returncode == 0, changed.stdout + changed.stderr
+    specification = roots[0] / f".work-bundle/orchestration/spec/{parent_state}/spec-known.spec.md"
     original = specification.read_bytes()
     request["items"][0]["plan"]["source_spec_id"] = "spec-known"
+    request["items"][0]["plan"]["state"] = "archived"
     result = run(config, "--apply", "--input-file", input_file(fleet, request))
     assert result["status"] == "complete" and specification.read_bytes() == original
-    target = roots[0] / ".work-bundle/orchestration/plan/active/task-plan-active.task-plan.md"
-    assert yaml.safe_load(target.read_text().split("---\n", 2)[1])["source_spec_id"] == "spec-known"
+    target = roots[0] / ".work-bundle/orchestration/plan/archived/task-plan-active.task-plan.md"
+    data = yaml.safe_load(target.read_text().split("---\n", 2)[1])
+    assert data["source_spec_id"] == "spec-known" and data["project"] == project
+    frozen = target.read_bytes()
+    assert run(config, "--apply", "--input-file", input_file(fleet, request))["status"] == "complete"
+    assert target.read_bytes() == frozen and specification.read_bytes() == original
 
 
 def test_linked_candidate_refuses_without_reading_or_altering_external_file(fleet):

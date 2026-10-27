@@ -147,8 +147,7 @@ def _prepare(item: dict, config_root) -> dict:
     plan = item["plan"]
     if _digest(original) != item["expected_sha256"]:
         raise ValueError("migration.original-digest")
-    metadata = _infrastructure.load_workspace_metadata(root)
-    project = metadata["workspace"]["slug"]
+    project = task_plans.project_context(root, plan["source_spec_id"])
     authority = task_plans.resolve_working_workspace(root)
     if authority is not None:
         task_plans.require_orchestration_admission(authority, operation="ordinary_new", flow_id=plan["id"])
@@ -163,10 +162,6 @@ def _prepare(item: dict, config_root) -> dict:
     body = task_plans.parse_markdown_artifact(rendered.decode("utf-8"), source="migration input")[1]
     if _native_text(item["original_content"]) not in body:
         raise ValueError("migration.original-not-preserved")
-    if plan["source_spec_id"] is not None:
-        spec = task_plans.source_specification(root, plan["source_spec_id"])
-        if spec["data"]["project"] != project:
-            raise ValueError("migration.specification-project")
     current = task_plans.located(root, "task-plan", plan["id"], catalog=task_plans.CATALOG)
     if current is not None:
         if not _same(current, plan, project, body) or current["state"] == "archived" and plan["state"] != "archived":

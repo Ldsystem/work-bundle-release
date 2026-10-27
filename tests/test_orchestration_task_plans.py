@@ -52,10 +52,11 @@ def payload(path: Path, *, outcome: object = None, body: str = BODY, **extra: ob
     return path
 
 
-def specification(root: Path, *, identity: str = "spec-known", state: str = "active") -> None:
+def specification(root: Path, *, identity: str = "spec-known", state: str = "active",
+                  project: str = "artifact-foundation") -> None:
     data = {
         "artifact_type": "specification", "schema_version": 1, "id": identity,
-        "title": "Known scope", "project": "artifact-foundation", "status": "verified",
+        "title": "Known scope", "project": project, "status": "verified",
         "date_created": "2026-10-01", "last_updated": "2026-10-01", "purpose": "Bounded scope",
         "component": "test", "version": "1", "source_knowledge": [], "related_handoffs": [],
         "tags": [], "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
@@ -86,6 +87,7 @@ def test_native_linked_and_unbound_write_read_list_round_trip(
     assert record["data"]["source_spec_id"] == ("spec-known" if linked else None)
     assert record["validated_bindings"] == ({"source_spec": "spec-known"} if linked else {})
     assert record["data"]["outcome"] is None
+    assert record["data"]["project"] == "artifact-foundation"
     invoke(tmp_path, "list-task-plans")
     row = json.loads(capsys.readouterr().out)
     assert row["family"] == "task-plan"
@@ -112,6 +114,42 @@ def outcome(**changes: object) -> dict[str, object]:
     return {"summary": "The change stopped before deployment.", "validation_outcomes": [],
             "controller_assessment": "Stopped with the observed limitation.",
             "knowledge_disposition": "none: no reusable conclusion", **changes}
+
+
+@pytest.mark.parametrize("parent_state", ["active", "archived"])
+def test_linked_project_inherits_exact_parent_semantic_label_through_read_archive(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], parent_state: str,
+) -> None:
+    specification(tmp_path, state=parent_state, project="dtm-rpg")
+    parent = tmp_path / f".work-bundle/orchestration/spec/{parent_state}/spec-known.spec.md"
+    parent_bytes = parent.read_bytes()
+    source = payload(tmp_path / "input.md", outcome=outcome())
+    invoke(tmp_path, "write-task-plan", "--id", "task-plan-inherited", "--title", "Parent context",
+           "--source-spec-id", "spec-known", "--status", "stopped", "--content-file", str(source))
+    capsys.readouterr()
+    invoke(tmp_path, "read-task-plan", "--id", "task-plan-inherited")
+    record = json.loads(capsys.readouterr().out)
+    assert record["data"]["project"] == "dtm-rpg"
+    assert record["validated_bindings"] == {"source_spec": "spec-known"}
+    active = Path(record["path"])
+    original = active.read_bytes()
+    invoke(tmp_path, "archive-task-plan", "--id", "task-plan-inherited")
+    archived = json.loads(capsys.readouterr().out)
+    assert archived["state"] == "archived" and Path(archived["path"]).read_bytes() == original
+    assert parent.read_bytes() == parent_bytes
+
+
+def test_matching_project_label_in_another_workspace_is_not_a_parent_binding(tmp_path: Path) -> None:
+    foreign = tmp_path / "other-workspace"
+    specification(foreign, identity="spec-foreign", project="artifact-foundation")
+    parent = foreign / ".work-bundle/orchestration/spec/active/spec-foreign.spec.md"
+    original = parent.read_bytes()
+    source = payload(tmp_path / "input.md")
+    with pytest.raises(SystemExit):
+        invoke(tmp_path, "write-task-plan", "--id", "task-plan-local", "--title", "No foreign binding",
+               "--source-spec-id", "spec-foreign", "--content-file", str(source))
+    assert not (tmp_path / ".work-bundle/orchestration/plan").exists()
+    assert parent.read_bytes() == original
 
 
 @pytest.mark.parametrize("status", ["completed", "stopped", "superseded"])
