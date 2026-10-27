@@ -587,7 +587,7 @@ def _preflight_stage_candidate(source: Path, baseline: Mapping[str, Any],
               code="outline.repository-candidate")
 
 
-def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, Any], review: Mapping[str, Any]) -> dict[str, Any]:
+def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, Any], review: Mapping[str, Any], *, before_release=None) -> dict[str, Any]:
     from plans import _release_plan_bindings, _raise_finalization_partial
     from review_runtime import validate_final_workflow_chain
     from review_identity import load_canonical_plan_tree
@@ -620,6 +620,8 @@ def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, An
     bindings = preflight_stage_bindings(root, str(args.plan_id), task_ids=set(tree["tasks"]), accepted_ids=accepted_ids)
     validate_outline_write({"workspace_root": root}, data)
     completed: list[dict[str, str]] = []
+    if closure is None and before_release is not None:
+        before_release(bindings, completed)
     released = _release_plan_bindings(root, str(args.plan_id), bindings, completed)
     if closure is None:
         try:

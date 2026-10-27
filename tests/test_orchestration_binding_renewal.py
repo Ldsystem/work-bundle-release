@@ -107,6 +107,10 @@ def case(tmp_path, monkeypatch):
         write_artifact(CATALOG, "task", anchors, row, state="active", bindings={"plan": PLAN, "phase": PHASE})
     runtime = tmp_path / "runtime"
     ew = ec._execution_workspace_module()
+    import infrastructure as native_infrastructure
+    monkeypatch.setattr(native_infrastructure, 'resolve_project_registry_path', lambda **kwargs: registry)
+    monkeypatch.setattr(native_infrastructure, 'load_project_registry', lambda **kwargs:
+        native_infrastructure.load_infrastructure_document(registry, family='project-registry', toolkit_root=ROOT))
     def prepare(execution_id, task_id=TASK):
         return ew.prepare_worktree(source, workspace_id="wb-test", execution_id=execution_id,
                                    repository_id="repo-main", branch=f"work/{execution_id}",
@@ -116,7 +120,7 @@ def case(tmp_path, monkeypatch):
         control_root=root, plan_id=PLAN, task_id=TASK, workspace_id="wb-test",
         execution_id="old", repository_id="repo-main", runtime_root=runtime, write_scope=SCOPE)
     binding = ec.capture_task_baseline_once(binding, root)
-    return {"root": root, "source": source, "runtime": runtime, "ew": ew,
+    return {"root": root, "source": source, "runtime": runtime, "ew": ew, "registry": registry,
             "prepare": prepare, "binding": binding, "task": task}
 
 
@@ -239,22 +243,17 @@ def test_required_isolation_checks_new_binding_not_existing_acceptance(case, pol
         control_root=root, plan_id=PLAN, task_id=TASK, workspace_id='wb-test', execution_id='old',
         repository_id='repo-main', runtime_root=case['runtime'], write_scope=SCOPE)
     assert existing == case['binding']
-    case['ew'].register_existing(case['source'], workspace_id='wb-test', execution_id='member',
-        repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
     target = ec._binding_path(root, PLAN, 'task-sibling')
-    with pytest.raises(SystemExit, match='requires an isolated execution checkout'):
-        ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id='task-sibling',
-            workspace_id='wb-test', execution_id='member', repository_id='repo-main',
-            runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    with pytest.raises(case['ew'].ExecutionWorkspaceError, match='WB_WORKING_BRANCH_PROTECTED'):
+        case['ew'].register_existing(case['source'], workspace_id='wb-test', execution_id='member',
+            repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
     assert not target.exists()
+    assert not case['ew'].state_path(case['runtime'], 'wb-test', 'member', 'repo-main').exists()
     detached = case['runtime'] / 'detached'
     git(case['source'], 'worktree', 'add', '--detach', str(detached), 'HEAD')
-    case['ew'].register_existing(detached, workspace_id='wb-test', execution_id='detached',
-        repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
-    with pytest.raises(SystemExit, match='requires an isolated execution checkout'):
-        ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id='task-sibling',
-            workspace_id='wb-test', execution_id='detached', repository_id='repo-main',
-            runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    with pytest.raises(case['ew'].ExecutionWorkspaceError, match='WB_BRANCH_NAME_INVALID'):
+        case['ew'].register_existing(detached, workspace_id='wb-test', execution_id='detached',
+            repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
     assert not target.exists()
     case['prepare']('isolated', 'task-sibling')
     fresh = ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id='task-sibling',
@@ -265,6 +264,9 @@ def test_required_isolation_checks_new_binding_not_existing_acceptance(case, pol
 
 def test_active_task_amendment_uses_current_scope_without_replacing_runtime_snapshot(case):
     root, source, tid = case['root'], case['source'], 'task-sibling'
+    git(source, 'checkout', '-qb', 'working')
+    metadata = root / '.work-bundle/project.yaml'
+    metadata.write_text(metadata.read_text().replace('default_branch: main', 'default_branch: working'))
     predecessor = source / 'src/predecessor.py'
     predecessor.write_text('accepted_predecessor = True\n')
     git(source, 'add', 'src/predecessor.py')
@@ -313,6 +315,7 @@ def test_active_task_amendment_uses_current_scope_without_replacing_runtime_snap
 def test_new_execution_binding_rejects_other_repository_before_publication(case, tmp_path):
     foreign = tmp_path / 'foreign'
     subprocess.run(['git', 'clone', '-q', str(case['source']), str(foreign)], check=True)
+    git(foreign, 'checkout', '-qb', 'work/foreign')
     case['ew'].register_existing(foreign, workspace_id='wb-test', execution_id='foreign',
         repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
     with pytest.raises(SystemExit, match='source Git identity'):
@@ -657,3 +660,54 @@ def test_binding_persist_failure_after_install_retains_truthful_partial_effect(c
     assert result["binding_path_present"] is True
     binding = ec.load_task_execution_binding(case["root"], PLAN, "task-sibling")
     assert binding["ownership"]["state"] == "active"
+
+
+def test_new_binding_guards_legacy_protected_registration_without_requalifying_existing(case):
+    # A readable historical native registration may predate branch protection.
+    prepared = case['prepare']('legacy', 'task-sibling')
+    execution = Path(prepared['execution_workspace_state']['path'])
+    git(execution, 'branch', '-m', 'release/v1')
+    record = Path(prepared['state_path'])
+    document = json.loads(record.read_text())
+    document['execution_workspace_state']['branch'] = 'release/v1'
+    document['git_identity']['branch_ref'] = 'refs/heads/release/v1'
+    record.write_text(json.dumps(document))
+    assert case['ew'].load_state(case['runtime'], 'wb-test', 'legacy', 'repo-main')['git_identity']['branch_ref'] == 'refs/heads/release/v1'
+    before = (case['root'] / '.work-bundle/runtime/completion-provenance').rglob('*')
+    store_before = {str(path): path.read_bytes() for path in before if path.is_file()}
+    with pytest.raises(SystemExit, match='WB_WORKING_BRANCH_PROTECTED'):
+        ec.create_or_load_task_execution_binding(control_root=case['root'], plan_id=PLAN, task_id='task-sibling',
+            workspace_id='wb-test', execution_id='legacy', repository_id='repo-main',
+            runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    assert not ec._binding_path(case['root'], PLAN, 'task-sibling').exists()
+    assert {str(path): path.read_bytes() for path in (case['root'] / '.work-bundle/runtime/completion-provenance').rglob('*') if path.is_file()} == store_before
+    assert ec.create_or_load_task_execution_binding(control_root=case['root'], plan_id=PLAN, task_id=TASK,
+        workspace_id='wb-test', execution_id='old', repository_id='repo-main', runtime_root=case['runtime'], write_scope=SCOPE) == case['binding']
+
+
+def test_native_integration_refuses_foreign_repair_and_active_target_writer(case):
+    source, ew = case['source'], case['ew']
+    git(source, 'checkout', '-qb', 'working')
+    metadata = case['root'] / '.work-bundle/project.yaml'
+    metadata.write_text(metadata.read_text().replace('default_branch: main', 'default_branch: working'))
+    registry = yaml.safe_load(case['registry'].read_text())
+    registry['device_bindings']['wb-test']['repositories']['repo-main']['observed_branch'] = 'working'
+    case['registry'].write_text(yaml.safe_dump(registry))
+    execution = Path(case['binding']['execution_path'])
+    kwargs = dict(workspace_root=case['root'], source_repository=source, target_repository=source,
+                  expected_source_head=git(execution, 'rev-parse', 'HEAD'), expected_target_head=git(source, 'rev-parse', 'HEAD'))
+    original = cp.validate_ownership_shape(case['binding']['ownership'])
+    owner = cp._load_failure_ownership(cp.ManagedProvenanceStore(case['root'] / '.work-bundle/runtime/completion-provenance'), original['binding_id'])
+    foreign = owner.record_failure('foreign-repair', 'current repair is owned elsewhere')
+    ec._persist_binding({**case['binding'], 'ownership': foreign.to_dict()}, case['root'])
+    with pytest.raises(ew.ExecutionWorkspaceError, match='WB_EXECUTION_BINDING_RETAINED'):
+        ew.integrate_working(case['runtime'], 'wb-test', 'old', 'repo-main', **kwargs)
+    # Current target writer refusal is independent of read-only source relations.
+    ew.register_existing(source, workspace_id='wb-test', execution_id='writer', repository_id='repo-main',
+                         created_for='task-sibling', owner='user', runtime_root=case['runtime'])
+    ec.create_or_load_task_execution_binding(control_root=case['root'], plan_id=PLAN, task_id='task-sibling',
+        workspace_id='wb-test', execution_id='writer', repository_id='repo-main', runtime_root=case['runtime'],
+        write_scope=['repo-main/src/sibling.py'])
+    with pytest.raises(ew.ExecutionWorkspaceError, match='WB_EXECUTION_INTEGRATION_TARGET_OWNED'):
+        ew.integrate_working(case['runtime'], 'wb-test', 'old', 'repo-main', **kwargs)
+    assert git(source, 'rev-parse', 'HEAD') == kwargs['expected_target_head']

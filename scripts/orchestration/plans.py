@@ -816,8 +816,122 @@ def cmd_amend_task(args: argparse.Namespace) -> None:
     }, sort_keys=True))
 
 
+def _integrate_plan_resources(
+    root: Path, plan_id: str, review: dict[str, object], bindings: list[dict[str, object]],
+    completed: list[dict[str, str]], outcomes: list[dict[str, object]],
+) -> None:
+    """Use only exact plan-bound execution resources and reviewed committed scope."""
+    from execution_context import _execution_workspace_module, _load_task_binding_ownership, _verify_binding_provenance
+    ew = _execution_workspace_module()
+    if review.get('stage_outcome') == 'stopped':
+        outcomes.extend({'task_id': binding.get('task_id'), 'status': 'retained', 'reason': 'stopped-disposition'}
+                        for binding in bindings)
+        return
+    baselines = review.get('repository_finalization', {}).get('repositories', [])
+    selected = []
+    seen = set()
+    for snapshot in bindings:
+        task_id = str(snapshot.get('task_id') or '')
+        if not snapshot.get('execution_id'):
+            outcomes.append({'task_id': task_id, 'status': 'retained', 'reason': 'no-native-execution-resource'})
+            continue
+        binding = _load_task_binding_ownership(root, plan_id, task_id)
+        key = (binding['runtime_root'], binding['workspace_id'], binding['execution_id'], binding['repository_id'])
+        if key in seen:
+            continue
+        seen.add(key)
+        loaded = _verify_binding_provenance(binding)
+        state, identity = loaded['execution_workspace_state'], loaded['git_identity']
+        try:
+            repository, local = ew._selected_repository(root, binding['workspace_id'], binding['repository_id'], with_binding=True)
+        except ew.ExecutionWorkspaceError as error:
+            raise SystemExit(json.dumps({'status': 'blocked', 'code': error.code, **error.result}, sort_keys=True)) from error
+        target = Path(str(local.get('project_root') or '')).resolve()
+        execution = Path(binding['execution_path']).resolve()
+        if execution == target:
+            outcomes.append({'task_id': task_id, 'execution_id': binding['execution_id'], 'status': 'retained',
+                             'reason': 'persistent-in-place-execution'})
+            continue
+        source_head = ew._git('-C', str(execution), 'rev-parse', 'HEAD')
+        accepted = []
+        for baseline in baselines:
+            if baseline.get('repository_id') != binding['repository_id']:
+                continue
+            baseline_root = Path(str(baseline.get('root') or '')).resolve()
+            if baseline_root not in {execution, target, Path(identity['source_repository']).resolve()}:
+                continue
+            common = ew._git('-C', str(baseline_root), 'rev-parse', '--path-format=absolute', '--git-common-dir')
+            if Path(common).resolve() == Path(identity['git_common_dir']).resolve() and ew._ancestor(
+                    execution, source_head, str(baseline['head'])):
+                accepted.append(baseline)
+        if not accepted:
+            raise SystemExit(f'Finalization requires committed scope containing exact bound execution: {task_id}')
+        args = dict(workspace_root=root, source_repository=Path(identity['source_repository']),
+                    target_repository=target, expected_source_head=source_head,
+                    expected_target_head=ew._git('-C', str(target), 'rev-parse', 'HEAD'))
+        previous = state.get('working_integration')
+        if isinstance(previous, dict) and previous.get('source_head') == source_head:
+            args['expected_target_head'] = previous['target_head_before']
+        resource = {'task_id': task_id, 'binding': binding, 'state': state, 'args': args, 'target': target}
+        # No merge/ref effect occurs until every selected resource is eligible.
+        try:
+            ew.integrate_working(Path(binding['runtime_root']), binding['workspace_id'], binding['execution_id'],
+                                 binding['repository_id'], **args, dry_run=True)
+        except ew.ExecutionWorkspaceError as error:
+            raise SystemExit(json.dumps({'status': 'blocked', 'code': error.code, **error.result}, sort_keys=True)) from error
+        selected.append(resource)
+    own_target_tips = {}
+    for resource in selected:
+        binding, args = resource['binding'], dict(resource['args'])
+        target_key = str(resource['target'])
+        if target_key in own_target_tips:
+            args['expected_target_head'] = own_target_tips[target_key]
+        operation = {'operation': 'working-integration', 'task_id': resource['task_id'], 'execution_id': binding['execution_id']}
+        try:
+            result = ew.integrate_working(Path(binding['runtime_root']), binding['workspace_id'], binding['execution_id'],
+                                          binding['repository_id'], **args)
+        except ew.ExecutionWorkspaceError as error:
+            if completed or error.result.get('status') == 'partial':
+                _raise_finalization_partial(completed, operation, json.dumps({'code': error.code, **error.result}, sort_keys=True))
+            raise SystemExit(json.dumps({'status': 'blocked', 'code': error.code, **error.result}, sort_keys=True)) from error
+        own_target_tips[target_key] = result['integrated_head']
+        completed.append(operation)
+        outcomes.append({'task_id': resource['task_id'], 'execution_id': binding['execution_id'],
+                         'repository_id': binding['repository_id'], 'status': result['status'],
+                         'source_head': result['source_head'], 'target_ref': result['target_ref'],
+                         '_binding': binding})
+
+
+def _cleanup_plan_resources(root: Path, outcomes: list[dict[str, object]], evidence: str) -> list[dict[str, object]]:
+    """Cleanup follows successful canonical settlement/archive and binding release."""
+    from execution_context import _execution_workspace_module
+    ew = _execution_workspace_module()
+    public = []
+    for outcome in outcomes:
+        entry = {key: value for key, value in outcome.items() if key != '_binding'}
+        binding = outcome.get('_binding')
+        if binding is None:
+            public.append(entry)
+            continue
+        ids = (Path(binding['runtime_root']), binding['workspace_id'], binding['execution_id'], binding['repository_id'])
+        try:
+            loaded = ew.load_state(*ids)
+            state = loaded['execution_workspace_state']
+            if state['owner'] != 'work-bundle' or state['kind'] != 'worktree':
+                entry['cleanup'] = {'status': 'retained', 'reason': 'execution-not-owned'}
+            elif state['cleanup_policy'] != 'after_integration':
+                entry['cleanup'] = {'status': 'retained', 'reason': 'manual-cleanup-policy'}
+            else:
+                ew.mark_terminal(*ids, lifecycle_status='integrated', evidence=evidence)
+                entry['cleanup'] = ew.cleanup_owned(*ids)
+        except ew.ExecutionWorkspaceError as error:
+            entry['cleanup'] = {'status': error.result.get('status', 'retained'), 'reason': error.code, **error.result}
+        public.append(entry)
+    return public
+
+
 def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
-    """Mechanically archive one exact accepted current plan and release bindings."""
+    """Integrate exact bound source, record canonical closure, and clean released owned resources."""
 
     from review_runtime import validate_final_workflow_chain, _reference
 
@@ -843,7 +957,12 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     from outlines import specification_association, settle_reviewed_stage, require_archive_allowed
     association = specification_association(anchors["workspace_root"], str(data.get("specification_id") or ""))
     if association is not None:
-        result = settle_reviewed_stage(args, association, review)
+        outcomes: list[dict[str, object]] = []
+        result = settle_reviewed_stage(args, association, review, before_release=lambda bindings, completed:
+            _integrate_plan_resources(anchors['workspace_root'], str(args.plan_id), data, bindings, completed, outcomes))
+        if outcomes:
+            result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], outcomes,
+                f"final-workflow-review:{args.final_review_id}")
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return
     if data.get("verdict") != "accept" or data.get("archive_ready") is not True:
@@ -865,14 +984,20 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         if head.returncode or dirty.returncode or head.stdout.strip() != baseline.get("head") or dirty.stdout:
             raise SystemExit(f"Finalization repository baseline is not exact and clean: {baseline.get('repository_id')}")
 
-    result = _archive_plan_bundle(args, plan_record, archive_specification=True, anchors=anchors)
+    outcomes: list[dict[str, object]] = []
+    result = _archive_plan_bundle(args, plan_record, archive_specification=True, anchors=anchors,
+        before_release=lambda bindings, completed: _integrate_plan_resources(
+            anchors['workspace_root'], str(args.plan_id), data, bindings, completed, outcomes))
+    if outcomes:
+        result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], outcomes,
+            f"final-workflow-review:{args.final_review_id}")
     result["final_review_id"] = str(args.final_review_id)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
 
 def _archive_plan_bundle(
     args: argparse.Namespace, plan_record: dict[str, object], *, archive_specification: bool,
-    anchors: dict[str, Path] | None = None,
+    anchors: dict[str, Path] | None = None, before_release=None,
 ) -> dict[str, object]:
     """Retain exact standalone members after the caller supplies closure scope."""
     from artifact_store import plan_descendants, transition_artifact
@@ -1001,6 +1126,8 @@ def _archive_plan_bundle(
             raise SystemExit(f"Finalization archive destination already exists: {destination}")
 
     completed_operations: list[dict[str, str]] = []
+    if before_release is not None:
+        before_release(bindings, completed_operations)
     released = _release_plan_bindings(
         workspace_root,
         str(args.plan_id),
