@@ -118,6 +118,8 @@ def resolve_branch_policy(
     """
     working = _normalize_branch(repository["default_branch"])
     extension = repository.get("branch_policy", {})
+    if not isinstance(extension, Mapping) or extension.get("schema_version") != 1:
+        extension = {}  # Historical descriptive metadata supplies no branch authority.
     release = extension.get("release_branch") or remote_default_branch
     if not release:
         release = "master" if working == "master" else "main"

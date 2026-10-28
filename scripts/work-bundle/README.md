@@ -92,6 +92,13 @@ Local-only release fallback is `main` unless `master` is established/selected.
 The shared guard includes conventional main/master/trunk, release namespaces/dashes,
 stable/support/maintenance and deployment branches, plus declared/supplied protection.
 
+Unversioned descriptive `branch_policy` mappings remain opaque metadata; they do
+not supply release or protection authority. A `schema_version`, `release_branch`
+or `protected_patterns` field selects strict current-policy validation. Policy
+adoption refuses before effects when it would overwrite nonempty descriptive
+metadata whose preservation has not been settled by its owner. Ordinary reads and
+orchestration writes do not require that adoption.
+
 `init-workspace` accepts repeated per-repository `--working-branch <id=branch>`,
 `--release-branch <id=branch>`, `--protected-pattern <id=pattern>`,
 `--remote-default-branch <id=branch>` and `--remote-protected-pattern <id=pattern>`.

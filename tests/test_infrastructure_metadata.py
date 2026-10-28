@@ -203,8 +203,32 @@ def test_branch_policy_extension_preserves_legacy_reads_and_unknown_metadata() -
 
 
 @pytest.mark.parametrize("policy", [
-    None,
     {},
+    {"baseline_commit": "a" * 40, "baseline_tag": "smart-brew-baseline-2026-10-12",
+     "development_branch": "dev/smart-brew", "initial_base_branch": "dev/dtm-rpg",
+     "initial_base_commit": "b" * 40, "initial_base_workspace": "DataWarehouse",
+     "merge_back_to_initial_base": False, "upstream": "origin/dev/smart-brew"},
+])
+def test_nonversioned_descriptive_branch_policy_remains_unknown_metadata(policy: dict) -> None:
+    infrastructure = load_infrastructure()
+    metadata = portable_metadata()
+    metadata["source_repositories"][0]["branch_policy"] = policy
+    validated = infrastructure.validate_infrastructure_document(metadata, family="workspace-project-metadata")
+    assert validated == metadata
+    retained = validated["source_repositories"][0]["branch_policy"]
+    assert retained is not policy
+    retained["new_unknown_field"] = "copy only"
+    assert "new_unknown_field" not in policy
+
+
+@pytest.mark.parametrize("policy", [
+    None,
+    [],
+    "descriptive text",
+    {"release_branch": "main"},
+    {"protected_patterns": []},
+    {"release_branch": "main", "protected_patterns": []},
+    {"schema_version": None},
     {"schema_version": 2, "release_branch": "main", "protected_patterns": []},
     {"schema_version": 1, "release_branch": "", "protected_patterns": []},
     {"schema_version": 1, "release_branch": "  ", "protected_patterns": []},
@@ -213,7 +237,7 @@ def test_branch_policy_extension_preserves_legacy_reads_and_unknown_metadata() -
     {"schema_version": 1, "release_branch": "main", "protected_patterns": [12]},
     {"schema_version": 1, "release_branch": "main", "protected_patterns": [], "working_branch": "wb"},
 ])
-def test_present_branch_policy_is_validated_by_the_extension_family(policy: object) -> None:
+def test_declared_or_attempted_branch_policy_is_validated_by_the_extension_family(policy: object) -> None:
     infrastructure = load_infrastructure()
     metadata = portable_metadata()
     metadata["source_repositories"][0]["branch_policy"] = policy

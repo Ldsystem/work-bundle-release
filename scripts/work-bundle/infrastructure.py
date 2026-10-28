@@ -332,9 +332,15 @@ def validate_infrastructure_document(
             member_names: set[str] = set()
             for repository in repositories:
                 if "branch_policy" in repository:
-                    validate_infrastructure_document(
-                        repository["branch_policy"], family="repository-branch-policy", toolkit_root=toolkit_root
-                    )
+                    policy = repository["branch_policy"]
+                    # v4 admits unknown descriptive metadata. Only a declared or
+                    # attempted current policy belongs to the strict extension.
+                    if not isinstance(policy, Mapping) or any(
+                        key in policy for key in ("schema_version", "release_branch", "protected_patterns")
+                    ):
+                        validate_infrastructure_document(
+                            policy, family="repository-branch-policy", toolkit_root=toolkit_root
+                        )
                 binding = repository.get("workspace_binding", {})
                 binding_type = binding.get("type") if isinstance(binding, Mapping) else None
                 if binding_type == "root":

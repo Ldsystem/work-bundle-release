@@ -454,6 +454,39 @@ def test_selected_policy_adoption_preserves_release_other_members_and_unknown_da
     assert binding['repositories']['execution-flow'] == previous_binding['repositories']['execution-flow']
 
 
+def test_legacy_descriptive_policy_is_readable_but_adoption_preserves_provenance(multi):
+    config, workspace, _ = multi
+    metadata = workspace / '.work-bundle/project.yaml'
+    document = yaml.safe_load(metadata.read_text())
+    selected = document['source_repositories'][0]
+    source = workspace / selected['workspace_binding']['name']
+    args = ('set-repository-branch-policy', str(workspace), '--repository-id', selected['id'],
+            '--working-branch', 'new-working', '--release-branch', 'main')
+    preview = run_wb(config, *args, '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    proposal = json.loads(preview.stdout)['proposal_id']
+    selected['branch_policy'] = {
+        'baseline_commit': 'a' * 40, 'baseline_tag': 'smart-brew-baseline-2026-10-12',
+        'development_branch': 'dev/smart-brew', 'initial_base_branch': 'dev/dtm-rpg',
+        'initial_base_commit': 'b' * 40, 'initial_base_workspace': 'DataWarehouse',
+        'merge_back_to_initial_base': False, 'upstream': 'origin/dev/smart-brew',
+    }
+    metadata.write_text(yaml.safe_dump(document, sort_keys=False))
+    registry = config / 'registry/projects.yaml'
+    common = Path(git(source, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    def observation():
+        return (metadata.read_bytes(), registry.read_bytes(), git(source, 'show-ref'),
+                git(source, 'symbolic-ref', 'HEAD'), (common / 'config').read_bytes())
+    before = observation()
+    readable = run_wb(config, 'doctor-workspace', str(workspace))
+    assert readable.returncode == 0, readable.stdout + readable.stderr
+    for action in (('--dry-run',), ('--accepted-proposal-id', proposal, '--apply')):
+        refused = run_wb(config, *args, *action)
+        assert refused.returncode == 1, refused.stdout + refused.stderr
+        assert json.loads(refused.stdout)['failure_code'] == 'WB_CONTROL_PLANE_LEGACY_BRANCH_POLICY_PRESERVATION_REQUIRED'
+        assert observation() == before
+
+
 def test_policy_adoption_refuses_dirty_and_stale_without_effects(multi):
     config, workspace, _ = multi
     metadata = workspace / '.work-bundle/project.yaml'

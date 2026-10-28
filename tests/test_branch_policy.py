@@ -135,3 +135,15 @@ def test_read_only_resolution_retains_existing_working_choice_and_release_preced
                       "protected_patterns": repository.get("branch_policy", {}).get("protected_patterns", [])}
     result["protected_patterns"].append("new")
     assert "new" not in repository.get("branch_policy", {}).get("protected_patterns", [])
+
+
+@pytest.mark.parametrize("remote,expected_release", [(None, "main"), ("upstream", "upstream")])
+def test_resolution_does_not_consume_nonversioned_descriptive_policy(remote, expected_release) -> None:
+    legacy = {"baseline_commit": "a" * 40, "development_branch": "historical-work",
+              "release_branch": "historical-release", "protected_patterns": ["*"]}
+    repository = {"default_branch": "wb", "branch_policy": legacy}
+    assert policy.resolve_branch_policy(repository, remote_default_branch=remote) == {
+        "working_branch": "wb", "release_branch": expected_release, "protected_patterns": [],
+    }
+    assert repository["branch_policy"] is legacy
+    assert legacy["protected_patterns"] == ["*"]

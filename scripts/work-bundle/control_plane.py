@@ -3235,6 +3235,11 @@ def _selected_policy_proposal(workspace_root: Path, parsed) -> tuple[dict, dict,
     selected = next((item for item in repositories if item['id'] == parsed.repository_id), None)
     if selected is None or selected['workspace_binding_type'] != 'member':
         raise ControlPlaneError('WB_CONTROL_PLANE_REPOSITORY_MISSING')
+    legacy_policy = selected.get('branch_policy')
+    if legacy_policy and 'schema_version' not in legacy_policy:
+        # The strict replacement has no slot for historical descriptive data.
+        raise ControlPlaneError('WB_CONTROL_PLANE_LEGACY_BRANCH_POLICY_PRESERVATION_REQUIRED',
+                                {'repository_id': parsed.repository_id})
     bindings = _registry_bindings()
     binding = bindings.get(_workspace_id(text))
     if binding is not None and (not binding.get('workspace_root') or Path(str(binding['workspace_root'])).resolve() != workspace_root):
