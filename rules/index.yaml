@@ -337,3 +337,11 @@ rules:
     enforcement: must
     load: conditional
     requires: []
+  - id: workspace-owner-coordination
+    path: workspace-owner-coordination.md
+    applies_when:
+      - an agent coordinates independently owned repositories or projects in a shared workspace
+      - a workspace controller inspects another owner's progress or considers requesting reports or approval of its continuation
+    enforcement: must
+    load: conditional
+    requires: []

@@ -36,7 +36,9 @@ Disposable task briefs compile accepted full-task authority for execution. Light
 
 ## Execution and executor results
 
-Use the native worktree/navigation procedure in `skills/orch-execute-plan/SKILL.md` for both full and lightweight execution. Supported authorized source baseline preparation and carried graph context are separate from the bound execution checkout and its complete current Git/source frontier. Exact provenance admits configured external runtime roots; local indexing remains controller-selected, and existing owned-worktree policy governs cleanup.
+Choose admission from actual task writes and effects, not the full/lightweight label. Workspace-artifact tasks can compile without source execution selectors and use the ordinary result/acceptance writers; source and mixed tasks retain applicable repository, Git and isolation safeguards. The execution skill describes the existing artifact candidate route and external-effect boundaries. Apply `workspace-owner-coordination` when working with independent repository owners; caller-owned workers still return their allocated results.
+
+For source execution, use the native worktree/navigation procedure in `skills/orch-execute-plan/SKILL.md` on either path. Supported authorized source baseline preparation and carried graph context are separate from the bound execution checkout and its complete current Git/source frontier. Exact provenance admits configured external runtime roots; local indexing remains controller-selected, and existing owned-worktree policy governs cleanup.
 
 The controller states the actual execution checkout in existing context before dispatch. A permanent member worktree is not feature isolation: `required` uses a separate checkout/branch; `preferred` permits justified reuse. Sequential tasks may share that environment; concurrent writers isolate or serialize. Preparation does not rebind task packets, and no extra isolation artifact or acceptance step is needed.
 

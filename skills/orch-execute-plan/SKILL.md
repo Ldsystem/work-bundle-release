@@ -7,6 +7,14 @@ description: Execute verified WorkBundle tasks within accepted scope and return 
 
 Consume the bound task, compiled Truth Basis, accepted dependencies, allocated rules, and applicable methodology. Workers do not retrieve durable knowledge or reconstruct controller history.
 
+## Match admission to actual effects
+
+Source-repository preflight and applicable Git execution binding serve actual source work. A full plan may also contain workspace-artifact tasks without a source write owner. For those tasks, use `build-task-brief --workspace-root <workspace> --task <canonical-task>` without `--workspace-id`, `--execution-id`, `--repository-id` or `--execution-runtime-root`; those optional selectors create a source execution binding. Keep the canonical task scope, prerequisites, factual result writers, required advice and controller acceptance. An absent source binding is not missing permission, and does not supply permission either.
+
+For exact artifact review, the existing worktree candidate can freeze declared files under a real control-plane Git checkout: use that checkout as `--source-root`, its actual HEAD as `--base-commit`, and `--changed-path` values relative to it. Ignored runtime files can be included. This identifies file bytes, not source execution or external-runtime proof; never invent a repository, baseline or binding to fit the route.
+
+Mixed source/artifact tasks retain source safeguards. External processes, services and guest writes retain their exact task-specific authorization, ownership and cleanup boundaries. A source-preflight refusal is not a general prohibition on artifact work; resolve its applicability against the actual task rather than bypassing a required source check.
+
 ## Execution
 
 1. Confirm task/repository bindings, baseline, authorized writes/effects, and essential checks from existing validation/completion criteria.
@@ -18,7 +26,7 @@ Apply `orch-artifact-authoring`: never directly edit canonical YAML/Markdown, in
 
 ## Worktree and navigation context
 
-Before dispatch, consume the existing `execution_workspace` policy and name the actual checkout/branch, source/base, ownership, hydration and cleanup in the existing task context (or lightweight plan). A permanent source member may itself be a Git worktree; that is not feature isolation. `required` needs a distinct execution checkout and branch; `preferred` allows a justified existing checkout; `existing` deliberately reuses it. Sequential tasks may share one environment; concurrent source writers isolate or serialize. No new selection form, per-task worktree or repeated discovery is needed. Worktrees do not isolate databases, ports or services; assess those effects only when relevant.
+For source execution, consume the existing `execution_workspace` policy before dispatch and name the actual checkout/branch, source/base, ownership, hydration and cleanup in the existing task context (or lightweight plan). A permanent source member may itself be a Git worktree; that is not feature isolation. `required` needs a distinct execution checkout and branch; `preferred` allows a justified existing checkout; `existing` deliberately reuses it. Sequential tasks may share one environment; concurrent source writers isolate or serialize. No new selection form, per-task worktree or repeated discovery is needed. Worktrees do not isolate databases, ports or services; assess those effects only when relevant.
 
 Before choosing isolation, collect relevant baseline graph context through `wb.py prepare-codegraph --project-root <source-root>` and a bounded query. The maintained distribution/version/language/runtime profile is `references/codegraph-compatibility-v1.yaml`; use native preparation, not CLI `init`, database copies or table duplication. Unsupported/unverified/unavailable/denied preparation reports a concrete bounded fallback.
 

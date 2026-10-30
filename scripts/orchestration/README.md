@@ -13,6 +13,7 @@ python3 scripts/orch.py write-spec --title "<title>" --purpose "<purpose>" --com
 python3 scripts/orch.py write-outline --id outline-example --title "<title>" --purpose "<purpose>" --content-file <file>
 python3 scripts/orch.py write-plan --source-spec-id spec-example --title "<title>" --purpose "<purpose>" --component "<component>" --content-file <file>
 python3 scripts/orch.py write-executor-result --id <result-id> --plan-id <plan-id> --task-id <task-id> --content-file <file>
+python3 scripts/orch.py build-task-brief --workspace-root <workspace> --task <canonical-task-path>
 python3 scripts/orch.py write-implementation-review --id <review-id> --plan-id <plan-id> --task-id <task-id> --source-root <repository> --content-file <file>
 python3 scripts/orch.py write-final-workflow-review --id <final-id> --plan-id <plan-id> --content-file <file>
 python3 scripts/orch.py build-implementation-review-candidate --source-root <repository> --kind commit --candidate-commit <40-character-commit> --changed-path <path>
@@ -33,6 +34,8 @@ python3 scripts/orch.py migrate-task-plans --all-registered --apply --input-file
 ```
 
 Orchestration artifacts resolve from the containing `workspace_root`, including when invoked inside a nested member. Repository inspection, tests, preflight, commits, and CodeGraph remain scoped to each selected member `project_root`. Execution consumes carried specification, plan, and task context and never reads `.work-bundle/knowledge/` or credential values directly.
+
+The brief example also supports workspace-artifact tasks without source mutation: omit the source execution selectors rather than inventing a source binding. `repository-preflight --task-file` resolves source-member targets, not general artifact/effect permission. For an artifact candidate, use the existing real control-plane Git checkout as `--source-root`, its actual HEAD as worktree `--base-commit` and exact paths relative to that checkout. Source/mixed work retains source safeguards; external effects require their own current task authority. See `skills/orch-execute-plan/SKILL.md`.
 
 Pass `--config-root <directory>` before or after the subcommand to select an alternate WorkBundle configuration and project registry, for example `orch.py --config-root <directory> --workspace-root <workspace> list-agendas`. Workspace/member resolution and sprint policy/history use that same selector; omission keeps the existing `~/.work-bundle` default. Clients do not need to rewrite `HOME` or access runtime stores directly.
 
