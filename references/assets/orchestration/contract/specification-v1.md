@@ -208,7 +208,7 @@ Every open question must include:
 | Required resolution | yes |
 | Advised options | yes |
 
-Candidate, background, blocked, draft, proposed, stale, opposing, or otherwise non-authority durable knowledge must not become requirement text. When material, record it as rationale, traceability, conflict evidence, or open-question input. Related active defects that affect the specification scope are blocking open questions unless the user or accepted evidence resolves them. Non-authority or opposing evidence is blocking only when the unresolved decision affects implementation or review safety.
+Candidate, background, blocked, draft, proposed, stale, opposing, or otherwise non-authority durable knowledge must not become accepted requirement text without resolution. Record material evidence as rationale, traceability, conflict evidence or Open Questions. Assess related active defects against actual scope and accepted decisions; their registry status alone does not establish a blocker. Block only dependent work whose unresolved decision affects correctness, scope, interface, safety or capable qualification; continue independent settled work.
 
 ## 12. Knowledge Base Update
 

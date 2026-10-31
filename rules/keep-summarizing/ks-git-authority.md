@@ -1,52 +1,35 @@
 ---
 id: ks-git-authority
 applies_when:
-  - git operation is requested inside the selected durable knowledge repo
-  - keep-summarizing git authority is evaluated for a migration or maintenance task
+  - a Git operation concerns managed knowledge content or its projections, including in a shared control-plane repository
+  - knowledge migration or maintenance evaluates repository scope and Git effect authorization
 enforcement: must
 load: conditional
 requires: []
 ---
 
-# Keep-Summarizing Git Authority
+# Knowledge Git Scope
 
 ## Purpose
 
-Define the Git boundary for keep-summarizing work. Git authority is limited to the selected durable knowledge repo and only for normal maintenance operations; it does not extend to orchestration artifacts, source repositories, or destructive history changes.
+Keep knowledge-related Git effects inside their authorized content scope, including when knowledge shares the control-plane repository.
 
 ## Must
 
-- scope keep-summarizing Git authority to the selected durable knowledge repo only
-- allow only normal Git operations by default:
-  - `status`
-  - `diff`
-  - `log`
-  - `add`
-  - `commit`
-  - `branch`
-  - `tag`
-  - `restore`
-- treat explicitly selected legacy roots as migration or read-only compatibility sources unless the user explicitly expands authority
-- require explicit user approval before protected operations:
-  - `reset --hard`
-  - `force-push`
-  - branch deletion
-  - deleting durable Markdown
+- Resolve the repository containing the selected managed knowledge root and inspect the relevant status, diff and history before an authorized Git write.
+- Stage and commit only the accepted knowledge changes and their intended projections. Preserve unrelated staged or working changes, including orchestration files in the same repository.
+- Apply user authorization and repository policy to each effect. Approved scoped finalization includes its local commits under rule-work-bundle-repository-boundary; ordinary knowledge use grants no additional Git permission.
+- Treat selected legacy roots as read-only/migration inputs unless their exact write scope is authorized.
 
 ## Must Not
 
-- apply keep-summarizing Git authority to source repositories
-- apply keep-summarizing Git authority to `.work-bundle/orchestration/` or other non-knowledge repos by default
-- treat destructive history or durable-content deletion as normal Git authority
-- infer broader Git permission from read-only migration access to a legacy knowledge root
+- Infer branch, tag, restore, publication, history-rewrite or deletion authority from a command allowlist or knowledge access.
+- Alter source repositories, unrelated control-plane content or durable history under knowledge-only authority.
 
 ## Validation
 
-- the repository boundary is the selected durable knowledge repo and not a source repo or orchestration tree
-- requested Git commands stay within the default allowed operation list unless the user explicitly approves a protected operation
-- legacy migration roots are not used to justify broader Git authority
-- destructive or durable-delete operations are blocked until approval is explicit
+Check the actual repository, selected paths, requested Git effects and applicable authorization; command names alone establish none of them.
 
 ## On Violation
 
-Stop the Git operation, report whether the problem is out-of-scope repository access or a protected command, and wait for explicit approval or switch back to allowed knowledge-repo operations before continuing.
+Stop the unauthorized Git effect, preserve existing work and continue only within the resolved scope.

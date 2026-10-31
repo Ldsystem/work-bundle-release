@@ -8,28 +8,27 @@ load: conditional
 requires: []
 ---
 
-# Keep-Summarizing Open Question Policy
+# Legacy Knowledge Watchpoints
 
 ## Purpose
 
-Preserve the meaning and read/selected-transfer boundary of legacy knowledge watchpoints. Current pending work is captured as optional orchestration agendas.
+Preserve supported historical reads and selected transfer while current planning remains orchestration-owned.
 
 ## Must
 
-- Read unconverted `open-questions/` records as watch context, not facts, runtime rules or executable authority.
-- Preserve source IDs/content/dates/state/context/note links through an explicitly selected native orchestration transfer; keep unselected records unchanged.
-- Route new authorized tracking intent and post-transfer planning updates to the agenda owner. Questions raised during reasoning remain response content unless tracking was requested.
+- Treat unconverted open-questions/ records as watch context, never facts, rules or execution authority.
+- Use the native selected orchestration transfer only when requested; preserve source identities, content, dates, state, context and note links, leaving unselected records unchanged.
+- Route new authorized tracking and post-transfer updates to the agenda owner. Ordinary reasoning questions remain response content unless tracking was requested.
 
 ## Must Not
 
 - Create, update or resolve knowledge watchpoints through ordinary knowledge writers.
-- Treat a trigger match as resolution intent, silently convert watch context into durable knowledge, or require unrelated live migration before ordinary work.
+- Treat a match as resolution intent or impose unrelated migration before ordinary work.
 
 ## Validation
 
-- Historical reads remain available; selected transfer preserves identity/data and reports canonical/projection outcomes separately.
-- New planning is routed to orchestration and never inherits knowledge leaf or structural-value requirements.
+Confirm the historical-read or selected-transfer role, exact effects and independent canonical/projection outcomes.
 
 ## On Violation
 
-Stop the affected unsupported write or authority inference; use the existing legacy reader or explicitly selected transfer, preserving unrelated work.
+Stop the unsupported write or authority inference and use the supported reader or selected transfer.

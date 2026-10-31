@@ -1,35 +1,35 @@
 ---
 id: orch-handoff-required
 applies_when:
-  - a task, phase, or plan execution completes or is blocked
+  - a full orchestration task execution completes or is blocked
   - an executor result is created after orchestration or execution work
 enforcement: must
 load: conditional
 requires: []
 ---
 
-# Executor Result Required
+# Factual Executor Results
 
 ## Purpose
 
-Require one canonical factual executor result for safe continuation without granting it product-review or acceptance authority.
+Provide full-task continuation evidence without making a result a product verdict.
 
 ## Must
 
-- Create one canonical `executor-result-v2` after task execution through `scripts/orch.py write-executor-result` under `orch-artifact-authoring`, including factual scope, changed paths, focused observations, blockers, task fit, repository/CodeGraph facts, delegation, and knowledge disposition.
-- Validate identity, bindings, schema, canonical path, and transition before mutation; create or repair the active result at the same canonical identity, while transitioned results remain immutable. After the write perform only lightweight integrity and index checks.
-- Keep executor reporting separate from independent product judgment and controller finalization.
-- Treat an invalid result as blocking only continuation that requires it. Permit direct product review when exact specification/plan, frozen implementation identity, and focused observations are independently available.
+- After full task execution, use the current canonical executor-result writer for factual scope, changed paths, capable observations, blockers, task fit, repository/CodeGraph and delegation facts, and task-local knowledge disposition.
+- Follow orch-artifact-authoring for necessary pre-write checks and in-place active repair. Transitioned records remain historical; post-write checks establish only effects and projection integrity.
+- Keep independent review and controller acceptance separate. An invalid result blocks only continuation requiring it; exact available authority, frozen product and capable observations can still support direct review.
+- Keep direct/lightweight work with its existing completion form. A lightweight stage uses its retained task-plan and supplied outline settlement, not a full executor-result family.
 
 ## Must Not
 
-- Do not infer executor-result identity or lifecycle state from filenames; use the maintained catalog, schema, and canonical location.
-- Do not put verdicts, acceptance, repair advice, final-audit conclusions, or knowledge-write authorization in executor results.
+- Infer result identity/lifecycle from names or add acceptance, repair verdicts or durable-write authorization to factual results.
+- Require a full executor result merely because a direct/lightweight task or phase ended.
 
 ## Validation
 
-- Confirm the canonical artifact and bindings, factual closed content, in-place active repair, and truthful partial-effect reporting.
+Check the applicable execution form, factual content and required canonical binding without inventing another completion record.
 
 ## On Violation
 
-- Stop the result write or dependent continuation, report the failed structural condition, and retry only with a corrected canonical executor result.
+Correct the affected result or completion routing; stop only the unsupported write or dependent continuation.

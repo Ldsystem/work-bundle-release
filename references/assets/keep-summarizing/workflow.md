@@ -139,31 +139,7 @@ In the workspace container, reusable workspace utilities live under singular `<w
 
 ## Structural-Value Test
 
-This test is a hard gate. If a candidate point does not pass, do not persist it as durable knowledge.
-
-Save a point only when at least one is true:
-
-- It changes a stable design.
-- It clarifies a reusable process flow.
-- It clarifies a reusable data flow.
-- It clarifies architecture, module boundaries, or deployment shape.
-- It defines a code-structure convention.
-- It records an important decision or rejected option.
-- It captures a reusable pattern.
-- It affects future implementation choices.
-
-Do not save:
-
-- one-off bugs
-- temporary errors
-- raw implementation logs
-- exploratory thoughts with no durable conclusion
-- guesses, wishes, or weak proposals as accepted knowledge
-- pending decisions, ideas and todos; authorized tracking uses orchestration agendas
-- credentials, tokens, personal data, or private keys
-- raw chat transcripts
-
-Before writing any note, record the passing reason in the agent response or note draft. If the reason is unclear, stop and ask.
+Apply `ks-structural-value` to determine future decision value before persistence. Curate the atomic conclusion with appropriate evidence and status; transient material can be omitted without interrupting the user. Use the existing completion disposition, without a separate per-note proof inventory. Requested pending-work tracking belongs to orchestration agendas.
 
 ## Mandatory Persistence Gate
 
@@ -204,7 +180,7 @@ When the same durable fact appears in multiple notes:
 - update or propose deprecating duplicate full-body notes;
 - keep only a short cross-perspective stub when a secondary perspective needs discoverability;
 - make the stub link to the canonical note and avoid restating the full rule;
-- ask before changing or deprecating conflicting `current` notes.
+- resolve material conflicts against accepted decisions before changing current notes; ask only when that authority remains unresolved, not again for approved scoped reconciliation.
 
 Implementation and interface notes may describe code boundaries, API shape, module ownership, integration contracts, or file locations. They must not be the only home for stable domain rules, business semantics, validation rules, lifecycle rules, source-of-truth rules, or process/data-flow rules. Extract those rules into the matching domain, workflow, data, validation, or source-of-truth perspective note, then link back from the implementation-shaped note.
 
@@ -220,18 +196,7 @@ Context packs are temporary scaffolding for agent startup, not canonical project
 
 ## Breakdown And Extraction Closure
 
-For `ks-breakdown-design` and `ks-extract-valuable-points`, persistence is the default end state, not an optional follow-up.
-
-Hard rule:
-
-- Do not end the current conversation with approved durable points only in the chat.
-- Persist each approved durable point as an atomic note or update under `notes/<lifecycle-stage>/<leaf-perspective>/`.
-- Persist unsettled but potentially important points as `draft` when they pass the structural-value test and no stronger status is justified.
-- Rebuild indexes before reporting completion.
-- If required direction is missing, stop immediately with `Waiting for your direction` and ask the minimum blocking questions.
-- If the active environment cannot ask blocking questions mid-work, persist all safe points first, save uncertain candidates as `draft`, rebuild indexes, then ask remaining questions in the final response.
-
-This closure rule does not override safety gates: never persist secrets, raw chat logs, personal data, broad-perspective notes, root-level Markdown, or conflicting replacements of `current` notes without explicit direction.
+Honor the requested result: candidate extraction, plan-only or draft output does not authorize persistence. When the user requests saving or an approved scoped workflow follow-up supplies write intent, resolve value, ownership, evidence, status and sensitivity before using the native note writer. Persist the settled authorized points and report actual canonical/projection outcomes. Keep unresolved candidates in the response unless their draft persistence was requested. A missing user decision stops only its dependent effect; inability to ask is not permission to save uncertain content.
 
 ## Pending work and legacy watch context
 
@@ -307,45 +272,13 @@ For retrieval work, use `ks-what-is-helpful`:
 
 For ambiguous work:
 
-- if the user asks to persist and discover at the same time, perform discovery first, then ask before writing unless the write target and status are explicit
+- if the user asks to persist and discover together, discover first and resolve the target and status within existing authority; ask only for a material decision that remains unresolved, not to confirm an already approved scoped write
 - if the user asks for a human-facing artifact, redirect to `orch-create-document`
 - if the user asks to summarize raw conversation, extract durable points only and discard raw transcript shape
 
 ## Mode Controls
 
-The user can pause or exit keep-summarizing.
-
-Pause commands:
-
-```text
-pause keep-summarizing
-do not persist knowledge for now
-draft only
-```
-
-Pause behavior:
-
-- stop writing durable notes
-- continue normal work
-- optionally keep temporary notes outside durable knowledge only if requested
-- resume when the user says `resume keep-summarizing` or explicitly asks to persist knowledge
-
-Exit commands:
-
-```text
-stop keep-summarizing
-exit keep-summarizing
-normal mode
-do not persist knowledge for this conversation
-```
-
-Exit behavior:
-
-- stop applying keep-summarizing for the current conversation
-- do not write notes, indexes, or Git commits through `keep-summarizing`
-- continue as a normal agent unless the user reactivates the skill
-
-When pausing or exiting, acknowledge the new mode clearly.
+Apply `ks-off-switches` to the meaning and scope of the user's restriction, including draft-only or paused/stopped persistence. Acknowledge it briefly, stop its restricted effects and continue permitted work. Later clear authorization can re-enable that effect; no exact command phrase or separate mode record is required.
 
 ## Note Metadata
 
@@ -426,50 +359,11 @@ Rules:
 
 ## Waiting For Direction
 
-When the agent returns a plan, draft, open questions, or unresolved choices instead of applying changes, it must clearly state that it is waiting.
-
-Use this pattern:
-
-```text
-Waiting for your direction.
-
-Choose one:
-1. <concrete action>
-2. <concrete action>
-3. <concrete action>
-
-Recommended: <option>, because <short reason>.
-```
-
-The agent should not assume the user knows whether the next step is to initialize a repo, answer open questions, approve persistence, or request an implementation plan.
+State that work is waiting only when a necessary decision or authorization is actually missing. Name the affected action and concrete unresolved choice, with useful options. A draft, plan, mechanical request correction or already approved workflow follow-up does not by itself require another permission question. Continue independent authorized work.
 
 ## Git Scope
 
-The skill can use normal Git commands without additional permission only inside the selected durable knowledge repo. Explicitly selected legacy roots are migration/read-only compatibility sources and do not extend Git authority to `.work-bundle/orchestration/` or source repositories.
-
-Allowed by default:
-
-```text
-status
-diff
-log
-add
-commit
-branch
-tag
-restore
-```
-
-Protected operations require explicit user approval:
-
-```text
-reset --hard
-force-push
-branch deletion
-deleting durable Markdown
-```
-
-Never run Git commands in source repositories under keep-summarizing authority. Source repository Git work requires normal agent permissions outside this skill.
+Apply `ks-git-authority` to the repository containing the selected knowledge root and the actual requested effects. Knowledge may share the control-plane repository; keep knowledge-only staging and commits scoped to accepted knowledge paths and intended projections. User-authorized scoped finalization includes its local commits under the repository-boundary rule. Knowledge access or a command name does not authorize unrelated source/control-plane changes, publication, restore, branch/tag operations, history rewriting or deletion. Explicitly selected legacy roots retain their read-only/migration scope.
 
 ## Security
 

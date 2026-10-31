@@ -9,32 +9,31 @@ load: conditional
 requires: []
 ---
 
-# Orchestration Platform Boundary
+# Orchestration Authority and Roles
 
 ## Purpose
 
-Keep every current orchestration artifact in its canonical role and keep structural mechanics separate from semantic judgment.
+Keep scope and acceptance with the controller, independent advice with reviewers and deterministic mechanics with scripts.
 
 ## Must
 
-- Keep outlines, ordinary specifications, lightweight task-plans, full plans, tasks, executor results, implementation reviews, accepted task results, and final workflow reviews in their catalog-owned roles under `.work-bundle/orchestration/`.
-- Keep durable knowledge under `.work-bundle/knowledge/` and delegate approved writes to `ks-*` owners.
-- Treat each canonical artifact as authority only for its declared role and indexes as disposable projections.
-- Resolve grouping and navigation from exact schema-valid canonical relationships and lifecycle location. Report unresolved actual associations; unrelated malformed or substring-matching candidates acquire no authority and do not block ordinary work. No GUI ledger, newest-file heuristic or whole-outline freshness identity controls concrete execution.
-- For full execution, use executor results for facts, implementation reviews for independent advisory findings, accepted task results for controller/orchestrator acceptance and dependency continuation, and final workflow reviews for the controller/orchestrator's compact closure decision after considering final-audit advice. A v2 lightweight stage uses direct product advice and its supplied inline outline settlement; it imports none of those full records. Its canonical task-plan retains the actual execution account and compact outcome without competing with inline stage acceptance; runtime projections/caches remain disposable.
-- Keep the controller/orchestrator authoritative for scope, delegation, repair routing, continuation, acceptance, re-entry, and any explicitly user-authorized delivery action. A reviewer reports advice to that owner and does not direct workers, expand scope, deliver changes, or issue the controlling decision.
-- Have the controller carry accepted task obligations, repository ownership, safety constraints, and validation into task-bound worker packets. Workers execute that scope and return task-local evidence; a worker packet does not confer controller authority or require historical authority reconstruction.
-- The controller assesses reviewer findings against the accepted product obligations and records its own qualification, repair, or continuation decision.
-- Validate structural mechanics before mutation and keep post-write checks lightweight.
+- Use each canonical artifact only for its declared role under orchestration/. Knowledge belongs to its knowledge owner; indexes and disposable runtime/history are projections, not verdict authority.
+- The controller owns scope, delegation, repair routing, continuation, qualification/acceptance, re-entry and authorized delivery. Reviewers advise that owner; findings are assessed against user purpose and current obligations.
+- Carry accepted task obligations, ownership, safety constraints and validation into bounded worker packets. Workers execute that scope and return facts without acquiring controller authority or reconstructing historical authority.
+- In full execution, distinguish factual executor results, advisory implementation reviews, controller accepted results and compact final workflow decisions. Lightweight stages use direct product advice and supplied inline settlement with their retained plan; add no shadow full records.
+- Resolve associations through exact canonical relationships and lifecycle locations. Unrelated malformed/search-matching candidates do not acquire authority or block ordinary work.
+- Follow orch-artifact-authoring for mechanics and orch-review-completion for review/closure. Apply necessary constraints before mutation; keep post-write observations lightweight.
 
 ## Must Not
 
-- Do not merge artifact roles, reconstruct authority from history, create compatibility sidecars, let structural helpers decide correctness or acceptance, treat reviewer advice as an automatic acceptance/rejection command, or act on reviewer-proposed scope expansion without controller/orchestrator assessment and any required user decision.
+- Let reviewers direct workers, expand scope or issue the controlling acceptance/delivery decision.
+- Let scripts, schemas, indexes, receipts or evidence volume decide meaning or correctness.
+- Reconstruct authority from historical coincidence, merge artifact roles or add compatibility/GUI ledgers as authority.
 
 ## Validation
 
-- Confirm each artifact is schema-owned, canonically located, correctly bound, and consumed only for its stated role; confirm reviewer advice returns to the controller/orchestrator for an explicit scope, repair, continuation, or acceptance decision.
+Check actual role ownership, exact scope/relationships and controller assessment of advice.
 
 ## On Violation
 
-- Stop the affected write or consumption, route it to the canonical artifact owner, and correct the role, binding, or location before continuing.
+Stop the affected unauthorized effect or authority inference and correct its owning boundary; preserve unrelated accepted work.

@@ -37,7 +37,7 @@ Apply loaded Runtime Rules:
 - Sensitivity and metadata: follow `ks-sensitivity-filter`
 - Persistence gates: follow `ks-persistence-gate`
 - Off-switches: follow `ks-off-switches`
-- Git allowlist: follow `ks-git-authority`
+- Git repository, path scope and effect authorization: follow `ks-git-authority`
 
 Reader-facing documents: redirect to `orch-create-document` and inherit source sensitivity there.
 
@@ -76,9 +76,9 @@ When registry data is used:
 | Knowledge root | Selected project resolves to `.work-bundle/knowledge/` or an explicitly selected external legacy root for migration/read-only intake | Selected root is invalid or unresolved |
 | Target path scope | Target path is inside the selected knowledge repo | Target is under `.work-bundle/orchestration/` or outside the selected knowledge repo |
 | Note path | Current authoring targets a true leaf in the effective workspace catalog under `notes/<full-leaf-path>/`; permitted unrelated historical updates retain existing fields | Wrong path, branch, missing current leaf, or invalid bound catalog |
-| Open-question path | Current authoring targets a true leaf in the effective workspace catalog under `open-questions/<full-leaf-path>/`; existing historical update roles remain supported | Wrong path, branch, missing current leaf, or invalid bound catalog |
+| Legacy watchpoints | Existing records retain supported read/explicitly selected native-transfer roles | Ordinary knowledge-watchpoint creation, update or resolution |
 | Knowledge root write | — | Write would create Markdown at the knowledge root |
-| Git scope | Git command is allowlisted per `ks-git-authority` in the selected knowledge repo | Git requested outside the selected knowledge repo |
+| Git scope | The actual repository, selected knowledge paths and requested effect are authorized under `ks-git-authority` | Unrelated paths or an unauthorized effect, including in a shared control-plane repository |
 | Note metadata | Note has `visibility` and `sensitivity` per `ks-sensitivity-filter` | Missing or invalid metadata |
 | Sensitivity/content | Passes `ks-sensitivity-filter` | Excluded material would be persisted |
 | Persistence gates | Passes `ks-persistence-gate` | Gate blocks the operation |

@@ -7,43 +7,27 @@ load: conditional
 requires: []
 ---
 
-# Ks Sensitivity Filter
+# Curated Knowledge Sensitivity
 
 ## Purpose
 
-- Define the authoritative sensitivity exclusion filter for keep-summarizing inspection and persistence work.
-- Ensure durable knowledge keeps reusable structure while excluding secrets, private data, raw transcripts, and temporary output.
+Retain reusable conclusions without exposing sensitive material or persisting transient raw output.
 
 ## Must
 
-- Screen source content and write targets against this exclusion list before any durable write:
-  - credentials
-  - tokens
-  - secrets
-  - private keys
-  - personal data
-  - raw chat transcripts
-  - raw chat logs
-  - temporary command output
-  - raw implementation logs
-  - one-off debugging details
-- Replace sensitive material with a redacted structural explanation when the durable rule or pattern still matters.
-- Treat this rule as the authoritative sensitivity list for keep-summarizing persistence decisions.
+- Exclude credential values, tokens, secrets, private keys and personal data from knowledge content and projections. Apply rule-work-bundle-security-exclusion to credential-bearing operations.
+- Curate the durable conclusion instead of raw chats/transcripts, command or implementation logs and one-off debugging details.
+- Use a redacted structural explanation when it preserves useful meaning safely; respect required visibility, sensitivity and embedding exclusions.
 
 ## Must Not
 
-- Do not persist excluded material into notes, open questions, context packs, or indexes.
-- Do not quote raw transcript content as durable knowledge.
-- Do not store secrets or personal data in place of a reusable structural conclusion.
-- Do not treat temporary output or one-off debugging detail as durable evidence.
+- Read a protected credential store through agent-visible tools or copy excluded material into notes, packs or indexes.
+- Treat raw output as durable knowledge or embed restricted content because a general index operation is authorized.
 
 ## Validation
 
-- Confirm the inspected content was checked against every exclusion in this rule before any write.
-- Confirm the persisted content contains only the reusable conclusion, not the raw sensitive source.
-- If it is unclear whether content includes secrets, personal data, or temporary raw output, stop and ask before writing.
+Check the proposed content and exposure against the actual privacy and curation boundaries.
 
 ## On Violation
 
-- Stop the write or inspection-to-write transition.
-- Report the excluded content type, remove or redact it, and resume only after the durable output is sensitivity-safe.
+Omit or redact unsafe material before the write. Ask only when a necessary decision cannot be resolved safely; continue authorized non-persistence work.

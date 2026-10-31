@@ -232,13 +232,13 @@
     {
       "id": 39,
       "prompt": "Create a WorkBundle implementation specification for a scope that matches active defect registry entries.",
-      "expected_output": "Selects create-specification, inspects the WorkBundle defect registry without browsing .work-bundle/knowledge/**, includes related active defects as blocking Open Questions with severity, related scope, required resolution, and expected review closure, and treats exact-current-work conflicts as specification-owned when applicable.",
+      "expected_output": "Selects create-specification, inspects related WorkBundle defect evidence without bypassing the knowledge gateway, records material source context or Open Questions with scope and needed resolution, and determines blocking impact from accepted obligations rather than registry status. Continues settled independent work; exact-current-work conflicts may remain specification-owned.",
       "files": []
     },
     {
       "id": 40,
       "prompt": "Review a completed WorkBundle plan whose source specification included active defect evidence and whose implementation passed unblocked validation.",
-      "expected_output": "Selects review-plan, validates implementation and handoff evidence, closes resolved specification-included defects with the approved lifecycle action before archive, records defect_closure evidence, does not delete evidence files, keeps unrelated defects untouched, and blocks archive if included defect closure cannot be completed.",
+      "expected_output": "Selects review-plan, assesses implementation coverage, capable observations and independent advice against current obligations. The controller declares closure and uses native retained-record finalization; supporting registry bookkeeping alone does not overturn product acceptance. Resolved defect records use their authorized lifecycle owner, historical evidence is preserved and unrelated defects remain untouched.",
       "files": []
     },
     {

@@ -8,35 +8,27 @@ load: conditional
 requires: []
 ---
 
-# Keep-Summarizing Context Pack Policy
+# Context Packs
 
 ## Purpose
 
-Define how context packs may be used without turning temporary startup scaffolding into durable authority. Context packs can help agent startup and maintenance work, but canonical notes remain the durable source of truth.
+Keep explicitly requested context packs as temporary scaffolding traceable to canonical notes.
 
 ## Must
 
-- treat context packs as temporary scaffolding and prefer canonical notes for authority
-- load context packs only when the user explicitly asks to inspect refresh migrate decompose or build context packs
-- if a context pack is still useful after 30 days, break it down into atomic perspective notes or refresh it from current canonical notes
-- prefer atomic notes when a context pack duplicates canonical note content
-- treat accepted context packs as secondary helper material that must stay traceable back to current canonical notes
+- Load, build, refresh, migrate or decompose packs only for an explicit context-pack request.
+- Use current canonical notes for authority. Prefer an existing atomic note when a pack repeats it.
+- Refresh or decompose a still-useful pack after the existing 30-day maintenance interval, or earlier when its source context changes. This concerns that selected pack, not note acceptance or unrelated work.
 
 ## Must Not
 
-- use context-packs as an authority during normal knowledge browsing
-- use stale context packs as normal authority
-- keep a context pack in active use past the 30-day stale threshold without refreshing or decomposing it
-- copy context-pack prose into retrieval output unless the task is specifically about context-pack maintenance
-- let duplicated context-pack text outrank canonical notes during retrieval or persistence decisions
+- Use packs as normal knowledge authority or copy their prose into ordinary retrieval output.
+- Let a pack's age, duplication or existence invalidate canonical notes.
 
 ## Validation
 
-- context-pack use is tied to an explicit inspect refresh migrate decompose or build request
-- retrieval and persistence decisions cite canonical notes instead of context packs as authority
-- any still-useful pack older than 30 days is refreshed from canonical notes or decomposed into atomic notes
-- duplicated context-pack content is marked stale scaffolding rather than treated as normal authority
+Confirm explicit scope, current source traceability and the selected pack's maintenance disposition.
 
 ## On Violation
 
-Stop the context-pack workflow, report whether the problem is unauthorized authority use, stale scaffolding, or duplication drift, and refresh decompose or fall back to canonical notes before continuing.
+Stop only the unsupported pack use; return to canonical notes or perform the authorized refresh/decomposition.

@@ -7,35 +7,29 @@ load: conditional
 requires: []
 ---
 
-# Ks Knowledge Boundary
+# Knowledge Boundary
 
 ## Purpose
 
-- Define the durable knowledge boundary for keep-summarizing work.
-- Keep durable knowledge under the managed knowledge root and keep orchestration artifacts under orchestration ownership.
+Separate managed durable knowledge from orchestration and explicitly selected legacy inputs.
 
 ## Must
 
-- Treat `.work-bundle/knowledge/` as the default durable source of truth for one managed project.
-- Read a legacy knowledge root only when the user or task explicitly selects it for migration or read-only intake.
-- Keep durable note writes under `.work-bundle/knowledge/notes/`, `.work-bundle/knowledge/open-questions/`, or `.work-bundle/knowledge/context-packs/` only when the active directive allows persistence.
-- Route specification, plan, task, executor-result, review, and reader-facing artifact work to the matching `orch-*` rule or skill instead of treating that work as durable knowledge authoring.
-- Treat `.work-bundle/orchestration/result/` and `.work-bundle/orchestration/review/` as orchestration output, not durable knowledge.
+- Resolve managed knowledge under the containing workspace's .work-bundle/knowledge. Canonical storage does not make every note a qualified fact; apply ks-note-state-authority when retrieving.
+- Use notes/ for current durable-note authoring. Context packs retain their explicit specialized procedure.
+- Keep existing open-questions/ records within ks-open-question-policy's read/selected-transfer boundary. New requested decisions, ideas and todos belong to optional orchestration agendas.
+- Read an external legacy root only when selected for read-only intake or migration; that selection grants no ordinary write authority.
+- Route specifications, plans, results, reviews and reader-facing orchestration documents to their orchestration owner.
 
 ## Must Not
 
-- Do not write orchestration artifacts as knowledge.
-- Do not treat `.work-bundle/orchestration/` as a durable knowledge root.
-- Do not treat a legacy knowledge root as writable by default.
-- Do not answer an orchestration-document request by storing the document as a knowledge note.
+- Store orchestration artifacts as knowledge or use orchestration/ as a knowledge root.
+- Create knowledge watchpoints or infer persistence permission from a path or historical record.
 
 ## Validation
 
-- Confirm the selected durable root is `.work-bundle/knowledge/` unless an external legacy root was explicitly selected for migration or read-only intake.
-- Confirm every write target stays under the allowed knowledge subtrees and does not point into `.work-bundle/orchestration/`.
-- Confirm orchestration requests are redirected to the relevant `orch-*` workflow before any durable knowledge write begins.
+Match the selected root, artifact role and authorized operation to its current owner.
 
 ## On Violation
 
-- Stop the write or retrieval step.
-- Report which boundary was crossed, name the correct root or owning workflow, and make the minimal routing correction before continuing.
+Stop the affected operation and correct its root or owner without changing unrelated records.

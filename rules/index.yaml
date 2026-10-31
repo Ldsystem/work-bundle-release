@@ -46,16 +46,16 @@ rules:
   - id: ks-git-authority
     path: keep-summarizing/ks-git-authority.md
     applies_when:
-      - git operation is requested inside the selected durable knowledge repo
-      - keep-summarizing git authority is evaluated for a migration or maintenance task
+      - a Git operation concerns managed knowledge content or its projections, including in a shared control-plane repository
+      - knowledge migration or maintenance evaluates repository scope and Git effect authorization
     enforcement: must
     load: conditional
     requires: []
   - id: ks-index-maintenance
     path: keep-summarizing/ks-index-maintenance.md
     applies_when:
-      - managed durable notes, accepted context packs, or open questions change
-      - completion follows a canonical note or open-question mutation
+      - managed knowledge changes or an explicitly selected legacy transfer reports projection effects
+      - completion reports a knowledge mutation or selected projection rebuild
       - a user requests regeneration of stale, missing, or deleted derived knowledge indexes
     enforcement: must
     load: conditional
@@ -77,7 +77,7 @@ rules:
   - id: ks-off-switches
     path: keep-summarizing/ks-off-switches.md
     applies_when:
-      - user disables persistence or asks draft only
+      - a user restricts, pauses, stops or reauthorizes knowledge persistence, including draft-only requests
     enforcement: must
     load: conditional
     requires: []
@@ -139,7 +139,7 @@ rules:
   - id: orch-handoff-required
     path: orchestration/orch-handoff-required.md
     applies_when:
-      - a task, phase, or plan execution completes or is blocked
+      - a full orchestration task execution completes or is blocked
       - an executor result is created after orchestration or execution work
     enforcement: must
     load: conditional
@@ -150,7 +150,6 @@ rules:
       - a specification, implementation plan, or reader-facing orchestration document needs durable project knowledge for scope or drafting
       - implementation or final workflow review needs durable project knowledge outside an accepted worker packet
       - a factual executor result authored outside execution completion needs durable project knowledge
-      - the operation is outside verified task execution, execution-completion reporting, and a selected v2 lightweight stage consuming its qualified specification context
     enforcement: must
     load: conditional
     requires: []

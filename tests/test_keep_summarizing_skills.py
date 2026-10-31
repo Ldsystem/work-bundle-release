@@ -14,8 +14,6 @@ EXPECTED_KS_SKILLS = {
     "ks-maintain-indexes",
     "ks-manage-lifecycle",
     "ks-resolve-conflicts",
-    "ks-resolve-open-question",
-    "ks-track-open-questions",
     "ks-what-is-helpful",
     "ks-write-knowledge",
 }

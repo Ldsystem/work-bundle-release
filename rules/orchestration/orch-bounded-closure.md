@@ -8,29 +8,27 @@ load: conditional
 requires: []
 ---
 
-# Orchestration Admission and Blocker Boundary
+# Workspace Admission and Blockers
 
 ## Purpose
 
-Keep ordinary orchestration mutation behind current workspace blocker authority while keeping every exemption bound to one exact blocker and flow.
+Apply declared workspace admission without deriving blocker authority from supporting evidence.
 
 ## Must
 
-- Resolve admission from the current workspace metadata authority before ordinary orchestration mutation.
-- Deny ordinary dispatch or reconciliation when an active blocker has current, workspace-contained specification evidence and no matching active exemption.
-- Match an implementation exemption by both the exact blocker ID and the exact authorized flow ID.
-- Preserve unrelated blocker and exemption entries when retiring one scoped exemption.
+- Resolve current workspace blocker/exemption metadata before ordinary mutation, dispatch or reconciliation.
+- Enforce an active block only with valid current workspace-contained specification evidence and no matching active exemption. Match an exemption to both the exact blocker and authorized flow.
+- Preserve unrelated entries when retiring a scoped exemption; report the actual controlling metadata on refusal.
 
 ## Must Not
 
-- Do not infer admission from review history, review counts, or administrative finalization state.
-- Do not treat a missing, malformed, escaping, or symlinked blocker specification as valid evidence.
-- Do not broaden one blocker exemption to another blocker or flow.
+- Infer admission from review history/counts, defect labels or administrative closure state.
+- Accept malformed, escaping or symlinked blocker evidence, or broaden an exemption to another blocker or flow.
 
 ## Validation
 
-- Confirm admitted mutations have either no active blockers or an exact active blocker/flow exemption, and that denied operations name the controlling metadata and blocker evidence.
+Check current metadata/evidence and exact exemption matching for the selected operation.
 
 ## On Violation
 
-- Stop the affected mutation, report the controlling blocker or malformed exemption, and repair that owning metadata before retrying.
+Stop only the affected operation and correct the owning metadata or unsupported exemption before retrying.
