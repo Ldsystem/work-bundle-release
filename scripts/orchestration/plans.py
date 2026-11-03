@@ -930,6 +930,135 @@ def _cleanup_plan_resources(root: Path, outcomes: list[dict[str, object]], evide
     return public
 
 
+def _additional_targets_for_source(workspace: Path, root: Path, chain: dict[str, object],
+                                   roots: set[Path], unbound_tasks: set[str]) -> list[dict[str, object]] | None:
+    """Resolve existing candidate commits only in the already-known Git stores."""
+    records = [record['data'] for record in chain['review_records']
+               if record['data'].get('scope') == 'integrated' or record['data'].get('task_id') in unbound_tasks]
+    if (workspace / '.work-bundle/.git').exists():
+        roots.add(workspace / '.work-bundle')
+    selected = []
+    for record in records:
+        target = record.get('target')
+        if not isinstance(target, dict):
+            return None
+        if record.get('task_id') in unbound_tasks:
+            task = chain.get('tree', {}).get('tasks', {}).get(record['task_id'], {})
+            paths = task.get('files', {}).get('write') if isinstance(task.get('files'), dict) else task.get('target_files')
+            if not paths or not all(canonical_relative_path(path).startswith('.work-bundle/') for path in paths):
+                return None
+        matches = set()
+        common_for_source = None
+        common_for_control = None
+        for candidate in roots:
+            common = subprocess.run(['git', '-C', str(candidate), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                    capture_output=True, text=True, check=False)
+            commit = str(target.get('base_commit') or '')
+            probe = subprocess.run(['git', '-C', str(candidate), 'cat-file', '--batch-check=%(objecttype)'],
+                                   input=(commit + '\n').encode(), capture_output=True, check=False)
+            if common.returncode or probe.returncode or probe.stdout not in {b'commit\n', (commit + ' missing\n').encode()}:
+                return None
+            identity = Path(common.stdout.strip()).resolve()
+            if candidate == root:
+                common_for_source = identity
+            if candidate == workspace / '.work-bundle':
+                common_for_control = identity
+            if probe.stdout == b'commit\n':
+                matches.add(identity)
+        if len(matches) != 1:
+            return None
+        if record.get('task_id') in unbound_tasks and matches != {common_for_control}:
+            return None
+        if common_for_source in matches:
+            selected.append(target)
+    return selected
+
+
+def _verify_retained_in_place_source(
+    workspace: Path, plan_id: str, baseline: dict[str, object], chain: dict[str, object],
+) -> bool:
+    """Admit unrelated dirt only with native permanent ownership and exact reviewed bytes."""
+    from execution_context import (
+        _execution_workspace_module, _load_task_binding_ownership,
+        _verify_binding_provenance, build_implementation_review_candidate,
+    )
+    ew = _execution_workspace_module()
+    root = Path(str(baseline['root'])).resolve()
+    bindings = [item for item in _iter_task_bindings(workspace) if item.get('plan_id') == plan_id]
+    reviewed_tasks = {record['data'].get('task_id') for record in chain['review_records']
+                      if record['data'].get('scope') == 'task'}
+    unbound_tasks = reviewed_tasks - {item.get('task_id') for item in bindings}
+    task_ids = set()
+    roots = {root}
+    for snapshot in bindings:
+        binding = _load_task_binding_ownership(workspace, plan_id, str(snapshot['task_id']))
+        loaded = _verify_binding_provenance(binding)
+        roots.add(Path(binding['execution_path']).resolve())
+        if binding['repository_id'] != baseline['repository_id']:
+            continue
+        try:
+            _repository, local = ew._selected_repository(
+                workspace, binding['workspace_id'], binding['repository_id'], with_binding=True)
+            common = ew._git('-C', str(root), 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        except ew.ExecutionWorkspaceError as error:
+            raise SystemExit(f'Finalization in-place source identity is unavailable: {error.code}') from error
+        if (root != Path(binding['execution_path']).resolve()
+                or root != Path(str(local['project_root'])).resolve()
+                or Path(common).resolve() != Path(str(local['git_common_dir'])).resolve()
+                or Path(common).resolve() != Path(loaded['git_identity']['git_common_dir']).resolve()):
+            return False
+        task_ids.add(str(binding['task_id']))
+    if not task_ids:
+        return False
+    targets = [record['data'].get('target') for record in chain['review_records']
+               if record['data'].get('scope') == 'task' and record['data'].get('task_id') in task_ids]
+    integrated = _additional_targets_for_source(workspace, root, chain, roots, unbound_tasks)
+    if integrated is None:
+        return False
+    targets.extend(integrated)
+    if not targets or any(not isinstance(target, dict) or not target.get('manifest') for target in targets):
+        return False  # Missing source-root evidence never becomes permission to guess.
+    current_paths = {item['path'] for target in integrated for item in target['manifest']}
+    for target in targets:
+        entries = [item for item in target['manifest'] if target in integrated or item['path'] not in current_paths]
+        if not entries:
+            continue  # Exact current integrated coverage preserves earlier historical reviews.
+        paths = [item['path'] for item in entries]
+        observed = build_implementation_review_candidate(source_root=root, kind='worktree',
+            changed_paths=paths, base_commit=target['base_commit'])
+        if observed['manifest'] != entries or (entries == target['manifest'] and observed['sha256'] != target['sha256']):
+            raise SystemExit('Finalization in-place reviewed source bytes changed')
+        for cached in ([], ['--cached']):
+            diff = subprocess.run(['git', '-C', str(root), '--literal-pathspecs', 'diff', '--quiet', *cached, 'HEAD', '--', *paths],
+                                  capture_output=True, check=False)
+            if diff.returncode:
+                raise SystemExit('Finalization in-place reviewed source has worktree or staged conflicts')
+        tracked = subprocess.run(['git', '-C', str(root), '--literal-pathspecs', 'ls-tree', '-z', 'HEAD', '--', *paths],
+                                 capture_output=True, check=False)
+        committed = {os.fsdecode(row.split(b'\t', 1)[1]) for row in tracked.stdout.split(b'\0') if row}
+        if tracked.returncode or any((item['path'] in committed) != (item['state'] == 'present')
+                                    for item in entries):
+            raise SystemExit('Finalization in-place reviewed source is not committed')
+    return True
+
+
+def _validate_finalization_baselines(
+    workspace: Path, plan_id: str, data: dict[str, object], chain: dict[str, object],
+) -> None:
+    repository = data.get('repository_finalization')
+    repositories = repository.get('repositories') if isinstance(repository, dict) else None
+    if not isinstance(repositories, list) or not repositories:
+        raise SystemExit('Final workflow review requires concrete repository baselines')
+    for baseline in repositories:
+        root = Path(str(baseline.get('root') or '')).expanduser().resolve()
+        head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False)
+        dirty = subprocess.run(['git', '-C', str(root), 'status', '--porcelain'], capture_output=True, text=True, check=False)
+        if head.returncode or dirty.returncode or head.stdout.strip() != baseline.get('head'):
+            raise SystemExit(f"Finalization repository baseline is not exact and clean: {baseline.get('repository_id')}")
+        if dirty.stdout and not _verify_retained_in_place_source(workspace, plan_id, baseline, chain):
+            raise SystemExit(f"Finalization repository baseline is not exact and clean: {baseline.get('repository_id')}")
+
+
 def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     """Integrate exact bound source, record canonical closure, and clean released owned resources."""
 
@@ -971,18 +1100,8 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     if not isinstance(knowledge, dict) or knowledge.get("status") not in {"completed", "not-needed"}:
         raise SystemExit("Final workflow review knowledge return is not closed")
     require_archive_allowed(anchors, "root-plan", plan_record["data"])
-    validate_final_workflow_chain(args, data, finalization=True, anchors=anchors)
-
-    repository = data.get("repository_finalization")
-    repositories = repository.get("repositories") if isinstance(repository, dict) else None
-    if not isinstance(repositories, list) or not repositories:
-        raise SystemExit("Final workflow review requires concrete repository baselines")
-    for baseline in repositories:
-        root = Path(str(baseline.get("root") or "")).expanduser().resolve()
-        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
-        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain"], capture_output=True, text=True, check=False)
-        if head.returncode or dirty.returncode or head.stdout.strip() != baseline.get("head") or dirty.stdout:
-            raise SystemExit(f"Finalization repository baseline is not exact and clean: {baseline.get('repository_id')}")
+    chain = validate_final_workflow_chain(args, data, finalization=True, anchors=anchors)
+    _validate_finalization_baselines(anchors['workspace_root'], str(args.plan_id), data, chain)
 
     outcomes: list[dict[str, object]] = []
     result = _archive_plan_bundle(args, plan_record, archive_specification=True, anchors=anchors,

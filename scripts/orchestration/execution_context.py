@@ -944,7 +944,7 @@ def _is_accepted_serial_predecessor(
     Controllers stop executors before serial dispatch. Retained lifecycle
     ownership is not itself evidence that a completed executor is still running.
     """
-    from review_identity import canonical_task_authority_identity, load_canonical_plan_tree
+    from review_identity import task_authority_identity_is_current, load_canonical_plan_tree
 
     if any(other.get(key) != binding.get(key) for key in ('plan_id', 'workspace_id', 'repository_id')):
         return False
@@ -983,16 +983,25 @@ def _is_accepted_serial_predecessor(
         if len(records) != 1:
             return False
         accepted = records[0]
-        if (accepted.get('authority_identity') != canonical_task_authority_identity(control_root, plan_id, task_id)
-                or accepted.get('unresolved_material_defects')
+        current_authority = task_authority_identity_is_current(
+            control_root, plan_id, task_id, accepted.get('authority_identity'))
+        if (accepted.get('unresolved_material_defects')
                 or not accepted.get('started_at')
                 or accepted['started_at'] != task_binding_started_at(control_root, plan_id, task_id)):
             return False
         provenance = _completion_provenance_module()
-        return provenance._utc(accepted.get('accepted_at'), 'acceptance time') >= provenance._utc(
-            owner['history'][-1]['timestamp'], 'ownership time')
+        if provenance._utc(accepted.get('accepted_at'), 'acceptance time') < provenance._utc(
+                owner['history'][-1]['timestamp'], 'ownership time'):
+            return False
     except (OSError, SystemExit, ValueError, KeyError, TypeError):
         return False
+    if not current_authority:
+        raise SystemExit(
+            'workspace-blocked: accepted predecessor authority is stale or unverifiable; '
+            'historical acceptance is retained. The controller assesses current governing scope; '
+            'this is not a concurrent-writer finding.'
+        )
+    return True
 
 
 def _assert_no_overlapping_mutating_siblings(control_root: Path, binding: dict[str, Any]) -> None:

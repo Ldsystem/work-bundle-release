@@ -38,7 +38,7 @@ def observe(case, **options):
 
 
 def validate(data):
-    schema = json.loads((ROOT / "references/execution-inventory-v1.schema.json").read_text())
+    schema = json.loads((ROOT / f"references/execution-inventory-v{data['schema_version']}.schema.json").read_text())
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(data)
 
 
@@ -96,7 +96,8 @@ def rewrite_acceptance(case, accepted):
                           accepted, state="active", bindings={"plan": PLAN, "task": TASK})
 
 
-def test_public_reader_absent_runtime_is_a_closed_observation(case, tmp_path):
+@pytest.mark.parametrize('response_version', [1, 2])
+def test_public_reader_absent_runtime_is_a_closed_observation(case, tmp_path, response_version):
     config = tmp_path / "config"
     config.mkdir()
     (config / "bootstrap.yaml").write_text(
@@ -107,12 +108,14 @@ def test_public_reader_absent_runtime_is_a_closed_observation(case, tmp_path):
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts/orch.py"), "execution-inventory",
          "--workspace-root", str(case["root"]), "--config-root", str(config),
-         "--repository-id", "repo-main", "--execution-id", "absent"],
+         "--repository-id", "repo-main", "--execution-id", "absent",
+         *(['--response-version', '2'] if response_version == 2 else [])],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
     validate(data)
+    assert data['schema_version'] == response_version
     assert data["workspace_id"] == "wb-test"
     assert data["records"] == []
     assert data["coverage"]["owner_chains"]["state"] == "not-loaded"
@@ -247,6 +250,37 @@ def test_invalid_sidecar_cannot_export_free_text_or_revoke_binding(case):
     assert result["counts"]["invalid_candidates"] == 1
     assert result["coverage"]["runtime_records"]["state"] == "partial"
     assert result["records"][0]["owner_chains"]["items"][0]["task"]["state"] == "known"
+
+
+def test_inventory_diagnostics_locate_only_selected_execution_candidates(case):
+    module = reader()
+    root = case['root']
+    directory = root / '.work-bundle/runtime/execution' / PLAN
+    foreign = directory / 'foreign' / 'execution-binding.json'
+    foreign.parent.mkdir()
+    foreign.write_text(json.dumps({
+        'workspace_id': 'wb-test', 'repository_id': 'repo-main',
+        'execution_id': 'unrelated', 'private': 'must-not-export',
+    }))
+    bad = directory / 'invalid' / 'execution-binding.json'
+    bad.parent.mkdir()
+    bad.write_text('{not valid json must-not-export')
+    data = observe(case, execution_id='old')
+    validate(data)
+    assert data['schema_version'] == 2
+    assert data['counts']['invalid_candidates'] == 1
+    issue = next(row for row in data['diagnostics'] if row.get('source'))
+    assert issue['source'] == {'root': 'workspace', 'path': bad.relative_to(root).as_posix()}
+    assert 'must-not-export' not in json.dumps(data)
+
+
+def test_inventory_cli_missing_repository_names_the_argument(capsys):
+    import argparse
+    with pytest.raises(SystemExit, match='--repository-id'):
+        reader().cmd_execution_inventory(argparse.Namespace(
+            workspace_root='/explicit/workspace', repository_id=None, detail='summary',
+            execution_id=None, execution_runtime_root=None, config_root=None,
+        ))
 
 
 def test_identity_failure_is_safe_and_does_not_disclose_stderr(case):

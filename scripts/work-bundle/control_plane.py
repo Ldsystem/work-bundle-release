@@ -41,6 +41,9 @@ from infrastructure import (
     validate_current_workspace_layout,
     sync_workspace_agents,
     validate_agents_sync_paths,
+    load_workspace_metadata,
+    load_project_registry,
+    publish_repository_head_observation,
 )
 from branch_policy import BranchPolicyError, require_nonprotected_working_branch, resolve_branch_policy, working_branch_candidate
 from invocation_observation import report_workspace
@@ -2663,11 +2666,50 @@ def _attach(
     }, 0
 
 
+def _refresh_member_observation(workspace_root: Path, repository_id: str, *, apply: bool) -> dict[str, object]:
+    """Explicit observation-only attachment; no source or scaffold effects."""
+    metadata = load_workspace_metadata(workspace_root)
+    path = resolve_project_registry_path()
+    registry = load_project_registry()
+    binding = join_workspace_binding(metadata, registry, expected_workspace_root=workspace_root)
+    matches = [row for row in metadata['source_repositories'] if row['id'] == repository_id]
+    if len(matches) != 1 or repository_id not in binding['repositories']:
+        raise ControlPlaneError('WB_INFRASTRUCTURE_PROJECT_BINDING_MISSING', {'repository_id': repository_id})
+    repository = matches[0]
+    local = registry['device_bindings'][metadata['workspace']['id']]['repositories'][repository_id]
+    target = Path(str(local['project_root'])).expanduser().resolve()
+    observed = _git_checkout_observation(target)
+    if observed is None or not local.get('git_common_dir'):
+        raise ControlPlaneError('WB_CONTROL_PLANE_BOUND_GIT_INVALID', {'repository_id': repository_id})
+    expected_common = Path(str(local['git_common_dir'])).expanduser()
+    if not expected_common.is_absolute():
+        expected_common = target / expected_common
+    working = str(repository['default_branch'])
+    if (observed['observed_branch'] != working or local.get('observed_branch') != working
+            or Path(observed['git_common_dir']).resolve() != expected_common.resolve()):
+        raise ControlPlaneError('WB_INFRASTRUCTURE_OBSERVATION_STALE', {'repository_id': repository_id})
+    remote = repository.get('remote', {}).get('canonical')
+    if remote:
+        declared = next(row for row in _v4_repositories(read(workspace_root / '.work-bundle/project.yaml'))
+                        if row['id'] == repository_id)
+        if not _remote_matches_declared(_resolved_git_remote(target), declared):
+            raise ControlPlaneError('WB_CONTROL_PLANE_REMOTE_CONFLICT', {'repository_id': repository_id})
+    snapshot = {'path': path, 'workspace_id': metadata['workspace']['id'],
+                'workspace_root': str(workspace_root), 'repository_id': repository_id, 'local': dict(local)}
+    # Recheck the selected source before the shared publisher's registry CAS.
+    if _git_checkout_observation(target) != observed:
+        raise ControlPlaneError('WB_INFRASTRUCTURE_OBSERVATION_STALE', {'repository_id': repository_id})
+    result = publish_repository_head_observation(snapshot, observed['observed_head'], dry_run=not apply)
+    return {'status': 'passed', 'workspace_id': metadata['workspace']['id'], 'repository_id': repository_id,
+            'observation': result, 'dry_run': not apply, 'changed_files': result['changed_files']}
+
+
 def cmd_attach_workspace(args: list[str]) -> int:
     parser = WBArgumentParser(prog="wb.py attach-workspace")
     parser.add_argument("workspace_root")
     parser.add_argument("--materialize", choices=["none", "missing", "all"], default="none")
     parser.add_argument("--repository-path", action="append", default=[], metavar="ID=PATH")
+    parser.add_argument("--repository-id", help="Refresh only this existing member's HEAD observation; --materialize none")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--dry-run", action="store_true")
     action.add_argument("--apply", action="store_true")
@@ -2677,8 +2719,14 @@ def cmd_attach_workspace(args: list[str]) -> int:
         return 1
     try:
         paths = _parse_repository_paths(parsed.repository_path)
-        result, code = _attach(Path(parsed.workspace_root).expanduser().resolve(), parsed.materialize, paths, parsed.apply)
-    except ControlPlaneError as exc:
+        root = Path(parsed.workspace_root).expanduser().resolve()
+        if parsed.repository_id:
+            if parsed.materialize != 'none' or paths:
+                raise ControlPlaneError('WB_CONTROL_PLANE_SELECTOR_CONFLICT')
+            result, code = _refresh_member_observation(root, parsed.repository_id, apply=parsed.apply), 0
+        else:
+            result, code = _attach(root, parsed.materialize, paths, parsed.apply)
+    except (ControlPlaneError, InfrastructureError) as exc:
         result, code = {"status": "issues-found", "failure_code": exc.code, **exc.details}, 1
     out({"command": "attach-workspace", **result})
     return code

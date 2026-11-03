@@ -848,27 +848,12 @@ def _integration_registry_snapshot(workspace_root: Path, workspace_id: str, repo
 
 def _publish_integration_observation(snapshot: dict[str, object], head: str) -> dict[str, object]:
     import infrastructure
-    path = snapshot['path']
     try:
-        before = path.read_bytes()
-        document = infrastructure.load_infrastructure_document(path, family='project-registry')
-        workspace = document.get('device_bindings', {}).get(snapshot['workspace_id'], {})
-        local = workspace.get('repositories', {}).get(snapshot['repository_id'])
-        if (workspace.get('workspace_root') != snapshot['workspace_root'] or local != snapshot['local']):
-            raise ExecutionWorkspaceError('WB_EXECUTION_DEVICE_OBSERVATION_CHANGED')
-        if local.get('observed_head') == head:
-            return {'status': 'unchanged', 'observed_head': head, 'changed_files': []}
-        # Preserve all other projects, members and unknown fields from the
-        # freshly loaded document. Only the selected known HEAD observation moves.
-        local.update(observed_head=head, observed_at=utc_now_rfc3339())
-        infrastructure.validate_infrastructure_document(document, family='project-registry')
-        rendered = infrastructure.dump_canonical_yaml(document)
-        if path.read_bytes() != before:
-            raise ExecutionWorkspaceError('WB_EXECUTION_DEVICE_OBSERVATION_CHANGED')
-        changed = infrastructure.atomic_publish({path: rendered})
-        return {'status': 'updated', 'observed_head': head, 'changed_files': changed}
+        return infrastructure.publish_repository_head_observation(snapshot, head)
     except infrastructure.InfrastructureError as error:
-        raise ExecutionWorkspaceError(error.code, error.details) from error
+        code = {'WB_INFRASTRUCTURE_OBSERVATION_CHANGED': 'WB_EXECUTION_DEVICE_OBSERVATION_CHANGED',
+                'WB_INFRASTRUCTURE_REGISTRY_PATH_UNSAFE': 'WB_EXECUTION_REGISTRY_PATH_UNSAFE'}.get(error.code, error.code)
+        raise ExecutionWorkspaceError(code, error.details) from error
 
 
 def integrate_working(

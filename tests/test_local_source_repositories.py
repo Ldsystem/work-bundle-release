@@ -73,6 +73,71 @@ def test_init_local_source_and_exact_unborn_observation(tmp_path: Path) -> None:
     assert current.returncode == 0, current.stdout + current.stderr
 
 
+def test_unborn_capability_does_not_depend_on_caller_repository(tmp_path, monkeypatch):
+    from worktree import native_unborn_supported
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+    assert native_unborn_supported()
+    assert list(outside.iterdir()) == []
+
+
+def test_selected_observation_refresh_preserves_unavailable_sibling(tmp_path):
+    config, workspace = initialize(tmp_path)
+    args = ('add-workspace-member', str(workspace), '--repository-id', 'other',
+            '--name', 'other', '--path', 'other', '--default-branch', 'work')
+    proposal = json.loads(run_wb(config, *args, '--dry-run').stdout)['proposal_id']
+    added = run_wb(config, *args, '--accepted-proposal-id', proposal, '--apply')
+    assert added.returncode == 0, added.stdout + added.stderr
+    (workspace / 'other').rename(tmp_path / 'unavailable-other')
+    source = workspace / 'source'
+    git(source, 'config', 'user.name', 'Test')
+    git(source, 'config', 'user.email', 'test@example.com')
+    (source / 'feature.txt').write_text('accepted change\n')
+    git(source, 'add', 'feature.txt')
+    git(source, 'commit', '-qm', 'Implement feature')
+    path = config / 'registry/projects.yaml'
+    before = path.read_bytes()
+    metadata = (workspace / '.work-bundle/project.yaml').read_bytes()
+    observed = yaml.safe_load(before)
+    selected = next(iter(observed['device_bindings'].values()))['repositories']
+    preview = run_wb(config, 'attach-workspace', str(workspace), '--materialize', 'none',
+                     '--repository-id', 'source', '--dry-run')
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    assert path.read_bytes() == before
+    applied = run_wb(config, 'attach-workspace', str(workspace), '--materialize', 'none',
+                     '--repository-id', 'source', '--apply')
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    after = yaml.safe_load(path.read_text())
+    actual = next(iter(after['device_bindings'].values()))['repositories']
+    assert actual['source']['observed_head'] == git(source, 'rev-parse', 'HEAD')
+    assert actual['other'] == selected['other']
+    assert (workspace / '.work-bundle/project.yaml').read_bytes() == metadata
+    assert resolve_anchor_context(project_root=source, config_root=config).project_root == source
+    current = path.read_bytes()
+    repeated = run_wb(config, 'attach-workspace', str(workspace), '--repository-id', 'source', '--apply')
+    assert repeated.returncode == 0, repeated.stdout + repeated.stderr
+    assert path.read_bytes() == current
+
+
+@pytest.mark.parametrize('damage', ['branch', 'common-directory'])
+def test_selected_observation_refresh_refuses_identity_drift(tmp_path, damage):
+    config, workspace = initialize(tmp_path)
+    path = config / 'registry/projects.yaml'
+    if damage == 'branch':
+        git(workspace / 'source', 'branch', '-m', 'unexpected')
+    else:
+        data = yaml.safe_load(path.read_text())
+        local = next(iter(data['device_bindings'].values()))['repositories']['source']
+        local['git_common_dir'] = str(workspace / '.work-bundle/git/wrong.git')
+        path.write_text(yaml.safe_dump(data))
+    before = path.read_bytes()
+    result = run_wb(config, 'attach-workspace', str(workspace), '--repository-id', 'source', '--apply')
+    assert result.returncode == 1
+    assert 'WB_INFRASTRUCTURE_OBSERVATION_STALE' in result.stdout
+    assert path.read_bytes() == before
+
+
 def test_add_local_source_replay_preserves_unregistered_origin(tmp_path: Path) -> None:
     config, workspace = initialize(tmp_path)
     args = ("add-workspace-member", str(workspace), "--repository-id", "extra", "--name", "extra", "--path", "extra", "--default-branch", "work")

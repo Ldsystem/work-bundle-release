@@ -83,8 +83,16 @@ def discard_materialized_source(workspace_root: Path, member: Path, repository_i
 
 
 def native_unborn_supported() -> bool:
-    result = subprocess.run(['git', 'worktree', 'add', '-h'], capture_output=True, text=True)
-    return '--orphan' in result.stdout + result.stderr
+    # `worktree add -h` needs repository context even though it only prints help.
+    # A disposable bare store works for source installs and packaged toolkits.
+    with tempfile.TemporaryDirectory(prefix='wb-git-capability-') as temporary:
+        initialized = subprocess.run(['git', 'init', '--bare', '--quiet', temporary],
+                                     capture_output=True, text=True)
+        if initialized.returncode:
+            return False
+        result = subprocess.run(['git', '--git-dir', temporary, 'worktree', 'add', '-h'],
+                                capture_output=True, text=True)
+        return '--orphan' in result.stdout + result.stderr
 
 
 def preflight_materialize_source(remote: str, branch: str, *, release_branch: str = 'main', protected_patterns=()) -> str:

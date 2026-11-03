@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -839,6 +840,29 @@ def join_workspace_binding(
     if expected_workspace_root is not None:
         report_workspace(actual_workspace)
     return result
+
+
+def publish_repository_head_observation(snapshot: Mapping[str, Any], head: str, *, dry_run: bool = False) -> dict[str, Any]:
+    """Publish one already-verified member observation, preserving other rows."""
+    path = Path(snapshot['path'])
+    if path.is_symlink() or path.parent.is_symlink():
+        raise InfrastructureError('WB_INFRASTRUCTURE_REGISTRY_PATH_UNSAFE', 'Linked registry path')
+    before = path.read_bytes()
+    document = load_infrastructure_document(path, family='project-registry')
+    workspace = document.get('device_bindings', {}).get(snapshot['workspace_id'], {})
+    local = workspace.get('repositories', {}).get(snapshot['repository_id'])
+    if workspace.get('workspace_root') != snapshot['workspace_root'] or local != snapshot['local']:
+        raise InfrastructureError('WB_INFRASTRUCTURE_OBSERVATION_CHANGED', 'Selected observation changed')
+    if local.get('observed_head') == head:
+        return {'status': 'unchanged', 'observed_head': head, 'changed_files': []}
+    local.update(observed_head=head, observed_at=datetime.now(timezone.utc).isoformat())
+    validate_infrastructure_document(document, family='project-registry')
+    if path.read_bytes() != before:
+        raise InfrastructureError('WB_INFRASTRUCTURE_OBSERVATION_CHANGED', 'Registry changed during observation')
+    if dry_run:
+        return {'status': 'would-update', 'observed_head': head, 'changed_files': []}
+    changed = atomic_publish({path: dump_canonical_yaml(document)})
+    return {'status': 'updated', 'observed_head': head, 'changed_files': changed}
 
 
 def resolve_anchor_context(

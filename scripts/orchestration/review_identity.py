@@ -514,15 +514,16 @@ def canonical_plan_tree_identity(
     return {"id": plan_id, "sha256": hashlib.sha256(encoded).hexdigest()}
 
 
-def canonical_task_authority_identity(
+def _task_authority_identities(
     root: Path,
     plan_id: str,
     task_id: str,
     *,
     state: str | None = None,
     finalization: bool = False,
-) -> dict[str, str]:
-    """Digest the complete authority closure that can affect one task."""
+    accepted_results: list[dict[str, Any]] | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Project current authority and the exact supported historical projection."""
 
     tree = load_canonical_plan_tree(root, plan_id, state=state, finalization=finalization)
     tasks = tree["tasks"]
@@ -594,37 +595,53 @@ def canonical_task_authority_identity(
         if isinstance(values, list)
         for value in values
     }
+    # Successor implementation allocation consumes this task; it is not
+    # authority over this task. Shared interface declarations still apply.
+    successors = {task_id}
+    while True:
+        expanded = successors | {
+            identifier for identifier, value in tasks.items()
+            if any(str(dependency) in successors for dependency in value.get("depends_on", []))
+        }
+        if expanded == successors:
+            break
+        successors = expanded
     shared_records: list[dict[str, object]] = []
+    historical_shared_records: list[dict[str, object]] = []
     for peer_id, peer in sorted(tasks.items()):
         if peer_id in closure_seed_ids:
             continue
         peer_paths = write_paths(peer)
         peer_interfaces = peer.get("interfaces") if isinstance(peer.get("interfaces"), Mapping) else {}
-        shared_paths = [
+        connected_paths = [
             path for path in peer_paths
             if any(overlaps(path, owned) for owned in closure_paths)
         ]
+        shared_paths = [] if peer_id in successors else connected_paths
         shared_interfaces = {
             key: [value for value in values if str(value) in closure_interface_values]
             for key, values in peer_interfaces.items()
             if isinstance(values, list)
             and any(str(value) in closure_interface_values for value in values)
         }
-        if not (shared_paths or shared_interfaces):
-            continue
-        shared_records.append(
-            {
-                "id": peer_id,
-                "write_paths": shared_paths,
-                "interfaces": shared_interfaces,
-            }
-        )
+        if connected_paths or shared_interfaces:
+            historical_shared_records.append({"id": peer_id, "write_paths": connected_paths,
+                                              "interfaces": shared_interfaces})
+        if shared_paths or shared_interfaces:
+            shared_records.append({"id": peer_id, "write_paths": shared_paths,
+                                   "interfaces": shared_interfaces})
 
     accepted_policy = family_policy(catalog, "accepted-task-result")
     accepted_dependencies: list[dict[str, object]] = []
     for dependency_id in sorted(dependencies):
         records: list[dict[str, Any]] = []
+        selected = [row for row in (accepted_results or []) if row.get("task_id") == dependency_id] if finalization else []
+        if len(selected) > 1:
+            raise SystemExit(f"Task authority has competing declared accepted dependency results: {dependency_id}")
+        reference = selected[0] if selected else None
         for dependency_state in (("active", "archived") if finalization else ("active",)):
+            if dependency_state == "archived" and records:
+                break  # Retired history does not compete with current active authority.
             directory = canonical_artifact_path(accepted_policy, anchors, identity="accepted-probe",
                 state=dependency_state, bindings={"plan": plan_id, "task": dependency_id}).parent
             for candidate in sorted(directory.glob("*.accepted-task-result.yaml")):
@@ -635,6 +652,8 @@ def canonical_task_authority_identity(
                 candidate_data = read_yaml_mapping(candidate)
                 candidate_id = str(candidate_data.get("id") or "")
                 if not candidate_id:
+                    continue
+                if dependency_state == "archived" and reference is not None and candidate_id != reference.get("id"):
                     continue
                 canonical = canonical_artifact_path(
                     accepted_policy, anchors, identity=candidate_id, state=dependency_state,
@@ -653,6 +672,9 @@ def canonical_task_authority_identity(
             raise SystemExit(
                 f"Task authority requires at most one active accepted dependency result: {dependency_id}"
             )
+        if reference is not None and (not records or records[0]["data"]["id"] != reference.get("id")
+                                      or records[0]["digest"] != reference.get("sha256")):
+            raise SystemExit(f"Task authority declared accepted dependency result does not match current selection: {dependency_id}")
         accepted_identity = None
         if records:
             record = records[0]
@@ -772,7 +794,25 @@ def canonical_task_authority_identity(
         "shared_authority_records": shared_records,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return {"id": task_id, "sha256": hashlib.sha256(encoded).hexdigest()}
+    current = {"id": task_id, "sha256": hashlib.sha256(encoded).hexdigest()}
+    payload['shared_authority_records'] = historical_shared_records
+    historical = {"id": task_id, "sha256": hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+    return current, historical
+
+
+def canonical_task_authority_identity(root: Path, plan_id: str, task_id: str, *,
+    state: str | None = None, finalization: bool = False) -> dict[str, str]:
+    return _task_authority_identities(root, plan_id, task_id, state=state, finalization=finalization)[0]
+
+
+def task_authority_identity_is_current(root: Path, plan_id: str, task_id: str, recorded: object, *,
+    state: str | None = None, finalization: bool = False,
+    accepted_results: list[dict[str, Any]] | None = None) -> bool:
+    # A retained hash must match an exact projection of current governing input.
+    # No historical payload is rewritten or guessed from prior task revisions.
+    return recorded in _task_authority_identities(root, plan_id, task_id, state=state,
+        finalization=finalization, accepted_results=accepted_results)
 
 
 def canonical_task_data(root: Path, plan_id: str, task_id: str) -> dict[str, Any]:

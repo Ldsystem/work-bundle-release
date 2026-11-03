@@ -22,6 +22,7 @@ from review_identity import (
     canonical_plan_tree_identity,
     canonical_task_authority_identity,
     canonical_task_data,
+    task_authority_identity_is_current,
     load_canonical_plan_tree,
 )
 
@@ -403,10 +404,10 @@ def validate_final_workflow_chain(
             recorded_authority = accepted_data.get("authority_identity")
             if not isinstance(recorded_authority, dict) or recorded_authority.get("id") != task_id:
                 raise SystemExit("Accepted task result authority binding mismatch")
-            current_authority = canonical_task_authority_identity(
-                anchors["workspace_root"], str(args.plan_id), task_id, finalization=finalization,
-            )
-            if recorded_authority != current_authority:
+            if not task_authority_identity_is_current(
+                anchors["workspace_root"], str(args.plan_id), task_id, recorded_authority, finalization=finalization,
+                accepted_results=accepted_refs if finalization else None,
+            ):
                 stale_authority_error = "Accepted task result authority is stale"
 
         executor_ref = accepted_data.get("executor_result")
@@ -441,10 +442,10 @@ def validate_final_workflow_chain(
                     or reviewed["data"].get("task_id") != task_id
                 ):
                     raise SystemExit("Accepted task result and implementation review authority binding mismatch")
-                current_authority = canonical_task_authority_identity(
-                    anchors["workspace_root"], str(args.plan_id), task_id, finalization=finalization,
-                )
-                if review_authority != current_authority:
+                if not task_authority_identity_is_current(
+                    anchors["workspace_root"], str(args.plan_id), task_id, review_authority, finalization=finalization,
+                    accepted_results=accepted_refs if finalization else None,
+                ):
                     if recorded_authority is None:
                         raise SystemExit("Accepted task result implementation review authority is stale")
                     stale_authority_error = stale_authority_error or "Accepted task result implementation review authority is stale"

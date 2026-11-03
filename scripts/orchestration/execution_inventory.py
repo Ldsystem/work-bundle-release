@@ -33,8 +33,9 @@ PREFIX = "WB_EXECUTION_INVENTORY_"
 
 
 class ObservationError(ValueError):
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, field: str | None = None):
         self.code = code
+        self.field = field
         super().__init__(code)
 
 
@@ -144,14 +145,27 @@ class ReadContext:
             except FileNotFoundError:
                 pass
             except (OSError, CompletionProvenanceError, ObservationError) as error:
-                self.issue(error.code if isinstance(error, ObservationError) else "OWNERSHIP_UNAVAILABLE")
+                self.issue(error.code if isinstance(error, ObservationError) else "OWNERSHIP_UNAVAILABLE", path=path)
         return self.snapshot
 
     def complete(self, family: str, *, identity: str | None = None, bindings: dict | None = None) -> bool:
         return self.cache_complete.get((family, identity, tuple(sorted((bindings or {}).items()))), False)
 
-    def issue(self, code: str, execution_id: str | None = None) -> None:
+    def issue(self, code: str, execution_id: str | None = None, *, path: Path | None = None,
+              root: Path | None = None, field: str | None = None) -> None:
         row = {"code": PREFIX + code, "execution_id": execution_id}
+        if path is not None:
+            anchor = root or self.root
+            try:
+                relative = path.relative_to(anchor).as_posix()
+            except ValueError:
+                relative = ''
+            if (relative and len(relative) <= 4096
+                    and not any(part in {'.', '..'} for part in relative.split('/'))
+                    and not re.search(r'[\\:\x00-\x1f\x7f]', relative)):
+                row['source'] = {'root': 'workspace' if anchor == self.root else 'runtime', 'path': relative}
+        if field is not None:
+            row['field'] = field
         if row not in self.diagnostics and len(self.diagnostics) < 128:
             self.diagnostics.append(row)
 
@@ -206,7 +220,8 @@ class ReadContext:
                                  "digest": hashlib.sha256(raw).hexdigest()})
                 except (OSError, ValueError, TypeError, KeyError, SystemExit, yaml.YAMLError) as exc:
                     complete = False
-                    self.issue(exc.code if isinstance(exc, ObservationError) else "RECORD_INVALID")
+                    self.issue(exc.code if isinstance(exc, ObservationError) else "RECORD_INVALID",
+                               path=path, field=exc.field if isinstance(exc, ObservationError) else None)
                     if isinstance(exc, ObservationError) and exc.code == "LIMIT_EXCEEDED":
                         break
         self.cache[key] = rows
@@ -253,7 +268,7 @@ def _valid_binding(ctx: ReadContext, path: Path, data: dict, wid: str, rid: str,
         raise ObservationError("IDENTITY_MISMATCH")
     for key in ("execution_id", "plan_id", "task_id"):
         if not isinstance(data.get(key), str) or not ID_RE.fullmatch(data[key]):
-            raise ObservationError("RECORD_INVALID")
+            raise ObservationError("RECORD_INVALID", field=key)
     if path != ctx.root / ".work-bundle/runtime/execution" / data["plan_id"] / data["task_id"] / "execution-binding.json":
         raise ObservationError("IDENTITY_MISMATCH")
     if _path(data.get("control_root")).resolve() != ctx.root:
@@ -277,7 +292,7 @@ def _valid_binding(ctx: ReadContext, path: Path, data: dict, wid: str, rid: str,
 
 def _validate_identity(recorded: Any, source: Path, identity: dict) -> None:
     if not isinstance(recorded, dict):
-        raise ObservationError("IDENTITY_MISMATCH")
+        raise ObservationError("IDENTITY_MISMATCH", field='git_identity')
     if (_path(recorded.get("source_repository")).resolve() != source
             or _path(recorded.get("git_common_dir")).resolve() != Path(identity["common"])):
         raise ObservationError("IDENTITY_MISMATCH")
@@ -375,8 +390,8 @@ def _owner_chains(ctx: ReadContext, bindings: list[dict]) -> dict:
 def read_execution_inventory(workspace_root: Path, repository_id: str, *, detail: str = "summary",
                              execution_id: str | None = None, config_root: str | Path | None = None) -> dict:
     if (detail not in {"summary", "owners"} or not isinstance(repository_id, str)
-            or not ID_RE.fullmatch(repository_id) or execution_id is not None
-            and (not isinstance(execution_id, str) or not ID_RE.fullmatch(execution_id))):
+            or len(repository_id) > 256 or not ID_RE.fullmatch(repository_id) or execution_id is not None
+            and (not isinstance(execution_id, str) or len(execution_id) > 256 or not ID_RE.fullmatch(execution_id))):
         raise ObservationError("RECORD_INVALID")
     root = Path(workspace_root).expanduser().absolute()
     if root.is_symlink() or (root / ".work-bundle").is_symlink():
@@ -384,7 +399,7 @@ def read_execution_inventory(workspace_root: Path, repository_id: str, *, detail
     root = root.resolve()
     ctx = ReadContext(root)
     unavailable = coverage("unavailable", "UNAVAILABLE")
-    result = {"schema_version": 1, "workspace_id": "unavailable", "repository_id": repository_id,
+    result = {"schema_version": 2, "workspace_id": "unavailable", "repository_id": repository_id,
         "observed_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), "detail": detail,
         "repository_git_common_dir": unknown(), "coverage": {key: unavailable.copy() for key in
         ("runtime_records", "bindings", "owner_chains", "accepted_results")}, "records": [],
@@ -419,13 +434,19 @@ def read_execution_inventory(workspace_root: Path, repository_id: str, *, detail
                 raise ObservationError("RECORD_INVALID")
             if data["workspace_id"] != wid or data["repository_id"] != repository_id:
                 continue
+            raw_execution = data.get('execution_id')
+            if isinstance(raw_execution, str) and len(raw_execution) <= 256 and ID_RE.fullmatch(raw_execution):
+                if execution_id is not None and raw_execution != execution_id:
+                    continue
             binding = _valid_binding(ctx, path, data, wid, repository_id, source, identity)
             if execution_id is not None and binding["execution_id"] != execution_id:
                 continue
             bindings.append(binding)
             roots.add(Path(binding["runtime_root"]))
         except (OSError, ValueError, KeyError, TypeError, CompletionProvenanceError) as error:
-            ctx.issue(error.code if isinstance(error, ObservationError) else "RECORD_INVALID")
+            ctx.issue(error.code if isinstance(error, ObservationError) else "RECORD_INVALID",
+                      execution_id, path=path,
+                      field=error.field if isinstance(error, ObservationError) else None)
             binding_partial = True
             binding_invalid += 1
             if isinstance(error, ObservationError) and error.code == "LIMIT_EXCEEDED":
@@ -474,7 +495,9 @@ def read_execution_inventory(workspace_root: Path, repository_id: str, *, detail
                     raise ObservationError("IDENTITY_AMBIGUOUS")
                 group["state"] = state
             except (OSError, ValueError, KeyError, TypeError) as error:
-                ctx.issue(error.code if isinstance(error, ObservationError) else "RECORD_INVALID")
+                ctx.issue(error.code if isinstance(error, ObservationError) else "RECORD_INVALID",
+                          execution_id, path=path, root=runtime,
+                          field=error.field if isinstance(error, ObservationError) else None)
                 invalid += 1
                 if isinstance(error, ObservationError) and error.code == "LIMIT_EXCEEDED":
                     break
@@ -537,13 +560,22 @@ def read_execution_inventory(workspace_root: Path, repository_id: str, *, detail
 
 
 def cmd_execution_inventory(args: argparse.Namespace) -> None:
-    if not args.workspace_root or getattr(args, "execution_runtime_root", None):
-        raise SystemExit(PREFIX + "RECORD_INVALID")
+    if not args.workspace_root:
+        raise SystemExit(PREFIX + 'RECORD_INVALID: --workspace-root is required')
+    if (not isinstance(args.repository_id, str) or len(args.repository_id) > 256
+            or not ID_RE.fullmatch(args.repository_id)):
+        raise SystemExit(PREFIX + 'RECORD_INVALID: --repository-id is required and must be a valid ID')
+    if getattr(args, "execution_runtime_root", None):
+        raise SystemExit(PREFIX + 'RECORD_INVALID: --execution-runtime-root is not supported')
     try:
         result = read_execution_inventory(Path(args.workspace_root), args.repository_id,
             detail=args.detail, execution_id=getattr(args, "execution_id", None),
             config_root=getattr(args, "config_root", None))
     except ObservationError as error:
         raise SystemExit(PREFIX + error.code) from None
+    if getattr(args, 'response_version', 1) == 1:
+        result['schema_version'] = 1
+        result['diagnostics'] = [{key: row[key] for key in ('code', 'execution_id')}
+                                 for row in result['diagnostics']]
     report_workspace(Path(args.workspace_root))
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

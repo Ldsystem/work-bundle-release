@@ -1,0 +1,1200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:work-bundle:execution-inventory-response:2",
+  "$comment": "Read-only execution inventory response. Observations do not qualify products or authorize lifecycle transitions.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "workspace_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "maxLength": 256
+    },
+    "repository_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "maxLength": 256
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "detail": {
+      "enum": [
+        "summary",
+        "owners"
+      ]
+    },
+    "repository_git_common_dir": {
+      "$ref": "#/$defs/text_fact",
+      "description": "Fresh bounded identity-admission observation for the selected canonical member, compared with its device binding; never a cached observation or implicit refresh."
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "runtime_records": {
+          "$ref": "#/$defs/coverage"
+        },
+        "bindings": {
+          "$ref": "#/$defs/coverage"
+        },
+        "owner_chains": {
+          "$ref": "#/$defs/coverage"
+        },
+        "accepted_results": {
+          "$ref": "#/$defs/coverage"
+        }
+      },
+      "required": [
+        "runtime_records",
+        "bindings",
+        "owner_chains",
+        "accepted_results"
+      ],
+      "additionalProperties": false
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/execution_record"
+      }
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "observed_records": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed_missing": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed_retired": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "invalid_candidates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "coverage": {
+          "$ref": "#/$defs/coverage"
+        }
+      },
+      "required": [
+        "observed_records",
+        "observed_missing",
+        "observed_retired",
+        "invalid_candidates",
+        "coverage"
+      ],
+      "additionalProperties": false
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "$ref": "#/$defs/safe_code"
+          },
+          "execution_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                "maxLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "root": {
+                "enum": [
+                  "workspace",
+                  "runtime"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\\\:\\u0000-\\u001f\\u007f]+$"
+              }
+            },
+            "required": [
+              "root",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "field": {
+            "enum": [
+              "workspace_root",
+              "workspace_id",
+              "repository_id",
+              "execution_id",
+              "plan_id",
+              "task_id",
+              "git_identity",
+              "ownership",
+              "control_root",
+              "runtime_root",
+              "execution_path",
+              "state_path"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "execution_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "workspace_id",
+    "repository_id",
+    "observed_at",
+    "detail",
+    "repository_git_common_dir",
+    "coverage",
+    "records",
+    "counts",
+    "diagnostics"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "safe_code": {
+      "enum": [
+        "WB_EXECUTION_INVENTORY_NOT_REQUESTED",
+        "WB_EXECUTION_INVENTORY_UNAVAILABLE",
+        "WB_EXECUTION_INVENTORY_RECORD_INVALID",
+        "WB_EXECUTION_INVENTORY_IDENTITY_MISMATCH",
+        "WB_EXECUTION_INVENTORY_IDENTITY_AMBIGUOUS",
+        "WB_EXECUTION_INVENTORY_REFERENCE_MISSING",
+        "WB_EXECUTION_INVENTORY_REFERENCE_AMBIGUOUS",
+        "WB_EXECUTION_INVENTORY_OWNERSHIP_UNAVAILABLE",
+        "WB_EXECUTION_INVENTORY_TIMESTAMP_UNAVAILABLE",
+        "WB_EXECUTION_INVENTORY_ACCEPTANCE_COMMIT_UNAVAILABLE",
+        "WB_EXECUTION_INVENTORY_LIMIT_EXCEEDED",
+        "WB_EXECUTION_INVENTORY_OBSERVATION_CHANGED"
+      ]
+    },
+    "text_fact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "known"
+            },
+            "value": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "$ref": "#/$defs/safe_code"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "time_fact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "known"
+            },
+            "value": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "Z$"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "$ref": "#/$defs/safe_code"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "coverage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "complete"
+            },
+            "reason": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "enum": [
+                "partial",
+                "unavailable",
+                "not-loaded"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/safe_code"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "artifact_ref": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "outline-specification",
+            "specification",
+            "root-plan",
+            "phase",
+            "task",
+            "executor-result",
+            "accepted-task-result",
+            "implementation-review"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "maxLength": 256
+        },
+        "state": {
+          "enum": [
+            "active",
+            "superseded",
+            "archived"
+          ]
+        },
+        "plan_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "state",
+        "plan_id",
+        "phase_id",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "ref_fact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "known"
+            },
+            "value": {
+              "$ref": "#/$defs/artifact_ref"
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "$ref": "#/$defs/safe_code"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "outline_fact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "known"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/artifact_ref"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "$ref": "#/$defs/safe_code"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "activity_fact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "known"
+            },
+            "value": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "Z$"
+                    },
+                    "source": {
+                      "const": "binding-transition"
+                    },
+                    "binding_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "maxLength": 256
+                    },
+                    "transition_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "maxLength": 256
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "source",
+                    "binding_id",
+                    "transition_id"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "Z$"
+                    },
+                    "source": {
+                      "const": "accepted-result"
+                    },
+                    "reference": {
+                      "$ref": "#/$defs/artifact_ref"
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "source",
+                    "reference"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "$ref": "#/$defs/safe_code"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "acceptance_commit_fact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "known"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
+                "provenance": {
+                  "const": "implementation-review-commit"
+                },
+                "review": {
+                  "$ref": "#/$defs/artifact_ref"
+                }
+              },
+              "required": [
+                "id",
+                "provenance",
+                "review"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "$ref": "#/$defs/safe_code"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "accepted_observation": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/artifact_ref"
+        },
+        "accepted_at": {
+          "$ref": "#/$defs/time_fact"
+        },
+        "recorded_date": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "acceptance_commit": {
+          "$ref": "#/$defs/acceptance_commit_fact"
+        }
+      },
+      "required": [
+        "reference",
+        "accepted_at",
+        "recorded_date",
+        "acceptance_commit"
+      ],
+      "additionalProperties": false
+    },
+    "ownership_fact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "known"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "enum": [
+                    "active",
+                    "repair_owned",
+                    "rereview_owned",
+                    "releasable",
+                    "released"
+                  ]
+                },
+                "original_owner": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "maxLength": 256
+                },
+                "current_owner": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                  "maxLength": 256
+                },
+                "repair_owner": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "maxLength": 256
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "rereview_owner": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+                      "maxLength": 256
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "original_owner",
+                "current_owner",
+                "repair_owner",
+                "rereview_owner"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "state",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "$ref": "#/$defs/safe_code"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "owner_chain": {
+      "type": "object",
+      "properties": {
+        "outline": {
+          "$ref": "#/$defs/outline_fact"
+        },
+        "specification": {
+          "$ref": "#/$defs/ref_fact"
+        },
+        "plan": {
+          "$ref": "#/$defs/ref_fact"
+        },
+        "phase": {
+          "$ref": "#/$defs/ref_fact"
+        },
+        "task": {
+          "$ref": "#/$defs/ref_fact"
+        },
+        "ownership": {
+          "$ref": "#/$defs/ownership_fact"
+        },
+        "executor_results": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/artifact_ref"
+              }
+            },
+            "coverage": {
+              "$ref": "#/$defs/coverage"
+            }
+          },
+          "required": [
+            "items",
+            "coverage"
+          ],
+          "additionalProperties": false
+        },
+        "accepted_results": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/accepted_observation"
+              }
+            },
+            "coverage": {
+              "$ref": "#/$defs/coverage"
+            }
+          },
+          "required": [
+            "items",
+            "coverage"
+          ],
+          "additionalProperties": false
+        },
+        "activity_at": {
+          "$ref": "#/$defs/activity_fact"
+        }
+      },
+      "required": [
+        "outline",
+        "specification",
+        "plan",
+        "phase",
+        "task",
+        "ownership",
+        "executor_results",
+        "accepted_results",
+        "activity_at"
+      ],
+      "additionalProperties": false
+    },
+    "recorded_identity": {
+      "type": "object",
+      "properties": {
+        "source_repository": {
+          "$ref": "#/$defs/text_fact"
+        },
+        "git_common_dir": {
+          "$ref": "#/$defs/text_fact"
+        },
+        "git_dir": {
+          "$ref": "#/$defs/text_fact"
+        },
+        "branch_ref": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "known"
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^refs/heads/[^\\x00-\\x20]+$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "unknown"
+                },
+                "reason": {
+                  "$ref": "#/$defs/safe_code"
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "creation_head": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "known"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                }
+              },
+              "required": [
+                "state",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "unknown"
+                },
+                "reason": {
+                  "$ref": "#/$defs/safe_code"
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "source_repository",
+        "git_common_dir",
+        "git_dir",
+        "branch_ref",
+        "creation_head"
+      ],
+      "additionalProperties": false
+    },
+    "execution_record": {
+      "type": "object",
+      "properties": {
+        "execution_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "maxLength": 256
+        },
+        "repository_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "maxLength": 256
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "known"
+                },
+                "value": {
+                  "enum": [
+                    "existing",
+                    "worktree"
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "unknown"
+                },
+                "reason": {
+                  "$ref": "#/$defs/safe_code"
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "owner": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "known"
+                },
+                "value": {
+                  "enum": [
+                    "work-bundle",
+                    "harness",
+                    "user"
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "unknown"
+                },
+                "reason": {
+                  "$ref": "#/$defs/safe_code"
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "lifecycle_status": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "known"
+                },
+                "value": {
+                  "enum": [
+                    "active",
+                    "integrated",
+                    "discarded",
+                    "retired"
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "unknown"
+                },
+                "reason": {
+                  "$ref": "#/$defs/safe_code"
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "checkout_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "checkout_presence": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "known"
+                },
+                "value": {
+                  "enum": [
+                    "present",
+                    "missing"
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "unknown"
+                },
+                "reason": {
+                  "$ref": "#/$defs/safe_code"
+                }
+              },
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "recorded_identity": {
+          "$ref": "#/$defs/recorded_identity"
+        },
+        "observed_binding_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "binding_coverage": {
+          "$ref": "#/$defs/coverage"
+        },
+        "owner_chains": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/owner_chain"
+              }
+            },
+            "coverage": {
+              "$ref": "#/$defs/coverage"
+            }
+          },
+          "required": [
+            "items",
+            "coverage"
+          ],
+          "additionalProperties": false
+        },
+        "record_sources": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "sidecar",
+              "binding"
+            ]
+          }
+        }
+      },
+      "required": [
+        "execution_id",
+        "repository_id",
+        "kind",
+        "owner",
+        "lifecycle_status",
+        "checkout_path",
+        "checkout_presence",
+        "recorded_identity",
+        "observed_binding_count",
+        "binding_coverage",
+        "owner_chains",
+        "record_sources"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "detail": {
+            "const": "summary"
+          }
+        },
+        "required": [
+          "detail"
+        ]
+      },
+      "then": {
+        "properties": {
+          "coverage": {
+            "properties": {
+              "owner_chains": {
+                "properties": {
+                  "state": {
+                    "const": "not-loaded"
+                  },
+                  "reason": {
+                    "const": "WB_EXECUTION_INVENTORY_NOT_REQUESTED"
+                  }
+                }
+              },
+              "accepted_results": {
+                "properties": {
+                  "state": {
+                    "const": "not-loaded"
+                  },
+                  "reason": {
+                    "const": "WB_EXECUTION_INVENTORY_NOT_REQUESTED"
+                  }
+                }
+              }
+            }
+          },
+          "records": {
+            "items": {
+              "properties": {
+                "owner_chains": {
+                  "properties": {
+                    "items": {
+                      "maxItems": 0
+                    },
+                    "coverage": {
+                      "properties": {
+                        "state": {
+                          "const": "not-loaded"
+                        },
+                        "reason": {
+                          "const": "WB_EXECUTION_INVENTORY_NOT_REQUESTED"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

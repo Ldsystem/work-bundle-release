@@ -547,6 +547,139 @@ def accept_serial_predecessor(case, **changes):
         state='active', bindings={'plan': PLAN, 'task': TASK})
 
 
+@pytest.mark.parametrize('scenario', ['active', 'moved', 'wrong-digest', 'retired-selection', 'competing-active', 'ambiguous-archive'])
+def test_final_authority_uses_declared_dependency_without_reviving_retired_history(case, scenario):
+    from artifact_store import transition_artifact
+    from review_identity import task_authority_identity_is_current
+
+    serial_successor(case)
+    anchors, bindings = {'workspace_root': case['root']}, {'plan': PLAN, 'task': TASK}
+    history = []
+    for identity in ('accepted-retired-first', 'accepted-retired-second'):
+        retired = accept_serial_predecessor(case, id=identity)
+        moved = transition_artifact(CATALOG, 'accepted-task-result', anchors, identity=identity,
+            current_state='active', target_state='archived', bindings=bindings)
+        history.append((Path(moved['path']), Path(moved['path']).read_bytes()))
+    current = accept_serial_predecessor(case)
+    expected = canonical_task_authority_identity(case['root'], PLAN, 'task-sibling')
+    references = [{'task_id': TASK, 'id': 'accepted-predecessor', 'sha256': current['digest']}]
+    if scenario in {'moved', 'ambiguous-archive'}:
+        transition_artifact(CATALOG, 'accepted-task-result', anchors, identity='accepted-predecessor',
+            current_state='active', target_state='archived', bindings=bindings)
+    if scenario == 'wrong-digest':
+        references[0]['sha256'] = '0' * 64
+    if scenario == 'retired-selection':
+        references[0].update(id='accepted-retired-second', sha256=retired['digest'])
+    if scenario == 'competing-active':
+        accept_serial_predecessor(case, id='accepted-competing')
+    if scenario == 'ambiguous-archive':
+        references = None
+    if scenario == 'active':
+        assert canonical_task_authority_identity(case['root'], PLAN, 'task-sibling', finalization=True) == expected
+    if scenario in {'active', 'moved'}:
+        assert task_authority_identity_is_current(case['root'], PLAN, 'task-sibling', expected,
+            finalization=True, accepted_results=references)
+    else:
+        with pytest.raises(SystemExit, match='accepted dependency result'):
+            task_authority_identity_is_current(case['root'], PLAN, 'task-sibling', expected,
+                finalization=True, accepted_results=references)
+    assert all(path.read_bytes() == content for path, content in history)
+
+
+@pytest.mark.parametrize('scenario', ['unrelated', 'reviewed', 'staged', 'untracked-reviewed', 'wrong-head', 'wrong-store', 'isolated', 'missing-review', 'unbound-reviewed', 'artifact-reviewed', 'integrated-current', 'integrated-unknown', 'no-native-integrated'])
+def test_finalization_preserves_unrelated_dirt_only_for_proven_permanent_source(case, scenario):
+    source, root = case['source'], case['root']
+    git(source, 'checkout', '-qb', 'working')
+    metadata = root / '.work-bundle/project.yaml'
+    metadata.write_text(metadata.read_text().replace('default_branch: main', 'default_branch: working'))
+    reviewed, unrelated = source / 'src/sibling.py', source / 'local-config.txt'
+    reviewed.write_text('accepted = True\n')
+    unrelated.write_text('existing user configuration\n')
+    git(source, 'add', 'src/sibling.py', 'local-config.txt')
+    git(source, 'commit', '-qm', 'accepted source and existing local configuration')
+    head = git(source, 'rev-parse', 'HEAD')
+    registry = yaml.safe_load(case['registry'].read_text())
+    local = registry['device_bindings']['wb-test']['repositories']['repo-main']
+    local.update(observed_branch='working', observed_head=head)
+    case['registry'].write_text(yaml.safe_dump(registry))
+    case['ew'].register_existing(source, workspace_id='wb-test', execution_id='member',
+        repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
+    ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id='task-sibling',
+        workspace_id='wb-test', execution_id='member', repository_id='repo-main', runtime_root=case['runtime'],
+        write_scope=['repo-main/src/sibling.py'])
+    # Keep this native isolated resource outside the selected baseline repository for the normal case.
+    old = ec._binding_path(root, PLAN, TASK)
+    original_iter = plans._iter_task_bindings
+    # The final chain contains only this selected task; unrelated bindings are not its authority.
+    selected = [b for b in original_iter(root) if b['task_id'] == 'task-sibling']
+    candidate = ec.build_implementation_review_candidate(source_root=source, kind='worktree',
+        changed_paths=['src/sibling.py'], base_commit=head)
+    chain = {'review_records': [{'data': {'scope': 'task', 'task_id': 'task-sibling', 'target': candidate}}]}
+    if scenario == 'unbound-reviewed':
+        additional = ec.build_implementation_review_candidate(source_root=source, kind='worktree',
+            changed_paths=['local-config.txt'], base_commit=head)
+        chain['review_records'].append({'data': {'scope': 'task', 'task_id': TASK, 'target': additional}})
+    if scenario == 'artifact-reviewed':
+        control = root / '.work-bundle'
+        git(control, 'init', '-q', '-b', 'control')
+        git(control, 'config', 'user.name', 'Control')
+        git(control, 'config', 'user.email', 'control@example.invalid')
+        (control / 'control-plane.md').write_text('accepted workspace document\n')
+        git(control, 'add', 'control-plane.md')
+        git(control, 'commit', '-qm', 'workspace artifact')
+        artifact = ec.build_implementation_review_candidate(source_root=control, kind='worktree',
+            changed_paths=['control-plane.md'], base_commit=git(control, 'rev-parse', 'HEAD'))
+        chain['review_records'].append({'data': {'scope': 'task', 'task_id': TASK, 'target': artifact}})
+        chain['tree'] = {'tasks': {TASK: {'target_files': ['.work-bundle/control-plane.md']}}}
+    data = {'repository_finalization': {'repositories': [{'repository_id': 'repo-main', 'root': str(source), 'head': head}]}}
+    unrelated.write_text('preserve this unrelated user edit\n')
+    if scenario == 'reviewed':
+        reviewed.write_text('unreviewed = True\n')
+    if scenario == 'staged':
+        reviewed.write_text('staged = True\n')
+        git(source, 'add', 'src/sibling.py')
+        reviewed.write_text('accepted = True\n')
+    if scenario == 'untracked-reviewed':
+        git(source, 'rm', '--cached', 'src/sibling.py')
+        git(source, 'commit', '-qm', 'reviewed path no longer committed')
+        data['repository_finalization']['repositories'][0]['head'] = git(source, 'rev-parse', 'HEAD')
+    if scenario == 'wrong-head':
+        data['repository_finalization']['repositories'][0]['head'] = '0' * 40
+    if scenario == 'wrong-store':
+        registry['device_bindings']['wb-test']['repositories']['repo-main']['git_common_dir'] = str(root / 'foreign.git')
+        case['registry'].write_text(yaml.safe_dump(registry))
+    if scenario == 'isolated':
+        selected = [b for b in original_iter(root) if b['task_id'] == TASK]
+    if scenario == 'missing-review':
+        chain['review_records'] = []
+    if scenario == 'integrated-current':
+        reviewed.write_text('current_integrated = True\n')
+        git(source, 'add', 'src/sibling.py')
+        git(source, 'commit', '-qm', 'current integrated source')
+        data['repository_finalization']['repositories'][0]['head'] = git(source, 'rev-parse', 'HEAD')
+        target = ec.build_implementation_review_candidate(source_root=source, kind='worktree',
+            changed_paths=['src/sibling.py'], base_commit=git(source, 'rev-parse', 'HEAD'))
+        chain['review_records'].append({'data': {'scope': 'integrated', 'target': target}})
+    if scenario == 'integrated-unknown':
+        chain['review_records'].append({'data': {'scope': 'integrated', 'target': {**candidate, 'base_commit': '0' * 40}}})
+    if scenario == 'no-native-integrated':
+        selected = []
+        chain['review_records'] = [{'data': {'scope': 'integrated', 'target': candidate}}]
+    before = {p: p.read_bytes() for p in (reviewed, unrelated, old, ec._binding_path(root, PLAN, 'task-sibling'))}
+    index = Path(git(source, 'rev-parse', '--path-format=absolute', '--git-path', 'index'))
+    index_before = index.read_bytes()
+    # Supply the exact finalization task selection without weakening native binding/Git verification.
+    from unittest.mock import patch
+    with patch.object(plans, '_iter_task_bindings', return_value=selected):
+        if scenario in {'unrelated', 'artifact-reviewed', 'integrated-current'}:
+            plans._validate_finalization_baselines(root, PLAN, data, chain)
+        else:
+            with pytest.raises(SystemExit, match='Finalization|Task execution binding'):
+                plans._validate_finalization_baselines(root, PLAN, data, chain)
+    assert all(p.read_bytes() == content for p, content in before.items())
+    assert index.read_bytes() == index_before
+
+
 def test_serial_successor_builds_public_brief_without_changing_predecessor(case):
     arguments = serial_successor(case)
     accepted = accept_serial_predecessor(case)
@@ -588,6 +721,69 @@ def test_serial_successor_prevents_exact_renewal_retry_of_predecessor(case):
     assert all(path.read_bytes() == before for path, before in retained.items())
 
 
+def test_successor_scope_amendment_keeps_accepted_predecessor_current(case):
+    arguments = serial_successor(case)
+    accepted = accept_serial_predecessor(case)
+    accepted_path = Path(accepted['path'])
+    retained = accepted_path.read_bytes()
+    prior_authority = canonical_task_authority_identity(case['root'], PLAN, TASK)
+    scope = {'plan': PLAN, 'phase': PHASE}
+    task = read_artifact(CATALOG, 'task', {'workspace_root': case['root']},
+        identity='task-sibling', state='active', bindings=scope)['data']
+    task['target_files'].append(SCOPE[0])
+    write_artifact(CATALOG, 'task', {'workspace_root': case['root']}, task,
+        state='active', bindings=scope)
+    assert canonical_task_authority_identity(case['root'], PLAN, TASK) == prior_authority
+    binding = ec.create_or_load_task_execution_binding(**{
+        **arguments, 'write_scope': arguments['write_scope'] + [SCOPE[0]],
+    })
+    assert binding['execution_path'] == case['binding']['execution_path']
+    assert accepted_path.read_bytes() == retained
+
+
+def test_serial_successor_preserves_supported_historical_peer_projection(case):
+    anchors, scope = {'workspace_root': case['root']}, {'plan': PLAN, 'phase': PHASE}
+    task = read_artifact(CATALOG, 'task', anchors, identity='task-sibling',
+                         state='active', bindings=scope)['data']
+    task['target_files'].append(SCOPE[0])
+    write_artifact(CATALOG, 'task', anchors, task, state='active', bindings=scope)
+    historical_authority = canonical_task_authority_identity(case['root'], PLAN, TASK)
+    arguments = serial_successor(case)
+    assert canonical_task_authority_identity(case['root'], PLAN, TASK) != historical_authority
+    accepted = accept_serial_predecessor(case, authority_identity=historical_authority)
+    path = Path(accepted['path'])
+    retained = path.read_bytes()
+    ec.create_or_load_task_execution_binding(**arguments)
+    assert path.read_bytes() == retained
+    predecessor = read_artifact(CATALOG, 'task', anchors, identity=TASK, state='active', bindings=scope)['data']
+    predecessor['steps'].append('Changed governing implementation obligation')
+    write_artifact(CATALOG, 'task', anchors, predecessor, state='active', bindings=scope)
+    from review_identity import task_authority_identity_is_current
+    assert not task_authority_identity_is_current(case['root'], PLAN, TASK, historical_authority)
+
+
+def test_unverifiable_retained_authority_is_distinct_from_concurrent_execution(case):
+    anchors, scope = {'workspace_root': case['root']}, {'plan': PLAN, 'phase': PHASE}
+    fixture = 'repo-main/src/fixture.py'
+    predecessor = read_artifact(CATALOG, 'task', anchors, identity=TASK, state='active', bindings=scope)['data']
+    predecessor['target_files'].append(fixture)
+    write_artifact(CATALOG, 'task', anchors, predecessor, state='active', bindings=scope)
+    successor = read_artifact(CATALOG, 'task', anchors, identity='task-sibling', state='active', bindings=scope)['data']
+    successor['target_files'].append(SCOPE[0])
+    write_artifact(CATALOG, 'task', anchors, successor, state='active', bindings=scope)
+    retained_authority = canonical_task_authority_identity(case['root'], PLAN, TASK)
+    arguments = serial_successor(case)
+    accepted = accept_serial_predecessor(case, authority_identity=retained_authority)
+    path, before = Path(accepted['path']), Path(accepted['path']).read_bytes()
+    successor = read_artifact(CATALOG, 'task', anchors, identity='task-sibling', state='active', bindings=scope)['data']
+    successor['target_files'].append(fixture)
+    write_artifact(CATALOG, 'task', anchors, successor, state='active', bindings=scope)
+    with pytest.raises(SystemExit, match='accepted predecessor authority is stale or unverifiable'):
+        ec.create_or_load_task_execution_binding(**arguments)
+    assert path.read_bytes() == before
+    assert not ec._binding_path(case['root'], PLAN, 'task-sibling').exists()
+
+
 @pytest.mark.parametrize('unsafe', [
     'unaccepted', 'unrelated', 'stale-authority', 'old-binding', 'before-binding',
     'repair', 'rereview', 'ambiguous', 'material-defect', 'provenance-mismatch',
@@ -615,7 +811,8 @@ def test_serial_reuse_rejects_unsafe_predecessor_before_publication(case, unsafe
             ec._persist_binding({**case['binding'], 'ownership': owner.to_dict()}, case['root'])
     if unsafe == 'ambiguous': accept_serial_predecessor(case, id='accepted-duplicate')
     before = store.path.read_bytes()
-    with pytest.raises(SystemExit, match='mutating sibling'):
+    expected = 'accepted predecessor authority' if unsafe == 'stale-authority' else 'mutating sibling'
+    with pytest.raises(SystemExit, match=expected):
         ec.create_or_load_task_execution_binding(**arguments)
     assert not ec._binding_path(case['root'], PLAN, 'task-sibling').exists()
     assert store.path.read_bytes() == before
