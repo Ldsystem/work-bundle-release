@@ -1,4 +1,5 @@
 import json
+import hashlib
 import subprocess
 import os
 
@@ -984,8 +985,25 @@ def _verify_retained_in_place_source(
         _execution_workspace_module, _load_task_binding_ownership,
         _verify_binding_provenance, build_implementation_review_candidate,
     )
+    from review_runtime import _candidate_validator
     ew = _execution_workspace_module()
     root = Path(str(baseline['root'])).resolve()
+    # Only the exact advice referenced by selected accepted results owns task bytes.
+    reviews = []
+    for accepted, _bindings in chain.get('accepted_records', []):
+        reference = accepted['data'].get('implementation_review')
+        if reference is None:
+            continue
+        matches = [record for record in chain['review_records']
+                   if record['data'].get('id') == reference.get('id')
+                   and record.get('digest') == reference.get('sha256')
+                   and record['data'].get('scope') == 'task'
+                   and record['data'].get('task_id') == accepted['data'].get('task_id')]
+        if len(matches) != 1:
+            return False
+        reviews.append(matches[0])
+    reviews.extend(record for record in chain['review_records'] if record['data'].get('scope') == 'integrated')
+    chain = {**chain, 'review_records': reviews}
     bindings = [item for item in _iter_task_bindings(workspace) if item.get('plan_id') == plan_id]
     reviewed_tasks = {record['data'].get('task_id') for record in chain['review_records']
                       if record['data'].get('scope') == 'task'}
@@ -1012,19 +1030,78 @@ def _verify_retained_in_place_source(
         task_ids.add(str(binding['task_id']))
     if not task_ids:
         return False
-    targets = [record['data'].get('target') for record in chain['review_records']
-               if record['data'].get('scope') == 'task' and record['data'].get('task_id') in task_ids]
+    task_targets = {record['data']['task_id']: record['data'].get('target') for record in reviews
+                    if record['data'].get('scope') == 'task' and record['data'].get('task_id') in task_ids}
+    targets = list(task_targets.values())
     integrated = _additional_targets_for_source(workspace, root, chain, roots, unbound_tasks)
     if integrated is None:
         return False
     targets.extend(integrated)
     if not targets or any(not isinstance(target, dict) or not target.get('manifest') for target in targets):
         return False  # Missing source-root evidence never becomes permission to guess.
-    current_paths = {item['path'] for target in integrated for item in target['manifest']}
+    # Retain complete manifest integrity even when a descendant supplies current bytes.
+    manifest_bytes = _candidate_validator()._manifest_bytes
     for target in targets:
-        entries = [item for item in target['manifest'] if target in integrated or item['path'] not in current_paths]
+        build_implementation_review_candidate(source_root=root, kind='worktree',
+            changed_paths=[], base_commit=target['base_commit'])
+        if hashlib.sha256(manifest_bytes(target['manifest'])).hexdigest() != target['sha256']:
+            raise SystemExit('Finalization in-place review manifest digest mismatch')
+    tasks = chain.get('tree', {}).get('tasks', {})
+    ancestors = {task_id: _task_dependency_ancestors(tasks, task_id) for task_id in task_targets}
+    try:
+        prefix = root.relative_to(workspace.resolve()).as_posix() + '/'
+    except ValueError:
+        return False
+    owners = {}
+    declared_owners = {}
+    declared_paths = {}
+    owned_paths = set()
+    for task_id, target in task_targets.items():
+        task = tasks[task_id]
+        files = task.get('files')
+        declared = (files.get('write') if isinstance(files, dict) else None) or task.get('target_files', [])
+        scope = {canonical_relative_path(path) for path in declared}
+        source_scope = {path[len(prefix):] for path in scope if path.startswith(prefix)}
+        declared_paths[task_id] = source_scope
+        owned_paths.update(source_scope)
+        for path in source_scope:
+            declared_owners.setdefault(path, []).append(task_id)
+        for item in target['manifest']:
+            path = canonical_relative_path(item['path'])
+            if prefix + path not in scope:
+                raise SystemExit('Finalization in-place review path is outside declared task write scope')
+            owners.setdefault(path, []).append(task_id)
+    for task_owners in declared_owners.values():
+        if any(left not in ancestors[right] and right not in ancestors[left]
+               for index, left in enumerate(task_owners) for right in task_owners[index + 1:]):
+            raise SystemExit('Finalization in-place reviewed source has unordered task overlap')
+    current_owners = {}
+    for path, task_owners in owners.items():
+        current_owners[path] = next(owner for owner in task_owners
+                                    if all(other == owner or other in ancestors[owner] for other in task_owners))
+    covered_paths = {item['path'] for target in targets for item in target['manifest']}
+    for task_id, paths in declared_paths.items():
+        uncovered = sorted(paths - covered_paths)
+        if not uncovered:
+            continue
+        # Omitted unchanged files need no manifest; later committed edits do.
+        diff = subprocess.run(['git', '-C', str(root), '--literal-pathspecs', 'diff', '--quiet',
+                               task_targets[task_id]['base_commit'], str(baseline['head']), '--', *uncovered],
+                              capture_output=True, check=False)
+        if diff.returncode:
+            raise SystemExit('Finalization in-place declared source changed without accepted review evidence')
+    # Unknown edits to selected owners' declared paths are not unrelated user dirt.
+    if owned_paths:
+        dirty = subprocess.run(['git', '-C', str(root), '--literal-pathspecs', 'status', '--porcelain',
+                                '--untracked-files=all', '--', *sorted(owned_paths)], capture_output=True, check=False)
+        if dirty.returncode or dirty.stdout:
+            raise SystemExit('Finalization in-place owned source has worktree or staged conflicts')
+    current_paths = {item['path'] for target in integrated for item in target['manifest']}
+    for task_id, target in [*task_targets.items(), *((None, target) for target in integrated)]:
+        entries = [item for item in target['manifest'] if task_id is None
+                   or (item['path'] not in current_paths and current_owners[item['path']] == task_id)]
         if not entries:
-            continue  # Exact current integrated coverage preserves earlier historical reviews.
+            continue  # Exact accepted descendant/integrated coverage preserves historical advice.
         paths = [item['path'] for item in entries]
         observed = build_implementation_review_candidate(source_root=root, kind='worktree',
             changed_paths=paths, base_commit=target['base_commit'])

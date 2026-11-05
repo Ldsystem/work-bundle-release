@@ -692,6 +692,14 @@ def test_finalization_preserves_unrelated_dirt_only_for_proven_permanent_source(
     if scenario == 'no-native-integrated':
         selected = []
         chain['review_records'] = [{'data': {'scope': 'integrated', 'target': candidate}}]
+    chain.setdefault('tree', {}).setdefault('tasks', {})['task-sibling'] = {
+        'depends_on': [], 'target_files': ['repo-main/src/sibling.py']}
+    chain['accepted_records'] = []
+    for index, record in enumerate(chain['review_records']):
+        if record['data']['scope'] == 'task':
+            record['data']['id'], record['digest'] = f'review-{index}', str(index) * 64
+            chain['accepted_records'].append(({'data': {'task_id': record['data']['task_id'],
+                'implementation_review': {'id': record['data']['id'], 'sha256': record['digest']}}}, {}))
     before = {p: p.read_bytes() for p in (reviewed, unrelated, old, ec._binding_path(root, PLAN, 'task-sibling'))}
     index = Path(git(source, 'rev-parse', '--path-format=absolute', '--git-path', 'index'))
     index_before = index.read_bytes()
@@ -704,6 +712,171 @@ def test_finalization_preserves_unrelated_dirt_only_for_proven_permanent_source(
             with pytest.raises(SystemExit, match='Finalization|Task execution binding'):
                 plans._validate_finalization_baselines(root, PLAN, data, chain)
     assert all(p.read_bytes() == content for p, content in before.items())
+    assert index.read_bytes() == index_before
+
+
+@pytest.mark.parametrize('scenario', [
+    'ordered', 'reversed', 'transitive', 'integrated-control', 'ignored-stale-review', 'deleted',
+    'unordered', 'unordered-identical', 'undeclared', 'not-accepted', 'wrong-review-digest',
+    'missing-review', 'nonaccepted-current', 'tampered-history', 'missing-history-commit',
+    'changed-bytes', 'staged', 'uncommitted-reviewed', 'untracked-reviewed', 'unknown-owned',
+    'uncommitted-deletion', 'wrong-root', 'ambiguous-store', 'empty-files-write', 'files-write-outside',
+    'omitted-unchanged', 'omitted-committed', 'omitted-deleted',
+    'omitted-commit-kind-unchanged', 'omitted-commit-kind-changed',
+    'ordered-omitted', 'unordered-omitted', 'ordered-omitted-changed',
+])
+def test_finalization_uses_exact_accepted_successor_manifest(case, scenario):
+    source, root = case['source'], case['root']
+    release(case)
+    git(source, 'checkout', '-qb', 'working')
+    metadata = root / '.work-bundle/project.yaml'
+    metadata.write_text(metadata.read_text().replace('default_branch: main', 'default_branch: working'))
+    registry = yaml.safe_load(case['registry'].read_text())
+    registry['device_bindings']['wb-test']['repositories']['repo-main']['observed_branch'] = 'working'
+    case['registry'].write_text(yaml.safe_dump(registry))
+    case['ew'].register_existing(source, workspace_id='wb-test', execution_id='fresh',
+        repository_id='repo-main', created_for=TASK, owner='user', runtime_root=case['runtime'])
+    case['binding'] = ec.renew_task_execution_binding(**renewal_args(case))
+    anchors, scope = {'workspace_root': root}, {'plan': PLAN, 'phase': PHASE}
+    task = read_artifact(CATALOG, 'task', anchors, identity='task-sibling',
+                         state='active', bindings=scope)['data']
+    task.update(depends_on=[TASK], target_files=SCOPE)
+    write_artifact(CATALOG, 'task', anchors, task, state='active', bindings=scope)
+    accept_serial_predecessor(case)
+    case['ew'].register_existing(source, workspace_id='wb-test', execution_id='successor',
+        repository_id='repo-main', created_for='task-sibling', owner='user', runtime_root=case['runtime'])
+    ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN, task_id='task-sibling',
+        workspace_id='wb-test', execution_id='successor', repository_id='repo-main',
+        runtime_root=case['runtime'], write_scope=SCOPE)
+    if scenario.startswith('omitted-'):
+        (source / 'src/omitted.py').write_text('unchanged declared source\n')
+        git(source, 'add', 'src/omitted.py')
+        git(source, 'commit', '-qm', 'existing declared source')
+    base = git(source, 'rev-parse', 'HEAD')
+    predecessor = ec.build_implementation_review_candidate(source_root=source, kind='worktree',
+        changed_paths=['src/current.py'], base_commit=base)
+    reviewed = source / 'src/current.py'
+    if scenario in {'deleted', 'uncommitted-deletion'}:
+        reviewed.unlink()
+    else:
+        reviewed.write_text('accepted_successor = True\n')
+    declaration_only_overlap = scenario in {'ordered-omitted', 'unordered-omitted', 'ordered-omitted-changed'}
+    if declaration_only_overlap:
+        if scenario != 'ordered-omitted-changed':
+            reviewed.write_text('old = True\n')
+        (source / 'src/sibling.py').write_text('accepted_sibling = True\n')
+        git(source, 'add', 'src/sibling.py')
+    git(source, 'add', 'src/current.py')
+    git(source, 'commit', '-qm', 'accepted successor')
+    successor = ec.build_implementation_review_candidate(source_root=source, kind='worktree',
+        changed_paths=['src/sibling.py'] if declaration_only_overlap else ['src/current.py'], base_commit=base)
+    if scenario.startswith('omitted-commit-kind-'):
+        successor = ec.build_implementation_review_candidate(source_root=source, kind='commit',
+            changed_paths=['src/current.py'], candidate_commit=git(source, 'rev-parse', 'HEAD'))
+    records = [{'data': {'id': f'review-{tid}', 'scope': 'task', 'task_id': tid, 'target': target},
+                'digest': str(index) * 64}
+               for index, (tid, target) in enumerate(((TASK, predecessor), ('task-sibling', successor)), 1)]
+    chain = {'tree': {'tasks': {tid: read_artifact(CATALOG, 'task', anchors, identity=tid,
+                state='active', bindings=scope)['data'] for tid in (TASK, 'task-sibling')}},
+        'review_records': records,
+        'accepted_records': [({'data': {'task_id': record['data']['task_id'],
+            'implementation_review': {'id': record['data']['id'], 'sha256': record['digest']}}},
+            {'plan': PLAN, 'task': record['data']['task_id']}) for record in records]}
+    if scenario == 'reversed':
+        chain['review_records'].reverse()
+    tasks = chain['tree']['tasks']
+    if scenario.startswith('omitted-'):
+        tasks['task-sibling']['target_files'].append('repo-main/src/omitted.py')
+        if scenario in {'omitted-committed', 'omitted-deleted', 'omitted-commit-kind-changed'}:
+            omitted = source / 'src/omitted.py'
+            if scenario == 'omitted-deleted':
+                omitted.unlink()
+            else:
+                omitted.write_text('unreviewed committed source\n')
+            git(source, 'add', 'src/omitted.py')
+            git(source, 'commit', '-qm', 'unreviewed declared source change')
+    if declaration_only_overlap:
+        tasks['task-sibling']['target_files'].append('repo-main/src/sibling.py')
+        if scenario == 'unordered-omitted':
+            tasks['task-sibling']['depends_on'] = []
+    if scenario == 'transitive':
+        tasks['task-bridge'] = {'depends_on': [TASK], 'target_files': ['.work-bundle/bridge.md']}
+        tasks['task-sibling']['depends_on'] = ['task-bridge']
+        chain['accepted_records'].append(({'data': {'task_id': 'task-bridge', 'implementation_review': None}}, {}))
+    if scenario in {'empty-files-write', 'files-write-outside'}:
+        tasks['task-sibling']['files'] = {'write': [] if scenario == 'empty-files-write'
+                                         else ['repo-main/src/other.py']}
+    if scenario in {'unordered', 'unordered-identical'}:
+        tasks['task-sibling']['depends_on'] = []
+        if scenario == 'unordered-identical':
+            records[0]['data']['target'] = successor
+    if scenario == 'undeclared':
+        tasks['task-sibling']['target_files'] = ['repo-main/src/other.py']
+    if scenario == 'not-accepted':
+        chain['accepted_records'].pop()
+    if scenario == 'wrong-review-digest':
+        chain['accepted_records'][1][0]['data']['implementation_review']['sha256'] = '0' * 64
+    if scenario == 'missing-review':
+        chain['review_records'].pop()
+    if scenario == 'nonaccepted-current':
+        records[1]['data']['target'] = predecessor
+        records.append({'data': {'id': 'unaccepted-current', 'scope': 'task',
+            'task_id': 'task-sibling', 'target': successor}, 'digest': '9' * 64})
+    if scenario == 'ignored-stale-review':
+        records.append({'data': {'id': 'unaccepted-stale', 'scope': 'task', 'task_id': 'task-sibling',
+            'target': {**predecessor, 'base_commit': '0' * 40}}, 'digest': '9' * 64})
+    if scenario == 'tampered-history':
+        records[0]['data']['target'] = {**predecessor, 'sha256': '0' * 64}
+    if scenario == 'missing-history-commit':
+        records[0]['data']['target'] = {**predecessor, 'base_commit': '0' * 40}
+    if scenario == 'changed-bytes':
+        reviewed.write_text('unreviewed = True\n')
+    if scenario == 'staged':
+        reviewed.write_text('staged = True\n')
+        git(source, 'add', 'src/current.py')
+        reviewed.write_text('accepted_successor = True\n')
+    if scenario in {'uncommitted-reviewed', 'uncommitted-deletion'}:
+        git(source, 'reset', '--soft', base)
+    if scenario == 'untracked-reviewed':
+        git(source, 'rm', '--cached', 'src/current.py')
+        git(source, 'commit', '-qm', 'reviewed file no longer committed')
+    if scenario == 'unknown-owned':
+        tasks['task-sibling']['target_files'].append('repo-main/src/unknown.py')
+        (source / 'src/unknown.py').write_text('unreviewed = True\n')
+    if scenario in {'integrated-control', 'ambiguous-store'}:
+        control = root / '.work-bundle'
+        git(control, 'init', '-q', '-b', 'control')
+        git(control, 'config', 'user.name', 'Control')
+        git(control, 'config', 'user.email', 'control@example.invalid')
+        (control / 'control.md').write_text('accepted final decision\n')
+        git(control, 'add', 'control.md')
+        git(control, 'commit', '-qm', 'control-plane final candidate')
+        target = ec.build_implementation_review_candidate(source_root=control, kind='worktree',
+            changed_paths=['control.md'], base_commit=git(control, 'rev-parse', 'HEAD'))
+        if scenario == 'ambiguous-store':
+            git(source, 'fetch', '-q', str(control), 'control')
+        records.append({'data': {'scope': 'integrated', 'target': target}})
+    (source / 'unrelated.txt').write_text('preserve unrelated local content\n')
+    data = {'repository_finalization': {'repositories': [{'repository_id': 'repo-main',
+        'root': str(source), 'head': git(source, 'rev-parse', 'HEAD')}]}}
+    if scenario == 'wrong-root':
+        foreign = root / 'foreign'
+        subprocess.run(['git', 'clone', '-q', str(source), str(foreign)], check=True)
+        (foreign / 'unrelated.txt').write_text('foreign dirt\n')
+        data['repository_finalization']['repositories'][0]['root'] = str(foreign)
+    retained = {p: p.read_bytes() for p in (source / 'unrelated.txt',
+        ec._binding_path(root, PLAN, TASK), ec._binding_path(root, PLAN, 'task-sibling'))}
+    reviewed_before = reviewed.read_bytes() if reviewed.exists() else None
+    index = Path(git(source, 'rev-parse', '--path-format=absolute', '--git-path', 'index'))
+    index_before = index.read_bytes()
+    if scenario in {'ordered', 'reversed', 'transitive', 'integrated-control', 'ignored-stale-review', 'deleted',
+                    'empty-files-write', 'omitted-unchanged', 'omitted-commit-kind-unchanged', 'ordered-omitted'}:
+        plans._validate_finalization_baselines(root, PLAN, data, chain)
+    else:
+        with pytest.raises(SystemExit, match='Finalization|Implementation candidate'):
+            plans._validate_finalization_baselines(root, PLAN, data, chain)
+    assert all(path.read_bytes() == content for path, content in retained.items())
+    assert (reviewed.read_bytes() if reviewed.exists() else None) == reviewed_before
     assert index.read_bytes() == index_before
 
 

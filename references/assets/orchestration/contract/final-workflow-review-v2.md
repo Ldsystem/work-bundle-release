@@ -84,6 +84,17 @@ and current baseline prerequisites. Eligible temporary workspaces use their
 normal cleanup policy; delivery must not depend on retaining a disposable
 worktree as a mandatory snapshot.
 
+For retained permanent in-place source, exact accepted task review manifests may
+cover earlier reviewed paths through declared task dependencies and write scope
+in the same proven native source/store. Overlapping declared owners must form
+an ordered dependency chain; current committed bytes come from the last owner
+with an exact accepted manifest, independent of review-list order. Historical
+manifests and references remain intact. Declared paths omitted from all accepted
+source manifests must remain unchanged from each owner's exact review commit/base
+to the final HEAD.
+Unordered overlap, missing ownership/evidence and worktree or staged
+changes to owned source refuse; unrelated local edits remain retained.
+
 Standalone `finalize-reviewed-plan` archives its source specification, complete
 plan tree and every canonical plan-bound result/review, including unaccepted
 and superseded evidence. A specification used by another active plan remains
