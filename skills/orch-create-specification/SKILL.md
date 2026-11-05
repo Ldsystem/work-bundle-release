@@ -112,6 +112,10 @@ Central `AGENTS.md` owns rule discovery and loading. Load the runtime rules abov
 
 Follow `orch-orchestration-boundary`.
 
+## Descriptive repository and product links
+
+Declare optional `repository_ids` when the involved portable source members are known; absence means undeclared and `[]` explicitly means none. This describes involvement, not write authority or execution binding. Use existing semantic-input writers and the exact contract at `references/assets/orchestration/contract/artifact-presentation-v1.md`; do not infer links from prose, add justification forms or backfill historical records. Ordinary repairs retain omitted existing metadata; explicit empty lists clear it.
+
 ## Self-check
 
 - [ ] Actual shell creation and active repair used `scripts/orch.py write-spec`, with no direct canonical file edit, including bootstrap repair.

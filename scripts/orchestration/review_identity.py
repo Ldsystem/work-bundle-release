@@ -36,12 +36,13 @@ SOURCE_TABLE_RE = re.compile(
 )
 CURRENT_PLAN_CATALOG = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
 )
 CANONICAL_YAML_CONTROL_FIELDS = frozenset(
     {
         "status", "date_created", "last_updated", "updated_at", "review_id",
         "target_identity", "review_mode", "repair_frontier", "review_reset",
+        "repository_ids",
     }
 )
 

@@ -51,6 +51,33 @@ def test_bound_external_runtime_admitted_without_local_index(case):
     assert (case['root'] / '.work-bundle/project.yaml').read_bytes() == metadata
 
 
+def test_declared_repository_labels_preserve_exact_task_and_plan_authority(case):
+    from review_identity import canonical_plan_tree_identity
+    root = case['root']
+    task_before = canonical_task_authority_identity(root, PLAN, TASK)
+    plan_before = canonical_plan_tree_identity(root, PLAN)
+    records = [
+        ('specification', 'spec-stage4', {}),
+        ('root-plan', PLAN, {'source_spec': 'spec-stage4'}),
+        ('phase', PHASE, {'plan': PLAN}),
+        ('task', TASK, {'plan': PLAN, 'phase': PHASE}),
+    ]
+    for family, identity, bindings in records:
+        record = read_artifact(CATALOG, family, {'workspace_root': root},
+                               identity=identity, state='active', bindings=bindings)
+        data = {**record['data'], 'repository_ids': ['repo-main']}
+        write_artifact(CATALOG, family, {'workspace_root': root}, data, state='active',
+                       bindings=bindings, body=record.get('body'))
+    assert canonical_task_authority_identity(root, PLAN, TASK) == task_before
+    assert canonical_plan_tree_identity(root, PLAN) == plan_before
+    task = read_artifact(CATALOG, 'task', {'workspace_root': root}, identity=TASK,
+                          state='active', bindings={'plan': PLAN, 'phase': PHASE})['data']
+    task['target_files'].append('repo-main/src/actual-new-obligation.py')
+    write_artifact(CATALOG, 'task', {'workspace_root': root}, task, state='active',
+                   bindings={'plan': PLAN, 'phase': PHASE})
+    assert canonical_task_authority_identity(root, PLAN, TASK) != task_before
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 

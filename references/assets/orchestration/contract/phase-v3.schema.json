@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "phase-v3",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "artifact_type",
+        "schema_version",
+        "id",
+        "plan_id",
+        "name",
+        "status",
+        "order",
+        "date_created",
+        "last_updated",
+        "source_ids",
+        "depends_on",
+        "task_index",
+        "barriers",
+        "validation",
+        "completion_criteria",
+        "allocated_rules",
+        "allocated_skills"
+      ],
+      "properties": {
+        "artifact_type": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/artifact_type"
+        },
+        "schema_version": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/schema_version"
+        },
+        "id": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/id"
+        },
+        "plan_id": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/plan_id"
+        },
+        "name": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/name"
+        },
+        "status": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/status"
+        },
+        "order": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/order"
+        },
+        "date_created": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/date_created"
+        },
+        "last_updated": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/last_updated"
+        },
+        "source_ids": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/source_ids"
+        },
+        "depends_on": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/depends_on"
+        },
+        "task_index": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/task_index"
+        },
+        "barriers": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/barriers"
+        },
+        "validation": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/validation"
+        },
+        "completion_criteria": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/completion_criteria"
+        },
+        "allocated_rules": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/allocated_rules"
+        },
+        "allocated_skills": {
+          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/allocated_skills"
+        },
+        "repository_ids": {
+          "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "artifact_type",
+        "schema_version",
+        "id",
+        "plan_id",
+        "name",
+        "status",
+        "order",
+        "date_created",
+        "last_updated",
+        "source_ids",
+        "depends_on",
+        "task_index",
+        "barriers",
+        "validation",
+        "completion_criteria",
+        "allocated_rules",
+        "allocated_skills",
+        "delivery"
+      ],
+      "properties": {
+        "artifact_type": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/artifact_type"
+        },
+        "schema_version": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/schema_version"
+        },
+        "id": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/id"
+        },
+        "plan_id": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/plan_id"
+        },
+        "name": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/name"
+        },
+        "status": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/status"
+        },
+        "order": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/order"
+        },
+        "date_created": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/date_created"
+        },
+        "last_updated": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/last_updated"
+        },
+        "source_ids": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/source_ids"
+        },
+        "depends_on": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/depends_on"
+        },
+        "task_index": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/task_index"
+        },
+        "barriers": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/barriers"
+        },
+        "validation": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/validation"
+        },
+        "completion_criteria": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/completion_criteria"
+        },
+        "allocated_rules": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/allocated_rules"
+        },
+        "allocated_skills": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/allocated_skills"
+        },
+        "delivery": {
+          "$ref": "phase-v2.schema.json#/$defs/current/properties/delivery"
+        },
+        "repository_ids": {
+          "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

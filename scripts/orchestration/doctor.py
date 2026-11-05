@@ -10,7 +10,7 @@ from artifact_store import family_policy, load_catalog
 
 CATALOG = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
 )
 STAGE5_FAMILIES = (
     "executor-result",
@@ -51,14 +51,11 @@ def cmd_doctor(_args: argparse.Namespace) -> None:
         outline = family_policy(catalog, "outline-specification")
         if outline["representation"] != "markdown-front-matter" or outline["lifecycle"]["authority"] != "location":
             issues.append("outline family policy is not schema/location owned")
-        from scaffolds import SUPPORTED_FAMILIES
+        from scaffolds import SUPPORTED_FAMILIES, reader_schemas
         for schema, (family, _command) in SUPPORTED_FAMILIES.items():
             selected = (load_catalog(CATALOG.with_name("artifact-family-catalog-v9.yaml"))
                         if schema == "outline-specification-v1" else catalog)
-            # Ordinary phase-v1 authoring intentionally uses the released reader
-            # that also admits historical phase-v2 records.
-            readers = {"phase-v1", "phase-v2"} if schema == "phase-v1" else {schema}
-            if family_policy(selected, family)["schema"]["id"] not in readers:
+            if family_policy(selected, family)["schema"]["id"] not in reader_schemas(schema):
                 issues.append(f"scaffold schema does not match current family: {schema}")
     except (OSError, SystemExit) as error:
         issues.append(f"invalid current artifact-family catalog: {error}")

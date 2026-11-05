@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-plan-v2",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "project",
+    "title",
+    "source_spec_id",
+    "status",
+    "date_created",
+    "last_updated",
+    "outcome"
+  ],
+  "properties": {
+    "artifact_type": {
+      "$ref": "task-plan-v1.schema.json#/properties/artifact_type"
+    },
+    "schema_version": {
+      "$ref": "task-plan-v1.schema.json#/properties/schema_version"
+    },
+    "id": {
+      "$ref": "task-plan-v1.schema.json#/properties/id"
+    },
+    "project": {
+      "$ref": "task-plan-v1.schema.json#/properties/project"
+    },
+    "title": {
+      "$ref": "task-plan-v1.schema.json#/properties/title"
+    },
+    "source_spec_id": {
+      "$ref": "task-plan-v1.schema.json#/properties/source_spec_id"
+    },
+    "status": {
+      "$ref": "task-plan-v1.schema.json#/properties/status"
+    },
+    "date_created": {
+      "$ref": "task-plan-v1.schema.json#/properties/date_created"
+    },
+    "last_updated": {
+      "$ref": "task-plan-v1.schema.json#/properties/last_updated"
+    },
+    "outcome": {
+      "$ref": "task-plan-v1.schema.json#/properties/outcome"
+    },
+    "repository_ids": {
+      "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+    },
+    "related_artifacts": {
+      "$ref": "artifact-presentation-v1.schema.json#/$defs/relatedArtifacts"
+    },
+    "products": {
+      "$ref": "artifact-presentation-v1.schema.json#/$defs/products"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "$ref": "task-plan-v1.schema.json#/allOf/0"
+    }
+  ]
+}

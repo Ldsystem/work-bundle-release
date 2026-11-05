@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from core import *
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
+from artifact_presentation import retain_fields
 from artifact_store import (
     ArtifactError, _scan_candidates,
     atomic_write_bytes,
@@ -11,7 +12,7 @@ from artifact_store import (
     validate_artifact, write_artifact,
 )
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
 FAMILY = "specification"
 QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 QUALIFICATION_TRANSITIONS = {
@@ -141,7 +142,7 @@ def cmd_write_spec(args: argparse.Namespace) -> None:
         raise SystemExit("Superseded specification content cannot be changed")
     today = now_date()
     data = {
-        **semantic, "artifact_type": FAMILY, "schema_version": 1, "id": identity,
+        **retain_fields(existing, semantic), "artifact_type": FAMILY, "schema_version": 1, "id": identity,
         "title": args.title, "status": args.status,
         "date_created": _creation_date(existing or {}, today),
         "last_updated": today, "purpose": args.purpose, "component": args.component,

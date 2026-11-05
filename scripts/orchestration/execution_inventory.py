@@ -26,7 +26,7 @@ from platform_runtime import contains_link_like_component
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
+CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
 LIMIT = 8 * 1024 * 1024
 MAX_FILES = 1024
 PREFIX = "WB_EXECUTION_INVENTORY_"

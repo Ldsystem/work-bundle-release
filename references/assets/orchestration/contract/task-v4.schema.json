@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-v4",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "artifact_type",
+        "schema_version",
+        "id",
+        "plan_id",
+        "phase_id",
+        "name",
+        "status",
+        "order",
+        "task_type",
+        "date_created",
+        "last_updated",
+        "source_ids",
+        "source_obligations",
+        "truth_basis",
+        "depends_on",
+        "source_files",
+        "target_files",
+        "target_symbols",
+        "interfaces",
+        "steps",
+        "validation",
+        "evidence_capability",
+        "completion_criteria",
+        "methodology",
+        "executor_profile",
+        "acceptance_review",
+        "allocated_rules",
+        "allocated_skills",
+        "handoff_contract"
+      ],
+      "properties": {
+        "artifact_type": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/artifact_type"
+        },
+        "schema_version": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/schema_version"
+        },
+        "id": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/id"
+        },
+        "plan_id": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/plan_id"
+        },
+        "phase_id": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/phase_id"
+        },
+        "name": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/name"
+        },
+        "status": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/status"
+        },
+        "order": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/order"
+        },
+        "task_type": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/task_type"
+        },
+        "date_created": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/date_created"
+        },
+        "last_updated": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/last_updated"
+        },
+        "source_ids": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/source_ids"
+        },
+        "source_obligations": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/source_obligations"
+        },
+        "truth_basis": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/truth_basis"
+        },
+        "depends_on": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/depends_on"
+        },
+        "source_files": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/source_files"
+        },
+        "target_files": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/target_files"
+        },
+        "target_symbols": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/target_symbols"
+        },
+        "interfaces": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/interfaces"
+        },
+        "steps": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/steps"
+        },
+        "validation": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/validation"
+        },
+        "evidence_capability": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/evidence_capability"
+        },
+        "completion_criteria": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/completion_criteria"
+        },
+        "methodology": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/methodology"
+        },
+        "executor_profile": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/executor_profile"
+        },
+        "acceptance_review": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/acceptance_review"
+        },
+        "allocated_rules": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/allocated_rules"
+        },
+        "allocated_skills": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/allocated_skills"
+        },
+        "handoff_contract": {
+          "$ref": "task-v3.schema.json#/$defs/legacy/properties/handoff_contract"
+        },
+        "repository_ids": {
+          "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "artifact_type",
+        "schema_version",
+        "id",
+        "plan_id",
+        "phase_id",
+        "name",
+        "status",
+        "order",
+        "task_type",
+        "date_created",
+        "last_updated",
+        "source_ids",
+        "source_obligations",
+        "truth_basis",
+        "depends_on",
+        "source_files",
+        "target_files",
+        "target_symbols",
+        "interfaces",
+        "steps",
+        "validation",
+        "evidence_capability",
+        "completion_criteria",
+        "methodology",
+        "executor_profile",
+        "acceptance_review",
+        "allocated_rules",
+        "allocated_skills",
+        "handoff_contract"
+      ],
+      "properties": {
+        "artifact_type": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/artifact_type"
+        },
+        "schema_version": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/schema_version"
+        },
+        "id": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/id"
+        },
+        "plan_id": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/plan_id"
+        },
+        "phase_id": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/phase_id"
+        },
+        "name": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/name"
+        },
+        "status": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/status"
+        },
+        "order": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/order"
+        },
+        "task_type": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/task_type"
+        },
+        "date_created": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/date_created"
+        },
+        "last_updated": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/last_updated"
+        },
+        "source_ids": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/source_ids"
+        },
+        "source_obligations": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/source_obligations"
+        },
+        "truth_basis": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/truth_basis"
+        },
+        "depends_on": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/depends_on"
+        },
+        "source_files": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/source_files"
+        },
+        "target_files": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/target_files"
+        },
+        "target_symbols": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/target_symbols"
+        },
+        "interfaces": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/interfaces"
+        },
+        "steps": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/steps"
+        },
+        "validation": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/validation"
+        },
+        "evidence_capability": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/evidence_capability"
+        },
+        "completion_criteria": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/completion_criteria"
+        },
+        "methodology": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/methodology"
+        },
+        "executor_profile": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/executor_profile"
+        },
+        "acceptance_review": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/acceptance_review"
+        },
+        "allocated_rules": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/allocated_rules"
+        },
+        "allocated_skills": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/allocated_skills"
+        },
+        "handoff_contract": {
+          "$ref": "task-v3.schema.json#/$defs/current/properties/handoff_contract"
+        },
+        "repository_ids": {
+          "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

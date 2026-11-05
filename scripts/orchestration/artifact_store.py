@@ -20,6 +20,7 @@ import tempfile
 from typing import Any, Mapping
 
 import jsonschema
+from referencing import Registry, Resource
 import yaml
 
 
@@ -447,7 +448,18 @@ def validate_artifact(
     schema_path = _schema_path(catalog_path.resolve(), policy)
     schema = _json_mapping(schema_path)
     checker = jsonschema.FormatChecker() if policy["name"] in {"outline-specification", "agenda", "sprint"} else None
-    _raise_schema(policy, jsonschema.Draft202012Validator(schema, format_checker=checker).iter_errors(dict(data)))
+    resources: dict[str, Resource] = {}
+    def retrieve(uri: str) -> Resource:
+        # Schema references are toolkit-local contracts, never network reads.
+        if not re.fullmatch(r"[a-z0-9-]+\.schema\.json", uri):
+            _fail("Artifact schema reference must name a local contract", code="schema.reference")
+        if uri not in resources:
+            path = _schema_path(catalog_path, {"schema": {"path": uri}})
+            resources[uri] = Resource.from_contents(_json_mapping(path))
+        return resources[uri]
+    _raise_schema(policy, jsonschema.Draft202012Validator(
+        schema, format_checker=checker, registry=Registry(retrieve=retrieve),
+    ).iter_errors(dict(data)))
     if policy["name"] == "outline-specification":
         with _outline_owner() as owner:
             owner._structure(data)
@@ -630,6 +642,8 @@ def write_artifact(
                    else parse_markdown_artifact(staged)[0])
     validate_artifact(policy, staged_data, catalog_path=catalog_path, bindings=validated)
     _check_target_conflicts(catalog_path, policy, anchors, path, identity, validated)
+    from artifact_presentation import validate_write as validate_presentation_write
+    validate_presentation_write(catalog_path, policy, anchors, data, state, validated, path)
     if family == "outline-specification":
         with _outline_owner() as owner:
             owner.validate_outline_write(anchors, data)

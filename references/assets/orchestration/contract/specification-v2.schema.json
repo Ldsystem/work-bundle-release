@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "specification-v2",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "title",
+    "project",
+    "status",
+    "date_created",
+    "last_updated",
+    "purpose",
+    "component",
+    "version",
+    "source_knowledge",
+    "related_handoffs",
+    "tags",
+    "execution_workspace"
+  ],
+  "properties": {
+    "artifact_type": {
+      "$ref": "specification-v1.schema.json#/properties/artifact_type"
+    },
+    "schema_version": {
+      "$ref": "specification-v1.schema.json#/properties/schema_version"
+    },
+    "id": {
+      "$ref": "specification-v1.schema.json#/properties/id"
+    },
+    "title": {
+      "$ref": "specification-v1.schema.json#/properties/title"
+    },
+    "project": {
+      "$ref": "specification-v1.schema.json#/properties/project"
+    },
+    "status": {
+      "$ref": "specification-v1.schema.json#/properties/status"
+    },
+    "date_created": {
+      "$ref": "specification-v1.schema.json#/properties/date_created"
+    },
+    "last_updated": {
+      "$ref": "specification-v1.schema.json#/properties/last_updated"
+    },
+    "purpose": {
+      "$ref": "specification-v1.schema.json#/properties/purpose"
+    },
+    "component": {
+      "$ref": "specification-v1.schema.json#/properties/component"
+    },
+    "version": {
+      "$ref": "specification-v1.schema.json#/properties/version"
+    },
+    "source_knowledge": {
+      "$ref": "specification-v1.schema.json#/properties/source_knowledge"
+    },
+    "related_handoffs": {
+      "$ref": "specification-v1.schema.json#/properties/related_handoffs"
+    },
+    "tags": {
+      "$ref": "specification-v1.schema.json#/properties/tags"
+    },
+    "execution_workspace": {
+      "$ref": "specification-v1.schema.json#/properties/execution_workspace"
+    },
+    "repository_ids": {
+      "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+    }
+  },
+  "additionalProperties": false
+}

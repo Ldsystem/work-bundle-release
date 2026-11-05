@@ -17,9 +17,10 @@ from artifact_store import (
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from core import _infrastructure, now_date, resolve_workspace_root
 from planning import located
+from artifact_presentation import retain_fields
 
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
 FAMILY = "task-plan"
 STATUSES = ("draft", "active", "completed", "stopped", "superseded")
 TERMINAL_STATUSES = frozenset({"completed", "stopped", "superseded"})
@@ -99,7 +100,7 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
     today = now_date()
     project = project_context(root, source_spec_id)
     data = {
-        "outcome": None, **semantic, "artifact_type": FAMILY, "schema_version": 1,
+        "outcome": None, **retain_fields(existing, semantic), "artifact_type": FAMILY, "schema_version": 1,
         "id": identity, "project": project, "title": args.title,
         "source_spec_id": source_spec_id, "status": args.status,
         "date_created": _creation_date(existing, today), "last_updated": today,

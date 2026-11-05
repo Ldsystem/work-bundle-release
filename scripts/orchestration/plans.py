@@ -40,7 +40,9 @@ from task_ownership import canonical_relative_path
 
 
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
+from artifact_presentation import retain_fields
+
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
 PLAN_FAMILIES = ("root-plan", "phase", "task")
 PLAN_QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 PLAN_QUALIFICATION_TRANSITIONS = {
@@ -519,7 +521,7 @@ def cmd_write_plan(args: argparse.Namespace) -> None:
         created = now_date()
     today = now_date()
     data = {
-        **semantic,
+        **retain_fields(existing, semantic),
         "artifact_type": "root-plan",
         "schema_version": 1,
         "id": pid,
@@ -706,7 +708,7 @@ def cmd_write_phase(args: argparse.Namespace) -> None:
     existing = _active_artifact_or_none(args, "phase", args.phase_id, bindings)
     today = now_date()
     data = {
-        **semantic,
+        **retain_fields(existing, semantic),
         "artifact_type": "phase", "schema_version": 1,
         "id": args.phase_id, "plan_id": args.plan_id, "name": args.title,
         "status": PLANNED_STATUS,
@@ -741,7 +743,7 @@ def _prepare_task_write(
         raise SystemExit(f"Task amendment requires an existing active task: {args.task_id}")
     today = now_date()
     data = {
-        **semantic,
+        **retain_fields(existing, semantic),
         "artifact_type": "task", "schema_version": 3,
         "id": args.task_id, "plan_id": args.plan_id, "phase_id": args.phase_id,
         "name": args.title, "status": PLANNED_STATUS,

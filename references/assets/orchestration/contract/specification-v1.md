@@ -288,3 +288,5 @@ Use `dev-semantic-convergence` on existing content: repair only discovered defec
 
 [Link to related spec 1]
 [Link to relevant external documentation]
+
+Optional `repository_ids` describe involved source members; see [Artifact presentation metadata](artifact-presentation-v1.md). Current compatible extension schemas preserve existing serialized versions and do not require historical backfill.

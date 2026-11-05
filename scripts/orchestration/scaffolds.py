@@ -30,7 +30,18 @@ SUPPORTED_FAMILIES = {
     "accepted-task-result-v3": ("accepted-task-result", "write-accepted-task-result"),
     "final-workflow-review-v2": ("final-workflow-review", "write-final-workflow-review"),
 }
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+
+
+def reader_schemas(requested: str) -> set[str]:
+    """Explicit compatible readers for unchanged semantic-input commands."""
+    return {
+        "phase-v1": {"phase-v1", "phase-v2", "phase-v3"},
+        "task-v3": {"task-v3", "task-v4"},
+        "specification-v1": {"specification-v1", "specification-v2"},
+        "plan-v1": {"plan-v1", "plan-v2"},
+        "task-plan-v1": {"task-plan-v1", "task-plan-v2"},
+    }.get(requested, {requested})
 
 
 def _placeholder(field: str) -> str:
@@ -131,6 +142,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         }
         return {"artifact_family": requested, "writer_command": command,
                 "invocation_inputs": invocation, "semantic_input": {"outcome": outcome},
+                "optional_semantic_fields": ["repository_ids", "related_artifacts", "products"],
                 "semantic_body": "# Lightweight execution plan\n\n## Goal\n[Bounded outcome]\n\n"
                 "## Truth Basis\n- Purpose: [why]\n- As-is evidence: [current facts]\n"
                 "- Decision authority: [carried authority]\n- Expected delta: [observable change]\n"
@@ -158,8 +170,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
                            if requested == "outline-specification-v1" else CATALOG)
     policy = family_policy(catalog, family)
     # The phase writer authors v1; the released v2 reader also admits retained v1.
-    reader_schemas = {"phase-v1", "phase-v2"} if requested == "phase-v1" else {requested}
-    if policy["schema"]["id"] not in reader_schemas:
+    if policy["schema"]["id"] not in reader_schemas(requested):
         raise SystemExit(f"Scaffold requires its explicit supported schema: {requested}")
     allowed = set() if family in {"phase", "task"} else {"id"}
     if family == "outline-specification":
@@ -300,6 +311,8 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
               "resolved_context": context, "script_owned_fields": sorted(_structural_fields(family))}
     if family in {"specification", "outline-specification"}:
         result["semantic_body"] = "<agent-authored-" + family + "-body>"
+    if family in {"specification", "root-plan", "phase", "task"}:
+        result["optional_semantic_fields"] = ["repository_ids"]
     return result
 
 

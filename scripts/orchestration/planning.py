@@ -25,7 +25,7 @@ _core = importlib.util.module_from_spec(_core_spec)
 _core_spec.loader.exec_module(_core)
 _infrastructure, now_date, resolve_workspace_root = _core._infrastructure, _core.now_date, _core.resolve_workspace_root
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v13.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
 FAMILIES = ("agenda", "sprint")
 STRUCTURAL_FIELDS = {"artifact_type", "schema_version", "id", "workspace_id", "date_created", "last_updated"}
 

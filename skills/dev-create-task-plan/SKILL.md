@@ -78,6 +78,10 @@ Finish user-authorized finalization by persisting the scoped source/control-plan
 
 Before archive/settlement and release, integrate accepted committed isolated work through the native `orch-execute-plan` procedure into the persistent working branch; afterward clean only eligible exact owned checkout/branch resources. Standalone light plans use `archive-task-plan`; selected light stages use their inline settlement and retained grouped plan. Direct work needs no plan just for completion. Pending PRs do not force runtime retention. A requested PR includes necessary working-head publication toward its release target; protected/release propagation and unrelated remote actions need separate authority.
 
+## Descriptive repository and product links
+
+Declare optional `repository_ids` when the involved portable source members are known; absence means undeclared and `[]` explicitly means none. This describes involvement, not write authority or execution binding. For retained lightweight plans, optional `related_artifacts` and `products` expose actual records/files through the GUI without full result/review artifacts. Use existing semantic-input writers and the exact contract at `references/assets/orchestration/contract/artifact-presentation-v1.md`; do not infer links from prose, add justification forms or backfill historical records. Ordinary repairs retain omitted existing metadata; explicit empty lists clear it.
+
 ## Self-check
 
 - [ ] Authority and expected outcome are settled; writes and effects remain bounded.

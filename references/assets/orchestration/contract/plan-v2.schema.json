@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "plan-v2",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "goal",
+    "purpose",
+    "component",
+    "version",
+    "source_spec_id",
+    "status",
+    "date_created",
+    "last_updated",
+    "source_coverage",
+    "authority",
+    "strategy",
+    "phase_index",
+    "dependency_graph",
+    "risks",
+    "validation_strategy",
+    "completion_criteria",
+    "knowledge_base_update",
+    "semantic_loop",
+    "execution_workspace"
+  ],
+  "properties": {
+    "artifact_type": {
+      "$ref": "plan-v1.schema.json#/properties/artifact_type"
+    },
+    "schema_version": {
+      "$ref": "plan-v1.schema.json#/properties/schema_version"
+    },
+    "id": {
+      "$ref": "plan-v1.schema.json#/properties/id"
+    },
+    "goal": {
+      "$ref": "plan-v1.schema.json#/properties/goal"
+    },
+    "purpose": {
+      "$ref": "plan-v1.schema.json#/properties/purpose"
+    },
+    "component": {
+      "$ref": "plan-v1.schema.json#/properties/component"
+    },
+    "version": {
+      "$ref": "plan-v1.schema.json#/properties/version"
+    },
+    "source_spec_id": {
+      "$ref": "plan-v1.schema.json#/properties/source_spec_id"
+    },
+    "status": {
+      "$ref": "plan-v1.schema.json#/properties/status"
+    },
+    "date_created": {
+      "$ref": "plan-v1.schema.json#/properties/date_created"
+    },
+    "last_updated": {
+      "$ref": "plan-v1.schema.json#/properties/last_updated"
+    },
+    "source_coverage": {
+      "$ref": "plan-v1.schema.json#/properties/source_coverage"
+    },
+    "authority": {
+      "$ref": "plan-v1.schema.json#/properties/authority"
+    },
+    "strategy": {
+      "$ref": "plan-v1.schema.json#/properties/strategy"
+    },
+    "phase_index": {
+      "$ref": "plan-v1.schema.json#/properties/phase_index"
+    },
+    "dependency_graph": {
+      "$ref": "plan-v1.schema.json#/properties/dependency_graph"
+    },
+    "risks": {
+      "$ref": "plan-v1.schema.json#/properties/risks"
+    },
+    "validation_strategy": {
+      "$ref": "plan-v1.schema.json#/properties/validation_strategy"
+    },
+    "completion_criteria": {
+      "$ref": "plan-v1.schema.json#/properties/completion_criteria"
+    },
+    "knowledge_base_update": {
+      "$ref": "plan-v1.schema.json#/properties/knowledge_base_update"
+    },
+    "semantic_loop": {
+      "$ref": "plan-v1.schema.json#/properties/semantic_loop"
+    },
+    "execution_workspace": {
+      "$ref": "plan-v1.schema.json#/properties/execution_workspace"
+    },
+    "repository_ids": {
+      "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+    }
+  },
+  "additionalProperties": false
+}
