@@ -158,6 +158,46 @@ def test_static_plan_admission_compiles_canonical_yaml_task(
     assert not (workspace / ".work-bundle/runtime").exists()
 
 
+@pytest.mark.parametrize("repository_ids", [[], ["repo-other"]])
+def test_native_task_repository_labels_survive_plan_verification(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    repository_ids: list[str],
+) -> None:
+    plan, _phase, task = _create_tree(workspace, tmp_path)
+    _bind_v4_members(workspace, monkeypatch, ["repo-main", "repo-other"])
+    semantic = {
+        key: value for key, value in yaml.safe_load(task.read_text()).items()
+        if key not in plans.TASK_STRUCTURAL_INPUT_FIELDS
+    }
+    semantic.update(repository_ids=repository_ids,
+                    source_files=["repo-main/scripts/read.py"],
+                    target_files=["repo-main/scripts/write.py"])
+    semantic["validation"][0]["process"]["repository_id"] = "repo-main"
+    content = _write_yaml(tmp_path / "task-with-repositories.yaml", semantic)
+    plans.cmd_write_task(_args(workspace, id=None, plan_id="plan-stage4",
+        phase_id="phase-stage4", task_id="task-stage4", title="Stage 4 task",
+        content_file=str(content), status="planned"))
+    before = task.read_bytes()
+    brief = execution_context.compile_task_authority(workspace, task)
+
+    plans.cmd_set_plan_status(_args(workspace, status="verified"))
+
+    assert yaml.safe_load(plan.read_text())["status"] == "verified"
+    assert task.read_bytes() == before
+    assert yaml.safe_load(before)["repository_ids"] == repository_ids
+    assert brief["files"]["write"] == ["repo-main/scripts/write.py"]
+
+
+def test_static_task_fields_still_reject_unsupported_extensions(
+    workspace: Path, tmp_path: Path,
+) -> None:
+    _plan, _phase, task = _create_tree(workspace, tmp_path)
+    candidate = yaml.safe_load(task.read_text())
+    candidate["unsupported_extension"] = []
+    with pytest.raises(SystemExit, match="unsupported static contract fields unsupported_extension"):
+        execution_context._assert_static_task_fields(candidate, task)
+
+
 def test_compiler_uses_task_source_obligations_not_specification_body_syntax(
     workspace: Path, tmp_path: Path,
 ) -> None:

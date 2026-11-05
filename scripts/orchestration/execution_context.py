@@ -1639,6 +1639,7 @@ STATIC_TASK_FIELDS = frozenset(
         "project_metadata_required",
         "metadata_preflight",
         "repository_id",
+        "repository_ids",
         "repository_target",
         "repository_preflight",
         "accepted_repository_baseline",
