@@ -257,6 +257,7 @@ def test_terminal_plan_survives_native_store_archive_git_recovery_and_index_remo
     control = tmp_path / ".work-bundle"
     (control / ".gitignore").write_text("runtime/\n")
     subprocess.run(["git", "init", "-q", str(control)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(control), "config", "core.autocrlf", "false"], check=True)
     relative = archived.relative_to(control).as_posix()
     assert subprocess.run(["git", "-C", str(control), "check-ignore", relative], capture_output=True).returncode == 1
     subprocess.run(["git", "-C", str(control), "add", relative], check=True)

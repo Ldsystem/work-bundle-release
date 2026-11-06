@@ -46,7 +46,7 @@ def test_native_query_reports_effective_source_without_confusing_import_provenan
     result = json.loads(capsys.readouterr().out)
     assert result["source"] == "bundled"
     assert "imported_from" not in result
-    assert result["catalog_path"].endswith("perspective/software-development.yaml")
+    assert Path(result["catalog_path"]).parts[-2:] == ("perspective", "software-development.yaml")
     root = workspace(tmp_path, binding=binding())
     write_yaml(root / p.SELECTION_PATH, laboratory())
     assert p.cmd_perspective_read("perspective-query", ["--workspace-root", str(root)]) == 0

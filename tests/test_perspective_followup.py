@@ -75,7 +75,7 @@ def relocation_fixture(tmp_path, modules):
     write_override(laboratory(), operation="create", config_root=config)
     root = workspace / ".work-bundle/knowledge"
     move = note_request()
-    source = write_existing(root, move)
+    source = write_existing(root, move, newline="\n")
     target = copy.deepcopy(move)
     target["record"].update(perspective=LEAF, lifecycle_stage="investigation")
     target["path"] = f"notes/{LEAF}/example.md"
@@ -87,16 +87,34 @@ def relocation_fixture(tmp_path, modules):
     }
 
 
+def test_relocation_preserves_exact_crlf_body_and_rejects_prose_edit(tmp_path, modules):
+    config, workspace, root, source, request = relocation_fixture(tmp_path, modules)
+    source.write_bytes(source.read_bytes().replace(b"\n", b"\r\n"))
+    record, body = modules["core"].parse_front_matter(source.read_bytes().decode("utf-8"))
+    entry = request["moves"][0]
+    entry.update(expected_digest=digest(source), body=body + "A new claim.\r\n")
+    before = snapshot(workspace)
+    with pytest.raises(modules["transactions"].KnowledgeError, match="prose"):
+        modules["migration"].relocate_records(root, "fixture", request, config_root=config)
+    assert snapshot(workspace) == before
+    entry["body"] = body
+    result = modules["migration"].relocate_records(root, "fixture", request, config_root=config)
+    assert result["canonical_status"] == "relocated" and not source.exists()
+    saved, saved_body = modules["core"].parse_front_matter((root / entry["path"]).read_bytes().decode("utf-8"))
+    assert saved["id"] == record["id"] and saved["status"] == record["status"]
+    assert saved_body == body
+
+
 def test_joint_selection_and_relocation_preserves_ids_status_and_unrelated_legacy(tmp_path, modules):
     config, workspace, root, source, request = relocation_fixture(tmp_path, modules)
     question = question_request()
-    qsource = write_existing(root, question)
+    qsource = write_existing(root, question, newline="\n")
     qtarget = copy.deepcopy(question)
     qtarget["record"]["perspective"] = LEAF
     qtarget["record"]["source_note_ids"] = [request["moves"][0]["record"]["id"]]
     # Preserve content/evidence: the original relationship is already present.
     question["record"]["source_note_ids"] = qtarget["record"]["source_note_ids"]
-    qsource = write_existing(root, question)
+    qsource = write_existing(root, question, newline="\n")
     qtarget["path"] = f"open-questions/{LEAF}/example.md"
     qentry = {k: qtarget[k] for k in ("kind", "path", "record", "body")}
     qentry.update(source=question["path"], expected_digest=digest(qsource))
@@ -140,7 +158,7 @@ def test_relocation_refusals_leave_canonical_state_unchanged(tmp_path, modules, 
             other["record"].update(perspective="architecture/decisions")
             other["path"] = "notes/architecture/decisions/other.md"
             other["body"] = "[Example](../../development-design/architecture/decisions/example.md)\n"
-        write_existing(root, other)
+        write_existing(root, other, newline="\n")
     before = snapshot(workspace)
     with pytest.raises(modules["transactions"].KnowledgeError):
         modules["migration"].relocate_records(root, "fixture", request, config_root=config)
@@ -175,7 +193,7 @@ def test_companion_path_edit_and_stable_id_reference_survive_selected_move(tmp_p
     other["record"]["related_notes"] = [request["moves"][0]["record"]["id"]]
     other["path"] = "notes/architecture/decisions/other.md"
     other["body"] = "[Example](../../development-design/architecture/decisions/example.md)\n"
-    path = write_existing(root, other)
+    path = write_existing(root, other, newline="\n")
     companion = {k: copy.deepcopy(other[k]) for k in ("kind", "path", "record", "body")}
     companion["expected_digest"] = digest(path)
     companion["body"] = f"[Example](../../{request['moves'][0]['path'].removeprefix('notes/')})\n"
@@ -220,7 +238,7 @@ def test_selected_historical_version_is_retained_without_incidental_upgrade(tmp_
     record["perspective"] = "architecture/decisions"
     source.unlink()
     old_request = {"path": "notes/architecture/decisions/example.md", "record": record, "body": body}
-    source = write_existing(root, old_request)
+    source = write_existing(root, old_request, newline="\n")
     entry = request["moves"][0]
     entry.update(source=old_request["path"], expected_digest=digest(source))
     entry["record"].pop("schema_version")
@@ -239,7 +257,7 @@ def test_affected_legacy_evidence_requires_declared_equivalent_id_edit(tmp_path,
         "type": "source_note", "path": request["moves"][0]["source"], "relation": "validates",
     }]
     other["path"] = "notes/architecture/decisions/evidence.md"
-    path = write_existing(root, other)
+    path = write_existing(root, other, newline="\n")
     before = snapshot(workspace)
     with pytest.raises(modules["transactions"].KnowledgeError, match="evidence"):
         modules["migration"].relocate_records(root, "fixture", request, config_root=config)
@@ -263,7 +281,7 @@ def test_native_relocation_dry_run_and_unbound_preflight_need_no_new_records(tmp
     config, workspace, checkout, _ = init_one_member_v4(tmp_path)
     root = workspace / ".work-bundle/knowledge"
     original = note_request()
-    source = write_existing(root, original)
+    source = write_existing(root, original, newline="\n")
     request = {"schema_version": 1, "catalog": None, "references": [], "moves": [{
         "kind": "note", "source": original["path"], "path": original["path"],
         "expected_digest": digest(source), "record": original["record"], "body": original["body"],

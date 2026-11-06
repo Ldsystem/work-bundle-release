@@ -283,7 +283,8 @@ def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = Fa
             staged.write(rendered)
             staged.flush()
             os.fsync(staged.fileno())
-        require(read_front_matter(sibling) == (record, body), "KS_INVALID_RECORD", "staged sibling does not round-trip")
+        require(parse_front_matter(sibling.read_bytes().decode("utf-8")) == (record, body),
+                "KS_INVALID_RECORD", "staged sibling does not round-trip")
         current = path.read_bytes() if path.is_file() else None
         require(current == old_bytes and (old_bytes is not None or not path.exists()),
                 "KS_STALE_DIGEST", "canonical bytes changed while staging")

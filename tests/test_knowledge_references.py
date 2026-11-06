@@ -187,13 +187,16 @@ def test_namespace_duplicates_and_unrelated_malformed_sibling(modules, tmp_path)
     wrong = copy.deepcopy(reference)
     wrong["bindings"]["phase"] = "phase-other"
     assert refs.resolve_reference(knowledge, wrong)["status"] == "missing"
-    duplicate = Path(first["path"].replace("/active/", "/archived/"))
+    active = Path(first["path"])
+    duplicate = tmp_path / ".work-bundle/orchestration/plan/archived" / active.relative_to(
+        tmp_path / ".work-bundle/orchestration/plan/active")
     duplicate.parent.mkdir(parents=True)
     duplicate.write_bytes(Path(first["path"]).read_bytes())
     assert refs.resolve_reference(knowledge, reference)["status"] == "ambiguous"
 
 
-def test_migration_is_selected_atomic_and_dry_run_is_inert(modules, local_projections, tmp_path):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_migration_is_selected_atomic_and_dry_run_is_inert(modules, local_projections, tmp_path, newline):
     refs = modules["references"]
     knowledge = tmp_path / ".work-bundle/knowledge"
     artifact = create_artifact(refs, tmp_path)
@@ -204,24 +207,25 @@ def test_migration_is_selected_atomic_and_dry_run_is_inert(modules, local_projec
     request["record"]["evidence"] = [
         {"type": "specification", "path": Path(artifact["path"]).relative_to(tmp_path).as_posix(), "relation": "confirms"},
         {"type": "source_code", "path": "source.py", "relation": "implements"}]
-    path = write_existing(knowledge, request)
+    path = write_existing(knowledge, request, newline=newline)
     before = snapshot(tmp_path)
     observed = local_projections.migrate_note_references(knowledge, "fixture", request["path"], digest(path), dry_run=True)
     assert observed["unresolved"] == [] and snapshot(tmp_path) == before
     request["record"]["evidence"].append({"type": "plan", "path": "absent.yaml", "relation": "validates"})
-    write_existing(knowledge, request)
+    write_existing(knowledge, request, newline=newline)
     before = snapshot(tmp_path)
     blocked = local_projections.migrate_note_references(knowledge, "fixture", request["path"], digest(path))
     assert blocked["canonical_status"] == "unchanged" and blocked["unresolved_count"] == 1
     assert len(blocked["convertible"]) == 1 and snapshot(tmp_path) == before
     request["record"]["evidence"].pop()
-    write_existing(knowledge, request)
+    write_existing(knowledge, request, newline=newline)
+    original_body = modules["core"].parse_front_matter(path.read_bytes().decode("utf-8"))[1]
     result = local_projections.migrate_note_references(knowledge, "fixture", request["path"], digest(path))
     assert result["canonical_status"] == "replaced"
-    record, body = modules["core"].read_front_matter(path)
+    record, body = modules["core"].parse_front_matter(path.read_bytes().decode("utf-8"))
     assert record == {**request["record"], "schema_version": 2, "evidence": [
         {"type": "specification", "id": "spec-one", "relation": "confirms"}, request["record"]["evidence"][1]]}
-    assert body.strip() == request["body"].strip()
+    assert body == original_body
 
 
 def test_source_note_selected_conversion_refuses_duplicate_identity(modules, local_projections, tmp_path):

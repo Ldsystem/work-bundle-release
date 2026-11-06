@@ -310,17 +310,21 @@ def test_initialization_publication_failure_restores_metadata_catalog_and_device
     import control_plane
     config = config_root(tmp_path)
     workspace = tmp_path / "workspace"
-    monkeypatch.setenv("WB_CONFIG_ROOT", str(config))
+    monkeypatch.setenv("HOME", str(config.parent))
+    monkeypatch.setenv("USERPROFILE", str(config.parent))
     monkeypatch.setenv("WB_WORK_BUNDLE_ROOT", str(control_plane.Path(__file__).resolve().parents[1]))
     before = (config / "registry/projects.yaml").read_bytes()
     atomic = control_plane._atomic_write
+    failed_publications = []
     def fail_catalog(path, text):
         if path == catalog_path(workspace):
+            failed_publications.append(path)
             raise OSError("synthetic catalog write failure")
         return atomic(path, text)
     monkeypatch.setattr(control_plane, "_atomic_write", fail_catalog)
     with pytest.raises(ControlPlaneError, match="TRANSACTION_FAILED"):
         control_plane.cmd_init_workspace([str(workspace), "--slug", "rollback", "--repository", "source=https://example.com/source.git", *CHOICE, "--apply"])
+    assert failed_publications == [catalog_path(workspace)]
     assert not (workspace / ".work-bundle/project.yaml").exists()
     assert not catalog_path(workspace).exists()
     assert (config / "registry/projects.yaml").read_bytes() == before

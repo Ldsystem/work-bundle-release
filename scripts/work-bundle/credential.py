@@ -15,7 +15,10 @@ SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPT_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPT_ROOT))
 
-from platform_runtime import PathKind, atomic_replace_bytes, blocking_file_lock, classify_path
+from platform_runtime import (
+    PathKind, atomic_replace_bytes, blocking_file_lock, classify_path,
+    contains_link_like_component,
+)
 
 
 class CredentialError(Exception):
@@ -321,9 +324,16 @@ def set_operation(
     store = validate_store(workspace_root)
     durability_uncertain = False
     try:
-        with store.open('r+b') as stream, blocking_file_lock(stream):
-            before = stream.read()
-            identity = os.fstat(stream.fileno())
+        # Lock a stable non-secret resource, not the payload inode that is replaced.
+        lock = workspace_root / '.work-bundle/runtime/locks/credential-operation.lock'
+        if contains_link_like_component(lock, anchor=workspace_root):
+            _fail('WB_CREDENTIAL_LINK_LIKE')
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with blocking_file_lock(lock):
+            store = validate_store(workspace_root)
+            with store.open('rb') as stream:
+                before = stream.read()
+                identity = os.fstat(stream.fileno())
             text = before.decode('utf-8')
             parser = _YamlParser(text)
             data = parser.parse()

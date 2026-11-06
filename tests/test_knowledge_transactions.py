@@ -380,15 +380,15 @@ def test_staging_rechecks_digest_and_render_before_replace(modules, tmp_path, mo
     path = write_existing(tmp_path, request)
     original_bytes = path.read_bytes()
     request.update(effect="update", expected_digest=digest(path), body="Declared change.\n")
-    original_reader = modules["transactions"].read_front_matter
+    original_reader = Path.read_bytes
     def read_staged(staged):
-        value = original_reader(staged)
-        if defect == "digest-race":
-            path.write_bytes(original_bytes + b"external edit\n")
-        else:
-            return {}, "invalid staged body"
-        return value
-    monkeypatch.setattr(modules["transactions"], "read_front_matter", read_staged)
+        if staged.parent == path.parent and staged.suffix == ".tmp":
+            if defect == "digest-race":
+                path.write_bytes(original_bytes + b"external edit\n")
+            else:
+                staged.write_bytes(b"invalid staged body\n")
+        return original_reader(staged)
+    monkeypatch.setattr(Path, "read_bytes", read_staged)
     with pytest.raises(modules["transactions"].KnowledgeError):
         modules["transactions"].mutate_record(tmp_path, "fixture", request)
     assert "Declared change." not in path.read_text()

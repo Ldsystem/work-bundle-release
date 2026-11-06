@@ -19,7 +19,8 @@ class ProvisionMemberError(RuntimeError):
 
 
 def _git(*args: str, cwd: Path | None = None) -> str:
-    result = subprocess.run(['git', *args], cwd=cwd, text=True, capture_output=True)
+    result = subprocess.run(['git', *args], cwd=cwd, text=True, encoding='utf-8',
+                            errors='surrogateescape', capture_output=True)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or 'WB_GIT_FAILED')
     return result.stdout.strip()
@@ -63,7 +64,9 @@ def managed_source_layout(workspace_root: Path, member: Path, repository_id: str
             common == store.resolve() and (member / '.git').is_file()
             and not _link_like(member / '.git')
             and _git('--git-dir', str(store), 'rev-parse', '--is-bare-repository') == 'true'
-            and f'worktree {member.resolve()}\n' in _git('--git-dir', str(store), 'worktree', 'list', '--porcelain') + '\n'
+            and any(Path(entry[9:]).resolve() == member.resolve()
+                    for entry in _git('--git-dir', str(store), 'worktree', 'list', '--porcelain', '-z').split('\0')
+                    if entry.startswith('worktree ') and Path(entry[9:]).is_absolute())
         )
     except (OSError, RuntimeError):
         pass

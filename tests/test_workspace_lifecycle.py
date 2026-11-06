@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import os
 import pytest
 
@@ -99,6 +99,67 @@ def test_managed_source_diagnosis_does_not_convert_ordinary_member(tmp_path: Pat
     assert finding['valid'] is False
     assert (member / '.git').is_dir()
     assert git(member, 'rev-parse', 'HEAD') == original
+
+
+@pytest.mark.parametrize('path', ['C:/workspace/café', '/workspace/source-' + chr(0xDCFF)],
+                         ids=['utf8-path', 'unix-path-bytes'])
+def test_git_text_decoding_preserves_path_bytes_under_ansi_locale(monkeypatch, path):
+    payload = f'worktree {path}\0\0'.encode('utf-8', errors='surrogateescape')
+    child_run = subprocess.run
+
+    def ansi_default_run(argv, **kwargs):
+        assert argv == ['git', 'worktree', 'list', '--porcelain', '-z']
+        kwargs.setdefault('encoding', 'cp1252')
+        return child_run([sys.executable, '-c', f'import sys; sys.stdout.buffer.write({payload!r})'], **kwargs)
+
+    monkeypatch.setattr(worktree.subprocess, 'run', ansi_default_run)
+    observed = worktree._git('worktree', 'list', '--porcelain', '-z')
+    assert observed == f'worktree {path}\0\0'
+    assert observed.encode('utf-8', errors='surrogateescape') == payload
+
+
+@pytest.mark.parametrize('mismatch', ['', 'member', 'common-dir', 'bare', 'git-file', 'git-link'])
+def test_managed_source_matches_native_windows_paths_without_relaxing_identity(monkeypatch, mismatch):
+    class NativeWindowsPath(PureWindowsPath):
+        def absolute(self):
+            return self
+
+        def resolve(self, strict=False):
+            return self
+
+        def is_file(self):
+            return self.name == '.git' and mismatch != 'git-file'
+
+        def is_symlink(self):
+            return self.name == '.git' and mismatch == 'git-link'
+
+        def is_junction(self):
+            return False
+
+    workspace = NativeWindowsPath('C:/workspace')
+    member = workspace / 'source'
+    store = workspace / '.work-bundle/git/source.git'
+    registered = workspace / ('other' if mismatch == 'member' else 'source')
+
+    def native_git(*args):
+        if args[-1] == '--git-common-dir':
+            return (workspace / 'foreign.git').as_posix() if mismatch == 'common-dir' else store.as_posix()
+        if args[-1] == '--is-bare-repository':
+            return 'false' if mismatch == 'bare' else 'true'
+        assert args[:5] == ('--git-dir', str(store), 'worktree', 'list', '--porcelain')
+        separator = '\0' if '-z' in args else '\n'
+        return separator.join([f'worktree {store.as_posix()}', 'bare', '',
+                               f'worktree {registered.as_posix()}', 'branch refs/heads/work', '', ''])
+
+    monkeypatch.setattr(worktree, 'Path', NativeWindowsPath)
+    monkeypatch.setattr(worktree, '_git', native_git)
+    assert worktree.managed_source_layout(workspace, member, 'source')['valid'] is (not mismatch)
+
+
+def test_managed_source_worktree_paths_preserve_unicode_and_spaces(tmp_path: Path) -> None:
+    member = tmp_path / 'workspace café' / 'source café'
+    worktree.materialize_source(member.parent, member, 'source', '', 'work')
+    assert worktree.managed_source_layout(member.parent, member, 'source')['valid']
 
 
 def test_managed_conversion_restores_git_when_publication_fails(tmp_path: Path) -> None:

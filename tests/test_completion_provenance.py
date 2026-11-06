@@ -347,8 +347,12 @@ def test_kernel_execution_context_creates_typed_binding_ownership(tmp_path, monk
     execution_root = tmp_path / "execution"
     execution_root.mkdir()
     runtime_root = tmp_path / "runtime"
+    native_workspace = execution_context._execution_workspace_module()
 
     class FakeWorkspace:
+        ExecutionWorkspaceError = native_workspace.ExecutionWorkspaceError
+        _require_working_branch = staticmethod(native_workspace._require_working_branch)
+
         @staticmethod
         def workspace_status(*_args):
             return {"status": "active"}
@@ -356,7 +360,7 @@ def test_kernel_execution_context_creates_typed_binding_ownership(tmp_path, monk
         @staticmethod
         def load_state(*_args):
             return {
-                "execution_workspace_state": {"path": str(execution_root), "kind": "worktree"},
+                "execution_workspace_state": {"path": str(execution_root), "kind": "worktree", "branch": "test"},
                 "git_identity": {
                     "source_repository": str(execution_root), "git_common_dir": str(execution_root / ".git"),
                     "git_dir": str(execution_root / ".git"), "branch_ref": "refs/heads/test",
@@ -386,6 +390,7 @@ def test_kernel_execution_context_creates_typed_binding_ownership(tmp_path, monk
 
 def test_execution_binding_rejects_wrong_canonical_write_member_before_mutation(tmp_path, monkeypatch):
     import repository_preflight
+    native_workspace = execution_context._execution_workspace_module()
 
     plan = tmp_path / ".work-bundle/orchestration/plan/active/plan-001.plan.yaml"
     plan.parent.mkdir(parents=True)
@@ -406,7 +411,7 @@ def test_execution_binding_rejects_wrong_canonical_write_member_before_mutation(
         (tmp_path / name).mkdir()
     monkeypatch.setattr(execution_context, "_find_plan", lambda *_: (plan, {}))
     monkeypatch.setattr(repository_preflight, "_metadata_repository_entries", lambda _root: [
-        {"id": name, "project_root": str(tmp_path / name)}
+        {"id": name, "project_root": str(tmp_path / name), "default_branch": "test"}
         for name in ("repo-main", "repo-other")
     ])
 
@@ -427,9 +432,12 @@ def test_execution_binding_rejects_wrong_canonical_write_member_before_mutation(
     execution_root = tmp_path / "execution"
     execution_root.mkdir()
     import subprocess
-    subprocess.run(['git', 'init', '-q', '--initial-branch=main', str(tmp_path / 'repo-main')], check=True)
+    subprocess.run(['git', 'init', '-q', '--initial-branch=test', str(tmp_path / 'repo-main')], check=True)
 
     class MatchingWorkspace:
+        ExecutionWorkspaceError = native_workspace.ExecutionWorkspaceError
+        _require_working_branch = staticmethod(native_workspace._require_working_branch)
+
         @staticmethod
         def workspace_status(*_args):
             return {"status": "active"}
@@ -437,11 +445,11 @@ def test_execution_binding_rejects_wrong_canonical_write_member_before_mutation(
         @staticmethod
         def load_state(*_args):
             return {
-                "execution_workspace_state": {"path": str(execution_root), "kind": "worktree"},
+                "execution_workspace_state": {"path": str(execution_root), "kind": "worktree", "branch": "test"},
                 "git_identity": {
                     "source_repository": str(tmp_path / 'repo-main'),
                     "git_common_dir": str(tmp_path / 'repo-main/.git'),
-                    "git_dir": str(tmp_path / 'repo-main/.git'), "branch_ref": "refs/heads/main",
+                    "git_dir": str(tmp_path / 'repo-main/.git'), "branch_ref": "refs/heads/test",
                 }, "state_path": str(tmp_path / "runtime/state.json"),
             }
 
@@ -463,8 +471,12 @@ def test_kernel_execution_context_rejects_missing_malformed_or_store_mismatched_
     execution_root = tmp_path / "execution"
     execution_root.mkdir()
     runtime_root = tmp_path / "runtime"
+    native_workspace = execution_context._execution_workspace_module()
 
     class FakeWorkspace:
+        ExecutionWorkspaceError = native_workspace.ExecutionWorkspaceError
+        _require_working_branch = staticmethod(native_workspace._require_working_branch)
+
         @staticmethod
         def workspace_status(*_args):
             return {"status": "active"}
@@ -472,7 +484,7 @@ def test_kernel_execution_context_rejects_missing_malformed_or_store_mismatched_
         @staticmethod
         def load_state(*_args):
             return {
-                "execution_workspace_state": {"path": str(execution_root), "kind": "worktree"},
+                "execution_workspace_state": {"path": str(execution_root), "kind": "worktree", "branch": "test"},
                 "git_identity": {
                     "source_repository": str(execution_root), "git_common_dir": str(execution_root / '.git'),
                     "git_dir": str(execution_root / '.git'), "branch_ref": "refs/heads/test",

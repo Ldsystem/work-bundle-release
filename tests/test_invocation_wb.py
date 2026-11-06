@@ -225,15 +225,14 @@ def test_missing_execution_binding_cannot_inherit_unrelated_cwd(tmp_path):
 
 
 def test_execution_preparation_reports_accepted_authority_root(tmp_path):
-    from test_execution_workspace import seed_repository
-    source = tmp_path / 'source'
-    seed_repository(source)
-    workspace = tmp_path / 'accepted-workspace'
-    (workspace / '.work-bundle').mkdir(parents=True)
-    (workspace / '.work-bundle/project.yaml').write_text(
-        'workspace: {id: accepted-workspace}\nexecution_workspace_profiles:\n  default:\n    hydrate: []\n')
+    import yaml
+    workspace, source = control_plane_context(tmp_path)
+    metadata = workspace / '.work-bundle/project.yaml'
+    document = yaml.safe_load(metadata.read_text())
+    document['execution_workspace_profiles'] = {'default': {'hydrate': []}}
+    metadata.write_text(yaml.safe_dump(document))
     argv = ['execution-workspace-prepare', '--workspace-root', str(workspace), '--source-repository', str(source),
-            '--runtime-root', str(tmp_path / 'external-runtime'), '--workspace-id', 'accepted-workspace',
+            '--runtime-root', str(tmp_path / 'external-runtime'), '--workspace-id', 'wb-example',
             '--execution-id', 'execution-1', '--repository-id', 'source', '--branch', 'fixture/execution-1',
             '--created-for', 'task-fixture']
     result, rows = run_wb(tmp_path, argv)
@@ -244,10 +243,10 @@ def test_execution_preparation_reports_accepted_authority_root(tmp_path):
 
 
 def control_plane_context(tmp_path):
-    from test_infrastructure_metadata import write_context
+    from test_infrastructure_metadata import load_infrastructure, write_context
     config, workspace, member = write_context(tmp_path)
-    from infrastructure import sync_workspace_agents
-    sync_workspace_agents(workspace, (ROOT / "references/assets/template/AGENTS.md").read_text())
+    load_infrastructure().sync_workspace_agents(
+        workspace, (ROOT / "references/assets/template/AGENTS.md").read_text())
     subprocess.run(['git', '-C', str(member), 'remote', 'add', 'origin', 'ssh://git@example.test/source'], check=True)
     shutil.copytree(config, tmp_path / 'home/.work-bundle')
     return workspace, member

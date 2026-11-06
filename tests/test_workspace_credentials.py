@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -52,7 +53,7 @@ def _store(root: Path, yaml_text: str) -> Path:
     directory.mkdir(parents=True)
     directory.chmod(0o700)
     path = directory / 'credentials.yaml'
-    path.write_text(yaml_text, encoding='utf-8')
+    path.write_bytes(yaml_text.encode('utf-8'))
     path.chmod(0o600)
     return path
 
@@ -79,7 +80,8 @@ def test_set_operation_changes_only_named_metadata_and_preserves_secret_bytes(tm
         purpose='synthetic deployment', authorization_source='explicit synthetic request',
     )
     assert store.read_bytes() == text.replace('operation: read-only', 'operation: read-write', 1).encode()
-    assert store.stat().st_mode & 0o777 == 0o600
+    if os.name == 'posix':
+        assert store.stat().st_mode & 0o777 == 0o600
     assert sorted(p.name for p in store.parent.iterdir()) == ['credentials.yaml']
     assert result == {'credential_id': 'synthetic', 'previous_operation': 'read-only',
                       'operation': 'read-write', 'status': 'updated'}
@@ -117,6 +119,45 @@ def test_set_operation_unchanged_and_closed_write_failure(tmp_path, monkeypatch)
     with pytest.raises(CredentialError, match='^WB_CREDENTIAL_OPERATION_WRITE_FAILED$'):
         credential_module.set_operation(*args, 'read-write', True, **kwargs)
     assert store.read_bytes() == before
+
+
+def test_set_operation_does_not_lock_the_replaced_payload(tmp_path, monkeypatch):
+    store = _store(tmp_path, _yaml_entry('passphrase', {'passphrase': _canary()}))
+    locked = []
+    lock_resources = []
+    read_bytes = Path.read_bytes
+    replace = credential_module.atomic_replace_bytes
+
+    @contextmanager
+    def mandatory_lock(target):
+        path = Path(target.name) if hasattr(target, 'fileno') else Path(target)
+        lock_resources.append(path)
+        locked.append(path)
+        try:
+            yield
+        finally:
+            locked.pop()
+
+    def read_unlocked(path):
+        if path in locked:
+            raise PermissionError('Windows mandatory lock prevents a second payload handle')
+        return read_bytes(path)
+
+    def replace_unlocked(path, *args, **kwargs):
+        if path in locked:
+            raise PermissionError('Windows cannot replace the locked payload')
+        return replace(path, *args, **kwargs)
+
+    monkeypatch.setattr(credential_module, 'blocking_file_lock', mandatory_lock)
+    monkeypatch.setattr(Path, 'read_bytes', read_unlocked)
+    monkeypatch.setattr(credential_module, 'atomic_replace_bytes', replace_unlocked)
+    result = credential_module.set_operation(
+        tmp_path, 'synthetic', 'local', 'read-only', 'read-write', True,
+        purpose='synthetic purpose', authorization_source='synthetic request',
+    )
+    assert result['status'] == 'updated'
+    assert lock_resources and store not in lock_resources
+    assert list_metadata(tmp_path)[0].operation == 'read-write'
 
 
 def test_set_operation_rejects_replaced_store_without_overwriting_it(tmp_path, monkeypatch):

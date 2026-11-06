@@ -399,6 +399,7 @@ def test_managed_conversion_refuses_selected_members_active_execution(tmp_path: 
     workspace = tmp_path / 'workspace'
     workspace.mkdir()
     _, member, head = make_remote(workspace, 'source')
+    git(member, 'checkout', '-qb', 'fixture-work')
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('USERPROFILE', str(tmp_path))
     runtime = tmp_path / 'execution'
@@ -852,7 +853,11 @@ def single_conversion_fixture(tmp_path: Path, version: int = 3) -> tuple[Path, P
     metadata = workspace / ".work-bundle/project.yaml"
     if version == 4:
         from control_plane import _render_v4
-        metadata.write_text(_render_v4(workspace.resolve(), metadata.read_text())[0], encoding="utf-8")
+        # Native setup uses the process home, just like run_wb's child process.
+        with pytest.MonkeyPatch.context() as environment:
+            environment.setenv("HOME", str(config.parent))
+            environment.setenv("USERPROFILE", str(config.parent))
+            metadata.write_text(_render_v4(workspace.resolve(), metadata.read_text())[0], encoding="utf-8")
     elif version == 2:
         metadata.write_text(f"metadata_version: 2\nauthority: canonical\nproject_root: {workspace}\ncustom_user_field: keep-me\n", encoding="utf-8")
         registry = {"projects": [{"slug": workspace.name, "name": workspace.name, "work_bundle_root": str(workspace / ".work-bundle"), "repository_origins": [{"id": "source-main", "path": str(workspace), "remote": str(remote), "git_repository": True}]}], "device_bindings": {}}
@@ -1149,14 +1154,25 @@ def test_single_conversion_refuses_explicit_custom_active_execution_binding(tmp_
     config, workspace, args = single_conversion_fixture(tmp_path, 4)
     monkeypatch.setenv("HOME", str(config.parent))
     monkeypatch.setenv("USERPROFILE", str(config.parent))
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(config))
     monkeypatch.setenv("WB_WORK_BUNDLE_ROOT", str(REPO_ROOT))
     workspace_id = yaml.safe_load((workspace / ".work-bundle/project.yaml").read_text())["workspace"]["id"]
     runtime = tmp_path / "custom-execution-root"
-    register_existing(workspace, workspace_id=workspace_id, execution_id="active", repository_id="source-main", created_for="synthetic active work", owner="user", runtime_root=runtime)
+    git(workspace, "checkout", "-qb", "fixture-work")
+    metadata = workspace / ".work-bundle/project.yaml"
+    historical_metadata = metadata.read_bytes()
+    # Establish an existing resource before exposing historical layout metadata;
+    # new execution on that noncanonical layout is correctly refused today.
+    metadata.unlink()
+    try:
+        register_existing(workspace, workspace_id=workspace_id, execution_id="active", repository_id="source-main", created_for="synthetic active work", owner="user", runtime_root=runtime)
+    finally:
+        metadata.write_bytes(historical_metadata)
     before = source_preservation_facts(workspace)
     result = run_wb(config, "migrate-control-plane", str(workspace), *args, "--execution-runtime-root", str(runtime), "--dry-run")
     assert json.loads(result.stdout)["failure_code"] == "WB_CONTROL_PLANE_ACTIVE_EXECUTION_BINDING"
     assert source_preservation_facts(workspace) == before
+    assert metadata.read_bytes() == historical_metadata
     assert not (workspace / "source-main").exists()
 
 
@@ -1178,7 +1194,11 @@ def test_doctor_projects_actual_layout_facts_and_scoped_guidance(tmp_path: Path,
         diagnostic = json.loads(result.stdout)["diagnostics"][0]
         assert diagnostic["reason"]
         assert diagnostic["declared_mode"] == mode
-        assert diagnostic["roots"][0] == {"repository_id": "source-main", "declared_root": str(workspace.resolve()), "actual_root": str(workspace.resolve())}
+        root = diagnostic["roots"][0]
+        assert set(root) == {"repository_id", "declared_root", "actual_root"}
+        assert root["repository_id"] == "source-main"
+        assert root["declared_root"] == str(workspace.resolve())
+        assert Path(root["actual_root"]).resolve() == workspace.resolve()
         assert diagnostic["required_command"] == ("migrate-control-plane" if mode == "single-repository" else None)
     assert metadata.read_bytes() == before[0]
     assert (config / "registry/projects.yaml").read_bytes() == before[1]
