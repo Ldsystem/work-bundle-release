@@ -165,7 +165,7 @@ def test_add_local_source_replay_preserves_unregistered_origin(tmp_path: Path) -
 def test_attach_can_materialize_missing_local_source(tmp_path: Path) -> None:
     config, workspace = initialize(tmp_path)
     source, preserved = workspace / 'source', tmp_path / 'preserved-source'
-    git(source, 'worktree', 'move', str(source), str(preserved))
+    git(workspace / '.work-bundle/git/source.git', 'worktree', 'move', str(source), str(preserved))
     preserved_store = tmp_path / 'preserved-source.git'
     (workspace / '.work-bundle/git/source.git').rename(preserved_store)
     git(preserved_store, 'worktree', 'repair', str(preserved))
