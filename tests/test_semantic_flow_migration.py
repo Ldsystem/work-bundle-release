@@ -101,6 +101,56 @@ def test_declared_consumer_pins_legacy_bytes_without_forcing_reacceptance(worksp
     assert source.read_bytes() == before and not target.exists()
 
 
+@pytest.mark.parametrize("family,relative", [
+    ("root-plan", "plan/active/plan-retained.plan.yaml"),
+    ("task-plan", "plan/archived/task-plan-retained.task-plan.yaml"),
+    ("outline-specification", "outline/active/outline-retained.outline.md"),
+])
+def test_unreadable_potential_consumer_refuses_only_selected_conversion(workspace, family, relative):
+    request = selected_request(workspace)
+    consumer = workspace / ".work-bundle/orchestration" / relative
+    consumer.parent.mkdir(parents=True, exist_ok=True)
+    consumer.write_text("unreadable: [\n")
+    source, target, index = paths(workspace)
+    before = source.read_bytes(), index.read_bytes(), consumer.read_bytes()
+    result = flow_migration.convert_selected(workspace, request, apply=True)
+    row = result["items"][0]
+    assert row["status"] == "blocked"
+    assert row["diagnostic"] == {"code": "conversion.reference-unavailable", "path": str(consumer), "family": family}
+    assert (source.read_bytes(), index.read_bytes(), consumer.read_bytes()) == before
+    assert not target.exists() and not list(source.parent.glob(".*.flow-backup"))
+
+
+@pytest.mark.parametrize("family,relative,payload", [
+    ("root-plan", "plan/active/plan-unrelated.plan.yaml", {"source_spec_id": "spec-unrelated"}),
+    ("task-plan", "plan/active/task-plan-unrelated.task-plan.yaml", {"source_spec_id": None}),
+    ("outline-specification", "outline/active/outline-unrelated.outline.md",
+     {"stages": [{"specification_id": "spec-unrelated", "closure": {"retained": True}}]}),
+])
+def test_parsed_unrelated_binding_does_not_require_repair(workspace, family, relative, payload):
+    request = selected_request(workspace)
+    consumer = workspace / ".work-bundle/orchestration" / relative
+    consumer.parent.mkdir(parents=True, exist_ok=True)
+    content = yaml.safe_dump(payload)
+    consumer.write_text("---\n" + content + "---\n" if family == "outline-specification" else content)
+    before = consumer.read_bytes()
+    result = flow_migration.convert_selected(workspace, request, apply=True)
+    assert result["items"][0]["status"] == "converted"
+    assert consumer.read_bytes() == before
+
+
+def test_unavailable_matching_outline_stage_cannot_rule_out_retained_closure(workspace):
+    request = selected_request(workspace)
+    outline = workspace / ".work-bundle/orchestration/outline/active/outline-retained.outline.md"
+    outline.parent.mkdir(parents=True, exist_ok=True)
+    outline.write_text("---\nstages:\n- specification_id: spec-stage4\n---\n")
+    source, target, index = paths(workspace)
+    before = source.read_bytes(), index.read_bytes()
+    result = flow_migration.convert_selected(workspace, request, apply=True)
+    assert result["items"][0]["diagnostic"]["code"] == "conversion.reference-unavailable"
+    assert (source.read_bytes(), index.read_bytes()) == before and not target.exists()
+
+
 def test_interrupted_unapplied_write_restores_original_bytes(workspace, monkeypatch):
     request = selected_request(workspace)
     source, target, index = paths(workspace)

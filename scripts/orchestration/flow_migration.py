@@ -28,19 +28,39 @@ def _digest(path: Path) -> str:
 def _pins(root: Path, family: str, identity: str, data: Mapping[str, Any]) -> None:
     if data.get("status") == "superseded" or (family == "task-plan" and data.get("status") != "draft"):
         _fail("Selected record has a retained terminal or started disposition", code="conversion.pinned")
+    specification = identity if family == "specification" else data.get("source_spec_id")
+    if specification is None:
+        return  # A standalone light plan has no specification/stage binding.
+
+    def unrelated_binding(record, field, *, nullable=False):
+        if not isinstance(record, Mapping) or field not in record:
+            return False
+        value = record[field]
+        return (nullable and value is None) or (isinstance(value, str)
+            and re.fullmatch(r"spec-[a-z0-9][a-z0-9-]*", value) is not None and value != specification)
+
     anchors = {"workspace_root": root}
-    for other in ("root-plan", "task-plan", "outline-specification"):
+    consumers = ("root-plan", "task-plan", "outline-specification") if family == "specification" else ("outline-specification",)
+    for other in consumers:
         policy = family_policy(load_catalog(CATALOG), other)
         for observation in _scan_candidates(CATALOG, policy, anchors, policy["lifecycle"]["states"]):
-            candidate = observation.get("data") or {}
-            if family == "specification" and other in {"root-plan", "task-plan"} and candidate.get("source_spec_id") == identity:
-                if "diagnostic" in observation:
-                    _fail("Selected source consumer is unavailable for pin inspection", code="conversion.reference-unavailable")
-                _fail("Selected specification is retained by a declared consumer", code="conversion.pinned")
+            candidate = observation.get("data")
             if other == "outline-specification":
-                for stage in candidate.get("stages", []):
-                    if stage.get("specification_id") == (identity if family == "specification" else data.get("source_spec_id")) and stage.get("closure") is not None:
-                        _fail("Selected record belongs to a settled retained stage", code="conversion.pinned")
+                stages = candidate.get("stages") if isinstance(candidate, Mapping) else None
+                unrelated = isinstance(stages, list) and all(
+                    unrelated_binding(stage, "specification_id", nullable=True) for stage in stages)
+            else:
+                unrelated = unrelated_binding(candidate, "source_spec_id", nullable=other == "task-plan")
+            if unrelated:
+                continue
+            if "diagnostic" in observation:
+                raise ArtifactError("Potential source consumer is unavailable for pin inspection", [{
+                    "code": "conversion.reference-unavailable", "path": str(observation["path"]), "family": other}])
+            if other in {"root-plan", "task-plan"}:
+                _fail("Selected specification is retained by a declared consumer", code="conversion.pinned")
+            for stage in candidate["stages"]:
+                if stage["specification_id"] == specification and stage["closure"] is not None:
+                    _fail("Selected record belongs to a settled retained stage", code="conversion.pinned")
 
 
 def _prepare(root: Path, item: Mapping[str, Any]) -> dict[str, Any]:
