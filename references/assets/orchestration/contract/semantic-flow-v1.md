@@ -253,14 +253,14 @@ invalidate continuation; silent rebases and mixed-generation pages are forbidden
 declare `max_nodes` (2–256, including all boundary endpoints), `max_relations`
 (1–256), and `max_bytes` (1024–262144, actual serialized UTF-8 response bytes).
 A primary target of one still permits one edge with two endpoints. Queries apply
-row/work bounds before fetching and decoding. Oversized indivisible detail/global
+row/work bounds before fetching and decoding. Warm branch and direct-incidence reads use indexed selected adjacency; the native fixed SQL instruction budget also stops expensive scans with a typed refusal. Oversized indivisible detail/global
 authority refuses as `semantic.item-too-large`; exhausted database-work budget as
 `semantic.work-limit`. Consumers receive neither oversized output nor false complete.
 
 The CLI defaults are `--limit 50`, `--depth 1`, `--max-nodes 128`,
 `--max-relations 128`, `--max-bytes 65536`, and `--link-mode direct`.
 `--max-nodes` accepts 2–256; `--max-relations` 1–256; `--max-bytes`
-1024–262144; `--depth` 0–64. Omit `--view` only for `node-view`; every
+1024–262144; `--depth` 0–64. UTF-8 byte limits include the exact emitted JSON whitespace and terminating newline. Omit `--view` only for `node-view`; every
 other specification operation requires it. `--link-id` selects one exact link
 for `resolve-link`. These flags never broaden canonical or content authority.
 

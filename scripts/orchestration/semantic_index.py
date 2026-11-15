@@ -14,7 +14,7 @@ from typing import Any
 from artifact_store import _fail
 from semantic_store import checked_path, digest, load_source, part_path, read_manifest, store_lock
 
-INDEX_VERSION = 1
+INDEX_VERSION = 5
 SUMMARY_FIELDS = ("id", "title", "summary", "repository_ids", "kind", "parent_id", "entity_ref", "semantic_state")
 DDL = """
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -38,8 +38,23 @@ CREATE TABLE IF NOT EXISTS ancestors(source_id TEXT NOT NULL,node_id TEXT NOT NU
  depth INTEGER NOT NULL,PRIMARY KEY(source_id,ancestor_id,node_id));
 CREATE INDEX IF NOT EXISTS ancestors_node ON ancestors(source_id,node_id,ancestor_id);
 CREATE INDEX IF NOT EXISTS ancestors_depth ON ancestors(source_id,ancestor_id,depth,node_id);
+CREATE INDEX IF NOT EXISTS ancestors_page ON ancestors(source_id,ancestor_id,node_id,depth);
+CREATE INDEX IF NOT EXISTS ancestors_owner ON ancestors(source_id,node_id,depth,ancestor_id);
 CREATE TABLE IF NOT EXISTS ancestor_relations(source_id TEXT NOT NULL,ancestor_id TEXT NOT NULL,
  relation_id TEXT NOT NULL,PRIMARY KEY(source_id,ancestor_id,relation_id));
+CREATE TABLE IF NOT EXISTS node_relations(source_id TEXT NOT NULL,node_id TEXT NOT NULL,relation_id TEXT NOT NULL,
+ PRIMARY KEY(source_id,node_id,relation_id));
+CREATE TABLE IF NOT EXISTS neighbors(source_id TEXT NOT NULL,node_id TEXT NOT NULL,neighbor_id TEXT NOT NULL,
+ PRIMARY KEY(source_id,node_id,neighbor_id));
+CREATE TABLE IF NOT EXISTS task_link_scopes(spec_id TEXT NOT NULL,source_id TEXT NOT NULL,node_id TEXT NOT NULL,
+ mode TEXT NOT NULL,link_id TEXT NOT NULL,linked_node TEXT NOT NULL,
+ PRIMARY KEY(spec_id,source_id,node_id,mode,link_id));
+CREATE TABLE IF NOT EXISTS task_sources(spec_id TEXT PRIMARY KEY,generation TEXT NOT NULL,coverage TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS task_inputs(spec_id TEXT NOT NULL,path TEXT NOT NULL,fingerprint TEXT NOT NULL,
+ PRIMARY KEY(spec_id,path));
+CREATE TABLE IF NOT EXISTS task_links(spec_id TEXT NOT NULL,node_id TEXT NOT NULL,link_id TEXT NOT NULL,
+ reference TEXT NOT NULL,PRIMARY KEY(spec_id,node_id,link_id));
+CREATE INDEX IF NOT EXISTS task_links_exact ON task_links(spec_id,link_id,node_id);
 """
 
 
@@ -101,6 +116,13 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
+def index_relation(connection, source_id, relation):
+    left, right = relation["source_id"], relation["target_id"]
+    connection.executemany("INSERT OR IGNORE INTO node_relations VALUES(?,?,?)", ((source_id, node, relation["id"]) for node in (left, right)))
+    if left != right:
+        connection.executemany("INSERT OR IGNORE INTO neighbors VALUES(?,?,?)", ((source_id, left, right), (source_id, right, left)))
+
+
 def rebuild_model(connection: sqlite3.Connection, root: Path, identity: str) -> dict:
     initial = read_manifest(root, identity)
     if initial is None:
@@ -113,7 +135,7 @@ def rebuild_model(connection: sqlite3.Connection, root: Path, identity: str) -> 
         _fail("Canonical source changed during index build", code="semantic.source-changed")
     data, graph = source["data"], source["graph"]
     with connection:
-        for table in ("sources", "nodes", "node_details", "contexts", "relations", "repositories", "ancestors", "ancestor_relations"):
+        for table in ("sources", "nodes", "node_details", "contexts", "relations", "repositories", "ancestors", "ancestor_relations", "node_relations", "neighbors"):
             connection.execute(f"DELETE FROM {table} WHERE source_id=?", (identity,))
         for node in data["nodes"]:
             summary = {key: node[key] for key in SUMMARY_FIELDS if key in node}
@@ -131,6 +153,7 @@ def rebuild_model(connection: sqlite3.Connection, root: Path, identity: str) -> 
                 current = graph["nodes"][current].get("parent_id")
                 depth += 1
         for relation in data.get("relations", []):
+            index_relation(connection, identity, relation)
             connection.execute("INSERT INTO relations VALUES(?,?,?,?,?,?)", (identity, relation["id"], relation["source_id"],
                                relation["target_id"], relation["kind"], _json(relation)))
             connection.execute("""INSERT OR IGNORE INTO ancestor_relations
@@ -143,6 +166,11 @@ def rebuild_model(connection: sqlite3.Connection, root: Path, identity: str) -> 
         if before != after or current is None or current[1] != source["generation"]:
             _fail("Canonical source changed during index build", code="semantic.source-changed")
         metadata = {key: value for key, value in data.items() if key not in {"nodes", "relations", "context"}}
+        if "basis" not in metadata:
+            metadata["basis"] = {"kind": "authored", "availability": "available",
+                "summary": "Current authored semantic slice: " + data["title"],
+                "repository_ids": sorted({repository for node in data["nodes"] for repository in node["repository_ids"]}),
+                "revision": "sha256:" + source["digest"]}
         fingerprint_manifest = (source["manifest"] if source["manifest"]["schema_version"] == 2
                                 else {"schema_version": 1})
         connection.execute("INSERT INTO sources VALUES(?,?,?,?,?)",
@@ -190,3 +218,111 @@ def ensure_model_index(root: Path, identity: str, *, rebuild: bool = False, lock
     finally:
         connection.rollback()
         connection.close()
+
+
+def spec_source_id(identity: str, view: str) -> str:
+    return f"spec:{identity}:{view}"
+
+
+def specification_path(root: Path, identity: str) -> Path | None:
+    from artifact_store import artifact_locations, family_policy, load_catalog
+    from semantic_models import CATALOG
+    policy = family_policy(load_catalog(CATALOG), "specification")
+    paths = [entry["path"] for entry in artifact_locations(policy, {"workspace_root": root}, identity=identity)
+             if entry["path"].exists()]
+    if len(paths) > 1:
+        _fail("Ambiguous specification identity", code="semantic.source-invalid")
+    if not paths:
+        return None
+    checked_path(root, str(paths[0].relative_to(root)))
+    return paths[0]
+
+
+def rebuild_specification(connection, root: Path, identity: str, path: Path) -> None:
+    from flow_specs import is_flow_spec, validate_specification, validate_graph, flow_nodes
+    from planning import located
+    from semantic_models import CATALOG
+    from semantic_projection import _authority, _flow_adjacency
+    before = _stamp(path)
+    record = located(root, "specification", identity, catalog=CATALOG)
+    if record is None:
+        _fail("Specification not found", code="semantic.not-found")
+    data = record["data"]
+    flow = is_flow_spec(data)
+    graphs = {}
+    if flow:
+        validate_specification(data)
+        nodes = {node["id"]: node for node in flow_nodes(data)}
+        graphs = {view: validate_graph(data[view + "_flow"], source_nodes=nodes)
+                  for view in ("business", "implementation")}
+        adjacency = _flow_adjacency(data, graphs["business"])
+    with connection:
+        for view in ("business", "implementation"):
+            source_id = spec_source_id(identity, view)
+            for table in ("sources", "nodes", "node_details", "contexts", "relations", "repositories", "ancestors", "ancestor_relations", "node_relations", "neighbors"):
+                connection.execute(f"DELETE FROM {table} WHERE source_id=?", (source_id,))
+            if flow:
+                graph = graphs[view]
+                for node in graph["nodes"].values():
+                    connection.execute("INSERT INTO nodes VALUES(?,?,?,?,?)", (source_id, node["id"], node.get("parent_id"),
+                        node.get("kind", "behavior" if view == "business" else "action"),
+                        _json({key: node[key] for key in SUMMARY_FIELDS if key in node})))
+                    connection.execute("INSERT INTO node_details VALUES(?,?,?)", (source_id, node["id"], _json(node)))
+                    current, depth = node["id"], 0
+                    while current is not None:
+                        connection.execute("INSERT INTO ancestors VALUES(?,?,?,?)", (source_id, node["id"], current, depth))
+                        current = graph["nodes"][current].get("parent_id")
+                        depth += 1
+                    # Evidence incidence is built once; scoped navigation reads only the selected payload.
+                    targets = {node["id"], *graph["endpoints"].get(node["id"], [])}
+                    gaps = set(node.get("gap_ids", []))
+                    observations = set()
+                    for target in targets:
+                        gaps.update(adjacency["gap_targets"].get(target, ()))
+                        observations.update(adjacency["observation_targets"].get(target, ()))
+                    for gap in gaps:
+                        observations.update(adjacency["gaps"][gap].get("observation_ids", []))
+                    context = {"gaps": [adjacency["gaps"][item] for item in sorted(gaps, key=adjacency["gap_order"].__getitem__)],
+                               "observations": [adjacency["observations"][item] for item in sorted(observations, key=adjacency["observation_order"].__getitem__)],
+                               "cross_view_links": [adjacency["links"][position] for position in sorted(adjacency[view + "_links"].get(node["id"], ())) ]}
+                    connection.execute("INSERT INTO contexts VALUES(?,?,?)", (source_id, node["id"], _json(context)))
+                    if context["cross_view_links"]:
+                        connection.execute("INSERT INTO contexts VALUES(?,?,?)",
+                            (source_id, "_links:" + node["id"], _json(context["cross_view_links"])))
+                for relation in graph["relations"].values():
+                    index_relation(connection, source_id, relation)
+                    connection.execute("INSERT INTO relations VALUES(?,?,?,?,?,?)", (source_id, relation["id"], relation["source_id"],
+                        relation["target_id"], relation["kind"], _json(relation)))
+                    connection.execute("""INSERT OR IGNORE INTO ancestor_relations SELECT source_id,ancestor_id,?
+                        FROM ancestors WHERE source_id=? AND node_id IN (?,?)""",
+                        (relation["id"], source_id, relation["source_id"], relation["target_id"]))
+            metadata = {"basis": data["business_flow"]["source_basis"] if flow else
+                        {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Supported legacy specification has no semantic flow."},
+                        "legacy": not flow}
+            connection.execute("INSERT INTO contexts VALUES(?,?,?)", (source_id, "_authority", _json(_authority(data))))
+            connection.execute("INSERT INTO sources VALUES(?,?,?,?,?)", (source_id, record["digest"], _json(before),
+                _json({"path": str(path.relative_to(root))}), _json(metadata)))
+        if _stamp(path) != before:
+            _fail("Specification changed during index build", code="semantic.source-changed")
+
+
+@contextmanager
+def ensure_specification_index(root: Path, identity: str):
+    with store_lock(root):
+        path = specification_path(root, identity)
+        if path is None:
+            _fail("Specification not found", code="semantic.not-found")
+        connection = _connect(root)
+        try:
+            row = connection.execute("SELECT fingerprint FROM sources WHERE source_id=?", (spec_source_id(identity, "business"),)).fetchone()
+            if row is None or row[0] != _json(_stamp(path)):
+                rebuild_specification(connection, root, identity, path)
+            connection.execute("BEGIN")
+            yield connection
+            if connection.execute("SELECT fingerprint FROM sources WHERE source_id=?", (spec_source_id(identity, "business"),)).fetchone()[0] != _json(_stamp(path)):
+                _fail("Specification changed during read", code="semantic.source-changed")
+        except sqlite3.Error:
+            _fail("Local semantic graph index is unavailable", code="semantic.index-unavailable")
+        finally:
+            connection.rollback()
+            connection.close()

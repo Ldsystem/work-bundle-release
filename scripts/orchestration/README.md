@@ -154,7 +154,7 @@ Current catalog 15 retains optional `repository_ids` to specs/full plan members/
 
 Catalog 15 now supports new specification-v3 and task-plan-v3 semantic YAML (serialized 2), task-v5 forward links (serialized 4), and an optional independent semantic-model-v1. Follow [Semantic flows](../../references/assets/orchestration/contract/semantic-flow-v1.md) for exact shapes. Use existing native writers, with YAML as the ordinary authoring/scaffold choice. Explicit supported Markdown spec/light input stays compatibility in the same family/ID namespace, without a legacy flag or forced conversion. Duplicate formats/lifecycle locations refuse; active/archive/outline/qualification and historical authority owners remain unchanged.
 
-Agents author repository roles/relations, capabilities/business branches and component responsibilities, plus sourced expected business behavior, observations, classified gaps and linked solution actions. All three model levels are semantic; no symbols/headings-to-business-role inference or model-completeness gate follows. A captured CodeGraph route needs no model or live provider. Retain source-node identity and the available exact basis rather than substituting latest source. Meaningful I/O/context is optional; normative constraints remain once in stable obligations, with explicit YAML AUTH IDs and applicable global authority preserved once. Task-only source_node_ids and one loaded reverse map give navigation, not broader authority, spec backlinks or fulfillment.
+Agents author repository roles/relations, capabilities/business branches and component responsibilities, plus sourced expected business behavior, observations, classified gaps and linked solution actions. All three model levels are semantic; no symbols/headings-to-business-role inference or model-completeness gate follows. A captured CodeGraph route needs no model or live provider. Retain source-node identity and the available exact basis rather than substituting latest source. Meaningful I/O/context is optional; normative constraints remain once in stable obligations, with explicit YAML AUTH IDs and applicable global authority preserved once. Task-only source_node_ids and selected indexed reverse links give navigation, not broader authority, spec backlinks or fulfillment.
 
 ```bash
 uv run scripts/orch.py write-semantic-model --content-file <semantic-input.yaml> --id model-example
@@ -165,6 +165,27 @@ uv run scripts/orch.py read-spec-flow --id spec-example --view implementation --
 uv run scripts/orch.py convert-flow-artifacts --input-file <selected-agent-mapping.yaml> --dry-run
 ```
 
-Readers return one semantic-projection JSON (model list uses JSONL), preserving true boundary endpoints, direction, branches/loops, conditions and on-demand detail. Scope/coverage distinguishes complete, partial, unloaded and unavailable. Spec roots supply one selected-context task map; node clicks need no broad task scan or linked file body load. Absence is unavailable, not verified empty architecture. CLI authoring/planning needs no GUI/renderer/CodeGraph. A projection grants no content access, source writes or acceptance.
+Readers return one semantic-projection JSON (model list uses JSONL), preserving true boundary endpoints, direction, branches/loops, conditions and on-demand detail. Scope/coverage distinguishes complete, partial, unloaded and unavailable. Spec roots leave task coverage unloaded; selected task-link pages and exact link resolution avoid a broad task scan or linked file body load. Absence is unavailable, not verified empty architecture. CLI authoring/planning needs no GUI/renderer/CodeGraph. A projection grants no content access, source writes or acceptance.
 
 Conversion applies only explicit agent-authored mappings and exact source basis through `convert-flow-artifacts --dry-run|--apply`; no heading-derived nodes, fleet migration, archive rewrite or reacceptance of pinned records. Keep pinned legacy records supported. Lightweight work remains one compact record with embedded steps and actual outcome, no synthetic spec/model/full tree or per-step gate.
+
+Scoped graph reads use `semantic-projection-v2` and the ignored workspace SQLite
+index. Normal reads decode selected summaries/detail only. Cold or stale indexes
+rebuild from canonical files; no source migration is implied. Defaults are
+`--limit 50`, subtree `--depth 1`, `--max-nodes 128`, `--max-relations 128`, and
+`--max-bytes 65536`. Supported ranges are limit 1–256, depth 0–64, nodes 2–256,
+relations 1–256, and bytes 1024–262144. Hard node bounds include boundary stubs;
+bytes count the exact UTF-8 JSON output including whitespace and newline. Follow
+one `next_cursor` until absent, including deferred edge-only pages. SQL work is
+finite; indivisible authority/detail or exhausted work returns a typed diagnostic
+with unavailable coverage. Scoped operational refusals are JSON on stdout with
+exit zero; malformed selectors remain nonzero CLI errors.
+
+Specification roots leave task coverage unloaded. Use
+`read-spec-flow --id <spec> --view <business|implementation> --scope task-links
+--node-id <node> [--link-mode direct|descendant]` for selected pages. Resolve one
+admitted reference using `--scope resolve-link --node-id <node> --link-id <opaque>`;
+resolve a unique view with `--scope node-view --node-id <node>` and omit `--view`.
+Task cursors bind specification, admitting indexes, root plans, phases, tasks and
+lightweight plans, including task-only edits. Graph and task generations are
+separate opaque input identities; authored basis revision retains its own meaning.

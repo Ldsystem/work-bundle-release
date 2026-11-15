@@ -117,7 +117,7 @@ def test_discovery_failure_is_distinct_from_absence_and_exact_reads_are_independ
     good.write_bytes(serialize_artifact(model_policy(), example["model"]))
     invoke(tmp_path, "read-semantic-model", "--id", "model-ordering")
     projection = json.loads(capsys.readouterr().out)
-    validate("semantic-projection-v1", projection)
+    validate("semantic-projection-v2", projection)
     assert projection["nodes"] and projection["scope"]["source_id"] == "model-ordering"
     with pytest.raises(SystemExit):
         invoke(tmp_path, "list-semantic-models")
@@ -161,5 +161,5 @@ def test_public_entrypoint_emits_jsonl_and_one_scoped_json(tmp_path, example, ca
         if command == "list-semantic-models":
             assert data["id"] == "model-ordering"
         else:
-            validate("semantic-projection-v1", data)
+            validate("semantic-projection-v2", data)
             assert data["selected_detail"]["id"] == "entity-validator"

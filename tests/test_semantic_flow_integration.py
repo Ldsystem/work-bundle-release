@@ -51,9 +51,8 @@ def test_public_cli_composes_new_spec_linked_light_and_independent_model(tmp_pat
         "--source-spec-id", spec["id"], "--content-file", path)
     for view in ("business", "implementation"):
         value = json.loads(cli(tmp_path, "read-spec-flow", "--id", spec["id"], "--view", view, "--scope", "roots"))
-        validate("semantic-projection-v1", value)
-        assert value["task_map"]["source_spec_id"] == spec["id"]
-        assert any(entry["direct"] for entry in value["task_map"]["entries"])
+        validate("semantic-projection-v2", value)
+        assert value["coverage"]["tasks"] == "unloaded" and "task_map" not in value
         assert value["global_authority"][-1]["id"] == "AUTH-007"
     detail = json.loads(cli(tmp_path, "read-spec-flow", "--id", spec["id"], "--view", "business",
         "--scope", "detail", "--node-id", "behavior-check-retry"))
@@ -65,7 +64,7 @@ def test_public_cli_composes_new_spec_linked_light_and_independent_model(tmp_pat
     assert written["write_effect"] == "applied" and written["index_effect"] == "rebuilt"
     assert json.loads(cli(tmp_path, "list-semantic-models"))["id"] == model["id"]
     value = json.loads(cli(tmp_path, "read-semantic-model", "--id", model["id"], "--scope", "children", "--node-id", "entity-intake"))
-    validate("semantic-projection-v1", value)
+    validate("semantic-projection-v2", value)
     assert {edge["id"] for edge in value["relations"]} == {"rel-shared"}
 
 

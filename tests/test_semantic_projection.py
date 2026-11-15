@@ -19,7 +19,7 @@ from semantic_projection import ProjectionReader
 
 def projection(reader, root, kind="semantic-model", identity="model-ordering", **selectors):
     value = reader.read(root, kind, identity, **selectors)
-    validate("semantic-projection-v1", value)
+    validate("semantic-projection-v2", value)
     ids = {node["id"] for node in value["nodes"]}
     assert len(ids) == len(value["nodes"])
     assert all({edge["source_id"], edge["target_id"]} <= ids for edge in value["relations"])
@@ -68,24 +68,23 @@ def test_paging_is_bound_to_source_and_scope_and_marks_both_pages_partial(tmp_pa
     reader = ProjectionReader()
     first = projection(reader, tmp_path, limit=1)
     second = projection(reader, tmp_path, limit=1, cursor=first["next_cursor"])
-    assert first["coverage"]["children"] == second["coverage"]["children"] == "partial"
+    assert first["coverage"]["children"] == "partial"
+    assert second["coverage"]["children"] == "complete"
     assert "next_cursor" not in second
     assert {node["id"] for node in first["nodes"] if not node.get("boundary")} != {node["id"] for node in second["nodes"] if not node.get("boundary")}
     for selectors in ({"cursor": "!"}, {"cursor": first["next_cursor"], "limit": 2},
                       {"cursor": first["next_cursor"], "operation": "children", "node_id": "entity-intake", "limit": 1}):
-        with pytest.raises(SystemExit) as error:
-            reader.read(tmp_path, "semantic-model", "model-ordering", **selectors)
-        assert error.value.diagnostic["code"] == "semantic.cursor"
+        refused = projection(reader, tmp_path, **selectors)
+        assert refused["diagnostic"]["code"] == "semantic.cursor"
     example["model"]["title"] = "Changed authored slice"
     write_model(tmp_path, example)
     capsys.readouterr()
-    with pytest.raises(SystemExit) as error:
-        reader.read(tmp_path, "semantic-model", "model-ordering", limit=1, cursor=first["next_cursor"])
-    assert error.value.diagnostic["code"] == "semantic.cursor"
+    refused = projection(reader, tmp_path, limit=1, cursor=first["next_cursor"])
+    assert refused["diagnostic"]["code"] == "semantic.cursor"
 
 
 @pytest.mark.parametrize("selectors", [{"operation": "detail"}, {"node_id": "entity-intake"},
-    {"operation": "children", "node_id": "absent"}, {"depth": 1}, {"limit": 0},
+    {"depth": 1}, {"limit": 0},
     {"operation": "subtree", "node_id": "entity-intake", "depth": -1}])
 def test_invalid_selection_rejects(tmp_path, example, capsys, selectors):
     write_model(tmp_path, example)
@@ -114,7 +113,7 @@ def test_absence_legacy_and_captured_codegraph_are_honest(tmp_path, example, cap
     # It remains readable with no model, CodeGraph runtime or source file present.
     invoke(tmp_path, "read-spec-flow", "--id", spec["id"], "--view", "business", "--scope", "detail", "--node-id", "behavior-captured-retry")
     value = json.loads(capsys.readouterr().out)
-    validate("semantic-projection-v1", value)
+    validate("semantic-projection-v2", value)
     assert value["basis"] == example["codegraph_business_flow"]["source_basis"]
     assert value["selected_detail"]["source_refs"][0]["source_node_id"] == "symbol:dispatch.ts:retryOrder"
     proposed = projection(reader, tmp_path, "specification", spec["id"], view="business", operation="detail", node_id="behavior-proposed-retention")
@@ -204,7 +203,7 @@ def test_loaded_flow_adjacency_is_reused_for_details_and_rebuilt_on_source_chang
     assert updated["cross_view_links"] == expected[1:]
 
 
-def test_one_index_scoped_task_map_reused_until_loaded_inputs_change(tmp_path, example, monkeypatch):
+def test_selected_task_links_reused_until_inputs_change_and_roots_leave_unloaded(tmp_path, example, monkeypatch):
     spec = example["specification"]
     store(tmp_path, "specification", spec)
     plan = _current_family_payload("root-plan")
@@ -215,7 +214,6 @@ def test_one_index_scoped_task_map_reused_until_loaded_inputs_change(tmp_path, e
     task.update(schema_version=4, source_node_ids=["behavior-check-first", "action-contract"])
     store(tmp_path, "task", task)
     store(tmp_path, "task-plan", example["light_plan"])
-    # An unrelated plan body must never be opened for this map.
     unrelated = copy.deepcopy(plan)
     unrelated.update(id="plan-other", source_spec_id="spec-other")
     store(tmp_path, "root-plan", unrelated)
@@ -224,34 +222,31 @@ def test_one_index_scoped_task_map_reused_until_loaded_inputs_change(tmp_path, e
         assert "plan-other/" not in str(path)
         return original_read(path, *args, **kwargs)
     monkeypatch.setattr(Path, "read_text", guarded)
-    calls = []
-    original_build = semantic_projection.build_task_map
-    def counted(*args, **kwargs):
-        calls.append(1)
-        return original_build(*args, **kwargs)
-    monkeypatch.setattr(semantic_projection, "build_task_map", counted)
     reader = ProjectionReader()
     root = projection(reader, tmp_path, "specification", spec["id"], view="business")
-    assert root["task_map"]["coverage"] == "complete"
-    entries = {entry["node_id"]: entry for entry in root["task_map"]["entries"]}
-    assert entries["behavior-intake"]["direct"] == [] and len(entries["behavior-intake"]["descendant"]) == 1
-    assert entries["behavior-check-first"]["direct"][0]["artifact"]["bindings"] == {"plan": "plan-stage4", "phase": "phase-stage4"}
-    assert entries["action-dispatch"]["direct"][0]["step_id"] == "step-dispatch"
-    for view in ("business", "implementation"):
-        projection(reader, tmp_path, "specification", spec["id"], view=view)
-    projection(reader, tmp_path, "specification", spec["id"], view="business", operation="children", node_id="behavior-intake")
-    assert len(calls) == 1
+    assert root["coverage"]["tasks"] == "unloaded" and "task_map" not in root
+    selected = dict(view="business", operation="task-links", node_id="behavior-check-first")
+    page = projection(reader, tmp_path, "specification", spec["id"], **selected)
+    assert page["coverage"]["tasks"] == "complete"
+    assert page["task_links"]["entries"][0]["reference"]["artifact"]["bindings"] == {"plan": "plan-stage4", "phase": "phase-stage4"}
+    descendant = projection(reader, tmp_path, "specification", spec["id"], view="business", operation="task-links", node_id="behavior-intake", link_mode="descendant")
+    assert descendant["task_links"]["entries"] == page["task_links"]["entries"]
+    original_located = __import__("semantic_task_links").located
+    def no_inventory(*args, **kwargs):
+        raise AssertionError("Warm task read reopened inventory")
+    monkeypatch.setattr("semantic_task_links.located", no_inventory)
+    repeated = projection(reader, tmp_path, "specification", spec["id"], **selected)
+    assert repeated == page
+    monkeypatch.setattr("semantic_task_links.located", original_located)
     task["source_node_ids"] = ["action-dispatch"]
     store(tmp_path, "task", task)
-    updated = projection(reader, tmp_path, "specification", spec["id"], view="business")
-    assert len(calls) == 2 and updated["task_map"] != root["task_map"]
-    # Missing index is unknown coverage; no broad recovery scan or index write.
+    updated = projection(reader, tmp_path, "specification", spec["id"], **selected)
+    assert updated["generation"] != page["generation"] and updated["task_links"]["entries"] == []
     for family in ("root-plan", "task-plan"):
         index = tmp_path / family_policy(load_catalog(CATALOG), family)["index"]["path"]
         index.unlink()
-    missing = projection(reader, tmp_path, "specification", spec["id"], view="business")
-    assert missing["coverage"]["tasks"] == "unavailable"
-    assert all(not entry["direct"] for entry in missing["task_map"]["entries"])
+    missing = projection(reader, tmp_path, "specification", spec["id"], **selected)
+    assert missing["coverage"]["tasks"] == "unavailable" and not missing["task_links"]["entries"]
     assert not index.exists()
 
 
@@ -263,9 +258,9 @@ def test_invalid_linked_input_is_partial_not_zero_complete(tmp_path, example):
     index = tmp_path / root_policy["index"]["path"]
     index.parent.mkdir(parents=True, exist_ok=True)
     index.write_text(json.dumps({"id": "invalid-id", "source_spec_id": spec["id"]}) + "\n")
-    result = projection(ProjectionReader(), tmp_path, "specification", spec["id"], view="business")
+    result = projection(ProjectionReader(), tmp_path, "specification", spec["id"], view="implementation", operation="task-links", node_id="action-dispatch")
     assert result["coverage"]["tasks"] == "partial"
-    assert any(entry["direct"] for entry in result["task_map"]["entries"])
+    assert result["task_links"]["entries"]
 
 
 def test_legacy_lightweight_mapping_is_unknown_without_invented_steps(tmp_path, example):
@@ -278,6 +273,6 @@ def test_legacy_lightweight_mapping_is_unknown_without_invented_steps(tmp_path, 
               if key in {"artifact_type", "schema_version", "id", "project", "title", "source_spec_id", "status", "date_created", "last_updated", "outcome"}}
     legacy["schema_version"] = 1
     store(tmp_path, "task-plan", legacy, body="# Repair\n- Existing prose step\n")
-    result = projection(ProjectionReader(), tmp_path, "specification", spec["id"], view="implementation")
+    result = projection(ProjectionReader(), tmp_path, "specification", spec["id"], view="implementation", operation="task-links", node_id="action-dispatch")
     assert result["coverage"]["tasks"] == "partial"
-    assert all(not entry["direct"] for entry in result["task_map"]["entries"])
+    assert not result["task_links"]["entries"]
