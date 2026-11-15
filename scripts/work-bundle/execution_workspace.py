@@ -627,6 +627,22 @@ def _current_binding_owners(
             if not (same_path or same_ids or same_cached or same_git):
                 continue
             binding = owner._load_task_binding_ownership(root, str(candidate.get("plan_id", "")), str(candidate.get("task_id", "")))
+            # A released prior registration can name this reused checkout without
+            # owning its current execution. Validate provenance before exclusion;
+            # creation HEAD/source locators may differ, but the Git resource may not.
+            if (same_path and not same_ids and not same_cached
+                    and binding["execution_id"] != execution_id
+                    and (binding["workspace_id"], binding["repository_id"]) == (workspace_id, repository_id)
+                    and Path(str(binding["execution_path"])).resolve() == target
+                    and Path(str(binding["runtime_root"])).resolve() == runtime_root.resolve()
+                    and Path(str(binding["state_path"])).resolve() == state_path(
+                        runtime_root, workspace_id, binding["execution_id"], repository_id)
+                    and isinstance(binding["git_identity"], dict)
+                    and all(binding["git_identity"].get(key) == identity.get(key)
+                            for key in ("git_common_dir", "git_dir", "branch_ref"))
+                    and binding["ownership"]["original_owner"] == binding["task_id"]):
+                assert_binding_released_for_cleanup(binding["ownership"])
+                continue
             if (not same_path or not same_ids
                     or Path(str(binding["runtime_root"])).resolve() != runtime_root.resolve()
                     or Path(str(binding["state_path"])).resolve() != record

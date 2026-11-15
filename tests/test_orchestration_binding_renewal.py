@@ -1108,3 +1108,83 @@ def test_native_integration_refuses_foreign_repair_and_active_target_writer(case
     with pytest.raises(ew.ExecutionWorkspaceError, match='WB_EXECUTION_INTEGRATION_TARGET_OWNED'):
         ew.integrate_working(case['runtime'], 'wb-test', 'old', 'repo-main', **kwargs)
     assert git(source, 'rev-parse', 'HEAD') == kwargs['expected_target_head']
+
+
+def reused_checkout_integration(case, *, released=True, bind_current=True):
+    """Real old/new bindings and native registrations for one reused Git checkout."""
+    if released:
+        release(case, cleanup=False)
+    root, source, execution = case['root'], case['source'], Path(case['binding']['execution_path'])
+    git(source, 'checkout', '-qb', 'working')
+    metadata = root / '.work-bundle/project.yaml'
+    metadata.write_text(metadata.read_text().replace('default_branch: main', 'default_branch: working'))
+    registry = yaml.safe_load(case['registry'].read_text())
+    registry['device_bindings']['wb-test']['repositories']['repo-main'].update(
+        observed_branch='working', observed_head=git(source, 'rev-parse', 'HEAD'))
+    case['registry'].write_text(yaml.safe_dump(registry))
+    # A new registration can have a different creation HEAD on the same resource.
+    (execution / 'prior.txt').write_text('closed predecessor implementation\n')
+    git(execution, 'add', 'prior.txt')
+    git(execution, 'commit', '-qm', 'prior accepted implementation')
+    case['ew'].register_existing(execution, workspace_id='wb-test', execution_id='reused',
+        repository_id='repo-main', created_for='task-sibling', owner='harness',
+        runtime_root=case['runtime'], workspace_root=root)
+    binding = None
+    if bind_current:
+        binding = ec.create_or_load_task_execution_binding(control_root=root, plan_id=PLAN,
+            task_id='task-sibling', workspace_id='wb-test', execution_id='reused',
+            repository_id='repo-main', runtime_root=case['runtime'], write_scope=['repo-main/src/sibling.py'])
+    (execution / 'src/sibling.py').write_text('current_accepted = True\n')
+    git(execution, 'add', 'src/sibling.py')
+    git(execution, 'commit', '-qm', 'current accepted implementation')
+    kwargs = dict(workspace_root=root, source_repository=execution, target_repository=source,
+        expected_source_head=git(execution, 'rev-parse', 'HEAD'),
+        expected_target_head=git(source, 'rev-parse', 'HEAD'))
+    return kwargs, binding
+
+
+def test_native_integration_ignores_proven_released_prior_checkout_binding(case):
+    kwargs, current = reused_checkout_integration(case)
+    paths = [ec._binding_path(case['root'], PLAN, tid) for tid in (TASK, 'task-sibling')]
+    paths.append(cp.ManagedProvenanceStore(case['root'] / '.work-bundle/runtime/completion-provenance').path)
+    history = {path: path.read_bytes() for path in paths}
+    result = case['ew'].integrate_working(case['runtime'], 'wb-test', 'reused', 'repo-main', **kwargs)
+    assert result['status'] == 'integrated'
+    assert git(case['source'], 'rev-parse', 'HEAD') == kwargs['expected_source_head']
+    assert (case['source'] / 'src/sibling.py').read_text() == 'current_accepted = True\n'
+    assert ec.load_task_execution_binding(case['root'], PLAN, 'task-sibling')['ownership'] == current['ownership']
+    assert all(path.read_bytes() == before for path, before in history.items())
+
+
+@pytest.mark.parametrize('damage', ['active-prior', 'forged-release', 'prior-state-path',
+    'prior-git', 'current-state-path', 'released-current-state-path'])
+def test_reused_checkout_integration_retains_unproven_and_current_resource_guards(case, damage):
+    active = damage in {'active-prior', 'forged-release'}
+    kwargs, current = reused_checkout_integration(case, released=not active, bind_current=not active)
+    prior = ec._read_binding_file(ec._binding_path(case['root'], PLAN, TASK))
+    if damage == 'forged-release':
+        ownership = {**prior['ownership'], 'state': 'released', 'releasable': True}
+        ec._persist_binding({**prior, 'ownership': ownership}, case['root'])
+    if damage == 'prior-state-path':
+        ec._persist_binding({**prior, 'state_path': str(case['root'] / 'forged-state.json')}, case['root'])
+    if damage == 'prior-git':
+        ec._persist_binding({**prior, 'git_identity': {**prior['git_identity'],
+            'git_dir': str(case['root'] / 'foreign.git')}}, case['root'])
+    if damage in {'current-state-path', 'released-current-state-path'}:
+        if damage == 'released-current-state-path':
+            store = cp.ManagedProvenanceStore(case['root'] / '.work-bundle/runtime/completion-provenance')
+            current = {**current, 'ownership': cp.release_completion_binding(store,
+                current['ownership']['binding_id'], owner='task-sibling').to_dict()}
+        ec._persist_binding({**current, 'state_path': prior['state_path']}, case['root'])
+    paths = [ec._binding_path(case['root'], PLAN, TASK),
+        cp.ManagedProvenanceStore(case['root'] / '.work-bundle/runtime/completion-provenance').path]
+    if current:
+        paths.append(ec._binding_path(case['root'], PLAN, 'task-sibling'))
+    history = {path: path.read_bytes() for path in paths}
+    state = case['ew'].state_path(case['runtime'], 'wb-test', 'reused', 'repo-main')
+    before = state.read_bytes()
+    with pytest.raises(case['ew'].ExecutionWorkspaceError):
+        case['ew'].integrate_working(case['runtime'], 'wb-test', 'reused', 'repo-main', **kwargs)
+    assert git(case['source'], 'rev-parse', 'HEAD') == kwargs['expected_target_head']
+    assert state.read_bytes() == before
+    assert all(path.read_bytes() == content for path, content in history.items())
