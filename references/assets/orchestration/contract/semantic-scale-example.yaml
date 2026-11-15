@@ -1,0 +1,436 @@
+manifest:
+  artifact_type: semantic-model
+  id: model-ordering
+  workspace_id: wb-example
+  title: Ordering responsibilities
+  summary: Order intake and fulfillment share validation.
+  schema_version: 2
+  relations_present: true
+  partitions:
+  - path: .work-bundle/semantic/parts/model-ordering/d549250dcf71c5be906b5f6c7453298a729b4f0a563bbc7fb6a723e06b6a7b66.yaml
+    digest: d549250dcf71c5be906b5f6c7453298a729b4f0a563bbc7fb6a723e06b6a7b66
+    bytes: 250
+    node_count: 1
+    relation_count: 0
+    group: &id001
+      repository_ids:
+      - orders
+partition:
+  artifact_type: semantic-partition
+  schema_version: 1
+  model_id: model-ordering
+  group: *id001
+  nodes:
+  - id: repo-orders
+    title: Orders
+    summary: Owns order processing.
+    kind: repository
+    repository_ids:
+    - orders
+  relations: []
+projections:
+  model_children:
+    artifact_type: semantic-projection
+    schema_version: 2
+    scope:
+      workspace_id: wb-example
+      source_kind: semantic-model
+      source_id: model-ordering
+      view: model
+      operation: children
+      node_id: entity-intake
+    basis:
+      kind: authored
+      availability: partial
+      repository_ids:
+      - orders
+      - fulfillment
+      revision: example-baseline
+      summary: Authored ordering slice
+    nodes:
+    - id: entity-validator
+      kind: component
+      parent_id: entity-intake
+      title: Order validator
+      summary: Checks order constraints for intake and dispatch.
+      repository_ids:
+      - orders
+      - fulfillment
+    - id: entity-router
+      kind: component
+      parent_id: entity-intake
+      title: Fulfillment router
+      summary: Chooses immediate or deferred fulfillment.
+      repository_ids:
+      - orders
+    - id: entity-dispatch
+      kind: capability
+      parent_id: entity-fulfillment
+      title: Dispatch
+      summary: Delivers accepted orders.
+      repository_ids:
+      - fulfillment
+      boundary: true
+    relations:
+    - id: rel-shared
+      source_id: entity-dispatch
+      target_id: entity-validator
+      kind: uses
+      label: Recheck constraints
+    coverage:
+      observations: unloaded
+      children: complete
+      relations: partial
+      tasks: unloaded
+    generation: opaque-source-generation-1
+    limits: &id002
+      max_nodes: 256
+      max_relations: 256
+      max_bytes: 262144
+    next_cursor: opaque-complete-page-cursor-1
+  deferred_edges:
+    artifact_type: semantic-projection
+    schema_version: 2
+    scope:
+      workspace_id: wb-example
+      source_kind: semantic-model
+      source_id: model-ordering
+      view: model
+      operation: children
+      node_id: entity-intake
+      cursor: opaque-complete-page-cursor-1
+    basis:
+      kind: authored
+      availability: partial
+      repository_ids:
+      - orders
+      - fulfillment
+      revision: example-baseline
+      summary: Authored ordering slice
+    nodes:
+    - id: entity-validator
+      title: Validator
+      summary: Checks constraints.
+      repository_ids:
+      - orders
+      kind: component
+      boundary: true
+    - id: entity-dispatch
+      title: Dispatch
+      summary: Dispatches accepted work.
+      repository_ids:
+      - fulfillment
+      kind: capability
+      boundary: true
+    relations:
+    - id: relation-validation-dispatch
+      source_id: entity-validator
+      target_id: entity-dispatch
+      kind: dependency
+    coverage:
+      observations: unloaded
+      children: complete
+      relations: complete
+      tasks: unloaded
+    generation: opaque-source-generation-1
+    limits:
+      max_nodes: 256
+      max_relations: 256
+      max_bytes: 262144
+  business_detail:
+    artifact_type: semantic-projection
+    schema_version: 2
+    scope:
+      workspace_id: wb-example
+      source_kind: specification
+      source_id: spec-ordering
+      view: business
+      operation: detail
+      node_id: behavior-check-retry
+    basis:
+      kind: semantic-model
+      availability: partial
+      model_id: model-ordering
+      repository_ids:
+      - orders
+      - fulfillment
+      revision: example-baseline
+      summary: Retained selected context; original model revision unavailable
+    nodes:
+    - id: behavior-check-retry
+      title: Recheck retry
+      summary: Recheck using the original accepted constraints.
+      repository_ids:
+      - fulfillment
+      entity_ref:
+        model_id: model-ordering
+        node_id: entity-validator
+    - id: behavior-dispatch
+      title: Dispatch
+      summary: Dispatch valid orders.
+      repository_ids:
+      - fulfillment
+      boundary: true
+    relations:
+    - id: behavior-retry
+      source_id: behavior-dispatch
+      target_id: behavior-check-retry
+      kind: flow
+      label: Retry
+      condition: Recoverable failure
+    - id: behavior-resume
+      source_id: behavior-check-retry
+      target_id: behavior-dispatch
+      kind: flow
+      condition: Still valid
+    selected_detail:
+      id: behavior-check-retry
+      title: Recheck retry
+      summary: Recheck using the original accepted constraints.
+      repository_ids:
+      - fulfillment
+      entity_ref:
+        model_id: model-ordering
+        node_id: entity-validator
+      inputs:
+      - description: Originally accepted constraints
+        from:
+          node_id: behavior-check-first
+          output_id: constraints
+        obligation_ids:
+        - IF-001
+      obligation_ids:
+      - REQ-001
+      - AC-001
+      - AUTH-007
+    global_authority:
+    - id: REQ-001
+      kind: requirement
+      text: Retry dispatch uses the originally accepted constraints.
+    - id: IF-001
+      kind: interface
+      text: Validation produces the accepted constraint set for dispatch.
+    - id: AC-001
+      kind: acceptance
+      text: A retry cannot dispatch against a different constraint set.
+    - id: AUTH-007
+      path: .work-bundle/knowledge/notes/note-validation.md
+      constraint: Accepted order constraints remain stable through dispatch retries.
+    cross_view_links:
+    - source_view: business
+      source_node_id: behavior-check-retry
+      target_view: implementation
+      target_node_id: action-contract
+      gap_id: gap-retry
+    - source_view: business
+      source_node_id: behavior-check-retry
+      target_view: implementation
+      target_node_id: action-dispatch
+      gap_id: gap-retry
+    coverage:
+      observations: unloaded
+      children: complete
+      relations: complete
+      tasks: unloaded
+    generation: opaque-source-generation-1
+    limits: *id002
+  task_links:
+    artifact_type: semantic-projection
+    schema_version: 2
+    scope:
+      workspace_id: wb-example
+      source_kind: specification
+      source_id: spec-ordering
+      view: business
+      operation: task-links
+      node_id: behavior-check-retry
+      link_mode: direct
+    basis:
+      kind: semantic-model
+      availability: partial
+      model_id: model-ordering
+      repository_ids:
+      - orders
+      - fulfillment
+      revision: example-baseline
+      summary: Retained selected context; original model revision unavailable
+    nodes: []
+    relations: []
+    global_authority:
+    - id: REQ-001
+      kind: requirement
+      text: Retry dispatch uses the originally accepted constraints.
+    - id: IF-001
+      kind: interface
+      text: Validation produces the accepted constraint set for dispatch.
+    - id: AC-001
+      kind: acceptance
+      text: A retry cannot dispatch against a different constraint set.
+    - id: AUTH-007
+      path: .work-bundle/knowledge/notes/note-validation.md
+      constraint: Accepted order constraints remain stable through dispatch retries.
+    coverage:
+      observations: unloaded
+      children: complete
+      relations: complete
+      tasks: partial
+    generation: opaque-source-generation-1
+    limits:
+      max_nodes: 256
+      max_relations: 256
+      max_bytes: 262144
+    task_links:
+      mode: direct
+      entries:
+      - link_id: opaque-exact-task-link-1
+        node_id: behavior-check-retry
+        reference: &id003
+          artifact:
+            type: task
+            id: task-retry
+            bindings:
+              plan: plan-ordering
+              phase: phase-ordering
+    next_cursor: opaque-task-page-cursor-1
+  resolved_link:
+    artifact_type: semantic-projection
+    schema_version: 2
+    scope:
+      workspace_id: wb-example
+      source_kind: specification
+      source_id: spec-ordering
+      view: business
+      operation: resolve-link
+      node_id: behavior-check-retry
+      link_mode: direct
+      link_id: opaque-exact-task-link-1
+    basis:
+      kind: semantic-model
+      availability: partial
+      model_id: model-ordering
+      repository_ids:
+      - orders
+      - fulfillment
+      revision: example-baseline
+      summary: Retained selected context; original model revision unavailable
+    nodes: []
+    relations: []
+    global_authority:
+    - id: REQ-001
+      kind: requirement
+      text: Retry dispatch uses the originally accepted constraints.
+    - id: IF-001
+      kind: interface
+      text: Validation produces the accepted constraint set for dispatch.
+    - id: AC-001
+      kind: acceptance
+      text: A retry cannot dispatch against a different constraint set.
+    - id: AUTH-007
+      path: .work-bundle/knowledge/notes/note-validation.md
+      constraint: Accepted order constraints remain stable through dispatch retries.
+    coverage:
+      observations: unloaded
+      children: complete
+      relations: complete
+      tasks: partial
+    generation: opaque-source-generation-1
+    limits:
+      max_nodes: 256
+      max_relations: 256
+      max_bytes: 262144
+    resolved_link:
+      link_id: opaque-exact-task-link-1
+      reference: *id003
+  node_view:
+    artifact_type: semantic-projection
+    schema_version: 2
+    scope:
+      workspace_id: wb-example
+      source_kind: specification
+      source_id: spec-ordering
+      view: business
+      operation: node-view
+      node_id: behavior-check-retry
+    basis:
+      kind: semantic-model
+      availability: partial
+      model_id: model-ordering
+      repository_ids:
+      - orders
+      - fulfillment
+      revision: example-baseline
+      summary: Retained selected context; original model revision unavailable
+    nodes: []
+    relations: []
+    global_authority:
+    - id: REQ-001
+      kind: requirement
+      text: Retry dispatch uses the originally accepted constraints.
+    - id: IF-001
+      kind: interface
+      text: Validation produces the accepted constraint set for dispatch.
+    - id: AC-001
+      kind: acceptance
+      text: A retry cannot dispatch against a different constraint set.
+    - id: AUTH-007
+      path: .work-bundle/knowledge/notes/note-validation.md
+      constraint: Accepted order constraints remain stable through dispatch retries.
+    coverage:
+      observations: unloaded
+      children: complete
+      relations: complete
+      tasks: unloaded
+    generation: opaque-source-generation-1
+    limits:
+      max_nodes: 256
+      max_relations: 256
+      max_bytes: 262144
+    node_view:
+      node_id: behavior-check-retry
+      view: business
+  cursor_refusal:
+    artifact_type: semantic-projection
+    schema_version: 2
+    scope:
+      workspace_id: wb-example
+      source_kind: semantic-model
+      source_id: model-ordering
+      view: model
+      operation: children
+      node_id: entity-intake
+    basis:
+      kind: authored
+      availability: partial
+      repository_ids:
+      - orders
+      - fulfillment
+      revision: example-baseline
+      summary: Authored ordering slice
+    nodes: []
+    relations: []
+    coverage:
+      observations: unavailable
+      children: unavailable
+      relations: unavailable
+      tasks: unloaded
+    generation: opaque-source-generation-1
+    limits:
+      max_nodes: 256
+      max_relations: 256
+      max_bytes: 262144
+    diagnostic:
+      code: semantic.cursor
+      message: Cursor does not match the exact selected source generation and scope.
+      retryable: true
+protocol:
+  complete_page_cursor: One opaque next_cursor includes primary-node and deferred-edge
+    positions. An edge-only page may contain boundary summaries only.
+  generation: Opaque exact selected source generation. Task pages also bind task/plan
+    input generation.
+  bounds: scope.limit counts primary nodes or task entries, never boundary summaries.
+    Hard max_nodes includes boundary endpoints; one edge can progress at limit=1.
+    UTF-8 JSON bytes include the entire response.
+  node_view_request: Omit --view for read-spec-flow --scope node-view. Response resolves
+    exactly one business or implementation view; ambiguous IDs refuse.
+  link_resolution: resolve-link receives exact opaque --link-id, rechecks current
+    source/task admission, and returns one reference. No embedded file enumeration.

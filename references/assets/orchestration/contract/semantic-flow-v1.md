@@ -8,14 +8,14 @@ contract; GUI rendering/composition is owned separately.
 
 | Family | Selected schema | Serialized version | Canonical record |
 | --- | --- | --- | --- |
-| semantic-model | semantic-model-v1 | 1 | `.work-bundle/semantic/models/{id}.semantic.yaml` |
+| semantic-model | semantic-model-v2 (historical v1 readable) | 2 (historical 1) | `.work-bundle/semantic/models/{id}.semantic.yaml` |
 | specification | specification-v3 | 2 | `.work-bundle/orchestration/spec/{state}/{id}.spec.yaml` |
 | task-plan | task-plan-v3 | 2 | `.work-bundle/orchestration/plan/{state}/{id}.task-plan.yaml` |
 | task | task-v5 | 2, 3, 4 | Existing task YAML location |
 
 `semantic-flow-v1.schema.json` owns the reusable node, relation, context, I/O,
-observation and gap definitions. `semantic-projection-v1.schema.json` owns the
-scoped JSON response. Specification 3 and task-plan 3 select the new serialized
+observation and gap definitions. `semantic-projection-v2.schema.json` owns the
+bounded response; released projection v1 remains unchanged. Specification 3 and task-plan 3 select the new serialized
 form, with explicit supported Markdown input retained through the same writers for compatibility, without a legacy flag or parallel authority. Catalog
 15 declares each historical Markdown reader in `read_variants`; variants inherit
 the family's anchor, identity, relationships, lifecycle and index policy and only
@@ -53,10 +53,11 @@ objects, cross-record resolution or containment acyclicity. Native validators
 must check these before persistence and after canonical reads. The fixture's
 `native_invalid_cases` specifies concrete duplicate-ID, dangling-reference,
 containment-cycle and missing-output cases. Expected diagnostic codes identify
-mechanics, not semantic verdicts. Build ID→node, parent→children and
-endpoint→relations maps once for the loaded model; derive them in memory and
-through existing indexes. No database service or additional SQLite cache is
-introduced. UI coordinates and expansion state are disposable.
+mechanics, not semantic verdicts. Index model nodes, parent/ancestor containment,
+endpoint/ancestor relationship incidence and repository membership once in the
+rebuildable local SQLite graph projection. Summary, detail and context payloads
+are independently retrievable. This cache runs without a database service and
+carries no authority. UI coordinates and expansion state are disposable.
 
 ## Expected meaning, observations and authority
 
@@ -152,86 +153,136 @@ outcome conditions and optional products/related-artifact definitions are reused
 Linked plans consume the specification's two views without copying them.
 Standalone plans remain independently discoverable at specification level.
 
-Build one `(specification ID, node ID) → task/embedded-step references` map from
-loaded full tasks and linked light plans. Direct links and descendant aggregation
-remain separate. Cache it for the loaded input set and rebuild only when those
-inputs change. Unloaded coverage differs from loaded zero. Counts and matching
-output names never prove fulfillment. Exact product navigation follows the task
-or light plan reference through existing artifact viewers.
+Task backlinks remain task/embedded-step owned. Specification roots leave task
+coverage unloaded. Selected-node task-link pages distinguish direct and descendant
+links; loaded zero is distinct from unloaded. Counts never prove fulfillment.
+Exact links include artifact bindings (plan/phase for tasks) and optional step ID;
+opening a link rechecks current canonical admission rather than trusting a cached
+file list. Historical orchestration identities and acceptance remain unchanged.
+
+## Partitioned workspace model storage
+
+New model writes use a schema-owned manifest at the existing model path. Only
+workspace models are partitioned; specifications and lightweight plans retain
+their canonical forms. Manifest schema 2 lists descriptors with model-owned paths,
+SHA-256 digests, byte/count bounds and declared repository/capability grouping.
+Partition schema 1 reuses the released node/relation/context shapes. A partition
+contains at most 128 node/relation records and 262144 UTF-8 bytes. Large groups
+split mechanically; placement does not define containment. An indivisible oversized
+record/root context refuses before canonical mutation rather than losing content.
+Node/relation array order is presentation-neutral; graph IDs, meaning and payloads
+survive. The manifest retains whether optional relations were present.
+
+Parts live at `.work-bundle/semantic/parts/{model-id}/{sha256}.yaml` and are
+immutable. Writers validate complete structural closure, stage all required parts,
+then atomically replace exactly one manifest. Interrupted publication leaves the
+old or new complete generation readable. Admitted readers hold the shared storage
+lock through full materialization or the selected SQLite snapshot; competing
+writers use the same existing cross-platform file-lock primitive. After publication,
+only exact previous-generation owned parts absent from the new manifest are removed;
+Git retains committed history. Failed invocations remove only their own unreachable
+new parts. Unverifiable ownership is retained, and no directory/fleet sweep occurs.
+Paths are canonical and contained without links; model/path/digest/count/group
+mismatches and existing immutable-content collisions refuse.
+
+Selected amendments replace supplied node/relation records, delete explicit IDs,
+or change supplied title/summary/basis/context. They require the exact current
+manifest digest. Duplicate/conflicting IDs, missing removals, dangling references,
+I/O resolution and containment cycles are checked before mutation. Unaffected
+partitions retain their exact bytes; changed grouping moves affected records.
+Full replacement writes preserve historical v1 form until explicit migration.
+
+Migration names exactly one v1 model. Dry-run reports exact source/target digests
+and partition/count observations without canonical writes. Apply requires that
+source digest, rechecks identity/containment/collisions and publishes at the same
+path. No reading, installation or fleet operation implicitly migrates canonical
+records. References, IDs, archived orchestration bytes and historical acceptance
+remain unchanged.
+
+One derived graph cache lives at ignored workspace runtime path
+`.work-bundle/runtime/semantic/graph.sqlite3`. It indexes summaries, parent/ancestor
+membership, endpoint/type and ancestor relationship incidence, and repositories.
+Node detail/context payloads are separate. Canonical files remain authority. Warm
+reads inspect manifest/partition file identities, size, mtime and ctime without
+decoding the full model. Changed observations rebuild against exact canonical
+digests; uncommitted out-of-band partition edits refuse. Deleting, corrupting or
+version-invalidating the cache permits reconstruction. Busy/read-only/I/O failures
+report unavailable without deleting an in-use cache. Canonical publication and
+index failure remain separate observable effects; index errors never undo source.
 
 ## Frozen CLI projection interface
 
-The native CLI owns these operations; the GUI consumes the same JSON shapes.
-Commands are invoked through the existing public `scripts/orch.py` entry point
-with `--workspace-root <workspace>` (and ordinary configuration options).
+Public operations use `scripts/orch.py` with `--workspace-root <workspace>` and
+ordinary configuration. `semantic-projection-v2.schema.json` owns bounded responses;
+`semantic-scale-example.yaml` contains independent manifest/partition, continuation,
+detail, task-link, exact-link, node-view and refusal examples. Released v1 schemas
+and examples remain historical.
 
 | Operation | Arguments | Result |
 | --- | --- | --- |
-| `write-semantic-model` | `--content-file <semantic-yaml> [--id <model-id>]` | Existing artifact-store write/index effects separately |
-| `list-semantic-models` | No orchestration binding | Validated JSONL model rows; discovery diagnostics use stderr and nonzero exit |
-| `read-semantic-model` | `--id <model-id> --scope roots\|children\|neighbors\|detail\|subtree [--node-id <id>] [--depth <n>] [--limit <n>] [--cursor <cursor>]` | semantic-projection-v1, `view: model` |
-| `read-spec-flow` | `--id <spec-id> --view business\|implementation --scope roots\|children\|neighbors\|detail\|subtree [--node-id <id>] [--depth <n>] [--limit <n>] [--cursor <cursor>]` | semantic-projection-v1, exact spec/view binding |
+| `write-semantic-model` | `--content-file <semantic-yaml> [--id <model-id>]` | Canonical write/index effects separately |
+| `amend-semantic-model` | `--id <model-id> --content-file <selected-amendment> --expected-digest <sha256>` | Selected exact-basis mutation |
+| `migrate-semantic-model` | `--id <model-id> --dry-run`, then `--apply --expected-digest <source-digest>` | Explicit selected migration |
+| `index-semantic-model` | `--id <model-id> [--rebuild]` | Cache readiness and generation |
+| `list-semantic-models` | No orchestration binding | Observational JSONL model rows; diagnostics on stderr |
+| `read-semantic-model` | `--id <model-id> --scope roots\|children\|neighbors\|detail\|subtree [--node-id <id>] [--depth <n>] [--limit <n>] [--cursor <cursor>]` | Scoped model projection |
+| `read-spec-flow` | `--id <spec-id> --view business\|implementation --scope roots\|children\|neighbors\|detail\|subtree\|task-links\|resolve-link [--node-id <id>] [--link-mode direct\|descendant] [--link-id <opaque-id>] [--limit <n>] [--cursor <cursor>]` | Scoped spec/view projection and applicable global authority |
+| `read-spec-flow --scope node-view` | `--id <spec-id> --node-id <id>` (omit view) | One exact business/implementation view or typed refusal |
 
-Model content input supplies title, summary, nodes and relevant optional basis
-and context. Writers own artifact type/version, ID, workspace anchor, canonical
-location, validation, atomic persistence and index maintenance. Existing public
-spec/task-plan/task writers consume the corresponding semantic payloads; there
-is no parallel authoring path. Supplied structural overrides refuse through the
-existing writer contract. New ordinary authoring uses `scaffold --family specification-v3`, `task-plan-v3` and `task-v5` with the existing `write-spec`, `write-task-plan` and `write-task` commands. Explicit supported Markdown input and old scaffolds remain compatibility inputs; no implicit conversion occurs.
+Model content supplies title, summary, nodes and optional relations/basis/context.
+Writers own type/version, identity, workspace anchor, canonical location and
+persistence; structural overrides refuse. Existing spec/task/light writers and
+historical readers retain their authority. Authoring requires neither model nor
+GUI nor CodeGraph. An absent model or unsupported legacy flow reports unavailable
+coverage rather than a verified empty architecture.
 
-Specification root reads include one task map from selected-spec indexes and exact loaded plan/phase/task/light inputs. In-process reuse checks those loaded inputs; node reads omit the map and report tasks unloaded so clients can retain their matching root context. Missing/invalid inputs or unsupported legacy step mappings report unavailable/partial, never complete zero. Listing models is observational and does not rebuild the index; valid exact model reads remain independent of unrelated bad records.
+Roots return parentless summaries; children immediate children; neighbors immediate
+directional neighbors; subtree the selected root/descendants up to supplied depth
+(0–64); detail the exact selected payload. Relations retain actual endpoint IDs,
+labels/conditions and represented endpoint summaries. Cross-boundary endpoints
+carry `boundary: true`, including edges attached to collapsed descendants. Boundary
+summaries never expand child traversal; file/code bodies stay on demand.
 
-`roots` returns only nodes without a parent in the selected view. `children`
-returns immediate children of the selected node. `neighbors` returns immediate
-incoming/outgoing relation neighbors and their connecting relations. `detail`
-returns the selected summary and `selected_detail` with its local context/I/O,
-observations/gaps when loaded, and cross-view links. `subtree` returns the selected
-node and descendants bounded by the supplied `depth` (zero means selected only).
-All non-roots operations require `--node-id`; depth is meaningful for subtree.
-Roots has no node selector. Unknown node IDs produce a bounded diagnostic rather
-than an empty verified slice. Limits/cursors bound the selected operation, with
-an opaque `next_cursor` only when more selected results remain. A cursor is tied
-to the exact source basis and scope and must not silently continue against changed
-inputs. File/code bodies are never embedded merely because an endpoint is shown.
+The required opaque `generation` identifies the exact selected input basis;
+task-link generations also bind task/plan inputs. One opaque `next_cursor` tracks
+the complete primary-node/deferred-edge page and binds generation, scope and limits.
+Edge-only continuation includes endpoint summaries. Changed tasks/canonical source
+invalidate continuation; silent rebases and mixed-generation pages are forbidden.
 
-Relations touching selected nodes preserve external endpoint summaries with
-`boundary: true`, so collapsed navigation retains direction and cross-boundary
-meaning. Do not duplicate/relabel an entity into a new identity to summarize it.
-Both endpoints of returned relations must be represented in `nodes`; boundary
-summaries do not expand child traversal. Preserve labels and conditions for linear,
-keyboard and rendered navigation. Build scoped results using the loaded model's
-maps and bounded task map; avoid traversing/serializing the whole workspace for
-each request. Loading the selected canonical model once is distinct from a
-whole-workspace scan disguised as per-node pagination.
+`scope.limit` (1–256) targets primary summaries/task entries. Required hard `limits`
+declare `max_nodes` (2–256, including all boundary endpoints), `max_relations`
+(1–256), and `max_bytes` (1024–262144, actual serialized UTF-8 response bytes).
+A primary target of one still permits one edge with two endpoints. Queries apply
+row/work bounds before fetching and decoding. Oversized indivisible detail/global
+authority refuses as `semantic.item-too-large`; exhausted database-work budget as
+`semantic.work-limit`. Consumers receive neither oversized output nor false complete.
 
-Every response declares exact `scope`, available `basis` and coverage for
-observations, children, relations and tasks. `complete` means all declared items
-for this operation's scope were loaded, not a complete architecture or fulfilled
-behavior. `partial` means a known bounded subset; `unloaded` means not inspected;
-`unavailable` means the source cannot provide it. `task_map.coverage` uses the same
-meaning, with separate direct/descendant lists. Omit detail or maps not loaded.
-Global applicable authority accompanies all bounded specification reads through
-`global_authority`, even when local detail is omitted. Scope/source-kind/view must
-agree. Selected detail ID must equal scope node ID. Global authority remains
-separate from node descriptions so it is carried once.
+The CLI defaults are `--limit 50`, `--depth 1`, `--max-nodes 128`,
+`--max-relations 128`, `--max-bytes 65536`, and `--link-mode direct`.
+`--max-nodes` accepts 2–256; `--max-relations` 1–256; `--max-bytes`
+1024–262144; `--depth` 0–64. Omit `--view` only for `node-view`; every
+other specification operation requires it. `--link-id` selects one exact link
+for `resolve-link`. These flags never broaden canonical or content authority.
 
-Without an authored model, the workspace route uses the fixture's
-`unavailable_model` envelope (`basis.availability: unavailable`); it is not an
-empty verified architecture. The GUI can obtain models with `list-semantic-models`
-without selecting/creating any orchestration record. A missing exact model can
-return the same unavailable basis with the requested source ID. A legacy spec
-without declared flows reports unavailable instead of inventing nodes from
-headings. Core authoring and planning work without GUI, a renderer or CodeGraph.
+Selected pages expose `task_links: {mode, entries}`; each entry has opaque `link_id`,
+source `node_id` and exact bound task/step `reference`. `resolve-link` accepts that
+ID and returns one `resolved_link: {link_id, reference}` after current admission.
+`node-view` returns `node_view: {node_id, view}` or refuses missing/ambiguous IDs.
+There is no exhaustive root task map or embedded product-file enumeration.
 
-The example's `model_children` response illustrates the node/relation content of
-`read-semantic-model --id model-ordering --scope children --node-id entity-intake`.
-Its cross-boundary dispatch endpoint remains visible. `business_detail` is a
-representative `read-spec-flow --id spec-ordering --view business --scope detail
---node-id behavior-check-retry` response illustrating one bounded shape. Current native detail reads include relevant declared observations/gaps, report task coverage unloaded and omit the task map; roots supply the map for client reuse. It contains the applicable global authority once. The model,
-specification, linked light plan and native-invalid cases in the same YAML file
-are independent test fixtures, not canonical orchestration records. Equivalent
-bounded Markdown/YAML examples must be compared by consumers for token cost;
-serialization alone makes no economy guarantee.
+Every response retains scope, basis, nodes, relations and explicit observations/
+children/relations/tasks coverage. Complete means the selected operation; partial
+means a known subset; unloaded means uninspected; unavailable means unprovided.
+Specification global authority accompanies every bounded page once. Refusals retain
+the envelope and add `diagnostic: {code, message, retryable}` from the closed v2
+code set for stale cursor/source, missing/ambiguous selections, invalid scope,
+unavailable index/link, oversized items and database-work bounds. A diagnostic is
+a mechanical observation, never semantic acceptance or permission.
+
+Typed scoped operational refusals return this valid v2 envelope on stdout with
+exit 0, meaning that the operation was observed. Consumers inspect `diagnostic`
+and never infer result success from exit status alone. Malformed CLI arguments
+retain ordinary nonzero exit status and stderr diagnostics.
 
 ## Compatibility and validation boundary
 

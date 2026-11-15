@@ -17,6 +17,7 @@ CONTRACT = ASSETS / "orchestration/contract"
 NEW_SCHEMAS = (
     "artifact-family-catalog-v2", "specification-v3", "task-plan-v3", "task-v5",
     "semantic-model-v1", "semantic-flow-v1", "semantic-projection-v1",
+    "semantic-model-v2", "semantic-partition-v1", "semantic-projection-v2",
 )
 
 
@@ -80,6 +81,25 @@ def test_historical_specification_and_light_metadata_still_match_read_variants(e
             for authority in old["source_knowledge"]:
                 authority.pop("id")
         validate(schema_name, old)
+
+
+def test_partition_manifest_and_bounded_projection_examples():
+    value = yaml.safe_load((CONTRACT / "semantic-scale-example.yaml").read_text())
+    validate("semantic-model-v2", value["manifest"])
+    validate("semantic-partition-v1", value["partition"])
+    for projection in value["projections"].values():
+        validate("semantic-projection-v2", projection)
+        assert "task_map" not in projection
+    assert value["projections"]["deferred_edges"]["relations"]
+    assert all(node.get("boundary") for node in value["projections"]["deferred_edges"]["nodes"])
+    invalid = copy.deepcopy(value["projections"]["model_children"])
+    invalid["limits"]["max_nodes"] = 1
+    with pytest.raises(jsonschema.ValidationError):
+        validate("semantic-projection-v2", invalid)
+    invalid = copy.deepcopy(value["manifest"])
+    invalid["partitions"][0]["path"] = "../outside.yaml"
+    with pytest.raises(jsonschema.ValidationError):
+        validate("semantic-model-v2", invalid)
 
 
 def test_representative_model_and_two_flows(example):

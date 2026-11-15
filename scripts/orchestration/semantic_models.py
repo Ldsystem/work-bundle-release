@@ -9,6 +9,7 @@ from uuid import uuid4
 from artifact_store import (
     ArtifactError, _fail, _scan_candidates, canonical_artifact_path, family_policy,
     load_catalog, read_yaml_mapping, validate_artifact, write_artifact,
+    _check_target_conflicts,
 )
 from artifact_presentation import validate_repository_labels
 from core import _infrastructure, now_date, resolve_workspace_root
@@ -41,14 +42,17 @@ def validate_model(root: Path, data: Mapping[str, Any]) -> dict[str, Any]:
     validate_artifact(model_policy(), data, catalog_path=CATALOG)
     if data["workspace_id"] != workspace_identity(root):
         _fail("Semantic model belongs to another workspace", code="semantic.workspace")
-    return validate_graph(data)
+    return validate_graph(data) if data["schema_version"] == 1 else {}
 
 
 def read_model_record(root: Path, identity: str) -> dict[str, Any] | None:
-    record = located(root, FAMILY, identity, catalog=CATALOG)
-    if record is not None:
-        record["graph"] = validate_model(root, record["data"])
-    return record
+    from semantic_store import load_source, store_lock
+    with store_lock(root, shared=True):
+        record = located(root, FAMILY, identity, catalog=CATALOG)
+        if record is not None:
+            source = load_source(root, identity)
+            record.update(data=source["data"], manifest=source["manifest"], graph=source["graph"])
+        return record
 
 
 def write_semantic_model(args) -> dict[str, Any]:
@@ -68,7 +72,22 @@ def write_semantic_model(args) -> dict[str, Any]:
         previous = None  # The shared store still guards collisions during malformed-target repair.
     validate_repository_labels(root, repository_labels(data),
                                retained=repository_labels(previous["data"]) if previous else set())
-    return write_artifact(CATALOG, FAMILY, {"workspace_root": root}, data, state="current")
+    from semantic_store import store_lock, load_source, publish
+    with store_lock(root):
+        try:
+            current = load_source(root, identity)
+        except ArtifactError as error:
+            if error.diagnostic.get("code") == "semantic.workspace":
+                raise
+            if error.diagnostic.get("code") in {"semantic.source-changed", "semantic.source-invalid", "semantic.item-too-large"}:
+                raise
+            # Preserve the established malformed-target repair/collision boundary.
+            _check_target_conflicts(CATALOG, model_policy(), {"workspace_root": root}, model_path(root, identity), identity, {})
+            return write_artifact(CATALOG, FAMILY, {"workspace_root": root}, data, state="current")
+        if current and current["manifest"]["schema_version"] == 1:
+            # Historical canonical models stay in their released form until explicit migration.
+            return write_artifact(CATALOG, FAMILY, {"workspace_root": root}, data, state="current")
+        return publish(root, data, expected_digest=current["digest"] if current else None, previous=current)
 
 
 def list_semantic_models(root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -83,7 +102,7 @@ def list_semantic_models(root: Path) -> tuple[list[dict[str, Any]], list[dict[st
             data = item["data"]
             validate_model(root, data)
             rows.append({**{field: data[field] for field in policy["index"]["projection"]},
-                         "schema": policy["schema"]["id"], "path": str(item["path"])})
+                         "schema": item["schema"], "path": str(item["path"])})
         except (ArtifactError, OSError) as error:
             diagnostics.append({**(getattr(error, "diagnostic", None) or {"code": "read.io"}),
                                 "path": str(item["path"]), "family": FAMILY})

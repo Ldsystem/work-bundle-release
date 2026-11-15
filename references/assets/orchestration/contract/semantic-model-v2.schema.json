@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "semantic-model-v2",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "workspace_id",
+    "title",
+    "summary",
+    "partitions",
+    "relations_present"
+  ],
+  "properties": {
+    "artifact_type": {
+      "const": "semantic-model"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^model-[a-z0-9][a-z0-9-]*$"
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "basis": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/basis"
+    },
+    "partitions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "digest",
+          "bytes",
+          "node_count",
+          "relation_count",
+          "group"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^\\.work-bundle/semantic/parts/model-[a-z0-9][a-z0-9-]*/[0-9a-f]{64}\\.yaml$"
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 262144
+          },
+          "node_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "relation_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128
+          },
+          "group": {
+            "type": "object",
+            "required": [
+              "repository_ids"
+            ],
+            "properties": {
+              "repository_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
+              },
+              "capability_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "relations_present": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}

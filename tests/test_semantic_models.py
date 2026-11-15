@@ -57,13 +57,17 @@ def test_public_model_roundtrip_update_and_observational_listing(tmp_path, examp
     assert written["index_effect"] == "rebuilt"
     before = read_model_record(tmp_path, "model-ordering")["data"]
     validate("semantic-model-v1", before)
-    assert "status" not in before and before == example["model"]
+    expected = copy.deepcopy(example["model"])
+    for field in ("nodes", "relations"):
+        before[field].sort(key=lambda item: item["id"])
+        expected[field].sort(key=lambda item: item["id"])
+    assert "status" not in before and before == expected
     changed = copy.deepcopy(example)
     entity = next(node for node in changed["model"]["nodes"] if node["id"] == "entity-validator")
     entity.update(title="Constraint checker", parent_id="entity-dispatch")
     write_model(tmp_path, changed)
     capsys.readouterr()
-    assert read_model_record(tmp_path, "model-ordering")["data"]["nodes"] == changed["model"]["nodes"]
+    assert sorted(read_model_record(tmp_path, "model-ordering")["data"]["nodes"], key=lambda item: item["id"]) == sorted(changed["model"]["nodes"], key=lambda item: item["id"])
     index = tmp_path / ".work-bundle/semantic/index.jsonl"
     index.unlink()
     bytes_before = path.read_bytes()

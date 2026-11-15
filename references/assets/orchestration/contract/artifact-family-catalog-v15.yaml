@@ -235,10 +235,14 @@ families:
       projection: [artifact_type, id, project, title, source_spec_id, status, date_created, last_updated]
       format: jsonl
   - name: semantic-model
-    schema: {id: semantic-model-v1, path: semantic-model-v1.schema.json}
+    schema: {id: semantic-model-v2, path: semantic-model-v2.schema.json}
     representation: yaml
     anchor: workspace_root
     locator: {template: '.work-bundle/semantic/models/{id}.semantic.yaml', variables: [id]}
+    read_variants:
+      - schema: {id: semantic-model-v1, path: semantic-model-v1.schema.json}
+        representation: yaml
+        locator: {template: '.work-bundle/semantic/models/{id}.semantic.yaml', variables: [id]}
     identity: {field: id, pattern: '^model-[a-z0-9][a-z0-9-]*$'}
     relationships: {bindings: []}
     lifecycle: {authority: current, states: [current], transitions: {}}
