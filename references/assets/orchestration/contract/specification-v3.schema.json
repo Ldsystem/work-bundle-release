@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "specification-v3",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "title",
+    "project",
+    "status",
+    "date_created",
+    "last_updated",
+    "purpose",
+    "component",
+    "version",
+    "source_knowledge",
+    "related_handoffs",
+    "tags",
+    "execution_workspace",
+    "initial_user_purpose",
+    "requirement_breakdown",
+    "truth_basis",
+    "scope",
+    "business_flow",
+    "implementation_flow",
+    "knowledge_disposition"
+  ],
+  "properties": {
+    "artifact_type": {
+      "$ref": "specification-v2.schema.json#/properties/artifact_type"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "$ref": "specification-v2.schema.json#/properties/id"
+    },
+    "title": {
+      "$ref": "specification-v2.schema.json#/properties/title"
+    },
+    "project": {
+      "$ref": "specification-v2.schema.json#/properties/project"
+    },
+    "status": {
+      "$ref": "specification-v2.schema.json#/properties/status"
+    },
+    "date_created": {
+      "$ref": "specification-v2.schema.json#/properties/date_created"
+    },
+    "last_updated": {
+      "$ref": "specification-v2.schema.json#/properties/last_updated"
+    },
+    "purpose": {
+      "$ref": "specification-v2.schema.json#/properties/purpose"
+    },
+    "component": {
+      "$ref": "specification-v2.schema.json#/properties/component"
+    },
+    "version": {
+      "$ref": "specification-v2.schema.json#/properties/version"
+    },
+    "source_knowledge": {
+      "type": "array",
+      "items": {
+        "$ref": "semantic-flow-v1.schema.json#/$defs/knowledgeAuthority"
+      }
+    },
+    "related_handoffs": {
+      "$ref": "specification-v2.schema.json#/properties/related_handoffs"
+    },
+    "tags": {
+      "$ref": "specification-v2.schema.json#/properties/tags"
+    },
+    "execution_workspace": {
+      "$ref": "specification-v2.schema.json#/properties/execution_workspace"
+    },
+    "repository_ids": {
+      "$ref": "specification-v2.schema.json#/properties/repository_ids"
+    },
+    "initial_user_purpose": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requirement_breakdown": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "truth_basis": {
+      "$ref": "task-v3.schema.json#/$defs/truthBasis"
+    },
+    "scope": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/scope"
+    },
+    "obligations": {
+      "type": "array",
+      "items": {
+        "$ref": "semantic-flow-v1.schema.json#/$defs/obligation"
+      }
+    },
+    "context": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/context"
+    },
+    "business_flow": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/businessFlow"
+    },
+    "implementation_flow": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/implementationFlow"
+    },
+    "knowledge_disposition": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/knowledgeDisposition"
+    }
+  },
+  "additionalProperties": false
+}

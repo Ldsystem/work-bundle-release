@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-v5",
+  "oneOf": [
+    {
+      "$ref": "task-v4.schema.json"
+    },
+    {
+      "type": "object",
+      "required": [
+        "artifact_type",
+        "schema_version",
+        "id",
+        "plan_id",
+        "phase_id",
+        "name",
+        "status",
+        "order",
+        "task_type",
+        "date_created",
+        "last_updated",
+        "source_ids",
+        "source_obligations",
+        "truth_basis",
+        "depends_on",
+        "source_files",
+        "target_files",
+        "target_symbols",
+        "interfaces",
+        "steps",
+        "validation",
+        "evidence_capability",
+        "completion_criteria",
+        "methodology",
+        "executor_profile",
+        "acceptance_review",
+        "allocated_rules",
+        "allocated_skills",
+        "handoff_contract",
+        "source_node_ids"
+      ],
+      "properties": {
+        "artifact_type": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/artifact_type"
+        },
+        "schema_version": {
+          "const": 4
+        },
+        "id": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/id"
+        },
+        "plan_id": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/plan_id"
+        },
+        "phase_id": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/phase_id"
+        },
+        "name": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/name"
+        },
+        "status": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/status"
+        },
+        "order": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/order"
+        },
+        "task_type": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/task_type"
+        },
+        "date_created": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/date_created"
+        },
+        "last_updated": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/last_updated"
+        },
+        "source_ids": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/source_ids"
+        },
+        "source_obligations": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/source_obligations"
+        },
+        "truth_basis": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/truth_basis"
+        },
+        "depends_on": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/depends_on"
+        },
+        "source_files": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/source_files"
+        },
+        "target_files": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/target_files"
+        },
+        "target_symbols": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/target_symbols"
+        },
+        "interfaces": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/interfaces"
+        },
+        "steps": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/steps"
+        },
+        "validation": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/validation"
+        },
+        "evidence_capability": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/evidence_capability"
+        },
+        "completion_criteria": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/completion_criteria"
+        },
+        "methodology": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/methodology"
+        },
+        "executor_profile": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/executor_profile"
+        },
+        "acceptance_review": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/acceptance_review"
+        },
+        "allocated_rules": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/allocated_rules"
+        },
+        "allocated_skills": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/allocated_skills"
+        },
+        "handoff_contract": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/handoff_contract"
+        },
+        "repository_ids": {
+          "$ref": "task-v4.schema.json#/oneOf/1/properties/repository_ids"
+        },
+        "source_node_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

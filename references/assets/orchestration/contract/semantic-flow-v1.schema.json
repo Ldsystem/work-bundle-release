@@ -1,0 +1,918 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "semantic-flow-v1",
+  "$ref": "#/$defs/graph",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+    },
+    "sourceIds": {
+      "type": "array",
+      "items": {
+        "$ref": "task-v3.schema.json#/$defs/sourceId"
+      },
+      "uniqueItems": true
+    },
+    "entityRef": {
+      "type": "object",
+      "required": [
+        "model_id",
+        "node_id"
+      ],
+      "properties": {
+        "model_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "node_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "reference",
+        "role"
+      ],
+      "properties": {
+        "reference": {
+          "$ref": "../../keep-summarizing/contract/note-contract-v2.schema.json#/$defs/evidence"
+        },
+        "role": {
+          "enum": [
+            "supporting",
+            "contradicting",
+            "context"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "knowledge": {
+      "type": "object",
+      "required": [
+        "reference",
+        "classification",
+        "role"
+      ],
+      "properties": {
+        "reference": {
+          "$ref": "../../keep-summarizing/contract/note-contract-v2.schema.json#/$defs/evidence"
+        },
+        "classification": {
+          "enum": [
+            "authority",
+            "candidate",
+            "background",
+            "blocked"
+          ]
+        },
+        "role": {
+          "enum": [
+            "supporting",
+            "contradicting",
+            "context"
+          ]
+        },
+        "obligation_id": {
+          "$ref": "task-v3.schema.json#/$defs/sourceId"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "classification": {
+                "const": "authority"
+              }
+            },
+            "required": [
+              "classification"
+            ]
+          },
+          "then": {
+            "required": [
+              "obligation_id"
+            ]
+          }
+        }
+      ]
+    },
+    "question": {
+      "type": "object",
+      "required": [
+        "id",
+        "uncertainty",
+        "scope",
+        "source",
+        "blocking",
+        "required_resolution",
+        "advised_options"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "uncertainty": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "blocking": {
+          "type": "boolean"
+        },
+        "required_resolution": {
+          "type": "string",
+          "minLength": 1
+        },
+        "advised_options": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "decision": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "rationale"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "obligation_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "task-v3.schema.json#/$defs/sourceId"
+          },
+          "uniqueItems": true
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "../../keep-summarizing/contract/note-contract-v2.schema.json#/$defs/evidence"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "knowledge": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/knowledge"
+          }
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/decision"
+          }
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "../../keep-summarizing/contract/note-contract-v2.schema.json#/$defs/evidence"
+          }
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/question"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "obligation": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "task-v3.schema.json#/$defs/sourceId"
+        },
+        "kind": {
+          "enum": [
+            "requirement",
+            "constraint",
+            "interface",
+            "acceptance",
+            "validation",
+            "decision",
+            "guideline"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        }
+      },
+      "additionalProperties": false
+    },
+    "knowledgeAuthority": {
+      "type": "object",
+      "required": [
+        "id",
+        "path",
+        "constraint"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^AUTH-[0-9]+[A-Z]?$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "constraint": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "id",
+        "description"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "obligation_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "task-v3.schema.json#/$defs/sourceId"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "input": {
+      "type": "object",
+      "required": [
+        "description"
+      ],
+      "properties": {
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from": {
+          "type": "object",
+          "required": [
+            "node_id",
+            "output_id"
+          ],
+          "properties": {
+            "node_id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+            },
+            "output_id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+            }
+          },
+          "additionalProperties": false
+        },
+        "obligation_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "task-v3.schema.json#/$defs/sourceId"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "basis": {
+      "type": "object",
+      "required": [
+        "kind",
+        "availability",
+        "summary",
+        "repository_ids"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "authored",
+            "semantic-model",
+            "codegraph",
+            "implementation",
+            "runtime"
+          ]
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repository_ids": {
+          "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+        },
+        "model_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "$ref": "../../keep-summarizing/contract/note-contract-v2.schema.json#/$defs/evidence"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "semantic-model"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "model_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "codegraph"
+              },
+              "availability": {
+                "enum": [
+                  "available",
+                  "partial"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "availability"
+            ]
+          },
+          "then": {
+            "required": [
+              "query",
+              "references"
+            ],
+            "properties": {
+              "references": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "target": {
+      "type": "object",
+      "required": [
+        "kind",
+        "ids"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "node",
+            "relation",
+            "subflow"
+          ]
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "relation": {
+      "type": "object",
+      "required": [
+        "id",
+        "source_id",
+        "target_id",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "source_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1
+        },
+        "obligation_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "task-v3.schema.json#/$defs/sourceId"
+          },
+          "uniqueItems": true
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        }
+      },
+      "additionalProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "required": [
+        "id",
+        "targets",
+        "statement",
+        "basis"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target"
+          },
+          "minItems": 1
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "basis": {
+          "$ref": "#/$defs/basis"
+        }
+      },
+      "additionalProperties": false
+    },
+    "gap": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "targets",
+        "summary"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "kind": {
+          "enum": [
+            "behavior-correction",
+            "redundancy-reduction",
+            "node-or-branch-addition"
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target"
+          },
+          "minItems": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observation_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "uniqueItems": true
+        },
+        "obligation_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "task-v3.schema.json#/$defs/sourceId"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "repository_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repository_ids": {
+          "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+        },
+        "kind": {
+          "enum": [
+            "repository",
+            "capability",
+            "component",
+            "group",
+            "behavior",
+            "action"
+          ]
+        },
+        "parent_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "entity_ref": {
+          "$ref": "#/$defs/entityRef"
+        },
+        "semantic_state": {
+          "enum": [
+            "authored-current",
+            "proposed"
+          ]
+        },
+        "obligations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/obligation"
+          }
+        },
+        "obligation_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "task-v3.schema.json#/$defs/sourceId"
+          },
+          "uniqueItems": true
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/input"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/output"
+          }
+        },
+        "business_target_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "uniqueItems": true
+        },
+        "gap_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "uniqueItems": true
+        },
+        "source_refs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/codegraphNodeRef"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "graph": {
+      "type": "object",
+      "required": [
+        "nodes"
+      ],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "minItems": 1
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relation"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "businessFlow": {
+      "type": "object",
+      "required": [
+        "source_basis",
+        "nodes"
+      ],
+      "properties": {
+        "source_basis": {
+          "$ref": "#/$defs/basis"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "minItems": 1
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relation"
+          }
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/observation"
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/gap"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "implementationFlow": {
+      "type": "object",
+      "required": [
+        "nodes"
+      ],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "minItems": 1
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/relation"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "read",
+        "write",
+        "effects"
+      ],
+      "properties": {
+        "read": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "write": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "forbidden": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "non_goals": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "knowledgeDisposition": {
+      "type": "object",
+      "required": [
+        "disposition",
+        "rationale"
+      ],
+      "properties": {
+        "disposition": {
+          "enum": [
+            "required",
+            "not-needed",
+            "blocked"
+          ]
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected_conclusions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "evidence_sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "responsible_follow_up": {
+          "type": "string",
+          "minLength": 1
+        },
+        "blocks_review_archive": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "codegraphNodeRef": {
+      "type": "object",
+      "required": [
+        "kind",
+        "repository_id",
+        "source_node_id",
+        "reference"
+      ],
+      "properties": {
+        "kind": {
+          "const": "codegraph"
+        },
+        "repository_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "source_node_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reference": {
+          "$ref": "../../keep-summarizing/contract/note-contract-v2.schema.json#/$defs/evidence"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-plan-v3",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "project",
+    "title",
+    "source_spec_id",
+    "status",
+    "date_created",
+    "last_updated",
+    "outcome",
+    "goal",
+    "truth_basis",
+    "methodology",
+    "scope",
+    "steps",
+    "essential_checks",
+    "stopping_conditions",
+    "knowledge_disposition"
+  ],
+  "properties": {
+    "artifact_type": {
+      "$ref": "task-plan-v2.schema.json#/properties/artifact_type"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "id": {
+      "$ref": "task-plan-v2.schema.json#/properties/id"
+    },
+    "project": {
+      "$ref": "task-plan-v2.schema.json#/properties/project"
+    },
+    "title": {
+      "$ref": "task-plan-v2.schema.json#/properties/title"
+    },
+    "source_spec_id": {
+      "$ref": "task-plan-v2.schema.json#/properties/source_spec_id"
+    },
+    "status": {
+      "$ref": "task-plan-v2.schema.json#/properties/status"
+    },
+    "date_created": {
+      "$ref": "task-plan-v2.schema.json#/properties/date_created"
+    },
+    "last_updated": {
+      "$ref": "task-plan-v2.schema.json#/properties/last_updated"
+    },
+    "outcome": {
+      "$ref": "task-plan-v2.schema.json#/properties/outcome"
+    },
+    "repository_ids": {
+      "$ref": "task-plan-v2.schema.json#/properties/repository_ids"
+    },
+    "related_artifacts": {
+      "$ref": "task-plan-v2.schema.json#/properties/related_artifacts"
+    },
+    "products": {
+      "$ref": "task-plan-v2.schema.json#/properties/products"
+    },
+    "goal": {
+      "type": "string",
+      "minLength": 1
+    },
+    "truth_basis": {
+      "$ref": "task-v3.schema.json#/$defs/truthBasis"
+    },
+    "methodology": {
+      "type": "object",
+      "required": [
+        "method",
+        "capabilities"
+      ],
+      "properties": {
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "scope": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/scope"
+    },
+    "interfaces": {
+      "$ref": "task-v3.schema.json#/$defs/interfaces"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "summary"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "task-v3.schema.json#/$defs/sourceId"
+            },
+            "uniqueItems": true
+          },
+          "source_node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+            },
+            "uniqueItems": true
+          },
+          "context": {
+            "$ref": "semantic-flow-v1.schema.json#/$defs/context"
+          }
+        },
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "essential_checks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "optional_diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "stopping_conditions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "knowledge_disposition": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/knowledgeDisposition"
+    },
+    "context": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/context"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "$ref": "task-plan-v2.schema.json#/allOf/0"
+    },
+    {
+      "if": {
+        "properties": {
+          "source_spec_id": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "source_spec_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "steps": {
+            "items": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "source_ids"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "source_node_ids"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

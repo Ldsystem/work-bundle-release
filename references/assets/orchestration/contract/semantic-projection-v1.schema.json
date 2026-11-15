@@ -1,0 +1,485 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "semantic-projection-v1",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "scope",
+    "basis",
+    "nodes",
+    "relations",
+    "coverage"
+  ],
+  "properties": {
+    "artifact_type": {
+      "const": "semantic-projection"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "$ref": "#/$defs/scope"
+    },
+    "basis": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/basis"
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/summary"
+      }
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "$ref": "semantic-flow-v1.schema.json#/$defs/relation"
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "observations",
+        "children",
+        "relations",
+        "tasks"
+      ],
+      "properties": {
+        "observations": {
+          "enum": [
+            "complete",
+            "partial",
+            "unloaded",
+            "unavailable"
+          ]
+        },
+        "children": {
+          "enum": [
+            "complete",
+            "partial",
+            "unloaded",
+            "unavailable"
+          ]
+        },
+        "relations": {
+          "enum": [
+            "complete",
+            "partial",
+            "unloaded",
+            "unavailable"
+          ]
+        },
+        "tasks": {
+          "enum": [
+            "complete",
+            "partial",
+            "unloaded",
+            "unavailable"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "selected_detail": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/node"
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "$ref": "semantic-flow-v1.schema.json#/$defs/observation"
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "$ref": "semantic-flow-v1.schema.json#/$defs/gap"
+      }
+    },
+    "global_authority": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "semantic-flow-v1.schema.json#/$defs/obligation"
+          },
+          {
+            "$ref": "semantic-flow-v1.schema.json#/$defs/knowledgeAuthority"
+          }
+        ]
+      }
+    },
+    "cross_view_links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/crossViewLink"
+      }
+    },
+    "task_map": {
+      "$ref": "#/$defs/taskMap"
+    },
+    "next_cursor": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "properties": {
+              "operation": {
+                "enum": [
+                  "children",
+                  "neighbors",
+                  "detail",
+                  "subtree"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "scope": {
+            "required": [
+              "source_id",
+              "node_id"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "properties": {
+              "source_kind": {
+                "const": "specification"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "global_authority"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "summary": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "repository_ids"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repository_ids": {
+          "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+        },
+        "kind": {
+          "enum": [
+            "repository",
+            "capability",
+            "component",
+            "group",
+            "behavior",
+            "action"
+          ]
+        },
+        "parent_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "entity_ref": {
+          "$ref": "semantic-flow-v1.schema.json#/$defs/entityRef"
+        },
+        "semantic_state": {
+          "enum": [
+            "authored-current",
+            "proposed"
+          ]
+        },
+        "boundary": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "workspace_id",
+        "source_kind",
+        "view",
+        "operation"
+      ],
+      "properties": {
+        "workspace_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_kind": {
+          "enum": [
+            "semantic-model",
+            "specification"
+          ]
+        },
+        "source_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "view": {
+          "enum": [
+            "model",
+            "business",
+            "implementation"
+          ]
+        },
+        "operation": {
+          "enum": [
+            "roots",
+            "children",
+            "neighbors",
+            "detail",
+            "subtree"
+          ]
+        },
+        "node_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "source_kind": {
+                "const": "semantic-model"
+              }
+            },
+            "required": [
+              "source_kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "view": {
+                "const": "model"
+              }
+            }
+          },
+          "else": {
+            "required": [
+              "source_id"
+            ],
+            "properties": {
+              "view": {
+                "enum": [
+                  "business",
+                  "implementation"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "roots"
+              }
+            },
+            "required": [
+              "operation"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "node_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "taskReference": {
+      "type": "object",
+      "required": [
+        "artifact"
+      ],
+      "properties": {
+        "artifact": {
+          "allOf": [
+            {
+              "$ref": "artifact-presentation-v1.schema.json#/$defs/relatedArtifacts/items"
+            },
+            {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "task",
+                    "task-plan"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "step_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "artifact": {
+                "properties": {
+                  "type": {
+                    "const": "task-plan"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "step_id"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "step_id"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "taskMap": {
+      "type": "object",
+      "required": [
+        "source_spec_id",
+        "coverage",
+        "entries"
+      ],
+      "properties": {
+        "source_spec_id": {
+          "$ref": "specification-v1.schema.json#/properties/id"
+        },
+        "coverage": {
+          "enum": [
+            "complete",
+            "partial",
+            "unloaded",
+            "unavailable"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "node_id",
+              "direct",
+              "descendant"
+            ],
+            "properties": {
+              "node_id": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+              },
+              "direct": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/taskReference"
+                }
+              },
+              "descendant": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/taskReference"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "crossViewLink": {
+      "type": "object",
+      "required": [
+        "source_view",
+        "source_node_id",
+        "target_view",
+        "target_node_id"
+      ],
+      "properties": {
+        "source_view": {
+          "enum": [
+            "business",
+            "implementation"
+          ]
+        },
+        "source_node_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "target_view": {
+          "enum": [
+            "business",
+            "implementation"
+          ]
+        },
+        "target_node_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        },
+        "gap_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

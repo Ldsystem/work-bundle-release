@@ -1,0 +1,328 @@
+# Representative authored slice and projections, not a live workspace artifact.
+model:
+  artifact_type: semantic-model
+  schema_version: 1
+  id: model-ordering
+  workspace_id: wb-example
+  title: Ordering responsibilities
+  summary: Order intake and fulfillment share validation.
+  basis:
+    kind: authored
+    availability: partial
+    summary: Agent-authored slice from selected contracts; payment behavior uninvestigated.
+    repository_ids: [orders, fulfillment]
+    revision: example-baseline
+  nodes:
+    - id: entity-orders
+      kind: repository
+      title: Order service
+      summary: Owns order intent.
+      repository_ids: [orders]
+    - id: entity-fulfillment
+      kind: repository
+      title: Fulfillment service
+      summary: Owns dispatch.
+      repository_ids: [fulfillment]
+    - id: entity-intake
+      parent_id: entity-orders
+      kind: capability
+      title: Intake
+      summary: Accepts an order and chooses a fulfillment route.
+      repository_ids: [orders]
+    - id: entity-dispatch
+      parent_id: entity-fulfillment
+      kind: capability
+      title: Dispatch
+      summary: Delivers accepted orders.
+      repository_ids: [fulfillment]
+    - id: entity-validator
+      parent_id: entity-intake
+      kind: component
+      title: Order validator
+      summary: Checks order constraints for intake and dispatch.
+      repository_ids: [orders, fulfillment]
+      context:
+        knowledge:
+          - classification: background
+            role: context
+            reference: {type: source_note, id: note-validation, relation: derives_from}
+    - id: entity-router
+      parent_id: entity-intake
+      kind: component
+      title: Fulfillment router
+      summary: Chooses immediate or deferred fulfillment.
+      repository_ids: [orders]
+  relations:
+    - {id: rel-route, source_id: entity-intake, target_id: entity-dispatch, kind: flow, label: Accepted order, condition: Valid order}
+    - {id: rel-shared, source_id: entity-dispatch, target_id: entity-validator, kind: uses, label: Recheck constraints}
+    - {id: rel-retry, source_id: entity-dispatch, target_id: entity-intake, kind: flow, label: Retry, condition: Recoverable rejection}
+specification:
+  artifact_type: specification
+  schema_version: 2
+  id: spec-ordering
+  project: example
+  title: Preserve ordering constraints across retries
+  status: draft
+  date_created: '2026-11-15'
+  last_updated: '2026-11-15'
+  purpose: Keep retried orders consistent.
+  component: Order validation
+  version: '1'
+  source_knowledge:
+    - id: AUTH-007
+      path: .work-bundle/knowledge/notes/note-validation.md
+      constraint: Accepted order constraints remain stable through dispatch retries.
+  related_handoffs: []
+  tags: [ordering]
+  repository_ids: [orders, fulfillment]
+  execution_workspace: {isolation: preferred, profile: default, cleanup: after_integration}
+  initial_user_purpose: Retried orders must preserve the original order constraints.
+  requirement_breakdown: [Retain accepted constraints, Recheck before dispatch]
+  truth_basis:
+    purpose: Keep retried orders consistent.
+    as_is_evidence: [Selected order and dispatch contracts]
+    decision_authority: [AUTH-007]
+    expected_delta: [Recheck retries against their original constraints]
+    conflict_status: clear
+  scope:
+    read: [orders/src, fulfillment/src]
+    write: [orders/src/validation.ts, fulfillment/src/dispatch.ts]
+    effects: [Local source edits and tests]
+    non_goals: [Payment behavior]
+  obligations:
+    - {id: REQ-001, kind: requirement, text: Retry dispatch uses the originally accepted constraints.}
+    - {id: REQ-002, kind: requirement, text: Initial invalid orders return for correction before dispatch.}
+    - {id: IF-001, kind: interface, text: Validation produces the accepted constraint set for dispatch.}
+    - {id: AC-001, kind: acceptance, text: A retry cannot dispatch against a different constraint set.}
+  context:
+    knowledge:
+      - classification: candidate
+        role: contradicting
+        reference: {type: source_note, id: note-fresh-constraints, relation: observes}
+        summary: Unaccepted suggestion to refresh constraints on retry; AUTH-007 remains controlling.
+    questions:
+      - id: question-payment
+        uncertainty: Payment retries have not been investigated.
+        scope: Payment integration outside this change
+        source: Bounded source probe
+        blocking: false
+        required_resolution: Investigate when payment behavior is in scope.
+        advised_options: [Leave payment integration outside this slice]
+  business_flow:
+    source_basis:
+      kind: semantic-model
+      availability: partial
+      model_id: model-ordering
+      repository_ids: [orders, fulfillment]
+      revision: example-baseline
+      summary: Selected intake and dispatch context retained here; live model history may be unavailable.
+    nodes:
+      - id: behavior-intake
+        title: Accept order
+        summary: Record order intent and accepted constraints.
+        repository_ids: [orders]
+        entity_ref: {model_id: model-ordering, node_id: entity-intake}
+      - id: behavior-check-first
+        parent_id: behavior-intake
+        title: Validate initial order
+        summary: Obtain the accepted constraints before first dispatch.
+        repository_ids: [orders]
+        entity_ref: {model_id: model-ordering, node_id: entity-validator}
+        outputs: [{id: constraints, description: Accepted order constraint set, obligation_ids: [IF-001]}]
+      - id: behavior-check-retry
+        title: Recheck retry
+        summary: Recheck using the original accepted constraints.
+        repository_ids: [fulfillment]
+        entity_ref: {model_id: model-ordering, node_id: entity-validator}
+        inputs:
+          - description: Originally accepted constraints
+            from: {node_id: behavior-check-first, output_id: constraints}
+            obligation_ids: [IF-001]
+        obligation_ids: [REQ-001, AC-001, AUTH-007]
+      - id: behavior-dispatch
+        title: Dispatch
+        summary: Dispatch valid orders.
+        repository_ids: [fulfillment]
+        entity_ref: {model_id: model-ordering, node_id: entity-dispatch}
+    relations:
+      - {id: behavior-first, source_id: behavior-check-first, target_id: behavior-dispatch, kind: flow, condition: Initially valid}
+      - {id: behavior-correct, source_id: behavior-check-first, target_id: behavior-intake, kind: flow, label: Correct order, condition: Initially invalid, obligation_ids: [REQ-002]}
+      - {id: behavior-retry, source_id: behavior-dispatch, target_id: behavior-check-retry, kind: flow, label: Retry, condition: Recoverable failure}
+      - {id: behavior-resume, source_id: behavior-check-retry, target_id: behavior-dispatch, kind: flow, condition: Still valid}
+    observations:
+      - id: observation-retry
+        targets: [{kind: node, ids: [behavior-check-retry]}]
+        statement: Selected dispatch code reloads the latest constraints on retry.
+        basis:
+          kind: implementation
+          availability: available
+          repository_ids: [fulfillment]
+          revision: example-baseline
+          summary: Captured source inspection, not an assertion about payment behavior.
+          references:
+            - {type: source_code, path: 'fulfillment/src/dispatch.ts', relation: observes}
+    gaps:
+      - id: gap-retry
+        kind: behavior-correction
+        targets: [{kind: node, ids: [behavior-check-retry]}]
+        summary: Retry must retain the original constraints.
+        observation_ids: [observation-retry]
+        obligation_ids: [REQ-001]
+  implementation_flow:
+    nodes:
+      - id: action-contract
+        title: Retain accepted constraints
+        summary: Include the original constraint set in the dispatch request.
+        repository_ids: [orders, fulfillment]
+        business_target_ids: [behavior-check-first, behavior-check-retry]
+        gap_ids: [gap-retry]
+        obligation_ids: [IF-001, REQ-001]
+      - id: action-dispatch
+        title: Consume retained constraints
+        summary: Recheck retry requests using retained constraints.
+        repository_ids: [fulfillment]
+        business_target_ids: [behavior-check-retry]
+        gap_ids: [gap-retry]
+        obligation_ids: [AC-001]
+    relations:
+      - {id: action-delivery, source_id: action-contract, target_id: action-dispatch, kind: enables, label: Request contract}
+  knowledge_disposition:
+    disposition: not-needed
+    rationale: Existing accepted constraint already owns the durable decision.
+light_plan:
+  artifact_type: task-plan
+  schema_version: 2
+  id: task-plan-ordering
+  project: example
+  title: Repair retry constraints
+  source_spec_id: spec-ordering
+  status: active
+  date_created: '2026-11-15'
+  last_updated: '2026-11-15'
+  outcome: null
+  goal: Preserve the accepted constraints through dispatch retries.
+  truth_basis:
+    purpose: Preserve retry behavior.
+    as_is_evidence: [observation-retry]
+    decision_authority: [AUTH-007]
+    expected_delta: [Use retained constraints]
+    conflict_status: clear
+  methodology: {method: direct, capabilities: [source-editing, focused-tests]}
+  scope:
+    read: [orders/src, fulfillment/src]
+    write: [orders/src/validation.ts, fulfillment/src/dispatch.ts]
+    effects: [Local edits and tests]
+  steps:
+    - {id: step-request, summary: Retain accepted constraints in the request., source_node_ids: [action-contract], source_ids: [IF-001, REQ-001, AUTH-007]}
+    - {id: step-dispatch, summary: Recheck retries against the retained set., source_node_ids: [action-dispatch, behavior-check-retry], source_ids: [REQ-001, AC-001, AUTH-007]}
+  essential_checks: [Exercise retry with changed current constraints.]
+  stopping_conditions: [Focused behavior passes and the declared source diff is reviewed.]
+  knowledge_disposition: {disposition: not-needed, rationale: Existing authority is unchanged.}
+projections:
+  model_children:
+    artifact_type: semantic-projection
+    schema_version: 1
+    scope: {workspace_id: wb-example, source_kind: semantic-model, source_id: model-ordering, view: model, operation: children, node_id: entity-intake}
+    basis: {kind: authored, availability: partial, repository_ids: [orders, fulfillment], revision: example-baseline, summary: Authored ordering slice}
+    nodes:
+      - {id: entity-validator, kind: component, parent_id: entity-intake, title: Order validator, summary: Checks order constraints for intake and dispatch., repository_ids: [orders, fulfillment]}
+      - {id: entity-router, kind: component, parent_id: entity-intake, title: Fulfillment router, summary: Chooses immediate or deferred fulfillment., repository_ids: [orders]}
+      - {id: entity-dispatch, kind: capability, parent_id: entity-fulfillment, title: Dispatch, summary: Delivers accepted orders., repository_ids: [fulfillment], boundary: true}
+    relations:
+      - {id: rel-shared, source_id: entity-dispatch, target_id: entity-validator, kind: uses, label: Recheck constraints}
+    coverage: {observations: unloaded, children: complete, relations: complete, tasks: unloaded}
+  business_detail:
+    artifact_type: semantic-projection
+    schema_version: 1
+    scope: {workspace_id: wb-example, source_kind: specification, source_id: spec-ordering, view: business, operation: detail, node_id: behavior-check-retry}
+    basis: {kind: semantic-model, availability: partial, model_id: model-ordering, repository_ids: [orders, fulfillment], revision: example-baseline, summary: Retained selected context; original model revision unavailable}
+    nodes:
+      - {id: behavior-check-retry, title: Recheck retry, summary: Recheck using the original accepted constraints., repository_ids: [fulfillment], entity_ref: {model_id: model-ordering, node_id: entity-validator}}
+      - {id: behavior-dispatch, title: Dispatch, summary: Dispatch valid orders., repository_ids: [fulfillment], boundary: true}
+    relations:
+      - {id: behavior-retry, source_id: behavior-dispatch, target_id: behavior-check-retry, kind: flow, label: Retry, condition: Recoverable failure}
+      - {id: behavior-resume, source_id: behavior-check-retry, target_id: behavior-dispatch, kind: flow, condition: Still valid}
+    selected_detail:
+      id: behavior-check-retry
+      title: Recheck retry
+      summary: Recheck using the original accepted constraints.
+      repository_ids: [fulfillment]
+      entity_ref: {model_id: model-ordering, node_id: entity-validator}
+      inputs: [{description: Originally accepted constraints, from: {node_id: behavior-check-first, output_id: constraints}, obligation_ids: [IF-001]}]
+      obligation_ids: [REQ-001, AC-001, AUTH-007]
+    global_authority:
+      - {id: REQ-001, kind: requirement, text: Retry dispatch uses the originally accepted constraints.}
+      - {id: IF-001, kind: interface, text: Validation produces the accepted constraint set for dispatch.}
+      - {id: AC-001, kind: acceptance, text: A retry cannot dispatch against a different constraint set.}
+      - {id: AUTH-007, path: .work-bundle/knowledge/notes/note-validation.md, constraint: Accepted order constraints remain stable through dispatch retries.}
+    cross_view_links:
+      - {source_view: business, source_node_id: behavior-check-retry, target_view: implementation, target_node_id: action-contract, gap_id: gap-retry}
+      - {source_view: business, source_node_id: behavior-check-retry, target_view: implementation, target_node_id: action-dispatch, gap_id: gap-retry}
+    coverage: {observations: unloaded, children: complete, relations: complete, tasks: partial}
+    task_map:
+      source_spec_id: spec-ordering
+      coverage: partial
+      entries:
+        - node_id: behavior-check-retry
+          direct: [{artifact: {type: task-plan, id: task-plan-ordering}, step_id: step-dispatch}]
+          descendant: []
+  unavailable_model:
+    artifact_type: semantic-projection
+    schema_version: 1
+    scope: {workspace_id: wb-example, source_kind: semantic-model, view: model, operation: roots}
+    basis: {kind: authored, availability: unavailable, repository_ids: [], summary: No authored semantic model is declared.}
+    nodes: []
+    relations: []
+    coverage: {observations: unavailable, children: unavailable, relations: unavailable, tasks: unloaded}
+# Each case describes a mutation of a valid fixture for native readers/writers.
+# JSON Schema accepts these shapes; graph validation must reject their mechanics.
+native_invalid_cases:
+  - id: duplicate-node-id
+    base: model
+    operation: append-node
+    value: {id: entity-validator, kind: component, title: Duplicate identity, summary: Different payload with the same ID., repository_ids: [orders]}
+    expected_code: semantic.duplicate-id
+  - id: dangling-relation
+    base: model
+    operation: append-relation
+    value: {id: rel-missing, source_id: entity-intake, target_id: entity-missing, kind: flow}
+    expected_code: semantic.dangling-reference
+  - id: containment-cycle
+    base: model
+    operation: set-parent
+    node_id: entity-orders
+    parent_id: entity-validator
+    expected_code: semantic.containment-cycle
+  - id: dangling-output
+    base: specification.business_flow
+    operation: replace-input-source
+    node_id: behavior-check-retry
+    value: {node_id: behavior-check-first, output_id: missing-output}
+    expected_code: semantic.dangling-reference
+codegraph_business_flow:
+  source_basis:
+    kind: codegraph
+    availability: partial
+    repository_ids: [fulfillment]
+    revision: example-baseline
+    query: dispatch retry constraint selection
+    summary: Agent-interpreted captured probe, with no live provider requirement.
+    references:
+      - {type: source_code, path: 'fulfillment/src/dispatch.ts', relation: observes}
+  nodes:
+    - id: behavior-captured-retry
+      title: Recheck retry
+      summary: Recheck an order before dispatch after a recoverable failure.
+      repository_ids: [fulfillment]
+      source_refs:
+        - kind: codegraph
+          repository_id: fulfillment
+          source_node_id: 'symbol:dispatch.ts:retryOrder'
+          reference: {type: source_code, path: 'fulfillment/src/dispatch.ts', relation: observes}
+    - id: behavior-proposed-retention
+      title: Retain original constraints
+      summary: Carry the accepted constraint set through retries.
+      repository_ids: [fulfillment]
+      semantic_state: proposed
+  relations:
+    - {id: captured-retention, source_id: behavior-proposed-retention, target_id: behavior-captured-retry, kind: enables}

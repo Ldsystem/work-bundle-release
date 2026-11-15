@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "semantic-model-v1",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "workspace_id",
+    "title",
+    "summary",
+    "nodes"
+  ],
+  "properties": {
+    "artifact_type": {
+      "const": "semantic-model"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^model-[a-z0-9][a-z0-9-]*$"
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "basis": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/basis"
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "semantic-flow-v1.schema.json#/$defs/node"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "repository",
+                  "capability",
+                  "component"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        ]
+      },
+      "minItems": 1
+    },
+    "relations": {
+      "type": "array",
+      "items": {
+        "$ref": "semantic-flow-v1.schema.json#/$defs/relation"
+      }
+    },
+    "context": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/context"
+    }
+  },
+  "additionalProperties": false
+}
