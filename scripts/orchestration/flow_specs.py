@@ -6,7 +6,6 @@ checks identities/references and reads that supplied authority without expanding
 from __future__ import annotations
 
 import copy
-import json
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -242,36 +241,3 @@ def selected_context(data: Mapping[str, Any], node_ids: Iterable[str]) -> dict[s
         context.append(node)
     return {"specification_id": data["id"], "role": "context", "selected_node_ids": selected,
             "source_basis": copy.deepcopy(data["business_flow"]["source_basis"]), "nodes": context}
-
-
-def build_task_map(specification: Mapping[str, Any], *, tasks: Iterable[Mapping[str, Any]] = (),
-                   light_plans: Iterable[Mapping[str, Any]] = (), plan_sources: Mapping[str, str] | None = None,
-                   coverage: str = "unloaded") -> dict[str, Any]:
-    """One traversal of caller-loaded task/step inputs; coverage is supplied fact."""
-    validate_specification(specification)
-    nodes = _unique(flow_nodes(specification), "specification node")
-    entries = {identity: {"node_id": identity, "direct": [], "descendant": []} for identity in nodes}
-    def add(node_ids, reference):
-        _resolve(node_ids, nodes, "task coverage source nodes")
-        for identity in node_ids:
-            entries[identity]["direct"].append(reference)
-            current = nodes[identity].get("parent_id")
-            while current is not None:
-                entries[current]["descendant"].append(reference)
-                current = nodes[current].get("parent_id")
-    missing_plan = False
-    for task in tasks:
-        if task["plan_id"] not in (plan_sources or {}):
-            missing_plan = True
-        if (plan_sources or {}).get(task["plan_id"]) == specification["id"]:
-            add(task.get("source_node_ids", []), {"artifact": {"type": "task", "id": task["id"],
-                "bindings": {"plan": task["plan_id"], "phase": task["phase_id"]}}})
-    for light in light_plans:
-        if light.get("source_spec_id") == specification["id"]:
-            for step in light.get("steps", []):
-                add(step.get("source_node_ids", []), {"artifact": {"type": "task-plan", "id": light["id"]}, "step_id": step["id"]})
-    for entry in entries.values():
-        for kind in ("direct", "descendant"):
-            entry[kind] = list({json.dumps(ref, sort_keys=True): ref for ref in entry[kind]}.values())
-    return {"source_spec_id": specification["id"], "coverage": "partial" if missing_plan and coverage == "complete" else coverage,
-            "entries": list(entries.values())}

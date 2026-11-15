@@ -17,7 +17,7 @@ import scaffolds
 import execution_context
 from artifact_store import ArtifactError, read_artifact, write_artifact
 from dispatcher import build_parser
-from flow_specs import (build_task_map, flow_nodes, read_source, source_records,
+from flow_specs import (flow_nodes, read_source, source_records,
                         validate_graph, validate_specification)
 from review_identity import canonical_task_authority_identity, canonical_yaml_plan_value
 
@@ -195,25 +195,6 @@ def test_task_scaffold_admission_brief_identity_and_forward_links(workspace, tmp
     write_artifact(CATALOG, "specification", {"workspace_root": workspace}, changed, state="active")
     assert canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") != identity
     assert "tasks" not in read_source(source_path, representation="yaml")[0]
-
-
-def test_task_map_is_one_loaded_traversal_and_separates_direct_descendants():
-    data = flow_spec()
-    counts = {"tasks": 0, "lights": 0}
-    def tasks():
-        counts["tasks"] += 1
-        yield {"id": "task-one", "plan_id": "plan-one", "phase_id": "phase-one", "source_node_ids": ["behavior-check-first"]}
-    def lights():
-        counts["lights"] += 1
-        yield {"id": "task-plan-one", "source_spec_id": data["id"], "steps": [{"id": "step-one", "source_node_ids": ["behavior-check-retry"]}]}
-    coverage = build_task_map(data, tasks=tasks(), light_plans=lights(), plan_sources={"plan-one": data["id"]}, coverage="partial")
-    entries = {item["node_id"]: item for item in coverage["entries"]}
-    assert counts == {"tasks": 1, "lights": 1} and coverage["coverage"] == "partial"
-    assert entries["behavior-check-first"]["direct"][0]["artifact"]["id"] == "task-one"
-    assert entries["behavior-intake"]["direct"] == []
-    assert entries["behavior-intake"]["descendant"][0]["artifact"]["id"] == "task-one"
-    assert build_task_map(data)["coverage"] == "unloaded"
-    assert build_task_map(data, tasks=[{"id": "task-unknown", "plan_id": "plan-unloaded", "phase_id": "phase-one"}], coverage="complete")["coverage"] == "partial"
 
 
 def test_explicit_global_authority_is_carried_once_and_changes_task_identity(workspace, tmp_path, monkeypatch):
