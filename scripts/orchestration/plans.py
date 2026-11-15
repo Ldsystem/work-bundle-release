@@ -43,7 +43,7 @@ from task_ownership import canonical_relative_path
 
 from artifact_presentation import retain_fields
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 PLAN_FAMILIES = ("root-plan", "phase", "task")
 PLAN_QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 PLAN_QUALIFICATION_TRANSITIONS = {
@@ -745,12 +745,17 @@ def _prepare_task_write(
     today = now_date()
     data = {
         **retain_fields(existing, semantic),
-        "artifact_type": "task", "schema_version": 3,
+        "artifact_type": "task", "schema_version": 4 if "source_node_ids" in semantic else 3,
         "id": args.task_id, "plan_id": args.plan_id, "phase_id": args.phase_id,
         "name": args.title, "status": PLANNED_STATUS,
         "date_created": _creation_date(existing or {}, today),
         "last_updated": today,
     }
+    from flow_specs import validate_source_links, is_flow_spec
+    source = read_artifact(CATALOG_PATH, "specification", _plan_anchors(args),
+                           identity=str(plan["source_spec_id"]), state="active")
+    if is_flow_spec(source["data"]) or "source_node_ids" in data:
+        validate_source_links(source, data, require_nodes=True)
     _validate_candidate("task", data, bindings)
     try:
         read_artifact(
@@ -1289,13 +1294,8 @@ def _archive_plan_bundle(
             raise SystemExit(
                 f"Finalization transition is not permitted: {family}/{identity} {current_state}->archived"
             )
-        source = canonical_artifact_path(
-            policy,
-            anchors,
-            identity=identity,
-            state=current_state,
-            bindings=bindings_for_item,
-        )
+        source = Path(read_artifact(catalog, family, anchors, identity=identity,
+                                   state=current_state, bindings=bindings_for_item)["path"])
         if not source.is_file() or source.is_symlink():
             raise SystemExit(f"Finalization archive source is unavailable: {source}")
         try:

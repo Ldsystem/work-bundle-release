@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from artifact_store import (
-    ArtifactError, _fail, _scan_candidates, _validated_bindings, canonical_artifact_path, family_policy,
+    ArtifactError, _fail, _scan_candidates, _validated_bindings, artifact_locations, canonical_artifact_path, family_policy,
     load_catalog, parse_markdown_artifact, read_artifact, read_markdown_artifact,
     rebuild_index, transition_artifact, validate_artifact, write_artifact,
 )
@@ -18,9 +18,10 @@ from bounded_closure import require_orchestration_admission, resolve_working_wor
 from core import _infrastructure, now_date, resolve_workspace_root
 from planning import located
 from artifact_presentation import retain_fields
+from flow_specs import read_source, semantic_input, validate_light
 
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 FAMILY = "task-plan"
 STATUSES = ("draft", "active", "completed", "stopped", "superseded")
 TERMINAL_STATUSES = frozenset({"completed", "stopped", "superseded"})
@@ -55,17 +56,14 @@ def read_task_plan(args: argparse.Namespace, identity: str | None = None) -> dic
         family_policy(load_catalog(CATALOG), FAMILY), record["data"], None,
         derive_from_data=True,
     )
+    if record["data"]["schema_version"] == 2:
+        source = source_specification(root, record["data"]["source_spec_id"]) if record["data"].get("source_spec_id") else None
+        validate_light(record["data"], source)
     return record
 
 
-def _semantic_input(path: Path) -> tuple[dict[str, Any], str]:
-    text = path.read_text(encoding="utf-8")
-    data, body = parse_markdown_artifact(text, source=str(path)) if text.startswith("---\n") else ({}, text)
-    overrides = sorted(STRUCTURAL_FIELDS.intersection(data))
-    if overrides:
-        _fail("Task plan semantic input contains structural field override: " + ", ".join(overrides),
-              code="task-plan.structural-override")
-    return data, body
+def _semantic_input(path: Path) -> tuple[dict[str, Any], str, int]:
+    return semantic_input(path, STRUCTURAL_FIELDS, "Task plan", override_code="task-plan.structural-override")
 
 
 def _creation_date(existing: dict[str, Any], today: str) -> str:
@@ -87,25 +85,29 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
     identity = args.id or f"task-plan-{now_date().replace('-', '')}-{uuid4().hex[:8]}"
     policy = family_policy(load_catalog(CATALOG), FAMILY)
     anchors = {"workspace_root": root}
-    semantic, body = _semantic_input(Path(args.content_file))
+    semantic, body, version = _semantic_input(Path(args.content_file))
     source_spec_id = getattr(args, "source_spec_id", None)
     bindings = {"source_spec": source_spec_id} if source_spec_id is not None else {}
-    path = canonical_artifact_path(policy, anchors, identity=identity, state="active", bindings=bindings)
+    paths = [item for item in artifact_locations(policy, anchors, identity=identity, states=["active"],
+                                                       bindings=bindings) if item["path"].exists()]
+    if len(paths) > 1:
+        _fail("Task plan canonical identity collision", code="identity.duplicate")
     existing: dict[str, Any] = {}
-    if path.is_file():
+    if paths:
         try:
-            existing = read_markdown_artifact(path)[0]
+            existing = read_source(paths[0]["path"], representation=paths[0]["policy"]["representation"])[0]
         except ArtifactError:
             pass  # The shared writer still checks target identity and binding conflicts.
     today = now_date()
     project = project_context(root, source_spec_id)
     data = {
-        "outcome": None, **retain_fields(existing, semantic), "artifact_type": FAMILY, "schema_version": 1,
+        "outcome": None, **retain_fields(existing, semantic), "artifact_type": FAMILY, "schema_version": version,
         "id": identity, "project": project, "title": args.title,
         "source_spec_id": source_spec_id, "status": args.status,
         "date_created": _creation_date(existing, today), "last_updated": today,
     }
     validate_artifact(policy, data, catalog_path=CATALOG, bindings=bindings)
+    validate_light(data, source_specification(root, source_spec_id) if source_spec_id else None)
     return write_artifact(CATALOG, FAMILY, anchors, data, state="active", bindings=bindings, body=body)
 
 
@@ -141,7 +143,7 @@ def index_task_plans(args: argparse.Namespace) -> list[dict[str, Any]]:
         record = read_artifact(CATALOG, FAMILY, anchors, identity=item["data"]["id"],
                                state=item["state"], bindings=item["bindings"])
         rows.append({**{field: record["data"][field] for field in policy["index"]["projection"]},
-                     "family": FAMILY, "schema": record["schema"], "schema_version": 1,
+                     "family": FAMILY, "schema": record["schema"], "schema_version": record["data"]["schema_version"],
                      "path": record["path"], "state": record["state"]})
     return sorted(rows, key=lambda row: row["id"])
 
@@ -173,10 +175,10 @@ def preflight_archive(root: Path, record: dict[str, Any], *, group_archive_id: s
     from outlines import require_archive_allowed
     anchors = {"workspace_root": root}
     require_archive_allowed(anchors, FAMILY, record["data"], group_archive_id=group_archive_id)
-    target = canonical_artifact_path(family_policy(load_catalog(CATALOG), FAMILY), anchors,
-                                     identity=record["data"]["id"], state="archived",
-                                     bindings=record["validated_bindings"])
-    if target.exists():
+    targets = artifact_locations(family_policy(load_catalog(CATALOG), FAMILY), anchors,
+                                 identity=record["data"]["id"], states=["archived"],
+                                 bindings=record["validated_bindings"])
+    if any(item["path"].exists() for item in targets):
         _fail("Task plan archive destination already exists", code="task-plan.archive-destination")
 
 

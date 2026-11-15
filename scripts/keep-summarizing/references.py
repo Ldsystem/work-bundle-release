@@ -13,7 +13,7 @@ import yaml
 
 from core import FILE_EVIDENCE_TYPES, read_front_matter, skill_root, is_relative_to
 
-CATALOG_PATH = skill_root() / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG_PATH = skill_root() / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 NOTE_SCHEMA_PATH = skill_root() / "references/assets/keep-summarizing/contract/note-contract-v2.schema.json"
 
 
@@ -24,14 +24,15 @@ def artifact_location_policies(relative: str) -> list[dict]:
     for policy in owner.load_catalog(CATALOG_PATH)["families"]:
         if policy["anchor"] != "workspace_root":
             continue
-        for state in policy["lifecycle"]["states"]:
-            template = policy["locator"]["template"].replace("{state}", state)
-            pattern = re.escape(template)
-            for name in policy["locator"]["variables"]:
-                pattern = pattern.replace(re.escape("{" + name + "}"), "[^/]+")
-            if re.fullmatch(pattern, relative):
-                matching.append(policy)
-                break
+        for variant in owner.family_variants(policy):
+            for state in variant["lifecycle"]["states"]:
+                template = variant["locator"]["template"].replace("{state}", state)
+                pattern = re.escape(template)
+                for name in variant["locator"]["variables"]:
+                    pattern = pattern.replace(re.escape("{" + name + "}"), "[^/]+")
+                if re.fullmatch(pattern, relative):
+                    matching.append(variant)
+                    break
     return matching
 
 
@@ -154,8 +155,9 @@ def resolve_reference(knowledge: Path, reference: dict, *, catalog_path: Path = 
                 or not re.fullmatch(policy["identity"]["pattern"], identity)):
             return result("invalid", "KS_REFERENCE_BINDINGS")
         scoped = copy.deepcopy(policy)
-        for name in namespace:
-            scoped["locator"]["template"] = scoped["locator"]["template"].replace("{" + name + "}", bindings[name])
+        for variant in [scoped, *scoped.get("read_variants", [])]:
+            for name in namespace:
+                variant["locator"]["template"] = variant["locator"]["template"].replace("{" + name + "}", bindings[name])
         anchors = {"workspace_root": workspace_root(knowledge), "toolkit_root": skill_root()}
         candidates = owner._scan_candidates(catalog_path, scoped, anchors, policy["lifecycle"]["states"])
         matches = [item for item in candidates if isinstance(item.get("data"), dict)
@@ -163,8 +165,8 @@ def resolve_reference(knowledge: Path, reference: dict, *, catalog_path: Path = 
         if len(matches) > 1:
             return result("ambiguous", "KS_REFERENCE_DUPLICATE")
         if not matches:
-            for state in policy["lifecycle"]["states"]:
-                if owner.canonical_artifact_path(policy, anchors, identity=identity, state=state, bindings=bindings).exists():
+            for location in owner.artifact_locations(policy, anchors, identity=identity, bindings=bindings):
+                if location["path"].exists():
                     return result("invalid", "KS_REFERENCE_TARGET")
             return result("missing", "KS_REFERENCE_MISSING")
         match = matches[0]

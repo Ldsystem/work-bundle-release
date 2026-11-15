@@ -122,7 +122,7 @@ def test_phase_and_task_statuses_rejected_by_writers_refuse_before_output(
 
 
 def test_explicit_scope_does_not_grow_with_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert tuple(scaffolds.SUPPORTED_FAMILIES) == ("agenda-v1", "sprint-v1", "outline-specification-v1", "outline-specification-v2", *FAMILIES[:2], "task-plan-v1", *FAMILIES[2:])
+    assert tuple(scaffolds.SUPPORTED_FAMILIES) == ("agenda-v1", "sprint-v1", "outline-specification-v1", "outline-specification-v2", FAMILIES[0], "specification-v3", FAMILIES[1], "task-plan-v1", "task-plan-v3", FAMILIES[2], FAMILIES[3], "task-v5", *FAMILIES[4:])
     with pytest.raises(SystemExit, match="Unsupported scaffold family"):
         scaffolds.build_scaffold(type("Args", (), {"family": "future-v1"})())
     with pytest.raises(SystemExit):

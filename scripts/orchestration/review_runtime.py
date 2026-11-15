@@ -27,7 +27,7 @@ from review_identity import (
 )
 
 
-CURRENT_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CURRENT_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 CURRENT_FAMILIES = {"implementation-review", "accepted-task-result", "final-workflow-review"}
 CURRENT_STRUCTURAL_FIELDS = {
     "artifact_type", "schema_version", "id", "plan_id", "task_id",
@@ -253,16 +253,12 @@ def _reference(
     args: argparse.Namespace, family: str, identity: str, bindings: Mapping[str, str],
     *, anchors: Mapping[str, Path] | None = None,
 ) -> dict[str, Any]:
+    from planning import located
     anchors = _anchors(args) if anchors is None else anchors
-    policy = _policy(family)
-    matches = []
-    for state in policy["lifecycle"]["states"]:
-        path = canonical_artifact_path(policy, anchors, identity=identity, state=str(state), bindings=bindings)
-        if path.is_file():
-            matches.append(read_artifact(CURRENT_CATALOG, family, anchors, identity=identity, state=str(state), bindings=bindings))
-    if len(matches) != 1:
+    record = located(Path(anchors["workspace_root"]), family, identity, catalog=CURRENT_CATALOG, bindings=bindings)
+    if record is None:
         raise SystemExit(f"Current {family} reference is not canonical: {identity}")
-    return matches[0]
+    return record
 
 
 def _candidate_validator():

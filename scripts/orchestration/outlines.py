@@ -15,14 +15,14 @@ import sys
 from typing import Any, Mapping
 
 from artifact_store import (
-    ArtifactError, _fail, _scan_candidates, canonical_artifact_path, family_policy,
+    ArtifactError, _fail, _scan_candidates, artifact_locations, canonical_artifact_path, family_policy,
     load_catalog, parse_markdown_artifact, read_artifact, read_markdown_artifact,
     read_yaml_mapping, rebuild_index, transition_artifact, validate_artifact, write_artifact,
 )
 from core import now_date, rel, resolve_workspace_root
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 FAMILY = "outline-specification"
 STRUCTURAL_INPUT_FIELDS = {
     "artifact_type", "schema_version", "id", "title", "purpose", "status",
@@ -113,8 +113,8 @@ def _located_record(root: Path, family: str, identity: str, bindings: Mapping[st
                     *, policy: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
     selected = dict(policy or _policy(family))
     anchors = {"workspace_root": root}
-    paths = [(state, canonical_artifact_path(selected, anchors, identity=identity, state=state,
-                                             bindings=bindings)) for state in selected["lifecycle"]["states"]]
+    paths = [(item["state"], item["path"]) for item in artifact_locations(selected, anchors, identity=identity,
+                                                                        bindings=bindings)]
     paths = [(state, path) for state, path in paths if path.is_file()]
     if len(paths) > 1:
         _fail(f"Canonical identity collision for {family}", code="identity.duplicate")
@@ -722,8 +722,8 @@ def cmd_finalize_outline(args: argparse.Namespace) -> None:
         if "archived" not in policy["lifecycle"]["transitions"].get(item["state"], []):
             _fail("Grouped member cannot be archived from its current state", code="outline.group-transition")
         bindings = item["bindings"]
-        destination = canonical_artifact_path(policy, anchors, identity=item["data"]["id"], state="archived", bindings=bindings)
-        if destination.exists():
+        destinations = artifact_locations(policy, anchors, identity=item["data"]["id"], states=["archived"], bindings=bindings)
+        if any(destination["path"].exists() for destination in destinations):
             _fail("Group archive destination already exists", code="outline.group-destination")
     completed: list[dict[str, str]] = []
     released: list[str] = []

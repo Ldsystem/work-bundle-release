@@ -1,7 +1,7 @@
 from core import *
 from artifact_store import _scan_candidates, family_policy, load_catalog, read_artifact
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 BINDING_FAMILIES = {"source_spec": "specification", "plan": "root-plan", "phase": "phase", "task": "task"}
 
 

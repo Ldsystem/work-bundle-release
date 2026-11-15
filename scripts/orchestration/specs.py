@@ -7,12 +7,13 @@ from artifact_presentation import retain_fields
 from artifact_store import (
     ArtifactError, _scan_candidates,
     atomic_write_bytes,
-    canonical_artifact_path, family_policy, load_catalog, parse_markdown_artifact,
+    artifact_locations, canonical_artifact_path, family_policy, load_catalog, parse_markdown_artifact,
     read_artifact, read_markdown_artifact, rebuild_index, serialize_markdown_mapping, transition_artifact,
-    validate_artifact, write_artifact,
+    select_artifact_policy, serialize_artifact, validate_artifact, write_artifact,
 )
+from flow_specs import read_source, semantic_input, validate_specification
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 FAMILY = "specification"
 QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 QUALIFICATION_TRANSITIONS = {
@@ -54,8 +55,7 @@ def _located(
 ) -> tuple[str, Path]:
     anchors = _anchors(args) if anchors is None else anchors
     policy = _policy()
-    candidates = [(state, canonical_artifact_path(policy, anchors, identity=identity, state=state))
-                  for state in ("active", "archived")]
+    candidates = [(item["state"], item["path"]) for item in artifact_locations(policy, anchors, identity=identity)]
     existing = [(state, path) for state, path in candidates if path.is_file()]
     if len(existing) > 1:
         raise SystemExit(f"Specification canonical identity collision: {identity}")
@@ -102,21 +102,17 @@ def cmd_index_specs(args: argparse.Namespace) -> None:
     print(f"indexed {result['count']} specs")
 
 
-def _semantic_input(path: Path) -> tuple[dict[str, object], str]:
-    text = path.read_text(encoding="utf-8")
-    if not text.startswith("---\n"):
-        return {}, text
-    data, body = parse_markdown_artifact(text, source=str(path))
-    overrides = sorted(STRUCTURAL_INPUT_FIELDS.intersection(data))
-    if overrides:
-        raise SystemExit("Specification semantic input contains structural field override: " + ", ".join(overrides))
-    return data, body
+def _semantic_input(path: Path) -> tuple[dict[str, object], str, int]:
+    return semantic_input(path, STRUCTURAL_INPUT_FIELDS, "Specification")
 
 
 def _next_identity(args: argparse.Namespace) -> str:
     date = now_date().replace("-", "")
-    existing = list((orchestration_root(args) / "spec").glob(f"*/spec-{date}-*.spec.md"))
-    return f"spec-{date}-{len(existing) + 1:03d}"
+    number = 1
+    while any(item["path"].exists() for item in artifact_locations(
+            _policy(), _anchors(args), identity=f"spec-{date}-{number:03d}")):
+        number += 1
+    return f"spec-{date}-{number:03d}"
 
 
 def cmd_write_spec(args: argparse.Namespace) -> None:
@@ -128,12 +124,15 @@ def cmd_write_spec(args: argparse.Namespace) -> None:
     if args.status not in QUALIFICATION_STATUSES:
         raise SystemExit(f"Invalid spec qualification status: {args.status}")
     identity = args.id or _next_identity(args)
-    semantic, body = _semantic_input(Path(args.content_file))
-    active_path = _path(args, identity, "active")
+    semantic, body, version = _semantic_input(Path(args.content_file))
+    paths = [item for item in artifact_locations(_policy(), _anchors(args), identity=identity,
+                                                        states=["active"]) if item["path"].exists()]
+    if len(paths) > 1:
+        raise SystemExit(f"Specification canonical identity collision: {identity}")
     existing = None
-    if active_path.is_file():
+    if paths:
         try:
-            existing = read_markdown_artifact(active_path)[0]
+            existing = read_source(paths[0]["path"], representation=paths[0]["policy"]["representation"])[0]
         except ArtifactError:
             existing = {}
     if existing is not None and args.status != "draft":
@@ -142,12 +141,14 @@ def cmd_write_spec(args: argparse.Namespace) -> None:
         raise SystemExit("Superseded specification content cannot be changed")
     today = now_date()
     data = {
-        **retain_fields(existing, semantic), "artifact_type": FAMILY, "schema_version": 1, "id": identity,
+        **retain_fields(existing, semantic), "artifact_type": FAMILY, "schema_version": version, "id": identity,
         "title": args.title, "status": args.status,
         "date_created": _creation_date(existing or {}, today),
         "last_updated": today, "purpose": args.purpose, "component": args.component,
         "version": args.version,
     }
+    validate_artifact(_policy(), data, catalog_path=CATALOG_PATH)
+    validate_specification(data)
     result = write_artifact(CATALOG_PATH, FAMILY, _anchors(args), data, state="active", body=body)
     if result["index_effect"] == "stale":
         print(json.dumps(result, sort_keys=True), file=sys.stderr)
@@ -162,15 +163,18 @@ def cmd_list_specs(args: argparse.Namespace) -> None:
 
 
 def replace_front_matter_value(path: Path, key: str, value: str) -> None:
-    text = path.read_text(encoding="utf-8")
-    if not text.startswith("---\n"):
-        raise SystemExit(f"Missing front matter: {path}")
-    data, body = parse_markdown_artifact(text, source=str(path))
+    data, body = read_source(path)
     data[key] = value
     for timestamp in ("last_updated", "updated_at"):
         if timestamp in data:
             data[timestamp] = now_date()
-    atomic_write_bytes(path, serialize_markdown_mapping(data, body))
+    if data.get("artifact_type") != FAMILY:
+        atomic_write_bytes(path, serialize_markdown_mapping(data, body))
+        return
+    selected = select_artifact_policy(_policy(), data, catalog_path=CATALOG_PATH)
+    validate_artifact(selected, data, catalog_path=CATALOG_PATH)
+    validate_specification(data)
+    atomic_write_bytes(path, serialize_artifact(selected, data, body))
 
 
 def _rebuild_after_transition(args: argparse.Namespace, identity: str, *, effect: str = "moved") -> None:
@@ -198,6 +202,7 @@ def cmd_set_spec_status(args: argparse.Namespace) -> None:
         return
     current = read_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=args.id, state="active")
     data = dict(current["data"])
+    validate_specification(data)
     if data["status"] == args.status:
         print(args.id)
         return
@@ -227,7 +232,8 @@ def _archive_specification(args: argparse.Namespace, spec_id: str) -> Path:
     root = resolve_workspace_root(args)
     plans = associated_task_plans(root, spec_id, states=("active",))
     # Preflight the complete small archive set before moving the first plan.
-    if _path(args, spec_id, "archived").exists():
+    if any(item["path"].exists() for item in artifact_locations(_policy(), _anchors(args), identity=spec_id,
+                                                               states=["archived"])):
         raise SystemExit("Specification archive destination already exists")
     for record in plans:
         preflight_archive(root, record)
@@ -261,6 +267,20 @@ def _supersede_archived_specification(args: argparse.Namespace) -> None:
         _rebuild_after_transition(args, args.id, effect="updated")
         return
     original = path.read_bytes()
+    if current["representation"] == "yaml":
+        data = dict(current["data"])
+        data.update(status="superseded", last_updated=now_date())
+        selected = select_artifact_policy(_policy(), data, catalog_path=CATALOG_PATH)
+        validate_artifact(selected, data, catalog_path=CATALOG_PATH)
+        validate_specification(data)
+        if path.read_bytes() != original:
+            raise SystemExit("Archived specification changed before supersession")
+        content = serialize_artifact(selected, data)
+        atomic_write_bytes(path, content)
+        if path.read_bytes() != content:
+            raise SystemExit("Specification status updated but integrity check failed (partial effect)")
+        _rebuild_after_transition(args, args.id, effect="updated")
+        return
     data, body = parse_markdown_artifact(original.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), source=str(path))
     if data != current["data"] or body != current["body"]:
         raise SystemExit("Archived specification changed before supersession")

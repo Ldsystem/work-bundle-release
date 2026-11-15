@@ -10,7 +10,7 @@ from artifact_store import family_policy, load_catalog
 
 CATALOG = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 )
 STAGE5_FAMILIES = (
     "executor-result",
@@ -31,6 +31,7 @@ CURRENT_COMMANDS = {
     "write-outline", "read-outline", "list-outlines", "set-outline-status", "index-outlines",
     "state", "related", "next-action-candidates", "renew-task-execution-binding", "scaffold",
     "settle-lightweight-stage",
+    "convert-flow-artifacts",
     "write-task-plan", "read-task-plan", "list-task-plans",
 }
 

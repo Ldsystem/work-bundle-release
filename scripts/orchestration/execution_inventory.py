@@ -26,7 +26,7 @@ from platform_runtime import contains_link_like_component
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 LIMIT = 8 * 1024 * 1024
 MAX_FILES = 1024
 PREFIX = "WB_EXECUTION_INVENTORY_"
@@ -190,40 +190,42 @@ class ReadContext:
         policy = store.family_policy(store.load_catalog(CATALOG), family)
         rows = []
         complete = True
-        template = policy["locator"]["template"]
-        for state in policy["lifecycle"]["states"]:
-            if self.files >= MAX_FILES or time.monotonic() > self.deadline or self.remaining <= 0:
-                complete = False
-                self.issue("LIMIT_EXCEEDED")
-                break
-            values = {"state": state, "id": identity or "*", **(bindings or {})}
-            pattern = re.sub(r"\{([^}]+)\}", lambda m: str(values.get(m[1], "*")), template)
-            for path in self.root.glob(pattern):
-                try:
-                    raw = self.read(path, self.root)
-                    if policy["representation"] == "yaml":
-                        data = yaml.safe_load(raw)
-                    else:
-                        data, _body = store.parse_markdown_artifact(raw.decode("utf-8"))
-                    linked = store.validate_artifact(policy, data, catalog_path=CATALOG,
-                                                    bindings=bindings, derive_bindings=True)
-                    if identity is not None and data.get("id") != identity:
-                        raise ObservationError("IDENTITY_MISMATCH")
-                    expected = store.canonical_artifact_path(policy, {"workspace_root": self.root},
-                        identity=data["id"], state=state, bindings=linked)
-                    if path != expected or data.get("project", "") not in {"", self.project}:
-                        raise ObservationError("IDENTITY_MISMATCH")
-                    reference = {"type": family, "id": data["id"], "state": state,
-                                 "plan_id": data.get("plan_id"), "phase_id": data.get("phase_id"),
-                                 "path": path.relative_to(self.root).as_posix()}
-                    rows.append({"data": data, "reference": reference,
-                                 "digest": hashlib.sha256(raw).hexdigest()})
-                except (OSError, ValueError, TypeError, KeyError, SystemExit, yaml.YAMLError) as exc:
+        for selected in store.family_variants(policy):
+            template = selected["locator"]["template"]
+            for state in selected["lifecycle"]["states"]:
+                if self.files >= MAX_FILES or time.monotonic() > self.deadline or self.remaining <= 0:
                     complete = False
-                    self.issue(exc.code if isinstance(exc, ObservationError) else "RECORD_INVALID",
-                               path=path, field=exc.field if isinstance(exc, ObservationError) else None)
-                    if isinstance(exc, ObservationError) and exc.code == "LIMIT_EXCEEDED":
-                        break
+                    self.issue("LIMIT_EXCEEDED")
+                    break
+                values = {"state": state, "id": identity or "*", **(bindings or {})}
+                pattern = re.sub(r"\{([^}]+)\}", lambda m: str(values.get(m[1], "*")), template)
+                for path in self.root.glob(pattern):
+                    try:
+                        raw = self.read(path, self.root)
+                        if selected["representation"] == "yaml":
+                            data = yaml.safe_load(raw)
+                        else:
+                            data, _body = store.parse_markdown_artifact(raw.decode("utf-8"))
+                        linked = store.validate_artifact(selected, data, catalog_path=CATALOG,
+                                                        bindings=bindings, derive_bindings=True)
+                        if identity is not None and data.get("id") != identity:
+                            raise ObservationError("IDENTITY_MISMATCH")
+                        expected = store.canonical_artifact_path(selected, {"workspace_root": self.root},
+                            identity=data["id"], state=state, bindings=linked)
+                        semantic_label = family in {"specification", "outline-specification", "task-plan"}
+                        if path != expected or (not semantic_label and data.get("project", "") not in {"", self.project}):
+                            raise ObservationError("IDENTITY_MISMATCH")
+                        reference = {"type": family, "id": data["id"], "state": state,
+                                     "plan_id": data.get("plan_id"), "phase_id": data.get("phase_id"),
+                                     "path": path.relative_to(self.root).as_posix()}
+                        rows.append({"data": data, "reference": reference,
+                                     "digest": hashlib.sha256(raw).hexdigest()})
+                    except (OSError, ValueError, TypeError, KeyError, SystemExit, yaml.YAMLError) as exc:
+                        complete = False
+                        self.issue(exc.code if isinstance(exc, ObservationError) else "RECORD_INVALID",
+                                   path=path, field=exc.field if isinstance(exc, ObservationError) else None)
+                        if isinstance(exc, ObservationError) and exc.code == "LIMIT_EXCEEDED":
+                            break
         self.cache[key] = rows
         self.cache_complete[key] = complete
         return rows

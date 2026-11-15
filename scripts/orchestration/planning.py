@@ -14,7 +14,7 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 from artifact_store import (
-    ArtifactError, _fail, _scan_candidates, _validated_bindings, canonical_artifact_path, family_policy,
+    ArtifactError, _fail, _scan_candidates, _validated_bindings, artifact_locations, canonical_artifact_path, family_policy,
     load_catalog, read_artifact, read_markdown_artifact, read_yaml_mapping, rebuild_index,
     transition_artifact, write_artifact,
 )
@@ -25,7 +25,7 @@ _core = importlib.util.module_from_spec(_core_spec)
 _core_spec.loader.exec_module(_core)
 _infrastructure, now_date, resolve_workspace_root = _core._infrastructure, _core.now_date, _core.resolve_workspace_root
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 FAMILIES = ("agenda", "sprint")
 STRUCTURAL_FIELDS = {"artifact_type", "schema_version", "id", "workspace_id", "date_created", "last_updated"}
 
@@ -55,20 +55,19 @@ def located(root: Path, family: str, identity: str, *, catalog: Path = CATALOG,
             bindings: Mapping[str, str] | None = None) -> dict[str, Any] | None:
     policy = family_policy(load_catalog(catalog), family)
     anchors = {"workspace_root": root}
-    paths = [(state, canonical_artifact_path(policy, anchors, identity=identity, state=state, bindings=bindings))
-             for state in policy["lifecycle"]["states"]]
-    present = [(state, path) for state, path in paths if path.exists()]
+    present = [(item["state"], item["path"], item["policy"]) for item in artifact_locations(
+        policy, anchors, identity=identity, bindings=bindings) if item["path"].exists()]
     if len(present) > 1:
         _fail("Canonical identity exists in multiple lifecycle locations", code="identity.duplicate")
     if not present:
         return None
-    state, _path = present[0]
+    state, _path, selected = present[0]
     non_locator = {item["name"] for item in policy["relationships"]["bindings"]
                    if item["required"] and item["name"] not in policy["locator"]["variables"]}
     if non_locator - (bindings or {}).keys():
         # A reference supplies its locator namespace. Derive other required
         # relationships only from the canonical record, then revalidate it.
-        data = read_yaml_mapping(_path) if policy["representation"] == "yaml" else read_markdown_artifact(_path)[0]
+        data = read_yaml_mapping(_path) if selected["representation"] == "yaml" else read_markdown_artifact(_path)[0]
         bindings = _validated_bindings(policy, data, bindings, derive_from_data=True)
     return read_artifact(catalog, family, anchors, identity=identity, state=state, bindings=bindings)
 

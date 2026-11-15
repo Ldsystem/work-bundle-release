@@ -49,10 +49,10 @@ from review_identity import source_obligation_records
 
 SOURCE_ID_TOKEN = r"[A-Z][A-Z0-9_-]*-\d+[A-Z]?"
 SOURCE_ID_RE = re.compile(rf"^{SOURCE_ID_TOKEN}$")
-AUTH_ALIAS_RE = re.compile(r"^AUTH-\d{3}$")
+AUTH_ALIAS_RE = re.compile(r"^AUTH-\d+[A-Z]?$")
 EXCELLENCE_PROPOSAL_RE = re.compile(r"^EXC-\d+$")
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-PLAN_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+PLAN_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 SENSITIVE_KEY_RE = re.compile(
     r"(?:^|[_-])(credential_values?|password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)(?:$|[_-])",
     re.IGNORECASE,
@@ -585,14 +585,24 @@ def _verified_specification_authority(source_paths: list[Path]) -> dict[str, str
     accepted: dict[str, str] = {}
     authority_index = 0
     for source_path in source_paths:
-        metadata, _ = _read_structured(source_path)
+        from flow_specs import read_source
+        metadata, _ = read_source(source_path)
         if metadata.get("status") != "verified":
             raise SystemExit(f"Task decision_authority requires a verified specification: {source_path}")
+        from flow_specs import is_flow_spec, authority_records
+        if is_flow_spec(metadata):
+            for identity, constraint in authority_records(metadata).items():
+                if identity in accepted:
+                    raise SystemExit(f"Duplicate accepted source authority: {identity}")
+                accepted[identity] = constraint
+            continue
         for entry in _as_list(metadata.get("source_knowledge")):
             path, constraint = _source_knowledge_entry(entry)
             if path is None and constraint is None:
                 continue
             authority_index += 1
+            if f"AUTH-{authority_index:03d}" in accepted:
+                raise SystemExit(f"Duplicate accepted source authority: AUTH-{authority_index:03d}")
             accepted[f"AUTH-{authority_index:03d}"] = constraint or ""
     return accepted
 
@@ -694,6 +704,7 @@ def _compile_semantic_authority(
     source_ids: list[str],
     records: dict[str, str],
     truth_basis: dict[str, Any],
+    source_kinds: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Index each accepted meaning at its single canonical packet location."""
 
@@ -701,12 +712,13 @@ def _compile_semantic_authority(
     interface_semantics: dict[str, str] = {}
     validation_semantics: dict[str, str] = {}
     for source_id in source_ids:
-        if source_id.startswith("CON-"):
+        kind = (source_kinds or {}).get(source_id)
+        if kind == "constraint" or (kind is None and source_id.startswith("CON-")):
             field = "constraints"
-        elif source_id.startswith(("API-", "IFACE-")):
+        elif kind == "interface" or (kind is None and source_id.startswith(("API-", "IFACE-"))):
             field = "interface_semantics"
             interface_semantics[source_id] = f"{source_id}: {records[source_id]}"
-        elif source_id.startswith("TEST-"):
+        elif kind == "validation" or (kind is None and source_id.startswith("TEST-")):
             field = "validation_semantics"
             validation_semantics[source_id] = f"{source_id}: {records[source_id]}"
         else:
@@ -1582,11 +1594,14 @@ def _task_context(
     source_paths = _resolve_spec_paths(root, task_data, plan_data)
     records = source_obligation_records(task_data, label="Canonical task")
     for source_path in source_paths:
-        source_data, _body = _read_structured(source_path)
+        from flow_specs import read_source, validate_source_links, is_flow_spec
+        source_data, _body = read_source(source_path)
         if source_path.parent.name != "active" or source_data.get("status") != "verified":
             raise SystemExit(
                 f"Task source specification must be canonical, active, and verified: {source_path}"
             )
+        if is_flow_spec(source_data) or "source_node_ids" in task_data:
+            validate_source_links({"data": source_data, "body": _body}, task_data, require_nodes=True)
     return root, task_path, task_data, records, source_paths
 
 
@@ -1618,6 +1633,7 @@ STATIC_TASK_FIELDS = frozenset(
         "owner",
         "depends_on",
         "source_ids",
+        "source_node_ids",
         "source_obligations",
         "truth_basis",
         "source_files",
@@ -2048,11 +2064,22 @@ def _compile_task_brief(
     evidence_applicability = task_evidence_applicability(task)
 
     resolved_goal = task.get("name") or task_id
-    source_by_kind = {
-        "requirements": [f"{sid}: {records[sid]}" for sid in source_ids if not sid.startswith(("CON-", "API-", "IFACE-", "TEST-"))],
-        "constraints": [f"{sid}: {records[sid]}" for sid in source_ids if sid.startswith("CON-")],
-    }
+    from flow_specs import read_source, is_flow_spec, obligation_definitions, selected_context
+    source_kinds, flow_context = {}, []
+    for path in source_paths:
+        source, _ = read_source(path)
+        if is_flow_spec(source):
+            source_kinds.update({item["id"]: item["kind"] for item in obligation_definitions(source)})
+            flow_context.append(selected_context(source, task.get("source_node_ids", [])))
+    def source_kind(identifier):
+        return source_kinds.get(identifier) or ("constraint" if identifier.startswith("CON-") else
+            "interface" if identifier.startswith(("API-", "IFACE-")) else "validation" if identifier.startswith("TEST-") else "requirement")
     truth_basis = _compile_truth_basis(task, records, source_paths)
+    carried_authority = {str(value).split(":", 1)[0] for value in truth_basis["decision_authority"]}
+    source_by_kind = {
+        "requirements": [f"{sid}: {records[sid]}" for sid in source_ids if source_kind(sid) not in {"constraint", "interface", "validation"} and sid not in carried_authority],
+        "constraints": [f"{sid}: {records[sid]}" for sid in source_ids if source_kind(sid) == "constraint"],
+    }
     validation = [
         {
             key: (
@@ -2074,13 +2101,15 @@ def _compile_task_brief(
         review_required = acceptance_review.get("required", False)
         if not isinstance(review_required, bool):
             raise SystemExit(f"Task acceptance_review.required must be boolean: {task_path}")
-    semantic_authority = _compile_semantic_authority(source_ids, records, truth_basis)
+    semantic_authority = _compile_semantic_authority(source_ids, records, truth_basis, source_kinds)
     capability_projection = _compile_capability_projection(executor_profile, rules, skill_names)
     task_brief = {
             "task_id": task_id,
             "plan_id": plan_id,
             "depends_on": [str(value) for value in _as_list(task.get("depends_on"))],
             "source_ids": source_ids,
+            **({"source_node_ids": list(task["source_node_ids"])} if "source_node_ids" in task else {}),
+            **({"source_flow_context": flow_context} if flow_context else {}),
             "goal": resolved_goal,
             "steps": list(_as_list(task.get("steps"))),
             "completion_criteria": list(_as_list(task.get("completion_criteria"))),

@@ -198,9 +198,10 @@ def test_closed_outcome_contract_refuses_before_writes(tmp_path: Path, status: s
                                   {"source_spec_id": "spec-guessed"}, {"project": "another"}])
 def test_semantic_payload_cannot_override_native_structure(tmp_path: Path, extra: dict[str, object]) -> None:
     source = payload(tmp_path / "input.md", **extra)
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as caught:
         invoke(tmp_path, "write-task-plan", "--id", "task-plan-one", "--title", "Invalid",
                "--content-file", str(source))
+    assert caught.value.diagnostic["code"] == "task-plan.structural-override"
     assert not (tmp_path / ".work-bundle/orchestration/plan").exists()
 
 

@@ -36,7 +36,7 @@ SOURCE_TABLE_RE = re.compile(
 )
 CURRENT_PLAN_CATALOG = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 )
 CANONICAL_YAML_CONTROL_FIELDS = frozenset(
     {
@@ -49,10 +49,14 @@ CANONICAL_YAML_CONTROL_FIELDS = frozenset(
 def canonical_yaml_plan_value(value: Mapping[str, object]) -> dict[str, object]:
     """Remove only declared top-level lifecycle/control fields from one YAML member."""
 
+    from flow_specs import is_flow_spec, semantic_specification_value
+    if is_flow_spec(value):
+        value = semantic_specification_value(value)
     return {
         key: child
         for key, child in sorted(value.items())
         if key not in CANONICAL_YAML_CONTROL_FIELDS
+        and not (value.get("artifact_type") == "task" and value.get("schema_version") == 4 and key == "source_node_ids")
         and not key.startswith("accepted_result")
         and not key.startswith("evidence_reference")
     }
@@ -448,22 +452,13 @@ def load_canonical_plan_tree(
 
 
 def _canonical_specification_record(root: Path, specification_id: str) -> dict[str, Any]:
-    anchors = {"workspace_root": root.expanduser().resolve()}
-    catalog = load_catalog(CURRENT_PLAN_CATALOG)
-    records: list[dict[str, Any]] = []
-    for state in ("active", "archived"):
-        path = canonical_artifact_path(
-            family_policy(catalog, "specification"), anchors,
-            identity=specification_id, state=state,
-        )
-        if path.is_file():
-            records.append(read_artifact(
-                CURRENT_PLAN_CATALOG, "specification", anchors,
-                identity=specification_id, state=state,
-            ))
-    if len(records) != 1:
+    from planning import located
+    record = located(root.expanduser().resolve(), "specification", specification_id, catalog=CURRENT_PLAN_CATALOG)
+    if record is None:
         raise SystemExit(f"Authority requires one canonical specification: {specification_id}")
-    return records[0]
+    from flow_specs import validate_specification
+    validate_specification(record["data"])
+    return record
 
 
 def canonical_plan_tree_identity(
@@ -706,6 +701,9 @@ def _task_authority_identities(
         for current_id in closure_task_ids
         for source_id in tasks[current_id].get("source_ids", [])
     }
+    for current_id in closure_task_ids:
+        if tasks[current_id].get("schema_version") == 4:
+            source_ids.update(_source_ids_in(tasks[current_id].get("truth_basis", {}).get("decision_authority")))
     root_value = tree["root"]
     source_ids.update(_global_source_ids(root_value.get("authority")))
     source_ids.update(_global_source_ids(root_value.get("strategy")))
@@ -717,10 +715,8 @@ def _task_authority_identities(
     )
     source_ids.update(allocated_sources)
     validation_ids.update(allocated_validations)
-    specification_sources = _specification_source_records(
-        str(specification_record.get("body") or ""),
-        specification_record["data"].get("source_knowledge"),
-    )
+    from flow_specs import source_records
+    specification_sources = source_records(specification_record["data"], str(specification_record.get("body") or ""))
     missing_sources = sorted(source_ids.difference(specification_sources))
     if missing_sources:
         raise SystemExit(
