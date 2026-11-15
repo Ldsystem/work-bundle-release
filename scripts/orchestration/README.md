@@ -165,7 +165,7 @@ uv run scripts/orch.py read-spec-flow --id spec-example --view implementation --
 uv run scripts/orch.py convert-flow-artifacts --input-file <selected-agent-mapping.yaml> --dry-run
 ```
 
-Readers return one semantic-projection JSON (model list uses JSONL), preserving true boundary endpoints, direction, branches/loops, conditions and on-demand detail. Scope/coverage distinguishes complete, partial, unloaded and unavailable. Spec roots leave task coverage unloaded; selected task-link pages and exact link resolution avoid a broad task scan or linked file body load. Absence is unavailable, not verified empty architecture. CLI authoring/planning needs no GUI/renderer/CodeGraph. A projection grants no content access, source writes or acceptance.
+Readers return one semantic-projection JSON (model list uses JSONL), preserving true boundary endpoints, direction, branches/loops, conditions and on-demand detail. Scope/coverage distinguishes complete, partial, unloaded and unavailable. Spec roots leave task coverage unloaded; selected task-link pages and exact link resolution avoid loading a full task map or linked file bodies. Absence is unavailable, not verified empty architecture. CLI authoring/planning needs no GUI/renderer/CodeGraph. A projection grants no content access, source writes or acceptance.
 
 Conversion applies only explicit agent-authored mappings and exact source basis through `convert-flow-artifacts --dry-run|--apply`; no heading-derived nodes, fleet migration, archive rewrite or reacceptance of pinned records. Keep pinned legacy records supported. Lightweight work remains one compact record with embedded steps and actual outcome, no synthetic spec/model/full tree or per-step gate.
 
@@ -189,3 +189,6 @@ resolve a unique view with `--scope node-view --node-id <node>` and omit `--view
 Task cursors bind specification, admitting indexes, root plans, phases, tasks and
 lightweight plans, including task-only edits. Graph and task generations are
 separate opaque input identities; authored basis revision retains its own meaning.
+Warm freshness streams contributor file metadata under a finite work budget to
+detect external edits. Its cost grows with contributor count; an exhausted budget
+refuses explicitly. It does not load task bodies or a full in-memory inventory.

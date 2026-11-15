@@ -248,6 +248,9 @@ task-link generations also bind task/plan inputs. One opaque `next_cursor` track
 the complete primary-node/deferred-edge page and binds generation, scope and limits.
 Edge-only continuation includes endpoint summaries. Changed tasks/canonical source
 invalidate continuation; silent rebases and mixed-generation pages are forbidden.
+Warm freshness may stream contributor file metadata under a finite work budget
+to detect external edits. This metadata cost grows with contributor count, without
+loading task bodies or a full in-memory inventory; unverified freshness refuses.
 
 `scope.limit` (1–256) targets primary summaries/task entries. Required hard `limits`
 declare `max_nodes` (2–256, including all boundary endpoints), `max_relations`
