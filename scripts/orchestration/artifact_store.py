@@ -18,6 +18,8 @@ import string
 import sys
 import tempfile
 from typing import Any, Mapping
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import jsonschema
 from referencing import Registry, Resource
@@ -28,6 +30,7 @@ _CATALOG_SCHEMA = (
     Path(__file__).resolve().parents[2]
     / "references/assets/orchestration/contract/artifact-family-catalog-v1.schema.json"
 )
+_ASSETS_ROOT = Path(__file__).resolve().parents[2] / "references/assets"
 
 DIAGNOSTIC_LIMIT = 20
 ALTERNATIVE_LIMIT = 3
@@ -316,7 +319,10 @@ def _safe_relative(raw: str, *, label: str, reject_glob: bool = False) -> Path:
 def load_catalog(catalog_path: Path) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
     catalog = read_yaml_mapping(catalog_path)
-    schema = _json_mapping(_CATALOG_SCHEMA)
+    version = catalog.get("schema_version")
+    if type(version) is not int or version not in {1, 2}:
+        _fail(f"Unsupported artifact-family catalog schema version: {version}")
+    schema = _json_mapping(_CATALOG_SCHEMA.with_name(f"artifact-family-catalog-v{version}.schema.json"))
     try:
         jsonschema.Draft202012Validator(schema).validate(catalog)
     except jsonschema.ValidationError as exc:
@@ -327,56 +333,33 @@ def load_catalog(catalog_path: Path) -> dict[str, Any]:
         if name in names:
             _fail(f"Duplicate artifact family: {name}")
         names.add(name)
-        schema_path = _schema_path(catalog_path, policy)
-        artifact_schema = _json_mapping(schema_path)
-        expected = str(policy["schema"]["id"])
-        if artifact_schema.get("$id") != expected:
-            _fail(
-                f"Artifact schema identity mismatch for {name}: "
-                f"expected {expected}, found {artifact_schema.get('$id', '<missing>')}"
-            )
         binding_names = [str(item["name"]) for item in policy["relationships"]["bindings"]]
         binding_fields = [str(item["field"]) for item in policy["relationships"]["bindings"]]
         if len(binding_names) != len(set(binding_names)) or len(binding_fields) != len(set(binding_fields)):
             _fail(f"Incomplete artifact binding policy for {name}: duplicate name or field")
-        locator_template = str(policy["locator"]["template"])
-        _safe_relative(
-            locator_template,
-            label=f"Artifact locator policy for {name}",
-            reject_glob=True,
-        )
-        parsed_template = list(string.Formatter().parse(locator_template))
-        if any(format_spec or conversion for _literal, _field, format_spec, conversion in parsed_template):
-            _fail(f"Incomplete artifact locator policy for {name}: formatting is not supported")
-        placeholders = {
-            field_name
-            for _literal, field_name, _format, _conversion in parsed_template
-            if field_name is not None
-        }
-        locator_variables = set(policy["locator"]["variables"])
-        if placeholders != locator_variables:
-            _fail(f"Incomplete artifact locator policy for {name}: variables do not match template")
-        supported_locator_variables = {"id", "state", *binding_names}
-        unsupported_locator_variables = sorted(locator_variables - supported_locator_variables)
-        if unsupported_locator_variables:
-            _fail(
-                f"Incomplete artifact locator policy for {name}: unsupported variables: "
-                f"{', '.join(unsupported_locator_variables)}"
-            )
+        variants = family_variants(policy)
+        declarations: set[tuple[str, str, str]] = set()
+        namespace = set(policy["locator"]["variables"]) - {"id", "state"}
+        for variant in variants:
+            schema_path = _schema_path(catalog_path, variant)
+            artifact_schema = _json_mapping(schema_path)
+            expected = str(variant["schema"]["id"])
+            if artifact_schema.get("$id") != expected:
+                _fail(f"Artifact schema identity mismatch for {name}: "
+                      f"expected {expected}, found {artifact_schema.get('$id', '<missing>')}")
+            declaration = (str(schema_path), variant["representation"], variant["locator"]["template"])
+            if declaration in declarations:
+                _fail(f"Duplicate artifact read variant for {name}")
+            declarations.add(declaration)
+            if set(variant["locator"]["variables"]) - {"id", "state"} != namespace:
+                _fail(f"Artifact read variant changes identity namespace for {name}")
+            _validate_locator_policy(variant, binding_names)
         states = set(policy["lifecycle"]["states"])
         transitions = policy["lifecycle"]["transitions"]
         if not set(transitions).issubset(states) or any(
             not set(targets).issubset(states) for targets in transitions.values()
         ):
             _fail(f"Incomplete artifact lifecycle policy for {name}: unknown state")
-        if policy["lifecycle"]["authority"] == "location":
-            if "id" not in locator_variables:
-                _fail(f"Incomplete artifact locator policy for {name}: does not distinguish identity")
-            if (len(states) > 1 or any(transitions.values())) and "state" not in locator_variables:
-                _fail(
-                    f"Incomplete artifact locator policy for {name}: "
-                    "does not distinguish lifecycle state"
-                )
         index = policy["index"]
         if index.get("policy") != "none":
             _safe_relative(
@@ -390,6 +373,37 @@ def load_catalog(catalog_path: Path) -> dict[str, Any]:
             ):
                 _fail(f"Incomplete artifact index policy for {name}")
     return catalog
+
+
+def family_variants(policy: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Expand declared representations while retaining one family authority."""
+    inherited = {key: value for key, value in policy.items() if key != "read_variants"}
+    return [inherited, *({**inherited, **variant} for variant in policy.get("read_variants", []))]
+
+
+def _validate_locator_policy(policy: Mapping[str, Any], binding_names: list[str]) -> None:
+    name = policy["name"]
+    locator_template = str(policy["locator"]["template"])
+    _safe_relative(locator_template, label=f"Artifact locator policy for {name}", reject_glob=True)
+    parsed_template = list(string.Formatter().parse(locator_template))
+    if any(format_spec or conversion for _literal, _field, format_spec, conversion in parsed_template):
+        _fail(f"Incomplete artifact locator policy for {name}: formatting is not supported")
+    placeholders = {
+        field_name for _literal, field_name, _format, _conversion in parsed_template
+        if field_name is not None
+    }
+    locator_variables = set(policy["locator"]["variables"])
+    if placeholders != locator_variables:
+        _fail(f"Incomplete artifact locator policy for {name}: variables do not match template")
+    unsupported = sorted(locator_variables - {"id", "state", *binding_names})
+    if unsupported:
+        _fail(f"Incomplete artifact locator policy for {name}: unsupported variables: {', '.join(unsupported)}")
+    states = set(policy["lifecycle"]["states"])
+    if policy["lifecycle"]["authority"] in {"location", "current"}:
+        if "id" not in locator_variables:
+            _fail(f"Incomplete artifact locator policy for {name}: does not distinguish identity")
+        if (len(states) > 1 or any(policy["lifecycle"]["transitions"].values())) and "state" not in locator_variables:
+            _fail(f"Incomplete artifact locator policy for {name}: does not distinguish lifecycle state")
 
 
 def family_policy(catalog: Mapping[str, Any], family: str) -> dict[str, Any]:
@@ -437,29 +451,8 @@ def validate_artifact(
     bindings: Mapping[str, str] | None = None,
     derive_bindings: bool = False,
 ) -> dict[str, str]:
-    identity_field = str(policy["identity"]["field"])
-    identity = data.get(identity_field)
-    if not isinstance(identity, str) or re.fullmatch(str(policy["identity"]["pattern"]), identity) is None:
-        diagnostic = {"code": "identity.invalid", "family": policy["name"],
-                      "schema": policy["schema"]["id"], "instance_path": _pointer([identity_field]),
-                      "keyword": "pattern", "expected": policy["identity"]["pattern"],
-                      "actual_type": _instance_type(identity)}
-        raise ArtifactError(f"Invalid artifact identity for {identity_field}: expected {diagnostic['expected']}", [diagnostic])
-    schema_path = _schema_path(catalog_path.resolve(), policy)
-    schema = _json_mapping(schema_path)
-    checker = jsonschema.FormatChecker() if policy["name"] in {"outline-specification", "agenda", "sprint"} else None
-    resources: dict[str, Resource] = {}
-    def retrieve(uri: str) -> Resource:
-        # Schema references are toolkit-local contracts, never network reads.
-        if not re.fullmatch(r"[a-z0-9-]+\.schema\.json", uri):
-            _fail("Artifact schema reference must name a local contract", code="schema.reference")
-        if uri not in resources:
-            path = _schema_path(catalog_path, {"schema": {"path": uri}})
-            resources[uri] = Resource.from_contents(_json_mapping(path))
-        return resources[uri]
-    _raise_schema(policy, jsonschema.Draft202012Validator(
-        schema, format_checker=checker, registry=Registry(retrieve=retrieve),
-    ).iter_errors(dict(data)))
+    policy = select_artifact_policy(policy, data, catalog_path=catalog_path)
+    _raise_schema(policy, _artifact_validator(catalog_path, policy).iter_errors(dict(data)))
     if policy["name"] == "outline-specification":
         with _outline_owner() as owner:
             owner._structure(data)
@@ -468,6 +461,63 @@ def validate_artifact(
     return _validated_bindings(
         policy, data, bindings, derive_from_data=derive_bindings
     )
+
+
+def _artifact_validator(catalog_path: Path, policy: Mapping[str, Any]) -> jsonschema.Draft202012Validator:
+    schema_path = _schema_path(catalog_path.resolve(), policy)
+    resource = Resource.from_contents(_json_mapping(schema_path))
+
+    def retrieve(uri: str) -> Resource:
+        # Resolve from the actual schema file, bounded to maintained toolkit assets.
+        parsed = urlsplit(uri)
+        if parsed.scheme != "file" or parsed.netloc or parsed.query:
+            _fail("Artifact schema reference must name a toolkit-local contract", code="schema.reference")
+        path = Path(url2pathname(parsed.path)).resolve()
+        if (not path.is_relative_to(_ASSETS_ROOT.resolve())
+                or re.fullmatch(r"[a-z0-9-]+\.schema\.json", path.name) is None):
+            _fail("Artifact schema reference escapes toolkit assets", code="schema.reference")
+        return Resource.from_contents(_json_mapping(path))
+
+    uri = schema_path.as_uri()
+    registry = Registry(retrieve=retrieve).with_resource(uri, resource)
+    checker = jsonschema.FormatChecker() if policy["name"] in {"outline-specification", "agenda", "sprint"} else None
+    return jsonschema.Draft202012Validator(
+        {"$schema": "https://json-schema.org/draft/2020-12/schema", "$ref": uri},
+        format_checker=checker, registry=registry,
+    )
+
+
+def select_artifact_policy(
+    policy: Mapping[str, Any], data: Mapping[str, Any], *, catalog_path: Path,
+) -> dict[str, Any]:
+    """Select one declared schema from the payload, never its requested filename."""
+    identity_field = str(policy["identity"]["field"])
+    identity = data.get(identity_field)
+    if not isinstance(identity, str) or re.fullmatch(str(policy["identity"]["pattern"]), identity) is None:
+        diagnostic = {"code": "identity.invalid", "family": policy["name"],
+                      "schema": policy["schema"]["id"], "instance_path": _pointer([identity_field]),
+                      "keyword": "pattern", "expected": policy["identity"]["pattern"],
+                      "actual_type": _instance_type(identity)}
+        raise ArtifactError(f"Invalid artifact identity for {identity_field}: expected {diagnostic['expected']}", [diagnostic])
+    variants = family_variants(policy)
+    if len(variants) == 1:
+        return variants[0]
+    matches, failures = [], []
+    for variant in variants:
+        errors = list(_artifact_validator(catalog_path, variant).iter_errors(dict(data)))
+        if not errors:
+            matches.append(variant)
+        else:
+            failures.append(_validation_diagnostics(variant, errors))
+    if len(matches) > 1:
+        _fail(f"Ambiguous artifact schema/representation for {policy['name']}", code="schema.ambiguous")
+    if matches:
+        return matches[0]
+    # Retain the existing actionable leaf diagnostics, including the actual schema.
+    failures.sort(key=lambda item: (-len(item["instance_path"].split("/")), item["alternative_count"]))
+    diagnostic = failures[0]
+    raise ArtifactError(f"Artifact does not match a supported schema for {policy['name']}: "
+                        f"{diagnostic['instance_path'] or '/'}: {diagnostic['keyword']}", [diagnostic])
 
 
 def canonical_artifact_path(
@@ -504,6 +554,33 @@ def canonical_artifact_path(
     if target != nominal:
         _fail(f"Artifact locator uses a symlink: {rendered}", code="location.noncanonical")
     return target
+
+
+def artifact_locations(
+    policy: Mapping[str, Any], anchors: Mapping[str, Path], *, identity: str,
+    bindings: Mapping[str, str] | None = None, states: Any = None,
+) -> list[dict[str, Any]]:
+    """Exact declared locations, with the representation that owns each one."""
+    return _group_locations([
+        {"policy": variant, "state": str(state), "path": canonical_artifact_path(
+            variant, anchors, identity=identity, state=str(state), bindings=bindings)}
+        for variant in family_variants(policy)
+        for state in (policy["lifecycle"]["states"] if states is None else states)
+    ])
+
+
+def _group_locations(locations: Any) -> list[dict[str, Any]]:
+    """Several schema versions may describe one physical record location."""
+    grouped: dict[tuple[Path, str], dict[str, Any]] = {}
+    for location in locations:
+        key = (location["path"], location["state"])
+        if key not in grouped:
+            grouped[key] = location
+        else:
+            policy = grouped[key]["policy"]
+            variant = {field: location["policy"][field] for field in ("schema", "representation", "locator")}
+            grouped[key]["policy"] = {**policy, "read_variants": [*policy.get("read_variants", []), variant]}
+    return list(grouped.values())
 
 
 def serialize_artifact(
@@ -557,19 +634,40 @@ def _read_stored(
     *,
     bindings: Mapping[str, str] | None,
     derive_bindings: bool = False,
-) -> tuple[dict[str, Any], str, dict[str, str]]:
-    if policy["representation"] == "yaml":
-        data, body = read_yaml_mapping(path), ""
-    else:
-        data, body = read_markdown_artifact(path)
-    validated = validate_artifact(
-        policy,
-        data,
-        catalog_path=catalog_path,
-        bindings=bindings,
-        derive_bindings=derive_bindings,
-    )
-    return data, body, validated
+) -> tuple[dict[str, Any], str, dict[str, str], dict[str, Any]]:
+    observed = _stored_candidates(catalog_path, policy, path, bindings=bindings, derive_bindings=derive_bindings)
+    return _one_stored_candidate(observed, path)
+
+
+def _stored_candidates(
+    catalog_path: Path, policy: Mapping[str, Any], path: Path, *,
+    bindings: Mapping[str, str] | None, derive_bindings: bool = False,
+) -> dict[str, Any]:
+    text = _read_text(path)
+    observed: dict[str, Any] = {"data": None, "matches": [], "errors": []}
+    parsed: dict[str, tuple[dict[str, Any], str]] = {}
+    for variant in family_variants(policy):
+        try:
+            representation = variant["representation"]
+            if representation not in parsed:
+                parsed[representation] = ((parse_yaml_mapping(text, source=str(path)), "")
+                                         if representation == "yaml" else parse_markdown_artifact(text, source=str(path)))
+            data, body = parsed[representation]
+            observed["data"] = data
+            validated = validate_artifact(variant, data, catalog_path=catalog_path, bindings=bindings,
+                                          derive_bindings=derive_bindings)
+            observed["matches"].append((data, body, validated, variant))
+        except (OSError, SystemExit) as exc:
+            observed["errors"].append(exc)
+    return observed
+
+
+def _one_stored_candidate(observed: Mapping[str, Any], path: Path) -> tuple[dict, str, dict, dict]:
+    if len(observed["matches"]) > 1:
+        _fail(f"Ambiguous artifact schema/representation at {path}", code="schema.ambiguous")
+    if not observed["matches"]:
+        raise observed["errors"][0]
+    return observed["matches"][0]
 
 
 def read_artifact(
@@ -583,12 +681,20 @@ def read_artifact(
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
     policy = family_policy(load_catalog(catalog_path), family)
-    path = canonical_artifact_path(
-        policy, anchors, identity=identity, state=state, bindings=bindings
-    )
-    if not path.is_file():
+    locations = artifact_locations(policy, anchors, identity=identity, bindings=bindings)
+    occupied = [item for item in locations if item["path"].exists()]
+    if len(occupied) > 1:
+        raise ArtifactError(f"Ambiguous artifact identity: {identity}", [
+            {"code": "identity.duplicate", "path": str(item["path"]), "family": family,
+             "schema": item["policy"]["schema"]["id"], "state": item["state"]}
+            for item in occupied
+        ])
+    matches = [item for item in occupied if item["state"] == state and item["path"].is_file()]
+    if not matches:
+        path = canonical_artifact_path(policy, anchors, identity=identity, state=state, bindings=bindings)
         _fail(f"Artifact not found at canonical location: {path}")
-    data, body, validated = _read_stored(catalog_path, policy, path, bindings=bindings)
+    policy, path = matches[0]["policy"], matches[0]["path"]
+    data, body, validated, policy = _read_stored(catalog_path, policy, path, bindings=bindings)
     if family in {"agenda", "sprint"}:
         _planning_owner().validate_workspace(Path(anchors["workspace_root"]), data)
     if str(data[policy["identity"]["field"]]) != identity:
@@ -610,6 +716,7 @@ def _result(
         "identity": data[policy["identity"]["field"]],
         "path": str(path),
         "schema": policy["schema"]["id"],
+        "representation": policy["representation"],
         "state": state,
         "digest": digest if digest is not None else hashlib.sha256(path.read_bytes()).hexdigest(),
         "validated_bindings": dict(bindings),
@@ -631,7 +738,8 @@ def write_artifact(
     expected_digest: str | None = None,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
-    policy = family_policy(load_catalog(catalog_path), family)
+    family_definition = family_policy(load_catalog(catalog_path), family)
+    policy = select_artifact_policy(family_definition, data, catalog_path=catalog_path)
     validated = validate_artifact(policy, data, catalog_path=catalog_path, bindings=bindings)
     identity = str(data[policy["identity"]["field"]])
     path = canonical_artifact_path(policy, anchors, identity=identity, state=state, bindings=validated)
@@ -641,7 +749,7 @@ def write_artifact(
     staged_data = (parse_yaml_mapping(staged) if policy["representation"] == "yaml"
                    else parse_markdown_artifact(staged)[0])
     validate_artifact(policy, staged_data, catalog_path=catalog_path, bindings=validated)
-    _check_target_conflicts(catalog_path, policy, anchors, path, identity, validated)
+    _check_target_conflicts(catalog_path, family_definition, anchors, path, identity, validated)
     from artifact_presentation import validate_write as validate_presentation_write
     validate_presentation_write(catalog_path, policy, anchors, data, state, validated, path)
     if family == "outline-specification":
@@ -702,16 +810,27 @@ def transition_artifact(
     expected_digest: str | None = None,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
-    policy = family_policy(load_catalog(catalog_path), family)
-    source = canonical_artifact_path(policy, anchors, identity=identity, state=current_state, bindings=bindings)
-    if not source.is_file():
-        _fail(f"Artifact source not found: {source}")
-    data, _body, validated = _read_stored(catalog_path, policy, source, bindings=bindings)
+    family_definition = family_policy(load_catalog(catalog_path), family)
+    locations = artifact_locations(family_definition, anchors, identity=identity, bindings=bindings,
+                                   states=[current_state])
+    occupied = [item for item in locations if item["path"].exists()]
+    if len(occupied) > 1:
+        _fail(f"Ambiguous artifact source identity: {identity}", code="identity.duplicate")
+    if not occupied or not occupied[0]["path"].is_file():
+        _fail(f"Artifact source not found: {identity}")
+    policy, source = occupied[0]["policy"], occupied[0]["path"]
+    data, _body, validated, policy = _read_stored(catalog_path, policy, source, bindings=bindings)
     canonical_source = canonical_artifact_path(
         policy, anchors, identity=str(data[policy["identity"]["field"]]), state=current_state, bindings=validated
     )
     if canonical_source != source:
         _fail(f"Artifact source is in the wrong canonical location: {source}")
+    if target_state != current_state:
+        for location in artifact_locations(family_definition, anchors, identity=identity, bindings=validated,
+                                           states=[target_state]):
+            if location["path"].exists():
+                _fail(f"Artifact lifecycle destination collision: {location['path']}", code="target.identity-conflict")
+    _check_target_conflicts(catalog_path, family_definition, anchors, source, identity, validated)
     if target_state == current_state:
         return _result(policy, source, data, validated, state=current_state, index_effect="none", partial_effect=False)
     allowed = policy["lifecycle"]["transitions"].get(current_state, [])
@@ -727,7 +846,7 @@ def transition_artifact(
         _fail(f"Artifact lifecycle destination collision: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
     os.replace(source, target)
-    moved, _moved_body, moved_bindings = _read_stored(catalog_path, policy, target, bindings=validated)
+    moved, _moved_body, moved_bindings, policy = _read_stored(catalog_path, policy, target, bindings=validated)
     return _result(policy, target, moved, moved_bindings, state=target_state, index_effect="not-rebuilt", partial_effect=False)
 
 
@@ -787,38 +906,46 @@ def _scan_candidates(
     """Declared catalog discovery only; raw identity remains a fact even if schema fails."""
     anchor = Path(anchors[str(policy["anchor"])]).resolve()
     observations: list[dict[str, Any]] = []
-    identities: set[tuple[Any, ...]] = set()
-    for state in states:
-        for candidate in sorted(anchor.glob(_candidate_pattern(policy, str(state)))):
-            observation: dict[str, Any] = {"path": candidate, "state": str(state), "data": None}
-            observations.append(observation)
-            try:
-                if candidate.resolve() != candidate.absolute():
-                    _fail("Artifact discovery candidate uses a symlink", code="location.noncanonical")
-                if policy["representation"] == "yaml":
-                    data = read_yaml_mapping(candidate)
-                else:
-                    data, _body = read_markdown_artifact(candidate)
-                observation["data"] = data
-                if replacement is not None and candidate == replacement:
-                    continue
-                bindings = validate_artifact(policy, data, catalog_path=catalog_path, derive_bindings=True)
-                if policy["name"] in {"agenda", "sprint"}:
-                    _planning_owner().validate_workspace(Path(anchors["workspace_root"]), data)
-                identity = str(data[policy["identity"]["field"]])
-                expected = canonical_artifact_path(policy, anchors, identity=identity,
-                                                   state=str(state), bindings=bindings)
-                if candidate.resolve() != expected:
-                    _fail(f"wrong canonical placement: expected {expected}", code="location.noncanonical")
-                scoped_identity = _scoped_identity(policy, identity, bindings)
-                if scoped_identity in identities:
-                    _fail(f"duplicate identity: {identity}", code="identity.duplicate")
-                identities.add(scoped_identity)
-                observation["bindings"] = bindings
-            except (OSError, SystemExit) as exc:
-                diagnostic = dict(getattr(exc, "diagnostic", None) or {"code": "read.io"})
-                diagnostic.update(path=str(candidate), family=policy["name"], schema=policy["schema"]["id"])
-                observation["diagnostic"] = diagnostic
+    identities: dict[tuple[Any, ...], dict[str, Any]] = {}
+    locations = _group_locations(
+        {"policy": variant, "state": str(state), "path": candidate}
+        for variant in family_variants(policy) for state in states
+        for candidate in sorted(anchor.glob(_candidate_pattern(variant, str(state))))
+    )
+    for location in locations:
+        variant, state, candidate = location["policy"], location["state"], location["path"]
+        observation: dict[str, Any] = {"path": candidate, "state": state, "data": None,
+                                       "schema": variant["schema"]["id"],
+                                       "representation": variant["representation"]}
+        observations.append(observation)
+        try:
+            if candidate.resolve() != candidate.absolute():
+                _fail("Artifact discovery candidate uses a symlink", code="location.noncanonical")
+            observed = _stored_candidates(catalog_path, variant, candidate, bindings=None, derive_bindings=True)
+            observation["data"] = observed["data"]
+            if replacement is not None and candidate == replacement:
+                continue
+            data, _body, bindings, variant = _one_stored_candidate(observed, candidate)
+            observation.update(data=data, schema=variant["schema"]["id"], representation=variant["representation"])
+            if policy["name"] in {"agenda", "sprint"}:
+                _planning_owner().validate_workspace(Path(anchors["workspace_root"]), data)
+            identity = str(data[policy["identity"]["field"]])
+            expected = canonical_artifact_path(variant, anchors, identity=identity,
+                                               state=str(state), bindings=bindings)
+            if candidate.resolve() != expected:
+                _fail(f"wrong canonical placement: expected {expected}", code="location.noncanonical")
+            scoped_identity = _scoped_identity(variant, identity, bindings)
+            if scoped_identity in identities:
+                prior = identities[scoped_identity]
+                prior["diagnostic"] = {"code": "identity.duplicate", "path": str(prior["path"]),
+                                       "family": policy["name"], "schema": prior["schema"]}
+                _fail(f"duplicate identity: {identity}", code="identity.duplicate")
+            identities[scoped_identity] = observation
+            observation["bindings"] = bindings
+        except (OSError, SystemExit) as exc:
+            diagnostic = dict(getattr(exc, "diagnostic", None) or {"code": "read.io"})
+            diagnostic.update(path=str(candidate), family=policy["name"], schema=variant["schema"]["id"])
+            observation["diagnostic"] = diagnostic
     return observations
 
 
@@ -830,13 +957,12 @@ def _check_target_conflicts(
     occupied_states: set[Path] = set()
     target_identity = _scoped_identity(policy, identity, bindings)
     # These are exact catalog-owned locations, not identities inferred from discovery names.
-    for state in policy["lifecycle"]["states"]:
-        candidate = canonical_artifact_path(policy, anchors, identity=identity,
-                                            state=str(state), bindings=bindings)
+    for location in artifact_locations(policy, anchors, identity=identity, bindings=bindings):
+        candidate, state = location["path"], location["state"]
         if candidate != target and candidate.exists():
             occupied_states.add(candidate)
             conflicts.append({"code": "target.identity-conflict", "path": str(candidate),
-                              "family": policy["name"], "schema": policy["schema"]["id"],
+                              "family": policy["name"], "schema": location["policy"]["schema"]["id"],
                               "state": str(state)})
     for observation in _scan_candidates(catalog_path, policy, anchors,
                                         policy["lifecycle"]["states"], replacement=target):
@@ -863,7 +989,7 @@ def _check_target_conflicts(
                         break
         if code:
             conflicts.append({"code": code, "path": str(candidate), "family": policy["name"],
-                              "schema": policy["schema"]["id"], "state": observation["state"]})
+                              "schema": observation["schema"], "state": observation["state"]})
     if conflicts:
         raise ArtifactError("Artifact target conflict: " + "; ".join(
             f"{item['code']} at {_safe_text(item['path'], 400)}" for item in conflicts[:DIAGNOSTIC_LIMIT]), conflicts)

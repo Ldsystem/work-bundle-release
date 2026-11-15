@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from artifact_store import (
-    canonical_artifact_path,
+    artifact_locations,
     family_policy,
     load_catalog,
     read_artifact,
@@ -12,7 +12,7 @@ from artifact_store import (
     read_yaml_mapping,
 )
 
-SPEC_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+SPEC_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 
 def _read_structured(path: Path) -> tuple[dict[str, Any], str]:
     raw = path.read_text(encoding="utf-8")
@@ -53,14 +53,10 @@ def _resolve_spec_paths(root: Path, task_data: dict[str, Any], plan_data: dict[s
         raw = str(reference)
         if "/" in raw or raw.endswith(".md"):
             raise SystemExit("Source specification paths are unsupported; use source_spec_id")
-        matches = [
-            (state, canonical_artifact_path(policy, anchors, identity=raw, state=state))
-            for state in ("active", "archived")
-        ]
-        matches = [(state, path) for state, path in matches if path.is_file()]
-        if len(matches) != 1:
+        matches = [item for item in artifact_locations(policy, anchors, identity=raw)
+                   if item["path"].is_file()]
+        if not matches:
             raise SystemExit(f"Source specification not found at canonical location for {raw}")
-        state, path = matches[0]
-        read_artifact(SPEC_CATALOG, "specification", anchors, identity=raw, state=state)
-        result.append(path)
+        record = read_artifact(SPEC_CATALOG, "specification", anchors, identity=raw, state=matches[0]["state"])
+        result.append(Path(record["path"]))
     return result
