@@ -1,11 +1,10 @@
 # Semantic flows v1
 
 These contracts define agent-authored meaning and native structural mechanics. The
-candidate catalog is `artifact-family-catalog-v15.yaml` (catalog schema 2). Active
-consumer pointers stay on catalog 14 until compatible readers are implemented.
-Released schemas and historical records remain byte-preserved. This document
-freezes the interface for those consumers; it does not claim commands already
-exist.
+current catalog is `artifact-family-catalog-v15.yaml` (catalog schema 2), with
+compatible native writers/readers and the public commands below. Released schemas
+and historical records remain byte-preserved. This is the supported native
+contract; GUI rendering/composition is owned separately.
 
 | Family | Selected schema | Serialized version | Canonical record |
 | --- | --- | --- | --- |
@@ -17,7 +16,7 @@ exist.
 `semantic-flow-v1.schema.json` owns the reusable node, relation, context, I/O,
 observation and gap definitions. `semantic-projection-v1.schema.json` owns the
 scoped JSON response. Specification 3 and task-plan 3 select the new serialized
-form, rather than accepting Markdown body data as a parallel authority. Catalog
+form, with explicit supported Markdown input retained through the same writers for compatibility, without a legacy flag or parallel authority. Catalog
 15 declares each historical Markdown reader in `read_variants`; variants inherit
 the family's anchor, identity, relationships, lifecycle and index policy and only
 override schema, representation and locator. Scan all supported variants before
@@ -28,7 +27,7 @@ part of reading. Outlines retain their existing contract and stage association.
 
 ## Identities and graph mechanics
 
-A semantic model is a workspace-anchored slice of current authored architecture,
+An optional, independently browsable semantic model is a workspace-anchored slice of current authored architecture,
 with ordinary Git history. Its catalog `current` state is a storage observation:
 there is one location, no status field, transition, acceptance or review machine.
 The index is `.work-bundle/semantic/index.jsonl`. Model ID and entity IDs remain
@@ -169,7 +168,7 @@ with `--workspace-root <workspace>` (and ordinary configuration options).
 | Operation | Arguments | Result |
 | --- | --- | --- |
 | `write-semantic-model` | `--content-file <semantic-yaml> [--id <model-id>]` | Existing artifact-store write/index effects separately |
-| `list-semantic-models` | No orchestration binding | Validated model index rows and ordinary diagnostics |
+| `list-semantic-models` | No orchestration binding | Validated JSONL model rows; discovery diagnostics use stderr and nonzero exit |
 | `read-semantic-model` | `--id <model-id> --scope roots\|children\|neighbors\|detail\|subtree [--node-id <id>] [--depth <n>] [--limit <n>] [--cursor <cursor>]` | semantic-projection-v1, `view: model` |
 | `read-spec-flow` | `--id <spec-id> --view business\|implementation --scope roots\|children\|neighbors\|detail\|subtree [--node-id <id>] [--depth <n>] [--limit <n>] [--cursor <cursor>]` | semantic-projection-v1, exact spec/view binding |
 
@@ -178,7 +177,9 @@ and context. Writers own artifact type/version, ID, workspace anchor, canonical
 location, validation, atomic persistence and index maintenance. Existing public
 spec/task-plan/task writers consume the corresponding semantic payloads; there
 is no parallel authoring path. Supplied structural overrides refuse through the
-existing writer contract. New authoring waits for compatible consumers.
+existing writer contract. New ordinary authoring uses `scaffold --family specification-v3`, `task-plan-v3` and `task-v5` with the existing `write-spec`, `write-task-plan` and `write-task` commands. Explicit supported Markdown input and old scaffolds remain compatibility inputs; no implicit conversion occurs.
+
+Specification root reads include one task map from selected-spec indexes and exact loaded plan/phase/task/light inputs. In-process reuse checks those loaded inputs; node reads omit the map and report tasks unloaded so clients can retain their matching root context. Missing/invalid inputs or unsupported legacy step mappings report unavailable/partial, never complete zero. Listing models is observational and does not rebuild the index; valid exact model reads remain independent of unrelated bad records.
 
 `roots` returns only nodes without a parent in the selected view. `children`
 returns immediate children of the selected node. `neighbors` returns immediate
@@ -222,12 +223,11 @@ return the same unavailable basis with the requested source ID. A legacy spec
 without declared flows reports unavailable instead of inventing nodes from
 headings. Core authoring and planning work without GUI, a renderer or CodeGraph.
 
-The example's `model_children` response is the frozen result of
+The example's `model_children` response illustrates the node/relation content of
 `read-semantic-model --id model-ordering --scope children --node-id entity-intake`.
 Its cross-boundary dispatch endpoint remains visible. `business_detail` is a
 representative `read-spec-flow --id spec-ordering --view business --scope detail
---node-id behavior-check-retry` response with unloaded observations and partial
-task coverage. It contains the applicable global authority once. The model,
+--node-id behavior-check-retry` response illustrating one bounded shape. Current native detail reads include relevant declared observations/gaps, report task coverage unloaded and omit the task map; roots supply the map for client reuse. It contains the applicable global authority once. The model,
 specification, linked light plan and native-invalid cases in the same YAML file
 are independent test fixtures, not canonical orchestration records. Equivalent
 bounded Markdown/YAML examples must be compared by consumers for token cost;

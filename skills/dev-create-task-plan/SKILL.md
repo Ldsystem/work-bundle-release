@@ -9,62 +9,39 @@ Use an accepted task packet when it already supplies sufficient scope and valida
 
 Establish the five-field Truth Basis below after repository preflight. For a new plan without already-qualified stage context, run one bounded `ks-what-is-helpful` query; carry reconciled authority or evidence-backed `none relevant`. An outline-selected lightweight stage consumes its qualified ordinary specification's carried context instead of repeating that retrieval. A material conflict stops the affected work. New as-is observations may extend evidence but cannot silently change purpose, authority, or expected delta.
 
-Create one retained `task-plan-v1` through `scaffold --family task-plan-v1` and `write-task-plan --title <title> --content-file <semantic-input> [--source-spec-id <exact-spec-id>]`. The native writer supplies identity/metadata and `.work-bundle/orchestration/plan/active/<id>.task-plan.md`; preserve that returned ID for active repairs through the same writer. A known specification is linked explicitly and stays scope authority; genuinely unbound work uses no guessed specification and stays within the authorized request and declared scope. The scaffold supplies editable body guidance and outcome input, never a canonical file to copy into place. Do not import full executor results, task-state or review-package machinery. Choose one Method from `tdd`, `systematic-debugging`, `direct`, or `loop-coding` for the actual change. TDD applies only with a useful regression oracle; when selected, ground, verify intended RED, implement/verify GREEN, then refactor and recheck affected behavior.
+Create one retained semantic YAML `task-plan-v3` (serialized 2) through `scaffold --family task-plan-v3` and `write-task-plan --title <title> --content-file <semantic-input> [--source-spec-id <exact-spec-id>]`. The native writer supplies identity/metadata and `.work-bundle/orchestration/plan/active/<id>.task-plan.yaml`; preserve that returned ID for active repairs through the same writer. A known specification is linked explicitly and stays scope authority; genuinely unbound work uses no guessed specification and stays within the authorized request and declared scope. The scaffold supplies editable semantic input, never a canonical file to copy into place. Explicit supported Markdown input remains compatibility through this same writer and family/ID namespace, without a legacy flag, forced migration or duplicate authority. Read `references/assets/orchestration/contract/task-plan-v1.md` and `semantic-flow-v1.md` for exact fields. Do not import full executor results, task-state or review-package machinery. Choose one Method from `tdd`, `systematic-debugging`, `direct`, or `loop-coding` for the actual change. TDD applies only with a useful regression oracle; when selected, ground, verify intended RED, implement/verify GREEN, then refactor and recheck affected behavior.
 
 Use the same native worktree/navigation procedure described in `skills/orch-execute-plan/SKILL.md` when isolation is chosen. Collect/prepare a supported authorized source baseline once, carry its root/basis/query context, and inspect complete current bound-worktree/Git deltas. A local index is controller-selected, not required by this lightweight form; use existing provenance/status/terminal/owned-cleanup mechanics.
 
 ## Plan
 
-```markdown
-# Lightweight Execution Plan
-
-## Goal
-[Bounded outcome.]
-
-## Truth Basis
-- Purpose: [why]
-- As-is evidence: [current observations]
-- Decision authority: [accepted authority or none relevant]
-- Expected delta: [observable change]
-- Conflict status: clear | escalate
-
-## Method
-[tdd | systematic-debugging | direct | loop-coding]
-
-## Capability
-[Required tools and permissions.]
-
-## Files
-- Read: [initial anchors]
-- Modify: [exact authorized paths]
-- Test: [essential checks]
-
-## Interfaces
-- Consumes: [accepted inputs]
-- Produces: [outputs]
-
-## Steps
-1. Establish the relevant baseline.
-2. Make the scoped owning change.
-3. Run essential checks; name optional checks and when they would be needed.
-4. Stop or route the actual failure; state completion conditions.
-5. On user-authorized finalization, commit accepted scoped source/control-plane work, integrate committed scope into the declared nonprotected working branch, use existing archive/settlement and binding-release owners, then clean the eligible exact owned checkout and integrated branch. Reuse existing identities and report retained limitations; explicit no-commit instructions and repository restrictions still apply. Use the native procedure in `orch-execute-plan` without adding full artifacts.
-
-## Completion evidence
-[Claim, actual observation/command/result, baseline comparison, limits.]
-
-## Knowledge disposition
-- Action: none | update | supersede | reclassify
-- Reason: [validated conclusion; approved follow-up or no write]
+```yaml
+goal: <bounded outcome>
+truth_basis:
+  purpose: <why>
+  as_is_evidence: [<current facts>]
+  decision_authority: [<carried authority or none relevant>]
+  expected_delta: [<observable change>]
+  conflict_status: clear
+methodology: {method: direct, capabilities: [<needed capability>]}
+scope: {read: [<anchors>], write: [<exact authorized paths>], effects: [<authorized effects>]}
+steps:
+  - {id: step-owning-change, summary: <concrete bounded action>}
+essential_checks: [<capable observation>]
+stopping_conditions: [<completion or actual failure boundary>]
+knowledge_disposition: {disposition: not-needed, rationale: <reason>}
+outcome: null
 ```
+
+Use optional interfaces, diagnostics, context and product links only when meaningful. Under an exact `source_spec_id`, embedded steps may carry `source_node_ids` and applicable `source_ids`; they consume the spec views without copies. Unbound work carries neither and needs no synthetic specification or model. Steps have stable local IDs, not task artifacts, per-step timestamps, status or acceptance gates.
 
 ## Scope and completion
 
 For a selected v2 lightweight stage, a distinct agent advises on the complete current product and the controller assesses acceptance. Material repair receives appropriate affected-closure reassessment; add no separate plan review or final auditor. Use `settle-lightweight-stage` with compact outcome, delivery, actual observations and owned knowledge disposition in the outline row. Retain the canonical plan and its actual observations; its outcome is not another stage acceptance prerequisite. Do not create full result/review artifacts, plan-digest receipts or historical backfill for old inline settlements. The v2 outline contract owns its shape; standalone lightweight completion remains unchanged.
 
-Record actual changes, capable observations and limitations in the same body and compact outcome through `write-task-plan --id <id> --status completed|stopped|superseded --content-file <input>`. The outcome contains summary, validation_outcomes, controller_assessment and knowledge_disposition; include advice only when actually obtained. Failed/blocked/not-run observations are truthful evidence, not a reason to fabricate success or a reviewer. The controller supplies disposition; field presence proves no product verdict. Record dates are metadata, not invented execution/acceptance times.
+Record actual changes, capable observations and limitations in the same record and compact outcome through `write-task-plan --id <id> --status completed|stopped|superseded --content-file <input>`. The outcome contains summary, validation_outcomes, controller_assessment and knowledge_disposition; include advice only when actually obtained. Failed/blocked/not-run observations are truthful evidence, not a reason to fabricate success or a reviewer. The controller supplies disposition; field presence proves no product verdict. Record dates are metadata, not invented execution/acceptance times.
 
-Read/test paths are evidence anchors; `Files.Modify` is the write envelope. Amend this same canonical plan through its writer with exact additional paths and evidence **before writing them** when purpose, authority, outcome, owner, and validation boundary remain unchanged. File count or earlier authorized edits do not themselves require full orchestration. Material scope/authority changes do; never expand silently.
+Read/test paths are evidence anchors; `scope.write` is the write envelope. Amend this same canonical plan through its writer with exact additional paths and evidence **before writing them** when purpose, authority, outcome, owner, and validation boundary remain unchanged. File count or earlier authorized edits do not themselves require full orchestration. Material scope/authority changes do; never expand silently.
 
 `verification-evidence-before-claim` owns bounded checks, reuse, and stopping. Capability is a floor, not permission for unlimited investigation. Intended checks are not observed evidence.
 

@@ -1,3 +1,19 @@
+# Specification authoring: current YAML and supported v1 history
+
+New ordinary and stage specifications use catalog 15 `specification-v3` (serialized 2) at `.work-bundle/orchestration/spec/{state}/{id}.spec.yaml`. The reusable graph/authority contract and representative data are [Semantic flows](semantic-flow-v1.md) and `semantic-flow-example.yaml`. Released v1/v2 schemas and stored Markdown remain unchanged and readable.
+
+Use `scaffold --family specification-v3` for editable semantic YAML, then `write-spec --title <title> --purpose <purpose> --component <component> --content-file <input> [--id <id>]`. The native writer owns artifact type/version, ID, qualification, dates, canonical location, atomic persistence and indexes. Capture original `initial_user_purpose` and provisional `requirement_breakdown` immediately; write the draft as soon as its required meaningful semantics exist. Never invent nodes or persist scaffold placeholders to satisfy the schema. Bounded evidence revises that same draft input and canonical identity.
+
+Retain five-field `truth_basis`, global `scope`/non-goals, execution policy and `knowledge_disposition`. Define load-bearing requirements, constraints, interfaces, acceptance and validation once as supported stable `obligations` with full text. Accepted `source_knowledge` uses explicit stable `{id: AUTH-NNN, path, constraint}`; preserve classification/polarity for non-authority evidence in optional context. Material unknowns retain scope, source, blocking judgment, required resolution and advised options; no new question lifecycle follows.
+
+Author `business_flow` as expected behavior over a bounded authored-model or captured CodeGraph basis, with retained source-node identity, available observations and optional agent-assessed gaps. Author `implementation_flow` as the linked solution approach, not a task schedule. Entity IDs and occurrence IDs differ; directed branches/loops are valid while containment is acyclic. A live model/provider is optional and cannot enlarge accepted authority. Optional meaningful context, I/O and exact producer-output references need no empty sections or duplicate normative text. Task links/products remain in their task/result or lightweight owners.
+
+Existing controller qualification, independent advice, affected-closure repair, execution-workspace, archive/consumer protection and historical acceptance rules below still govern. YAML qualification is the controller's `set-spec-status --status verified` decision; do not add unsupported quality-gate/semantic-loop keys to the closed payload. Keep concise convergence reasoning in existing authoring context. A passing writer, graph or index establishes no semantic verdict or model completeness.
+
+## Explicit historical Markdown compatibility
+
+The following v1 front matter/body guidance applies only when a caller explicitly supplies supported Markdown, including existing active repair. Use the same `write-spec`; there is no legacy flag, forced conversion or parallel family authority. Its path remains `.spec.md` and list-order AUTH aliases retain their historical behavior. Never store both formats at one family/ID/namespace. Body headings and optional examples below are not mandatory sections for new YAML. Scripts do not turn headings into semantic nodes. Selected `convert-flow-artifacts --input-file <mapping> --dry-run|--apply` requires agent-authored mapping, exact source basis and existing pin/collision guards; keep pinned or archived history in its supported form.
+
 ---
 artifact_type: specification
 schema_version: 1

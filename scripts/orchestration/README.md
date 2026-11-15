@@ -25,7 +25,7 @@ python3 scripts/orch.py read-outline --id outline-example
 python3 scripts/orch.py list-outlines
 python3 scripts/orch.py finalize-reviewed-plan --plan-id plan-example --final-review-id final-example
 python3 scripts/orch.py finalize-outline --id outline-example
-python3 scripts/orch.py write-task-plan --title "Bounded work" --content-file /tmp/task-plan-input.md
+python3 scripts/orch.py write-task-plan --title "Bounded work" --content-file /tmp/task-plan-input.yaml
 python3 scripts/orch.py read-task-plan --id task-plan-example
 python3 scripts/orch.py list-task-plans --state active
 python3 scripts/orch.py archive-task-plan --id task-plan-example
@@ -88,7 +88,7 @@ Task authority follows prerequisite direction: later dependent write-path alloca
 
 A retained digest that matches neither available projection remains stale or unverifiable; serial admission names that authority limit separately from concurrent execution. A hash cannot recover missing earlier authority input. Preserve the record and let the controller assess the current affected scope using existing procedures; there is no automatic re-review, ledger, hash-subset search or historical rewrite.
 
-For optional outline grouping, reserve a normal spec ID in a proposed draft row, write the unchanged ordinary specification, then select/qualify before planning. Plans bind the concrete `source_spec_id` only. Stage settlement records safe delivery and releases bindings with `settled-retained`, leaving canonical group records active. Pending/blocked approved knowledge follow-up does not veto product acceptance or authorized continuation. `finalize-outline` archives exact grouped descendants and latest terminal references after controller-declared completion/stopping, without historical HEAD, review or test replay. Standalone archive prerequisites remain unchanged. Contract details live in `references/assets/orchestration/contract/outline-specification-v1.md` and `final-workflow-review-v2.md`.
+For optional outline grouping, reserve a normal spec ID in a proposed draft row, write the ordinary semantic YAML specification, then select/qualify before planning. Plans bind the concrete `source_spec_id` only. Stage settlement records safe delivery and releases bindings with `settled-retained`, leaving canonical group records active. Pending/blocked approved knowledge follow-up does not veto product acceptance or authorized continuation. `finalize-outline` archives exact grouped descendants and latest terminal references after controller-declared completion/stopping, without historical HEAD, review or test replay. Standalone archive prerequisites remain unchanged. Contract details live in `references/assets/orchestration/contract/outline-specification-v1.md` and `final-workflow-review-v2.md`.
 
 ## Exact navigation
 
@@ -113,20 +113,20 @@ Result/review `--id` values follow the current catalog shapes: `result-[a-z0-9][
 `scaffold` prints JSON to stdout without writing canonical artifacts or rebuilding indexes:
 
 ```bash
-python3 scripts/orch.py scaffold --family task-v3 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001
+python3 scripts/orch.py scaffold --family task-v5 --plan-id plan-example --phase-id phase-example --task-id task-new --source-id REQ-001
 python3 scripts/orch.py scaffold --family plan-v1 --source-spec-id spec-example
-python3 scripts/orch.py scaffold --family task-plan-v1 --source-spec-id spec-example
+python3 scripts/orch.py scaffold --family task-plan-v3 --source-spec-id spec-example
 python3 scripts/orch.py scaffold --family phase-v1 --plan-id plan-example --phase-id phase-new
 python3 scripts/orch.py scaffold --family implementation-review-v3 --plan-id plan-example --task-id task-example
 python3 scripts/orch.py scaffold --family implementation-review-v3 --plan-id plan-example
-python3 scripts/orch.py scaffold --family specification-v1
+python3 scripts/orch.py scaffold --family specification-v3
 python3 scripts/orch.py scaffold --family outline-specification-v1
 python3 scripts/orch.py scaffold --family final-workflow-review-v2 --plan-id plan-example
 ```
 
-The explicit supported scope is `outline-specification-v1`, `outline-specification-v2`, `specification-v1`, `plan-v1`, `phase-v1`, `task-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v3`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
+The explicit supported scope is `agenda-v1`, `sprint-v1`, `outline-specification-v1`, `outline-specification-v2`, `specification-v1` (explicit Markdown compatibility), `specification-v3`, `plan-v1`, `phase-v1`, `task-v3`, `task-v5`, `task-plan-v1`, `task-plan-v3`, `executor-result-v2`, `implementation-review-v3`, `accepted-task-result-v3`, and `final-workflow-review-v2`. Catalog additions do not expand it automatically.
 
-The envelope separates `invocation_inputs` (options for `writer_command`), `semantic_input` (the writer's editable payload), `resolved_context` (read-only canonical reference facts and verified specification source prose), and `script_owned_fields` (fields rejected by that writer's semantic reader). Fill every `<agent-authored-...>` placeholder explicitly, including placeholders for complete arrays/objects, verdicts, and acceptance decisions. Use only the filled `semantic_input` as the writer's JSON/YAML content file. For specifications, use it as Markdown front matter with the filled `semantic_body`. Do not pass the envelope or resolved context as semantic input.
+The envelope separates `invocation_inputs` (options for `writer_command`), `semantic_input` (the writer's editable payload), `resolved_context` (read-only canonical reference facts and verified specification source prose), and `script_owned_fields` (fields rejected by that writer's semantic reader). Fill every `<agent-authored-...>` placeholder explicitly, including placeholders for complete arrays/objects, verdicts, and acceptance decisions. Use only the filled `semantic_input` as the writer's JSON/YAML content file. New specification-v3/task-plan-v3 inputs are semantic YAML with no body; explicit supported Markdown compatibility inputs use their filled front matter and `semantic_body`. Do not pass the envelope or resolved context as semantic input.
 
 For implementation reviews, the scaffold resolves the current canonical `authority_identity: {id, sha256}` into both `resolved_context` and editable semantic input, and fills the known `scope` and `specification_id`. Include `--task-id` for the task authority closure; omit it for the integrated plan tree identity. These are the exact identities consumed by the review writer. Unknown or ambiguous canonical bindings refuse before output.
 
@@ -148,4 +148,23 @@ For explicitly requested commentary, `append-sprint-entry --content-file <input>
 
 ## Artifact presentation metadata
 
-Current catalog v14 adds optional `repository_ids` to specs/full plan members/lightweight plans and optional `related_artifacts` and `products` to task-plans. Use the existing semantic-input writers; scaffolds list optional fields without inventing involvement. Omission preserves authored metadata during repairs; explicit empty lists clear it. These fields describe navigation, not execution authority or acceptance. Missing historical metadata needs no backfill. See `references/assets/orchestration/contract/artifact-presentation-v1.md` for exact typed links, current versus commit products, and compatible schema revisions. Retained task-plans are presented alongside specification-level roots without a shadow full workflow.
+Current catalog 15 retains optional `repository_ids` to specs/full plan members/lightweight plans and optional `related_artifacts` and `products` to task-plans. Use the existing semantic-input writers; scaffolds list optional fields without inventing involvement. Omission preserves authored metadata during repairs; explicit empty lists clear it. These fields describe navigation, not execution authority or acceptance. Missing historical metadata needs no backfill. See `references/assets/orchestration/contract/artifact-presentation-v1.md` for exact typed links, current versus commit products, and compatible schema revisions. Retained task-plans are presented alongside specification-level roots without a shadow full workflow.
+
+## Semantic YAML and scoped flows
+
+Catalog 15 now supports new specification-v3 and task-plan-v3 semantic YAML (serialized 2), task-v5 forward links (serialized 4), and an optional independent semantic-model-v1. Follow [Semantic flows](../../references/assets/orchestration/contract/semantic-flow-v1.md) for exact shapes. Use existing native writers, with YAML as the ordinary authoring/scaffold choice. Explicit supported Markdown spec/light input stays compatibility in the same family/ID namespace, without a legacy flag or forced conversion. Duplicate formats/lifecycle locations refuse; active/archive/outline/qualification and historical authority owners remain unchanged.
+
+Agents author repository roles/relations, capabilities/business branches and component responsibilities, plus sourced expected business behavior, observations, classified gaps and linked solution actions. All three model levels are semantic; no symbols/headings-to-business-role inference or model-completeness gate follows. A captured CodeGraph route needs no model or live provider. Retain source-node identity and the available exact basis rather than substituting latest source. Meaningful I/O/context is optional; normative constraints remain once in stable obligations, with explicit YAML AUTH IDs and applicable global authority preserved once. Task-only source_node_ids and one loaded reverse map give navigation, not broader authority, spec backlinks or fulfillment.
+
+```bash
+uv run scripts/orch.py write-semantic-model --content-file <semantic-input.yaml> --id model-example
+uv run scripts/orch.py list-semantic-models
+uv run scripts/orch.py read-semantic-model --id model-example --scope children --node-id <entity-id>
+uv run scripts/orch.py read-spec-flow --id spec-example --view business --scope roots
+uv run scripts/orch.py read-spec-flow --id spec-example --view implementation --scope detail --node-id <action-id>
+uv run scripts/orch.py convert-flow-artifacts --input-file <selected-agent-mapping.yaml> --dry-run
+```
+
+Readers return one semantic-projection JSON (model list uses JSONL), preserving true boundary endpoints, direction, branches/loops, conditions and on-demand detail. Scope/coverage distinguishes complete, partial, unloaded and unavailable. Spec roots supply one selected-context task map; node clicks need no broad task scan or linked file body load. Absence is unavailable, not verified empty architecture. CLI authoring/planning needs no GUI/renderer/CodeGraph. A projection grants no content access, source writes or acceptance.
+
+Conversion applies only explicit agent-authored mappings and exact source basis through `convert-flow-artifacts --dry-run|--apply`; no heading-derived nodes, fleet migration, archive rewrite or reacceptance of pinned records. Keep pinned legacy records supported. Lightweight work remains one compact record with embedded steps and actual outcome, no synthetic spec/model/full tree or per-step gate.

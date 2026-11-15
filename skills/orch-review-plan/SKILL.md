@@ -17,6 +17,10 @@ The controller determines the impact of a product, authority, or oracle change. 
 
 Give advisory `accept`, `repair`, or `blocked` findings from product correctness in the current `implementation-review-v3`. Its `authority_identity` binds task scope to the task closure and integrated scope to the plan tree. Supporting-state defects are not product findings unless the product becomes ambiguous, unsafe, inaccessible, or unreviewable.
 
+## Flow authority and navigation
+
+Use the normalized source reader for supported Markdown/YAML; preserve explicit YAML AUTH IDs and complete allocated/applicable global authority. Assess expected business contracts, supplied observations/gaps and proposed solution actions as distinct meanings. Missing observations do not establish a defect; task counts, output names and valid graph/schema shapes do not establish fulfillment. `source_node_ids` and reverse task maps are traceability only, with no spec backlinks. Presentation-only labels/layout and trace changes preserve authority identity, while normative changes require existing affected-closure assessment. Model context cannot silently broaden an accepted specification. Preserve historical records/review hashes; selected conversion never forces pinned records through reacceptance or adds per-node review.
+
 ## Accepted continuation
 
 The controller assesses advice against user purpose, accepted authority, product, and observations. Acceptance uses one `accepted-task-result-v3` with exact executor/review references, current task-authority and product identities, validation outcomes, material defects, and knowledge disposition. Repair that active identity; consumers use it without reconstructing history. Supported v1/v2 reads remain unchanged. Optional writer-owned UTC `started_at`/`accepted_at` observations are unavailable when missing and never gate acceptance.

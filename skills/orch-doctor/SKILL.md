@@ -17,6 +17,10 @@ Diagnose the maintained orchestration contracts and instruction boundaries read-
 ## Current boundary checks
 
 - Specification, planning, execution, factual results, advisory implementation review, controller acceptance, and final workflow audit retain distinct roles.
+- Catalog 15 selects new YAML spec/light forms and explicit supported Markdown variants. Check the actual public scaffold/write/read commands and `semantic-flow-v1.md`; do not demand migration, a legacy flag or duplicate files.
+- Agents author both sourced business/solution flows and all repository/capability/component meaning. Model absence is unavailable, not verified empty architecture or a reason to gate unrelated work. I/O/context/gaps are optional meaningful payloads; scripts validate declared mechanics without inventing them.
+- Task-owned forward links and one loaded reverse map retain direct/descendant and unloaded/zero distinctions. Global authority is carried once through existing owners; graph links and model updates do not allocate authority.
+- Assess `references/evals/semantic-flow/evals.json` pressure cases as an agent. Their structural validity is not a semantic pass, and guidance/CLI qualification does not claim a GUI journey.
 - Registered artifact creation and malformed-active repair follow `orch-artifact-authoring`: semantic payload to the canonical family writer or focused amendment. Unrelated bad siblings may leave a projection stale without becoming a product verdict or direct-edit authorization.
 - Execution consumes the accepted task packet, bound repository/write scope, carried Truth Basis/rule obligations, and accepted predecessors. The controller owns scope, worker routing, repair, continuation, and acceptance.
 - Task review is required only when the task's `acceptance_review.required` is true; an omitted optional review is not a structural defect. Integrated implementation review and final audit keep their allocated scopes.
