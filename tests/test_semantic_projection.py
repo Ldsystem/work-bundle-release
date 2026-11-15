@@ -139,6 +139,71 @@ def test_spec_detail_preserves_io_authority_evidence_and_gap_only_cross_links(tm
     assert "task_map" not in action and action["coverage"]["tasks"] == "unloaded"
 
 
+def test_loaded_flow_adjacency_is_reused_for_details_and_rebuilt_on_source_change(tmp_path, example, monkeypatch):
+    spec = example["specification"]
+    observation = copy.deepcopy(spec["business_flow"]["observations"][0])
+    observation.update(id="observation-first", targets=[{"kind": "node", "ids": ["behavior-check-first"]}])
+    spec["business_flow"]["observations"].append(observation)
+    gap = copy.deepcopy(spec["business_flow"]["gaps"][0])
+    gap.update(id="gap-relation", targets=[{"kind": "relation", "ids": ["behavior-retry"]}],
+               observation_ids=["observation-first"])
+    spec["business_flow"]["gaps"].append(gap)
+    action = spec["implementation_flow"]["nodes"][1]
+    action.pop("business_target_ids")
+    action["gap_ids"].append("gap-relation")
+    store(tmp_path, "specification", spec)
+
+    class NoRescan(list):
+        def __iter__(self):
+            raise AssertionError("Detail navigation rescanned a loaded flow collection")
+
+    builds = []
+    original = semantic_projection._flow_adjacency
+    def indexed(data, business):
+        result = original(data, business)
+        builds.append(1)
+        for field in ("observations", "gaps"):
+            data["business_flow"][field] = NoRescan(data["business_flow"][field])
+        data["implementation_flow"]["nodes"] = NoRescan(data["implementation_flow"]["nodes"])
+        return result
+    monkeypatch.setattr(semantic_projection, "_flow_adjacency", indexed)
+    reader = ProjectionReader()
+    detail = projection(reader, tmp_path, "specification", spec["id"], view="business",
+                        operation="detail", node_id="behavior-check-retry")
+    assert detail["observations"] == spec["business_flow"]["observations"]
+    assert detail["gaps"] == spec["business_flow"]["gaps"]
+    assert detail["selected_detail"]["inputs"] == spec["business_flow"]["nodes"][2]["inputs"]
+    assert next(edge for edge in detail["relations"] if edge["id"] == "behavior-retry")["condition"] == "Recoverable failure"
+    expected = [{"source_view": "implementation", "source_node_id": "action-dispatch", "target_view": "business",
+                 "target_node_id": node, "gap_id": gap_id} for node, gap_id in (
+                     ("behavior-check-retry", "gap-retry"),
+                     ("behavior-check-retry", "gap-relation"), ("behavior-dispatch", "gap-relation"))]
+    for node in ("action-contract", "action-dispatch"):
+        action_detail = projection(reader, tmp_path, "specification", spec["id"], view="implementation",
+                                   operation="detail", node_id=node)
+    assert action_detail["cross_view_links"] == expected
+    assert action_detail["observations"] == detail["observations"]
+    assert action_detail["coverage"] == {"observations": "complete", "children": "unloaded", "relations": "complete", "tasks": "unloaded"}
+    children = projection(reader, tmp_path, "specification", spec["id"], view="business",
+                          operation="children", node_id="behavior-intake")
+    assert children["coverage"]["observations"] == "unloaded"
+    assert len(builds) == 1
+    # Projection output cannot mutate the in-memory adjacency for later reads.
+    action_detail["cross_view_links"][0]["target_node_id"] = "mutated-output"
+    repeated = projection(reader, tmp_path, "specification", spec["id"], view="implementation",
+                          operation="detail", node_id="action-dispatch")
+    assert repeated["cross_view_links"] == expected and len(builds) == 1
+
+    gap["summary"] = "Changed relation assessment."
+    action["gap_ids"] = ["gap-relation"]
+    store(tmp_path, "specification", spec)
+    updated = projection(reader, tmp_path, "specification", spec["id"], view="implementation",
+                         operation="detail", node_id="action-dispatch")
+    assert len(builds) == 2
+    assert updated["gaps"] == [gap] and updated["observations"] == [observation]
+    assert updated["cross_view_links"] == expected[1:]
+
+
 def test_one_index_scoped_task_map_reused_until_loaded_inputs_change(tmp_path, example, monkeypatch):
     spec = example["specification"]
     store(tmp_path, "specification", spec)

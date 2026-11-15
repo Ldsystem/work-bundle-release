@@ -159,6 +159,42 @@ def _relations(graph: Mapping[str, Any], selected: set[str], scope: Mapping[str,
     return result, endpoints - selected
 
 
+def _flow_adjacency(data: Mapping[str, Any], business: Mapping[str, Any]) -> dict:
+    """Index declared evidence and links once, in authored response order."""
+    observations, gaps = {}, {}
+    observation_targets, gap_targets = {}, {}
+    for item in data["business_flow"].get("observations", []):
+        observations[item["id"]] = item
+        for group in item["targets"]:
+            for target in group["ids"]:
+                observation_targets.setdefault(target, set()).add(item["id"])
+    for item in data["business_flow"].get("gaps", []):
+        gaps[item["id"]] = item
+        for group in item["targets"]:
+            for target in group["ids"]:
+                gap_targets.setdefault(target, set()).add(item["id"])
+    links, business_links, implementation_links = [], {}, {}
+    for action in data["implementation_flow"]["nodes"]:
+        targets = {(target, None) for target in action.get("business_target_ids", [])}
+        for gap_id in action.get("gap_ids", []):
+            targets.update((target, gap_id) for group in gaps[gap_id]["targets"] for target in group["ids"])
+        for target, gap_id in sorted(targets, key=lambda pair: (pair[0], pair[1] or "")):
+            target_nodes = ({target} if target in business["nodes"] else
+                            {business["relations"][target]["source_id"], business["relations"][target]["target_id"]})
+            for target_node in sorted(target_nodes):
+                position = len(links)
+                links.append({"source_view": "implementation", "source_node_id": action["id"],
+                              "target_view": "business", "target_node_id": target_node,
+                              **({"gap_id": gap_id} if gap_id else {})})
+                business_links.setdefault(target_node, set()).add(position)
+                implementation_links.setdefault(action["id"], set()).add(position)
+    return {"observations": observations, "gaps": gaps,
+            "observation_order": {identity: index for index, identity in enumerate(observations)},
+            "gap_order": {identity: index for index, identity in enumerate(gaps)},
+            "observation_targets": observation_targets, "gap_targets": gap_targets,
+            "links": links, "business_links": business_links, "implementation_links": implementation_links}
+
+
 class ProjectionReader:
     """One ephemeral loaded-source and task context; no persistent cache owner."""
     def __init__(self):
@@ -191,6 +227,7 @@ class ProjectionReader:
             loaded = {"key": key, "record": record, "graphs": {
                 "business": validate_graph(record["data"]["business_flow"], source_nodes=nodes),
                 "implementation": validate_graph(record["data"]["implementation_flow"], source_nodes=nodes)}}
+            loaded["flow_adjacency"] = _flow_adjacency(record["data"], loaded["graphs"]["business"])
         else:
             loaded = {"key": key, "record": record, "graphs": {}}
         self.loaded = loaded
@@ -298,39 +335,29 @@ class ProjectionReader:
             result["selected_detail"] = copy.deepcopy(graph["nodes"][node_id])
         if kind == "specification":
             data = record["data"]
+            adjacency = loaded["flow_adjacency"]
             result["global_authority"] = _authority(data)
             if operation == "roots":
                 result["task_map"] = self._tasks(root, record)
                 result["coverage"]["tasks"] = result["task_map"]["coverage"]
             if operation == "detail":
                 targets = set(selected) | {relation["id"] for relation in relations}
-                observations = [item for item in data["business_flow"].get("observations", [])
-                                if any(targets & set(target["ids"]) for target in item["targets"])]
-                gaps = [item for item in data["business_flow"].get("gaps", [])
-                        if any(targets & set(target["ids"]) for target in item["targets"]) or item["id"] in graph["nodes"][node_id].get("gap_ids", [])]
-                observation_ids = {identity for gap in gaps for identity in gap.get("observation_ids", [])}
-                observations = [item for item in data["business_flow"].get("observations", [])
-                                if item["id"] in observation_ids or item in observations]
+                gap_ids = set(graph["nodes"][node_id].get("gap_ids", []))
+                observation_ids = set()
+                for target in targets:
+                    gap_ids.update(adjacency["gap_targets"].get(target, ()))
+                    observation_ids.update(adjacency["observation_targets"].get(target, ()))
+                gaps = [adjacency["gaps"][identity] for identity in sorted(gap_ids, key=adjacency["gap_order"].__getitem__)]
+                observation_ids.update(identity for gap in gaps for identity in gap.get("observation_ids", []))
+                observations = [adjacency["observations"][identity] for identity in
+                                sorted(observation_ids, key=adjacency["observation_order"].__getitem__)]
                 if observations:
                     result["observations"] = copy.deepcopy(observations)
                 if gaps:
                     result["gaps"] = copy.deepcopy(gaps)
                 result["coverage"]["observations"] = "complete"
-            links = []
-            business = loaded["graphs"]["business"]
-            for action in data["implementation_flow"]["nodes"]:
-                targets = {(target, None) for target in action.get("business_target_ids", [])}
-                for gap in data["business_flow"].get("gaps", []):
-                    if gap["id"] in action.get("gap_ids", []):
-                        targets.update((target, gap["id"]) for group in gap["targets"] for target in group["ids"])
-                for target, gap_id in sorted(targets, key=lambda pair: (pair[0], pair[1] or "")):
-                    target_nodes = ({target} if target in business["nodes"] else
-                                    {business["relations"][target]["source_id"], business["relations"][target]["target_id"]})
-                    for target_node in sorted(target_nodes):
-                        if (view == "business" and target_node in selected) or (view == "implementation" and action["id"] in selected):
-                            links.append({"source_view": "implementation", "source_node_id": action["id"],
-                                          "target_view": "business", "target_node_id": target_node,
-                                          **({"gap_id": gap_id} if gap_id else {})})
+            link_ids = {position for identity in selected for position in adjacency[view + "_links"].get(identity, ())}
+            links = [copy.deepcopy(adjacency["links"][position]) for position in sorted(link_ids)]
             if links:
                 result["cross_view_links"] = links
         return result
