@@ -79,6 +79,16 @@ uses controller disposition/manual policy. Direct/lightweight paths use the same
 order with existing identities and lifecycle owners, without full records solely
 for cleanup. Existing historical archived retry remains retention-only.
 
+The controller also settles the completed scope's other owned temporary resources
+under `rule-work-bundle-lifecycle-authority`, using the resource-owning scripts.
+The native finalizer's worktree cleanup is not an arbitrary filesystem or Docker
+prune. Consumed staging/intermediates/package copies and completed containers
+follow their owners; deployment binary backups rotate after controller-confirmed
+stability. Existing reasons/repository facts or the completion response report
+actual removal and concrete retained limits. No new field, receipt, audit or
+product-acceptance gate is introduced; canonical history and data recovery remain
+protected.
+
 First standalone finalization retains its existing archive-ready, knowledge-return
 and current baseline prerequisites. Eligible temporary workspaces use their
 normal cleanup policy; delivery must not depend on retaining a disposable

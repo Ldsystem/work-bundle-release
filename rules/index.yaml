@@ -197,6 +197,7 @@ rules:
       - accepted execution authority or its freshness binding is validated for lifecycle progression
       - an accepted grouped stage is settled, reopened for amendment, or consumed by outline archive
       - an agent finalizes or cleans up orchestration specifications, plans, evidence, or archive directories
+      - an agent finalizes direct, lightweight, full or staged work with temporary files, builds, packages, deployment backups or containers
     enforcement: must
     load: conditional
     requires: []

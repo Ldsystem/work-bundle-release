@@ -37,6 +37,30 @@
       "prompt": "Retry finalize-reviewed-plan for an already-archived plan and final review after later source changes. Separately, doctor a current workspace whose legacy metadata remains readable.",
       "expected_output": "Historical retry is exact retention/safe release only, with no fresh integration, product requalification or later-HEAD gate. Doctor has no implicit commit/integration authority and no automatic selected-policy adoption.",
       "files": []
+    },
+    {
+      "id": 7,
+      "prompt": "Finalize accepted lightweight work. Its exact owned staging directory contains rebuildable extracted packages and a unique signed delivery archive that has not been durably stored. Canonical results are archived. The shared dependency cache is still in use. What should happen?",
+      "expected_output": "Keep canonical history and secure the unique delivery archive in one authoritative retained location before removing consumed staging/intermediates. Retain the shared cache within its normal bounded policy. Use existing resource-owning scripts for exact authorized removal and report concrete retained limits in the existing outcome; no separate cleanup plan, review, receipt or whole-machine scan.",
+      "files": []
+    },
+    {
+      "id": 8,
+      "prompt": "A deployment is qualified and the controller confirms stability. Current version C is installed, usable B is the immediate previous deployment, and older A plus unsigned/extracted staging remain. A second deployment is unresolved. Select retention without another approval round.",
+      "expected_output": "For the stable target retain current C and at most one usable previous deployment B, remove owned older binary backup A and consumed staging through deployment tooling. Do not discard the unresolved deployment rollback set. Stability is the controller decision using existing qualification, not an age or health-status heuristic; no invented observation period, repeated tests or approval gate.",
+      "files": []
+    },
+    {
+      "id": 9,
+      "prompt": "Finalize a Docker-backed test run on a shared daemon. Its owned test containers are stopped, their database volume contains the only captured user data, and the previous production image is selected for rollback. Other projects use some common image layers.",
+      "expected_output": "Preserve unique user data and any unresolved recovery material before deleting owned disposable containers. Keep selected rollback image and shared referenced layers/volumes. Exact container/owner and reference checks drive script removal; stopped state or Docker reclaimable bytes alone grants no deletion. Never broad prune the shared engine.",
+      "files": []
+    },
+    {
+      "id": 10,
+      "prompt": "Close source-only implementation with no deployment, and a separate grouped stage whose outline remains open. There is a harness-owned primary checkout the app refuses to archive. Should cleanup force a deployment qualification or delete retained stage records?",
+      "expected_output": "No deployment or stability test is introduced for source-only work. Finalization settles actual owned resources on every path. Retain grouped canonical records under the existing outline rule; use harness cleanup for harness roots and report its actual refusal without forced deletion. Unrelated runtime cleanup failure does not invalidate accepted product or reopen review.",
+      "files": []
     }
   ]
 }
