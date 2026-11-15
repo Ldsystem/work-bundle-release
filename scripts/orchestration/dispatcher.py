@@ -66,6 +66,10 @@ cmd_set_outline_status = _lazy_command("outlines", "cmd_set_outline_status")
 cmd_index_outlines = _lazy_command("outlines", "cmd_index_outlines")
 cmd_finalize_outline = _lazy_command("outlines", "cmd_finalize_outline")
 cmd_settle_lightweight_stage = _lazy_command("outlines", "cmd_settle_lightweight_stage")
+cmd_write_semantic_model = _lazy_command("semantic_models", "cmd_write_semantic_model")
+cmd_list_semantic_models = _lazy_command("semantic_models", "cmd_list_semantic_models")
+cmd_read_semantic_model = _lazy_command("semantic_projection", "cmd_read_semantic_model")
+cmd_read_spec_flow = _lazy_command("semantic_projection", "cmd_read_spec_flow")
 
 
 
@@ -83,6 +87,22 @@ def build_parser() -> argparse.ArgumentParser:
     parent.add_argument("--repository-id", observation_safe=True)
     parent.add_argument("--execution-runtime-root")
     sub = parser.add_subparsers(dest="command", required=True)
+    model_write = sub.add_parser("write-semantic-model", parents=[parent])
+    model_write.add_argument("--content-file", required=True)
+    model_write.add_argument("--id", observation_safe=True)
+    model_write.set_defaults(func=cmd_write_semantic_model)
+    sub.add_parser("list-semantic-models", parents=[parent]).set_defaults(func=cmd_list_semantic_models)
+    for command, function in (("read-semantic-model", cmd_read_semantic_model), ("read-spec-flow", cmd_read_spec_flow)):
+        flow_read = sub.add_parser(command, parents=[parent])
+        flow_read.add_argument("--id", observation_safe=True, required=True)
+        flow_read.add_argument("--scope", choices=["roots", "children", "neighbors", "detail", "subtree"], default="roots")
+        flow_read.add_argument("--node-id", observation_safe=True)
+        flow_read.add_argument("--depth", type=int)
+        flow_read.add_argument("--limit", type=int)
+        flow_read.add_argument("--cursor")
+        if command == "read-spec-flow":
+            flow_read.add_argument("--view", choices=["business", "implementation"], required=True)
+        flow_read.set_defaults(func=function)
     conversion = sub.add_parser("convert-flow-artifacts", parents=[parent], help="Convert explicitly selected records using agent-authored semantic mappings")
     conversion.add_argument("--input-file", required=True)
     conversion_mode = conversion.add_mutually_exclusive_group(required=True)

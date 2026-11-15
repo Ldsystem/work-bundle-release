@@ -14,6 +14,19 @@ def retain_fields(existing: Mapping[str, Any] | None, supplied: Mapping[str, Any
     return {**{key: value for key, value in (existing or {}).items() if key in FIELDS}, **supplied}
 
 
+def validate_repository_labels(root: Path, supplied: set[str], *, retained: set[str] = frozenset()) -> None:
+    """Validate new descriptive member IDs; labels never grant source effects."""
+    added = supplied - retained
+    if not added:
+        return
+    from core import _infrastructure
+    from artifact_store import _fail
+    workspace = _infrastructure.load_workspace_metadata(root)
+    known = {row["id"] for row in workspace["source_repositories"]}
+    if added - known:
+        _fail("Presentation repository ID is not a declared source member", code="presentation.repository")
+
+
 def validate_write(catalog: Path, policy: Mapping[str, Any], anchors: Mapping[str, Path],
                    data: Mapping[str, Any], state: str, bindings: Mapping[str, str], path: Path) -> None:
     """Check supplied mechanical references before mutation; never require targets to exist."""
@@ -50,11 +63,4 @@ def validate_write(catalog: Path, policy: Mapping[str, Any], anchors: Mapping[st
     added = set(data.get("repository_ids", [])) - set(previous.get("repository_ids", []))
     added |= ({item["repository_id"] for item in data.get("products", [])}
               - {item["repository_id"] for item in previous.get("products", [])})
-    if not added:
-        return
-    from core import _infrastructure
-
-    workspace = _infrastructure.load_workspace_metadata(Path(anchors["workspace_root"]))
-    known = {row["id"] for row in workspace["source_repositories"]}
-    if added - known:
-        _fail("Presentation repository ID is not a declared source member", code="presentation.repository")
+    validate_repository_labels(Path(anchors["workspace_root"]), added)
