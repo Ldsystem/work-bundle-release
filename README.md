@@ -16,6 +16,14 @@ python3 bin/install.py
 
 On Windows, use `py -3.13 bin\install.py` instead of the last command. The installer sets up WorkBundle's local configuration and makes its skills available to agents; it does not turn your projects into WorkBundle workspaces. The installed skills point to this checkout, so keep it in place. Rerun the installer when you want to activate newly added skills.
 
+For Antigravity (or another explicit client skill root that uses regular file copies), pass `--skills-root` and `--skill-mode copy`:
+
+```bash
+python3 bin/install.py --skills-root ~/.gemini/config/skills --skill-mode copy
+```
+
+To install or refresh only the skills into an explicit target directory, run `python3 bin/work-bundle-skill --skills-root ~/.gemini/config/skills --mode copy enable-all --force` (add `--dry-run` to preview). Copy-mode `disable` removes only verified unmodified copies, and overlapping source/destination roots are refused.
+
 Workspace awareness comes from the managed `AGENTS.md` entry point and indexed rules. WorkBundle works with clients that follow those instructions; native preflight and doctor maintain their freshness.
 
 ## Use it with an agent

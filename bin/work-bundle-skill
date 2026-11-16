@@ -6,8 +6,11 @@ from dataclasses import dataclass
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +54,14 @@ def skill_root() -> Path:
     return repo_root() / "skills"
 
 
-def shared_root(home: str | None = None) -> Path:
+def shared_root(home: str | None = None, *, skills_root: str | None = None) -> Path:
+    if skills_root is not None:
+        expanded = Path(skills_root).expanduser()
+        if ".." in expanded.parts:
+            raise FileExistsError(f"Refusing destination with unresolved parent traversal: {skills_root}")
+        if not expanded.is_absolute():
+            raise ValueError(f"Skills root must be absolute: {skills_root}")
+        return expanded
     base = Path(home).expanduser() if home else Path.home()
     return base / ".agents" / "skills"
 
@@ -89,8 +99,42 @@ def validate_one(name_or_dir: str | Path) -> dict[str, Any]:
     }
 
 
-def link_path(name: str, home: str | None = None) -> Path:
-    return shared_root(home) / slugify(name)
+def link_path(name: str, home: str | None = None, *, skills_root: str | None = None) -> Path:
+    return shared_root(home, skills_root=skills_root) / slugify(name)
+
+
+def _collect_regular_tree(root: Path) -> tuple[set[Path], dict[Path, bytes]]:
+    directories: set[Path] = set()
+    entries: dict[Path, bytes] = {}
+    for current, dirnames, filenames in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        dirnames.sort()
+        for dirname in dirnames:
+            candidate = current_path / dirname
+            if classify_path(candidate) is not PathKind.ORDINARY:
+                raise FileExistsError(f"Refusing link-like path in skill tree: {candidate}")
+            directories.add(candidate.relative_to(root))
+        for filename in sorted(filenames):
+            candidate = current_path / filename
+            if classify_path(candidate) is not PathKind.ORDINARY or not candidate.is_file():
+                raise FileExistsError(f"Refusing non-regular file in skill tree: {candidate}")
+            entries[candidate.relative_to(root)] = candidate.read_bytes()
+    return directories, entries
+
+
+def _write_regular_copy(source: Path, destination: Path) -> None:
+    for current, dirnames, filenames in os.walk(source, followlinks=False):
+        current_path = Path(current)
+        rel_dir = current_path.relative_to(source)
+        target_dir = destination / rel_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        dirnames.sort()
+        for filename in sorted(filenames):
+            src_file = current_path / filename
+            dst_file = target_dir / filename
+            dst_file.write_bytes(src_file.read_bytes())
+            src_mode = stat.S_IMODE(src_file.stat().st_mode)
+            dst_file.chmod(0o755 if (src_mode & 0o111) else 0o644)
 
 
 @dataclass(frozen=True)
@@ -100,13 +144,26 @@ class LinkOperation:
     destination: Path
     verb: str
     kind: PathKind
+    mode: str = "link"
 
     @property
     def noun(self) -> str:
+        if self.mode == "copy":
+            return "copy"
         return "junction" if os.name == "nt" else "symlink"
 
     @property
     def action(self) -> str:
+        if self.mode == "copy":
+            if self.verb == "create":
+                return f"create copy {self.destination}"
+            if self.verb == "replace":
+                return f"replace copy {self.destination}"
+            if self.verb == "remove":
+                return f"remove copy {self.destination}"
+            if self.verb == "absent":
+                return f"copy absent {self.destination}"
+            return f"copy already exists {self.destination}"
         if self.verb == "create":
             return f"create {self.noun} {self.destination} -> {self.source}"
         if self.verb == "remove":
@@ -144,13 +201,64 @@ def _validated_link_path(path: Path) -> Path:
     return lexical
 
 
-def plan_enable(name: str, *, home: str | None, force: bool) -> LinkOperation:
+def _paths_overlap(left: Path, right: Path) -> bool:
+    left_norm = os.path.normcase(os.path.abspath(left)).rstrip(os.sep)
+    right_norm = os.path.normcase(os.path.abspath(right)).rstrip(os.sep)
+    if left_norm == right_norm:
+        return True
+    return left_norm.startswith(right_norm + os.sep) or right_norm.startswith(left_norm + os.sep)
+
+
+def _reject_source_overlap(source: Path, dest: Path) -> None:
+    source_resolved = source.resolve()
+    root_resolved = skill_root().resolve()
+    parent_resolved = dest.parent.resolve(strict=False)
+    dest_identity = parent_resolved / dest.name
+    for protected in (source_resolved, root_resolved):
+        if _paths_overlap(dest_identity, protected) or _paths_overlap(parent_resolved, protected):
+            raise FileExistsError(f"Refusing destination overlapping toolkit skill source: {dest}")
+        if dest.parent.exists() and protected.exists() and os.path.samefile(dest.parent, protected):
+            raise FileExistsError(f"Refusing destination overlapping toolkit skill source: {dest}")
+        if classify_path(dest) is PathKind.ORDINARY and dest.exists() and protected.exists() and os.path.samefile(dest, protected):
+            raise FileExistsError(f"Refusing destination overlapping toolkit skill source: {dest}")
+
+
+def plan_enable(
+    name: str,
+    *,
+    home: str | None,
+    force: bool,
+    skills_root: str | None = None,
+    mode: str = "link",
+) -> LinkOperation:
+    if mode not in {"link", "copy"}:
+        raise ValueError(f"Unsupported skill mode: {mode}")
     source = skill_dir(name).resolve()
     validation = validate_one(source)
     if not validation["ok"]:
         raise ValueError(f"Invalid skill `{name}`: {validation['issues']}")
-    dest = _validated_link_path(link_path(source.name, home))
+    dest = _validated_link_path(link_path(source.name, home, skills_root=skills_root))
+    _reject_source_overlap(source, dest)
     kind = classify_path(dest)
+    if mode == "copy":
+        source_tree = _collect_regular_tree(source)
+        if kind is PathKind.MISSING:
+            return LinkOperation(source.name, source, dest, "create", kind, mode="copy")
+        if kind in {PathKind.SYMLINK, PathKind.JUNCTION}:
+            current = _resolved_target(dest)
+            if current == source and force:
+                return LinkOperation(source.name, source, dest, "replace", kind, mode="copy")
+            noun = "junction" if kind is PathKind.JUNCTION else "symlink"
+            raise FileExistsError(f"Refusing to replace unmanaged {noun}: {dest} -> {current}")
+        if kind is PathKind.REPARSE:
+            raise FileExistsError(f"Refusing to replace unmanaged reparse point: {dest}")
+        if not dest.is_dir():
+            raise FileExistsError(f"Refusing to replace non-directory path: {dest}")
+        if _collect_regular_tree(dest) == source_tree:
+            return LinkOperation(source.name, source, dest, "already", kind, mode="copy")
+        if not force:
+            raise FileExistsError(f"Refusing to replace modified or unmanaged directory: {dest}")
+        return LinkOperation(source.name, source, dest, "replace", kind, mode="copy")
     if kind is PathKind.MISSING:
         return LinkOperation(source.name, source, dest, "create", kind)
     if kind in {PathKind.SYMLINK, PathKind.JUNCTION}:
@@ -164,10 +272,32 @@ def plan_enable(name: str, *, home: str | None, force: bool) -> LinkOperation:
     raise FileExistsError(f"Refusing to replace non-link path: {dest}")
 
 
-def plan_disable(name: str, *, home: str | None) -> LinkOperation:
+def plan_disable(
+    name: str,
+    *,
+    home: str | None,
+    skills_root: str | None = None,
+    mode: str = "link",
+) -> LinkOperation:
+    if mode not in {"link", "copy"}:
+        raise ValueError(f"Unsupported skill mode: {mode}")
     source = skill_dir(name).resolve()
-    dest = _validated_link_path(link_path(source.name, home))
+    dest = _validated_link_path(link_path(source.name, home, skills_root=skills_root))
+    _reject_source_overlap(source, dest)
     kind = classify_path(dest)
+    if mode == "copy":
+        if kind is PathKind.MISSING:
+            return LinkOperation(source.name, source, dest, "absent", kind, mode="copy")
+        if kind is not PathKind.ORDINARY or not dest.is_dir():
+            raise FileExistsError(f"Refusing to remove non-directory path: {dest}")
+        source_tree = _collect_regular_tree(source)
+        try:
+            dest_tree = _collect_regular_tree(dest)
+        except FileExistsError as exc:
+            raise FileExistsError(f"Refusing to remove modified or unverified skill copy: {dest}") from exc
+        if dest_tree != source_tree:
+            raise FileExistsError(f"Refusing to remove modified or unverified skill copy: {dest}")
+        return LinkOperation(source.name, source, dest, "remove", kind, mode="copy")
     if kind is PathKind.MISSING:
         return LinkOperation(source.name, source, dest, "absent", kind)
     if kind not in {PathKind.SYMLINK, PathKind.JUNCTION}:
@@ -192,8 +322,45 @@ def _create_junction(destination: Path, source: Path) -> None:
         raise OSError(f"Unable to create directory junction {destination}: {detail}")
 
 
+def _apply_copy_operation(operation: LinkOperation) -> None:
+    if operation.verb == "remove":
+        shutil.rmtree(operation.destination)
+        return
+    operation.destination.parent.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(prefix=f".{operation.destination.name}.", dir=operation.destination.parent))
+    backup: Path | None = None
+    try:
+        _write_regular_copy(operation.source, staged)
+        if operation.verb == "replace":
+            if operation.kind is PathKind.JUNCTION:
+                os.rmdir(operation.destination)
+            elif operation.kind is PathKind.SYMLINK:
+                operation.destination.unlink()
+            else:
+                backup_dir = Path(
+                    tempfile.mkdtemp(prefix=f".{operation.destination.name}.bak.", dir=operation.destination.parent)
+                )
+                backup_dir.rmdir()
+                operation.destination.rename(backup_dir)
+                backup = backup_dir
+        staged.rename(operation.destination)
+        if backup is not None:
+            shutil.rmtree(backup)
+            backup = None
+    except Exception:
+        if backup is not None and not operation.destination.exists():
+            backup.rename(operation.destination)
+        raise
+    finally:
+        if staged.exists():
+            shutil.rmtree(staged, ignore_errors=True)
+
+
 def apply_operation(operation: LinkOperation, *, dry_run: bool) -> dict[str, Any]:
     if dry_run or operation.verb in {"already", "absent"}:
+        return operation.result()
+    if operation.mode == "copy":
+        _apply_copy_operation(operation)
         return operation.result()
     if operation.verb == "create":
         operation.destination.parent.mkdir(parents=True, exist_ok=True)
@@ -209,34 +376,54 @@ def apply_operation(operation: LinkOperation, *, dry_run: bool) -> dict[str, Any
     return operation.result()
 
 
-def enable_one(name: str, *, home: str | None, dry_run: bool, force: bool) -> dict[str, Any]:
-    return apply_operation(plan_enable(name, home=home, force=force), dry_run=dry_run)
+def enable_one(
+    name: str,
+    *,
+    home: str | None,
+    dry_run: bool,
+    force: bool,
+    skills_root: str | None = None,
+    mode: str = "link",
+) -> dict[str, Any]:
+    return apply_operation(
+        plan_enable(name, home=home, force=force, skills_root=skills_root, mode=mode),
+        dry_run=dry_run,
+    )
 
 
-def disable_one(name: str, *, home: str | None, dry_run: bool) -> dict[str, Any]:
-    return apply_operation(plan_disable(name, home=home), dry_run=dry_run)
+def disable_one(
+    name: str,
+    *,
+    home: str | None,
+    dry_run: bool,
+    skills_root: str | None = None,
+    mode: str = "link",
+) -> dict[str, Any]:
+    return apply_operation(
+        plan_disable(name, home=home, skills_root=skills_root, mode=mode),
+        dry_run=dry_run,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="work-bundle-skill")
     parser.add_argument("--home", help="Override home directory for ~/.agents/skills")
+    parser.add_argument("--skills-root", help="Explicit absolute skills root directory")
+    parser.add_argument("--mode", choices=("link", "copy"), default="link", help="Install via link/junction or regular file copy")
     parser.add_argument("--dry-run", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list")
     validate = sub.add_parser("validate")
     validate.add_argument("--name")
-    enable = sub.add_parser("enable")
-    enable.add_argument("--name", required=True)
-    enable.add_argument("--force", action="store_true")
-    enable.add_argument("--dry-run", action="store_true")
-    disable = sub.add_parser("disable")
-    disable.add_argument("--name", required=True)
-    disable.add_argument("--dry-run", action="store_true")
-    enable_all = sub.add_parser("enable-all")
-    enable_all.add_argument("--force", action="store_true")
-    enable_all.add_argument("--dry-run", action="store_true")
-    disable_all = sub.add_parser("disable-all")
-    disable_all.add_argument("--dry-run", action="store_true")
+    for name in ("enable", "disable", "enable-all", "disable-all"):
+        subparser = sub.add_parser(name)
+        if name in {"enable", "disable"}:
+            subparser.add_argument("--name", required=True)
+        if name in {"enable", "enable-all"}:
+            subparser.add_argument("--force", action="store_true")
+        subparser.add_argument("--skills-root", default=argparse.SUPPRESS, help="Explicit absolute skills root directory")
+        subparser.add_argument("--mode", choices=("link", "copy"), default=argparse.SUPPRESS, help="Install via link/junction or regular file copy")
+        subparser.add_argument("--dry-run", action="store_true", default=argparse.SUPPRESS)
     return parser
 
 
@@ -249,15 +436,21 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
         results = [validate_one(path) for path in all_skill_dirs()]
         return {"ok": all(item["ok"] for item in results), "skills": results}
     if args.command == "enable":
-        return enable_one(args.name, home=args.home, dry_run=args.dry_run, force=args.force)
+        return enable_one(args.name, home=args.home, dry_run=args.dry_run, force=args.force, skills_root=args.skills_root, mode=args.mode)
     if args.command == "disable":
-        return disable_one(args.name, home=args.home, dry_run=args.dry_run)
+        return disable_one(args.name, home=args.home, dry_run=args.dry_run, skills_root=args.skills_root, mode=args.mode)
     if args.command == "enable-all":
-        operations = [plan_enable(path.name, home=args.home, force=args.force) for path in all_skill_dirs()]
+        operations = [
+            plan_enable(path.name, home=args.home, force=args.force, skills_root=args.skills_root, mode=args.mode)
+            for path in all_skill_dirs()
+        ]
         results = [apply_operation(operation, dry_run=args.dry_run) for operation in operations]
         return {"ok": True, "count": len(results), "actions": results}
     if args.command == "disable-all":
-        operations = [plan_disable(path.name, home=args.home) for path in all_skill_dirs()]
+        operations = [
+            plan_disable(path.name, home=args.home, skills_root=args.skills_root, mode=args.mode)
+            for path in all_skill_dirs()
+        ]
         results = [apply_operation(operation, dry_run=args.dry_run) for operation in operations]
         return {"ok": True, "count": len(results), "actions": results}
     raise ValueError(f"Unsupported command: {args.command}")

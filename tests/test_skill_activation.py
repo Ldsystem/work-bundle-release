@@ -218,3 +218,153 @@ def test_native_windows_junction_parent_is_rejected(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "link-like parent" in result.stderr
+
+
+def test_copy_mode_with_explicit_skills_root_supports_idempotent_force_and_disable(tmp_path: Path) -> None:
+    name = skill_names()[0]
+    skills_root = tmp_path / "antigravity" / "skills"
+    destination = skills_root / name
+
+    first = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "--skills-root", str(skills_root), "--mode", "copy", "enable", "--name", name],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert first.returncode == 0, first.stderr
+    assert "create copy" in json.loads(first.stdout)["action"]
+    assert destination.is_dir() and not destination.is_symlink()
+    assert (destination / "SKILL.md").read_text(encoding="utf-8") == (SKILL_ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+
+    repeated = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "enable", "--name", name, "--skills-root", str(skills_root), "--mode", "copy"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert repeated.returncode == 0, repeated.stderr
+    assert "copy already exists" in json.loads(repeated.stdout)["action"]
+
+    (destination / "SKILL.md").write_text("---\nname: " + name + "\ndescription: modified\n---\n", encoding="utf-8")
+    conflict = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "--skills-root", str(skills_root), "--mode", "copy", "enable", "--name", name],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert conflict.returncode == 1
+    assert "modified or unmanaged directory" in conflict.stderr
+
+    forced = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "--skills-root", str(skills_root), "--mode", "copy", "enable", "--name", name, "--force"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert forced.returncode == 0, forced.stderr
+    assert "replace copy" in json.loads(forced.stdout)["action"]
+    assert (destination / "SKILL.md").read_text(encoding="utf-8") == (SKILL_ROOT / name / "SKILL.md").read_text(encoding="utf-8")
+
+    disabled = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "--skills-root", str(skills_root), "--mode", "copy", "disable", "--name", name],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert disabled.returncode == 0, disabled.stderr
+    assert "remove copy" in json.loads(disabled.stdout)["action"]
+    assert not destination.exists()
+
+
+def test_copy_mode_disable_refuses_modified_or_user_augmented_directory(tmp_path: Path) -> None:
+    name = skill_names()[0]
+    skills_root = tmp_path / "antigravity" / "skills"
+    destination = skills_root / name
+
+    enabled = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "--skills-root", str(skills_root), "--mode", "copy", "enable", "--name", name],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert enabled.returncode == 0, enabled.stderr
+
+    # User-added file inside the copied skill directory must prevent deletion.
+    user_note = destination / "user-notes.md"
+    user_note.write_text("keep me", encoding="utf-8")
+
+    refused_extra = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "--skills-root", str(skills_root), "--mode", "copy", "disable", "--name", name],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert refused_extra.returncode == 1
+    assert "modified or unverified" in refused_extra.stderr
+    assert user_note.read_text(encoding="utf-8") == "keep me"
+
+    # Remove the extra file, add an empty user directory — must still refuse deletion.
+    user_note.unlink()
+    empty_dir = destination / "user-empty-dir"
+    empty_dir.mkdir()
+
+    refused_dir = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "--skills-root", str(skills_root), "--mode", "copy", "disable", "--name", name],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert refused_dir.returncode == 1
+    assert "modified or unverified" in refused_dir.stderr
+    assert empty_dir.is_dir()
+
+    # Restore exact canonical contents, then modify SKILL.md body while keeping frontmatter name.
+    empty_dir.rmdir()
+    original_skill = (destination / "SKILL.md").read_text(encoding="utf-8")
+    (destination / "SKILL.md").write_text(original_skill + "\nLocal user customization.\n", encoding="utf-8")
+
+    refused_modified = subprocess.run(
+        [sys.executable, str(SKILL_COMMAND), "--skills-root", str(skills_root), "--mode", "copy", "disable", "--name", name],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert refused_modified.returncode == 1
+    assert "modified or unverified" in refused_modified.stderr
+    assert (destination / "SKILL.md").is_file()
+
+
+def test_source_destination_overlap_is_rejected_in_enable_and_disable() -> None:
+    name = skill_names()[0]
+    for mode in ("copy", "link"):
+        for subcommand in ("enable", "disable"):
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SKILL_COMMAND),
+                    "--skills-root",
+                    str(SKILL_ROOT),
+                    "--mode",
+                    mode,
+                    "--dry-run",
+                    subcommand,
+                    "--name",
+                    name,
+                ],
+                cwd=ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            assert result.returncode == 1, f"Expected overlap rejection for {mode} {subcommand}"
+            assert "overlapping toolkit skill source" in result.stderr
+            assert (SKILL_ROOT / name / "SKILL.md").is_file()

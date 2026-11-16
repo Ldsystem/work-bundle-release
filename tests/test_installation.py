@@ -175,3 +175,30 @@ def test_destination_rejects_raw_parent_traversal(tmp_path: Path) -> None:
 
     with pytest.raises(installer.InstallError, match="parent traversal"):
         installer._validate_destination(raw_target, allow_file=True)
+
+
+def test_install_supports_explicit_skills_root_in_copy_mode(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    antigravity_skills = tmp_path / "gemini-config" / "skills"
+
+    first = run_install(home, "--skills-root", str(antigravity_skills), "--skill-mode", "copy")
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert not (home / ".agents").exists()
+
+    first_skill = sorted(path.name for path in (REPO_ROOT / "skills").iterdir() if (path / "SKILL.md").is_file())[0]
+    copied = antigravity_skills / first_skill / "SKILL.md"
+    assert copied.is_file() and not (antigravity_skills / first_skill).is_symlink()
+
+    second = run_install(home, "--skills-root", str(antigravity_skills), "--skill-mode", "copy")
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "skipped:" in second.stdout
+
+    copied.write_text("---\nname: " + first_skill + "\ndescription: stale\n---\n", encoding="utf-8")
+    conflict = run_install(home, "--skills-root", str(antigravity_skills), "--skill-mode", "copy")
+    assert conflict.returncode == 1
+    assert "skill activation preflight failed" in conflict.stderr
+
+    forced = run_install(home, "--force", "--skills-root", str(antigravity_skills), "--skill-mode", "copy")
+    assert forced.returncode == 0, forced.stdout + forced.stderr
+    assert copied.read_text(encoding="utf-8") == (REPO_ROOT / "skills" / first_skill / "SKILL.md").read_text(encoding="utf-8")

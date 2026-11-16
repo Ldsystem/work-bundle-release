@@ -154,10 +154,21 @@ def _file_effect(path: Path, content: bytes, *, force: bool) -> FileEffect:
     return FileEffect(path=lexical, content=content, action=action)
 
 
-def _run_skill_preview(home: Path, *, force: bool) -> SkillEffect:
+def _run_skill_preview(
+    home: Path,
+    *,
+    force: bool,
+    skills_root: str | None = None,
+    mode: str = "link",
+) -> SkillEffect:
     skill_script = ROOT / "bin" / "work-bundle-skill"
     _require_readable_file(skill_script, "skill installer")
-    command = [sys.executable, str(skill_script), "--home", str(home), "enable-all"]
+    command = [sys.executable, str(skill_script)]
+    if skills_root is not None:
+        command.extend(["--skills-root", skills_root])
+    else:
+        command.extend(["--home", str(home)])
+    command.extend(["--mode", mode, "enable-all"])
     if force:
         command.append("--force")
     preview_command = [*command, "--dry-run"]
@@ -329,7 +340,21 @@ def build_effect_plan(args: argparse.Namespace) -> EffectPlan:
             _file_effect(registry_root / "skill-registry.yaml", skills, force=args.force),
         )
     )
-    effects.append(_run_skill_preview(home, force=args.force))
+    skills_roots = list(getattr(args, "skills_roots", None) or [])
+    skill_mode = getattr(args, "skill_mode", "link")
+    if skills_roots:
+        seen_roots: set[Path] = set()
+        for target_root in skills_roots:
+            expanded = Path(target_root).expanduser()
+            if not expanded.is_absolute():
+                raise InstallError(f"skills root must be absolute: {target_root}")
+            lexical = _lexical_absolute(expanded)
+            if lexical in seen_roots:
+                raise InstallError(f"duplicate skills root: {target_root}")
+            seen_roots.add(lexical)
+            effects.append(_run_skill_preview(home, force=args.force, skills_root=target_root, mode=skill_mode))
+    else:
+        effects.append(_run_skill_preview(home, force=args.force, mode=skill_mode))
 
     registry_effect, notice = _plan_perspective_registry(args, config_root)
     if registry_effect is not None:
@@ -404,6 +429,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--skills-root",
+        action="append",
+        dest="skills_roots",
+        default=[],
+        help="explicit absolute skills destination directory (repeatable; defaults to ~/.agents/skills)",
+    )
+    parser.add_argument(
+        "--skill-mode",
+        choices=("link", "copy"),
+        default="link",
+        help="install skills as directory links/junctions (default) or regular file copies",
+    )
     parser.add_argument("--perspectives", choices=("registry", "bundled"),
                         help="default: attempt approved registry; bundled omits network; explicit registry requires success")
     parser.add_argument("--refresh-perspectives", action="store_true",
