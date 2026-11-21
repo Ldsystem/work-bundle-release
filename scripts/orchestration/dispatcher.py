@@ -164,6 +164,10 @@ def build_parser() -> argparse.ArgumentParser:
     inventory.add_argument("--detail", choices=("summary", "owners"), default="summary")
     inventory.add_argument("--response-version", type=int, choices=(1, 2), default=1)
     inventory.set_defaults(func=_lazy_command("execution_inventory", "cmd_execution_inventory"))
+    plan_status = sub.add_parser("plan-execution-status", parents=[parent], help="Observe bounded plan and task lifecycle/execution status without mutating workspace state")
+    plan_status.add_argument("--plan-id", observation_safe=True)
+    plan_status.add_argument("--state", choices=("active", "archived"))
+    plan_status.set_defaults(func=_lazy_command("execution_status", "cmd_plan_execution_status"))
     sub.add_parser("sprint-policy", parents=[parent], help="Read effective optional sprint availability without opening history").set_defaults(
         func=_lazy_command("planning", "cmd_sprint_policy"))
     append_entry = sub.add_parser("append-sprint-entry", parents=[parent], help="Append one explicitly supplied sprint-history annotation")

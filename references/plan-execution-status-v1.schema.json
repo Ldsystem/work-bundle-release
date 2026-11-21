@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:work-bundle:plan-execution-status:v1",
+  "$comment": "Bounded read-only orchestration plan and task execution status projection. Never authorizes workflow transitions.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "workspace_id",
+    "observed_at",
+    "plans",
+    "diagnostics"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "observed_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "plans": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/plan_status_entry" }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/diagnostic_entry" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "safe_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+      "maxLength": 256
+    },
+    "nullable_safe_id": {
+      "anyOf": [
+        { "$ref": "#/$defs/safe_id" },
+        { "type": "null" }
+      ]
+    },
+    "stage_counts": {
+      "type": "object",
+      "required": ["total", "planned", "in_progress", "completed", "blocked", "accepted"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "planned": { "type": "integer", "minimum": 0 },
+        "in_progress": { "type": "integer", "minimum": 0 },
+        "completed": { "type": "integer", "minimum": 0 },
+        "blocked": { "type": "integer", "minimum": 0 },
+        "accepted": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "task_binding_entry": {
+      "type": "object",
+      "required": [
+        "task_id",
+        "execution_id",
+        "repository_id",
+        "ownership_state",
+        "current_owner",
+        "checkout_presence",
+        "lifecycle_status"
+      ],
+      "properties": {
+        "task_id": { "$ref": "#/$defs/safe_id" },
+        "execution_id": { "$ref": "#/$defs/safe_id" },
+        "repository_id": { "$ref": "#/$defs/safe_id" },
+        "ownership_state": {
+          "enum": ["active", "repair_owned", "rereview_owned", "releasable", "released", "unknown"]
+        },
+        "current_owner": {
+          "anyOf": [
+            { "type": "string", "minLength": 1, "maxLength": 256 },
+            { "type": "null" }
+          ]
+        },
+        "checkout_presence": { "enum": ["present", "missing", "unknown"] },
+        "lifecycle_status": { "enum": ["active", "integrated", "discarded", "retired", "unknown"] }
+      },
+      "additionalProperties": false
+    },
+    "plan_status_entry": {
+      "type": "object",
+      "required": [
+        "plan_id",
+        "state",
+        "plan_status",
+        "source_spec_id",
+        "spec_status",
+        "spec_state",
+        "lifecycle_stage",
+        "blocking_open_questions",
+        "stage_counts",
+        "active_phase_id",
+        "active_task_id",
+        "bindings",
+        "amendment_divergence"
+      ],
+      "properties": {
+        "plan_id": { "$ref": "#/$defs/safe_id" },
+        "state": { "enum": ["active", "archived"] },
+        "plan_status": { "enum": ["draft", "verified", "superseded"] },
+        "source_spec_id": { "$ref": "#/$defs/safe_id" },
+        "spec_status": { "enum": ["draft", "verified", "superseded", "missing"] },
+        "spec_state": { "enum": ["active", "archived", "missing"] },
+        "lifecycle_stage": {
+          "enum": ["drafting", "settled", "executing", "reviewing", "accepted", "blocked", "archived"]
+        },
+        "blocking_open_questions": { "type": "integer", "minimum": 0 },
+        "stage_counts": { "$ref": "#/$defs/stage_counts" },
+        "active_phase_id": { "$ref": "#/$defs/nullable_safe_id" },
+        "active_task_id": { "$ref": "#/$defs/nullable_safe_id" },
+        "bindings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/task_binding_entry" }
+        },
+        "amendment_divergence": {
+          "anyOf": [
+            { "type": "boolean" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "diagnostic_entry": {
+      "type": "object",
+      "required": ["code"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "plan_id": { "$ref": "#/$defs/nullable_safe_id" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

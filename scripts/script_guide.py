@@ -1164,6 +1164,18 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "Observe selected native execution records without changing workspace state", "read",
         ContractBinding(kind="none", anchor="workspace_root", write_effect="read_only"),
     ),
+    CommandSpec(
+        "orch", "diagnostics-and-state", "plan-execution-status",
+        "Observe bounded plan and task lifecycle/execution status without mutating workspace state", "read",
+        ContractBinding(
+            kind="work-bundle-schema",
+            family="plan-execution-status",
+            schema_id="urn:work-bundle:plan-execution-status:v1",
+            schema_relpath="references/plan-execution-status-v1.schema.json",
+            anchor="workspace_root",
+            write_effect="read_only",
+        ),
+    ),
 
     # ==================== ks: knowledge-retrieval ====================
     CommandSpec(
