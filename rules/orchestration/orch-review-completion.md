@@ -14,30 +14,19 @@ requires: []
 
 ## Purpose
 
-Obtain independent product advice, controller acceptance and factual closure without recursive review.
+Obtain independent product advice, explicit controller acceptance, and factual closure without recursive review.
 
 ## Must
 
-- Use a distinct reviewer for the exact product and applicable obligations: the complete current task authority closure for task review, or complete specification/plan coverage for integrated review. Lightweight stage advice covers its complete current product/scope without full review records or separate plan/final passes.
-- Reviewers give concrete advisory findings and an accept/repair/blocked assessment; the controller assesses them and owns qualification, repair, scope and continuation. Green tests do not excuse missing behavior.
-- Reassess product/oracle changes through their complete affected authority closure, preserving unaffected acceptance. Routine fixture/bookkeeping changes alone do not reopen review; a false prior pass changes its affected claim.
-- Keep supporting-state defects outside the product verdict unless they make the actual candidate ambiguous, unsafe, inaccessible or unreviewable. Apply verification-evidence-before-claim for capable bounded checks and reuse.
-- Record full-task controller acceptance through the current accepted-result owner with its applicable identity and considered advice. Preserve supported historical records unchanged; missing optional timestamps are unavailable observations, not gates. Lightweight stages use the outline row's existing settlement.
-- Use one compact full-workflow audit of coverage, advice, current validation, material defects, repository facts, knowledge disposition and declared archive readiness. It does not repeat code review or reconstruct transient evidence; the controller owns the final decision.
-- Final orchestration review owns approved heavy-workflow knowledge follow-up; executors supply task-local evidence. A deferred knowledge return does not veto grouped-stage acceptance, safe release or authorized continuation; group closure records its actual disposition.
-- Declare closure through the existing lifecycle record and apply rule-work-bundle-lifecycle-authority. Archive retained canonical membership through native finalizers, preserving planned/partial/blocked history and accepted outcomes. Settled grouped records remain until outline closure.
-- Apply rule-work-bundle-repository-boundary for scoped finalization commits and local working integration. Remote publication, protected/release propagation and installation need their own authorization; no new per-record readiness state, review or receipt is required.
+- Use a distinct reviewer for the exact product and applicable obligations (complete current task authority closure for task review, or full spec/plan coverage for integrated review). Lightweight stage advice covers its complete product/scope without full review records or separate plan/final passes.
+- Have reviewers give concrete advisory findings and an `accept`/`repair`/`blocked` assessment; the controller assesses advice and owns qualification, repair, scope, and continuation (green tests do not excuse missing behavior).
+- Reassess product or oracle changes through their complete affected authority closure while preserving unaffected acceptance. Routine fixture/bookkeeping edits do not reopen review; a false prior pass invalidates its affected claim.
+- Keep supporting-state defects outside the product verdict unless they make the candidate ambiguous, unsafe, inaccessible, or unreviewable, applying `verification-evidence-before-claim` for bounded checks and reuse.
+- Record full-task controller acceptance via the accepted-result owner with applicable identities and considered advice (preserving historical records unchanged; missing optional timestamps are unavailable observations, not gates); lightweight stages use the outline row's inline settlement.
+- Perform one compact full-workflow audit of coverage, advice, validation, material defects, repository facts, knowledge disposition, and archive readiness without repeating code review or reconstructing transient evidence; final review owns approved heavy-workflow knowledge follow-up (a deferred knowledge return does not veto grouped-stage acceptance or release).
+- Declare closure via the existing lifecycle record and apply `rule-work-bundle-lifecycle-authority` (native archivers preserving planned/partial/blocked history; settled grouped records kept until outline closure) and `rule-work-bundle-repository-boundary` (scoped finalization commits and local integration; separate authorization for remote publication, protected branches, or installation).
 
 ## Must Not
 
-- Replay historical tests/reviews/HEAD qualification solely for archival, or mechanically turn advice into acceptance.
-- Let supporting-state ceremony control product acceptance or a reviewer control scope and delivery.
-- Rewrite historical outcomes into terminal-looking successes or delete retained specifications, plans or evidence.
-
-## Validation
-
-Confirm independent advice on the applicable product, explicit controller assessment, necessary current bindings and one factual non-recursive closure.
-
-## On Violation
-
-Report the actual unresolved condition to the controller for scoped repair or disposition; preserve unaffected accepted work.
+- Replay historical tests, reviews, or HEAD qualification solely for archival, or mechanically turn reviewer advice into acceptance.
+- Let supporting-state ceremony control product acceptance, let a reviewer control scope or delivery, rewrite historical outcomes into successes, or delete retained specifications, plans, or evidence.

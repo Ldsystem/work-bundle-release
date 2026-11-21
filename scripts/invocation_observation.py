@@ -13,6 +13,7 @@ import json
 import math
 import os
 import sqlite3
+import sys
 import time
 from collections.abc import Callable, Collection, Mapping
 from contextlib import closing
@@ -112,6 +113,26 @@ class _Session:
         self.failure_diagnostic_json: str | None = None
 
 _current: ContextVar[_Session | None] = ContextVar("work_bundle_invocation", default=None)
+_parser_capture: ContextVar[bool] = ContextVar("work_bundle_parser_capture", default=False)
+
+
+class _ParserCaptured(BaseException):
+    def __init__(self, parser: argparse.ArgumentParser):
+        self.parser = parser
+
+
+def capture_parser_from(invoke: Callable[[], object]) -> argparse.ArgumentParser | None:
+    """Invoke a handler up to its first ObservedArgumentParser.parse_known_args without side effects."""
+    session_token = _current.set(None)
+    capture_token = _parser_capture.set(True)
+    try:
+        invoke()
+    except _ParserCaptured as caught:
+        return caught.parser
+    finally:
+        _parser_capture.reset(capture_token)
+        _current.reset(session_token)
+    return None
 
 def observation_active() -> bool:
     return _current.get() is not None
@@ -156,6 +177,7 @@ class _ObservedSubparsers(argparse._SubParsersAction):
     def __call__(self, parser, namespace, values, option_string=None):
         # argparse has validated the spelling against this native action's choices.
         if values and values[0] in self._name_parser_map:
+            parser._selected_command = values[0]
             report_command(values[0])
         return super().__call__(parser, namespace, values, option_string)
 
@@ -165,6 +187,8 @@ class ObservedArgumentParser(argparse.ArgumentParser):
     False forces redaction even for typed values. Default bool/numbers and finite
     choices are safe. Never reparses argv or patches global argparse behavior.
     """
+    _selected_command: str | None = None
+
     def add_argument(self, *args, observation_safe: bool | None = None, **kwargs):
         action = super().add_argument(*args, **kwargs)
         action.observation_safe = observation_safe
@@ -195,16 +219,39 @@ class ObservedArgumentParser(argparse.ArgumentParser):
 
     def error(self, message):
         session = _current.get()
-        if session is not None and session.command == NO_COMMAND:
+        subparsers = [a for a in self._actions if isinstance(a, _ObservedSubparsers)]
+        absent = any(message == f"the following arguments are required: {a.dest}" for a in subparsers)
+        if session is not None and session.command == NO_COMMAND and not absent:
             # Native required-subparser absence differs from invalid selection.
-            subparsers = [a for a in self._actions if isinstance(a, _ObservedSubparsers)]
-            absent = any(message == f"the following arguments are required: {a.dest}" for a in subparsers)
-            if not absent:
-                report_command(UNKNOWN_COMMAND)
-        # Parser messages can echo arbitrary input; never retain them.
+            report_command(UNKNOWN_COMMAND)
+        selected = getattr(self, "_selected_command", None)
+        is_unknown = bool(subparsers) and not absent and selected is None and (
+            "invalid choice:" in message or message.startswith("unrecognized arguments:")
+        )
+        stderr_hint: str | None = None
+        try:
+            import script_guide
+            code, safe_msg, stderr_hint = script_guide.diagnose_parser_error(
+                self,
+                message,
+                session_command=selected,
+                command_absent=absent,
+                unknown_command=is_unknown,
+            )
+            report_failure(code=code, message=safe_msg, code_safe=True, message_safe=True)
+        except Exception:
+            # Parser messages can echo arbitrary input; never retain raw text.
+            fallback_code = "CLI_COMMAND_REQUIRED" if absent else "CLI_UNKNOWN_COMMAND" if is_unknown else "CLI_ARGUMENT_ERROR"
+            report_failure(code=fallback_code, code_safe=True)
+        if stderr_hint:
+            self.print_usage(sys.stderr)
+            self.exit(2, f"{self.prog}: error: {message}\n{stderr_hint}\n")
         return super().error(message)
 
     def parse_known_args(self, args=None, namespace=None):
+        if _parser_capture.get():
+            raise _ParserCaptured(self)
+        self._selected_command = None
         session = _current.get()
         if session is not None and session.command == UNKNOWN_COMMAND:
             report_command(NO_COMMAND)

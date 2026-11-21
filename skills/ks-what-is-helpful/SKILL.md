@@ -5,114 +5,34 @@ description: 'Retrieve useful durable project knowledge for a concrete task with
 
 # ks-what-is-helpful
 
-## Scope
+Retrieve curated project knowledge for a concrete task or orchestration gateway policy without persisting notes or generating reader-facing documents.
 
-Retrieve useful durable project knowledge for a concrete task without writing knowledge.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from `.work-bundle/project.yaml`. Shared workflow: `$work_bundle_root/references/assets/keep-summarizing/workflow.md`. Run `ks.py guide knowledge-retrieval` or `ks.py guide query` for exact CLI flags.
 
-## Workflow Reference
+## Use / Do Not Use
 
-Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from the selected workspace's `.work-bundle/project.yaml` (walk upward from a member cwd). Read `$work_bundle_root/references/assets/keep-summarizing/workflow.md` as the shared workflow authority. All `scripts/`, `rules/`, and `references/` pointers below are toolkit-root paths, never relative to this globally installed skill. Invoke helpers by their resolved toolkit path and pass `--workspace-root <workspace-root>` for workspace knowledge; an explicitly selected historical root retains its existing read/migration role.
+- **Use when**: the user asks what the knowledge base already contains for a task/goal, wants an explained shortlist of atomic notes/watchpoints, or orchestration invokes the knowledge gateway with a retrieval policy (`implementation_spec`, `implementation_plan`, `execution`, `customer_spec`, `bidding`, `deployment`, `operation`).
+- **Do not use when**: persisting/drafting notes (`ks-write-knowledge`, `ks-extract-valuable-points`, `ks-breakdown-design`), writing reader-facing docs (`orch-create-document`), or writing handoffs (`orch-create-handoff`). `orch-execute-plan` is a no-retrieval stage and must not invoke this gateway.
 
-## Intent
+## Required Inputs
 
-Help the user or orchestrator discover which curated project knowledge is useful for a concrete task or goal, without persisting notes or generating reader-facing documents.
+Task goal (ask one clarifying question if vague), success criteria, and optional scope, output preference, constraints, or gateway `retrieval_policy`.
 
-## Trigger phrases
+## Retrieval Workflow
 
-- find useful knowledge
-- what do we already know about
-- what is in the knowledge base for
-- help me find relevant notes
-- what is helpful for
-- search the knowledge base for
-- what should I read before
-- what exists about
+1. **Clarify & anchor**: restate goal and success criteria. Form neutral query anchors from the requested artifact, feature, component, file, API, schema, workflow, or explicit name. Do not add lifecycle stage, perspective, status, polarity, or policy words unless those words are the subject being changed.
+2. **Mechanical candidate matching**: run `"$work_bundle_root/scripts/ks.py" query` (see `ks.py guide query`; rebuild `indexes/knowledge.sqlite` via `ks.py index` first if stale). Do not browse JSONL indexes as the exploration surface, and do not pre-exclude candidates by lifecycle stage, status, policy target, vector distance, or FTS rank.
+3. **Minimum necessary loading**: inspect script trace, `project.yaml`, and only material candidate bodies; apply context-pack, visibility, and sensitivity rules.
+4. **Classify and rank**: per `ks-retrieval-and-authority`, agents own relevance, authority, polarity, materiality, conflict, blocker status, and actionability. Treat script scores, `--target` (`policy_hint`), vector status, and trace fields as mechanics only. Flag domain rules trapped in implementation notes as extraction gaps; open questions remain watch context, not facts.
+5. **Surface gaps & return**: distinguish "no note found" from weak evidence; route authorized pending-work capture to `orch-manage-planning`. Return task summary, ranked recommendations (path, summary, why useful, agent classification, mechanical trace summary, status), related watchpoints, gaps, and 2–4 next options.
 
-## Use when
+### Gateway Mode
 
-- The user states a task, goal, or question and wants to know what the project knowledge base already contains.
-- The user is unsure what is documented because knowledge is split into many small atomic notes.
-- The user wants a ranked, explained shortlist of atomic notes or watchpoints to read next.
-- Orchestration needs the v3 knowledge gateway for a retrieval policy.
-
-## Do not use when
-
-- The user wants to persist, update, or draft durable notes (`ks-write-knowledge`, `ks-extract-valuable-points`, `ks-breakdown-design`).
-- The user wants a reader-facing document, briefing, or report (`orch-create-document`).
-- The user wants a handoff or execution artifact (`orch-create-handoff`).
-
-## Required inputs
-
-Resolve or ask for:
-
-- **task goal**: what the user wants to accomplish in one sentence.
-- **success criteria**: what “useful” means (decide, implement, review, onboard, debug, etc.).
-- **scope** (optional): perspectives, subsystems, features, time range, or files in play.
-- **output preference** (optional): brief shortlist, annotated reading order, or topic map.
-- **constraints** (optional): audience, language, sensitivity, or “current notes only”.
-- **retrieval policy** (gateway mode only): `implementation_spec`, `implementation_plan`, `execution`, `customer_spec`, `bidding`, `deployment`, or `operation`.
-
-If the task goal is vague, ask one clarifying question before broad retrieval.
-
-## Retrieval and gateway
-
-Discovery and classification contract: follow `ks-note-state-authority` (`rules/keep-summarizing/ks-note-state-authority.md`).
-
-Context packs during retrieval: follow `ks-context-pack-policy` (`rules/keep-summarizing/ks-context-pack-policy.md`).
-
-Run the directive workflow in **Retrieval Workflow (skill-owned)**.
-
-## Retrieval Workflow (skill-owned)
-
-1. **Clarify the ask** — restate goal and success criteria. Catalog navigation may explain a candidate's placement after discovery; it must not restrict retrieval to current leaves, lifecycle stages, or statuses. Historical candidates retain their read/discovery roles.
-2. **Form neutral anchors** — derive query terms from the requested artifact, feature, functionality, component, file, API, schema, workflow, or explicit name. Do not add lifecycle stage, perspective, status, support/oppose, maturity, or policy words unless those words are the subject being changed.
-3. **Hybrid candidate matching** — use the approved query surface (`"$work_bundle_root/scripts/ks.py" query --project <slug> --workspace-root <workspace-root> --query <neutral-query> --include-background`) to collect mechanical candidates from SQLite FTS, vector index status, and any bounded expansion that the script exposes. Do not browse JSONL indexes as the exploration surface, and do not pre-exclude by lifecycle stage, status, policy target, vector distance, or FTS rank.
-4. **Minimum necessary loading** — use script output, `project.yaml`, and targeted candidate bodies only as needed; follow loaded `ks-context-pack-policy` for context-pack handling. JSONL registries remain maintained derived indexes, not broad agent reading material.
-5. **Validate candidates** — read bodies that may materially affect the task; drop weak mechanical matches; flag domain rules trapped in implementation notes as extraction gaps.
-6. **Classify and rank** — apply loaded `ks-note-state-authority`; agents classify relevance, authority, polarity, materiality, blocker status, actionability, and specificity. Treat script scores, policy hints, vector status, and trace fields as retrieval mechanics only.
-7. **Filter noise** — open questions are watch context, not facts; respect visibility and sensitivity per loaded rules.
-8. **Surface gaps** — distinguish “no note found” from weak evidence; suggest knowledge extraction/decomposition for durable conclusions. Route explicitly authorized pending-work capture to `orch-manage-planning`; a retrieval gap alone does not authorize tracking.
-9. **Offer next steps** — annotated reading order; optional gateway mode when caller supplies retrieval policy.
-
-### Gateway mode
-
-When called by orchestration or when the caller provides a retrieval policy:
-
-1. Resolve the project; rebuild `indexes/knowledge.sqlite` with `"$work_bundle_root/scripts/ks.py" index --project <slug> --workspace-root <workspace-root>` if stale.
-2. Build a neutral query from artifact, feature, functionality, component, file, API, schema, workflow, or explicit-name anchors. A retrieval policy is caller intent for later classification, not a discovery-stage filter.
-3. Run `"$work_bundle_root/scripts/ks.py" query --project <slug> --workspace-root <workspace-root> --target <retrieval-policy> --query <neutral-query> --include-background` when a policy is supplied, or omit `--target` in standard discovery. Treat `--target` as `policy_hint`; do not use it to hide discovery candidates.
-4. Use the script output only as mechanical candidate and trace evidence: anchors, source paths, lifecycle/status metadata, FTS rank, vector status or distance, fusion rank, and bounded-expansion paths when present. Scripts must not decide semantic relevance, authority, polarity, conflict, materiality, truth confidence, or blocker status.
-5. Apply visibility, sensitivity, and scope filters; load bodies only for material candidates.
-6. Classify candidates per loaded `ks-note-state-authority` into authority, candidate, background, blocked, supporting, opposing, constraining, irrelevant-with-reason, or watch context as applicable. Agents own this classification; users resolve material conflicts that cannot distinguish stale knowledge from changed intent.
-7. Return policy hint, neutral query, mechanical trace summary, agent-grouped results, material omitted or blocked rationale, and watchpoints.
-8. Label material candidate, background, blocked, opposing, constraining, or watchpoint evidence that may affect requirements, architecture, workflow, API, persistence, validation, execution behavior, or user-purpose conflict so orchestration callers can surface it as rationale, traceability, conflict evidence, or open-question input.
-9. Mark non-material unsettled results as omitted or non-blocking rationale; do not require orchestration callers to resolve them during `create-specification`.
-10. Do not convert non-authority results into requirements, tasks, decisions, or review conclusions.
-
-Orchestration callers must use this gateway instead of browsing `.work-bundle/knowledge/**` directly. `orch-execute-plan` is a no-retrieval stage and must not invoke this gateway during execution.
-
-### Ranked shortlist output
-
-Structured result with: task summary; recommended knowledge (path, summary, why useful, agent classification, mechanical trace summary, status); related watchpoints (labeled watch context); optional topic map; gaps; 2–4 next options.
-
-## Return
-
-Deliver the ranked shortlist defined in **Retrieval Workflow (skill-owned)**.
+When called by orchestration with a `retrieval_policy`: pass `--target <retrieval-policy>` only as `policy_hint`, never as a discovery filter. Return policy hint, neutral query, mechanical trace summary, agent-grouped results (`authority`, `candidate`, `background`, `blocked`, `supporting`, `opposing`, `constraining`, `irrelevant-with-reason`, `watch`), material omitted/blocked rationale, and watchpoints. Label material non-authority evidence for traceability/conflict/open-question input; mark non-material unsettled results non-blocking. Never convert non-authority results into requirements, tasks, decisions, or review conclusions.
 
 ## Runtime Rules
 
-- `ks-knowledge-boundary`: `rules/keep-summarizing/ks-knowledge-boundary.md`
-- `ks-context-pack-policy`: `rules/keep-summarizing/ks-context-pack-policy.md`
-- `ks-open-question-policy`: `rules/keep-summarizing/ks-open-question-policy.md`
-- `ks-note-state-authority`: `rules/keep-summarizing/ks-note-state-authority.md`
-- `ks-sensitivity-filter`: `rules/keep-summarizing/ks-sensitivity-filter.md`
+- `ks-retrieval-and-authority`: `rules/keep-summarizing/ks-retrieval-and-authority.md`
+- `ks-persistence-and-scope`: `rules/keep-summarizing/ks-persistence-and-scope.md` (sensitivity/boundary exclusions)
 
-Central `AGENTS.md` owns indexed rule discovery and exact-context body reuse. Consume carried task-local obligations in an accepted worker packet; these Runtime Rules are procedural pointers, not a separate loading algorithm.
-
-## Scripts
-
-Use `"$work_bundle_root/scripts/ks.py"` when deterministic helper behavior is needed.
-
-## Boundary
-
-Durable knowledge boundary: follow `ks-knowledge-boundary` (`rules/keep-summarizing/ks-knowledge-boundary.md`).
+Central `AGENTS.md` owns indexed rule discovery and reuse; consume carried task-local obligations in worker packets.

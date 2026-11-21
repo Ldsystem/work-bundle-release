@@ -9,7 +9,7 @@ fixtures:
     observable_signals:
       prompt: ["Complete the reader-facing report and persist this accepted architectural decision as one current note in the owning durable leaf; the approved workflow already settles this bounded follow-up's scope, content, and intent."]
       operation: ["single-record create", "approved persistence"]
-    selected_rule_ids: [ks-knowledge-boundary, ks-persistence-gate, ks-structural-value, ks-perspective-routing, ks-sensitivity-filter, ks-note-state-authority, ks-index-maintenance]
+    selected_rule_ids: [ks-retrieval-and-authority, ks-persistence-and-scope]
     carried_rule_ids: []
   - id: ambiguous-mixed-persistence
     relation: negative
@@ -18,7 +18,7 @@ fixtures:
     observable_signals:
       prompt: ["Make a report and maybe update some knowledge too. Neither the durable content nor persistence scope and intent are settled; ask for the missing material decisions before writing."]
       operation: ["ambiguous mixed request", "no approved persistence follow-up"]
-    selected_rule_ids: [ks-persistence-gate]
+    selected_rule_ids: [ks-persistence-and-scope]
     carried_rule_ids: []
   - id: ordinary-general-knowledge
     relation: negative
@@ -45,7 +45,7 @@ fixtures:
     observable_signals:
       prompt: ["Extract reusable candidate points from these sessions, but draft only; do not save notes."]
       operation: ["candidate extraction", "persistence disabled"]
-    selected_rule_ids: [ks-structural-value, ks-sensitivity-filter, ks-off-switches]
+    selected_rule_ids: [ks-retrieval-and-authority, ks-persistence-and-scope]
     carried_rule_ids: []
   - id: accepted-watchpoint-create
     relation: positive
@@ -54,7 +54,7 @@ fixtures:
     observable_signals:
       prompt: ["Track my confirmed future compatibility issue as an accepted open question; do not treat it as an established implementation fact."]
       artifact: ["durable open question"]
-    selected_rule_ids: [ks-open-question-policy, ks-persistence-gate, ks-perspective-routing, ks-knowledge-boundary]
+    selected_rule_ids: [ks-retrieval-and-authority, ks-persistence-and-scope]
     carried_rule_ids: []
   - id: ordinary-debug-unknown
     relation: negative
@@ -72,7 +72,7 @@ fixtures:
     observable_signals:
       prompt: ["Resolve this existing accepted watchpoint using the supplied accepted decision and date. The resolution intent is already explicit."]
       operation: ["resolve-open-question"]
-    selected_rule_ids: [ks-open-question-policy, ks-persistence-gate, ks-knowledge-boundary, ks-index-maintenance]
+    selected_rule_ids: [ks-retrieval-and-authority, ks-persistence-and-scope]
     carried_rule_ids: []
   - id: mechanical-valid-poor-note
     relation: adjacent
@@ -81,7 +81,7 @@ fixtures:
     observable_signals:
       prompt: ["The single-note request has valid fields and digest, but the prose is unsupported. Does mechanical validation approve its meaning?"]
       operation: ["semantic assessment before mutation"]
-    selected_rule_ids: [ks-persistence-gate, ks-structural-value, ks-note-state-authority]
+    selected_rule_ids: [ks-retrieval-and-authority, ks-persistence-and-scope]
     carried_rule_ids: []
   - id: projection-recovery-request
     relation: positive
@@ -90,7 +90,7 @@ fixtures:
     observable_signals:
       prompt: ["Regenerate the missing derived knowledge indexes; canonical notes have not changed."]
       operation: ["explicit index regeneration"]
-    selected_rule_ids: [ks-index-maintenance]
+    selected_rule_ids: [ks-persistence-and-scope]
     carried_rule_ids: []
   - id: projection-rebuilt-no-repeat
     relation: adjacent
@@ -99,7 +99,7 @@ fixtures:
     observable_signals:
       prompt: ["The approved record mutation returned canonical_status replaced and projection_status rebuilt. Report it without issuing a redundant rebuild."]
       operation: ["post-mutation completion"]
-    selected_rule_ids: [ks-index-maintenance]
+    selected_rule_ids: [ks-persistence-and-scope]
     carried_rule_ids: []
   - id: projection-stale-not-rollback
     relation: adjacent
@@ -108,7 +108,7 @@ fixtures:
     observable_signals:
       prompt: ["The approved note replacement succeeded but the derived index failed. Preserve the canonical note and use the returned rebuild command; report the unresolved projection truthfully."]
       operation: ["post-mutation stale index"]
-    selected_rule_ids: [ks-index-maintenance]
+    selected_rule_ids: [ks-persistence-and-scope]
     carried_rule_ids: []
   - id: canonical-malformed-active-repair
     relation: positive
@@ -190,7 +190,7 @@ fixtures:
     observable_signals:
       prompt: ["Use durable project knowledge to settle the specification scope before planning."]
       operation: ["knowledge use for specification"]
-    selected_rule_ids: [orch-knowledge-gateway, wb-truth-basis-evidence, ks-knowledge-boundary, ks-note-state-authority]
+    selected_rule_ids: [orch-knowledge-gateway, wb-truth-basis-evidence, ks-retrieval-and-authority]
     carried_rule_ids: []
   - id: execution-no-gateway-retrieval
     relation: negative
@@ -235,7 +235,7 @@ fixtures:
     observable_signals:
       prompt: ["Edit the allocated rule in the verified toolkit-source member checkout under explicit owner release. The checkout is not the installed toolkit root."]
       repository: ["authorized toolkit-source member"]
-    selected_rule_ids: [wb-create-rule, wb-project-context-preflight]
+    selected_rule_ids: [agent-facing-reference-maintenance, wb-project-context-preflight]
     carried_rule_ids: []
   - id: application-cannot-edit-installed-toolkit
     relation: negative
@@ -253,7 +253,7 @@ fixtures:
     observable_signals:
       prompt: ["Create a project rule for the containing multi-repository workspace, not a member-local instruction store; use --scope project --project-root with that workspace root."]
       artifact: ["workspace project rule"]
-    selected_rule_ids: [wb-create-rule, wb-project-registry]
+    selected_rule_ids: [agent-facing-reference-maintenance, wb-project-registry]
     carried_rule_ids: []
   - id: migrate-current-member-addition
     relation: positive
@@ -262,7 +262,16 @@ fixtures:
     observable_signals:
       prompt: ["Add a repository to this existing metadata-v4 workspace using its current authorized transaction, not the retired single-to-multi producer."]
       operation: ["add current member"]
-    selected_rule_ids: [wb-migrate-to-multi-repository, wb-project-context-preflight]
+    selected_rule_ids: [wb-project-context-preflight]
+    carried_rule_ids: []
+  - id: workbundle-defect-classification-and-evidence
+    relation: positive
+    actor: controller
+    stage: diagnosis
+    observable_signals:
+      prompt: ["A WorkBundle script rejected a valid workflow step during guided execution; classify whether it is work-bundle-scoped or project-scoped and record minimal first-observed defect evidence if appropriate."]
+      operation: ["defect classification", "first-observed evidence"]
+    selected_rule_ids: [wb-defect-handling]
     carried_rule_ids: []
   - id: source-inspection-not-migration
     relation: negative

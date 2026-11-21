@@ -4,17 +4,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KS_RULE_DIR = REPO_ROOT / "rules" / "keep-summarizing"
 EXPECTED_RULE_NAMES = {
-    "ks-context-pack-policy.md",
-    "ks-git-authority.md",
-    "ks-index-maintenance.md",
-    "ks-knowledge-boundary.md",
-    "ks-note-state-authority.md",
-    "ks-off-switches.md",
-    "ks-open-question-policy.md",
-    "ks-persistence-gate.md",
-    "ks-perspective-routing.md",
-    "ks-sensitivity-filter.md",
-    "ks-structural-value.md",
+    "ks-persistence-and-scope.md",
+    "ks-retrieval-and-authority.md",
 }
 
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
@@ -38,7 +29,7 @@ def rule_document(path: Path) -> tuple[dict[str, object], str]:
 def test_ks_rules_exist_at_scoped_markdown_paths() -> None:
     paths = ks_rule_paths()
     assert {path.name for path in paths} == EXPECTED_RULE_NAMES
-    assert len(paths) == 11
+    assert len(paths) == 2
 
 
 def test_index_entries_match_ks_rule_ids_and_paths() -> None:

@@ -237,7 +237,7 @@ def test_orchestration_rules_match_required_structure_and_index_metadata() -> No
         assert text.startswith("---\n")
         end = text.index("\n---\n", 4)
         front_matter = yaml.safe_load(text[4:end])
-        for section in ("Purpose", "Must", "Must Not", "Validation", "On Violation"):
+        for section in ("Purpose", "Must", "Must Not"):
             assert f"## {section}" in text
         assert entries[rule_id] == {
             "id": rule_id,

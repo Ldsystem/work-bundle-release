@@ -5,7 +5,7 @@ description: Create or repair a current factual executor result after task execu
 
 # Create an Executor Result
 
-Use this skill after task execution or when a current executor result must be repaired. The current machine boundary is `executor-result-v2`.
+Use this skill after task execution or when a current executor result must be repaired. The current machine boundary is `executor-result-v2`. Run `orch.py guide write-executor-result` for exact CLI flags and schema AST.
 
 ## Workflow
 

@@ -13,40 +13,22 @@ requires: []
 
 ## Purpose
 
-Ensure project registration and lookup preserve the versioned authority split between portable metadata, device-local bindings, and registry locators.
+Preserve the versioned authority split between portable metadata, device-local bindings, and registry locators across registration, lookup, and layout upgrades.
 
 ## Must
 
-- Resolve the project registry path from `$work_bundle_config_root/bootstrap.yaml` field `project_registry`.
-- Use only the bootstrap-resolved `project_registry` path to create workspace slugs, register workspace/repository locators, and read or publish metadata-v4 `device_bindings`.
-- Treat registry project entries as locator authority for workspace slug/root, knowledge root, aliases, and stable repository origin `id`, `origin_path`, `remote`, and Git capability.
-- Treat metadata-v4 `device_bindings` in that same registry as device-local authority for materialized workspace/control-plane paths, member `project_root` paths, checkout kinds, and checkout/control-plane observations.
-- Treat metadata-v4 `$workspace_root/.work-bundle/project.yaml` as portable project/topology authority and forbid device-local paths or observations there.
-- Admit metadata v2/v3 only through explicit migration commands; ordinary registry consumers require metadata v4.
-- Register every initialized canonical workspace container to `projects.yaml` under an explicit new or existing workspace slug, with one or more direct source members and corresponding workspace metadata.
-- When changing portable topology, update its durable authorities through an atomic or recoverable workflow; when attaching metadata v4, publish only the device-local binding after all materializations validate.
-- Describe registry, device-binding, portable metadata-v4, and historical migration-input roles without collapsing them into one working-state model.
-- Preserve metadata v2/v3 locator entries as explicit migration input, preserve unknown portable fields, and publish validated v4 directly after target verification.
-- Enumerate registered workspaces from the bootstrap-resolved project registry for layout upgrades; classify each entry as current, migratable, unsupported, missing, or blocked; apply registered version-to-version layout steps in deterministic order; and publish registry `layout_version` only after the target layout validates.
+- Resolve `project_registry` from `$work_bundle_config_root/bootstrap.yaml` and use only that resolved path for workspace slugs, repository locators, and metadata-v4 `device_bindings`.
+- Keep the three metadata-v4 authorities distinct:
+  - Registry project entries own locator authority (workspace slug/root, knowledge root, aliases, stable repository origin `id`, `origin_path`, `remote`, Git capability).
+  - Registry `device_bindings` own device-local authority (materialized workspace/control-plane paths, member `project_root` paths, checkout kinds, checkout/control-plane observations).
+  - `$workspace_root/.work-bundle/project.yaml` owns portable project/topology authority and contains no device-local paths or observations.
+- Admit metadata v2/v3 only through explicit migration commands (preserving locator entries and unknown portable fields and publishing validated v4 directly after target verification); ordinary registry consumers require metadata v4.
+- Register every initialized canonical workspace container in `projects.yaml` under an explicit new or existing workspace slug with matching workspace metadata and one or more direct source members.
+- Update durable authorities through atomic or recoverable workflows when portable topology changes; when attaching metadata v4, publish only the device-local binding after materializations validate.
+- For layout upgrades, enumerate registered workspaces from bootstrap-resolved `project_registry`, classify each as current, migratable, unsupported, missing, or blocked, apply registered version-to-version steps deterministically, and publish `layout_version` only after target layout validation.
 
 ## Must Not
 
-- Do not infer project locations from recent conversation when registry access is required.
-- Do not register a project without an explicit workspace slug decision.
-- Do not store project registry state under `work_bundle_root` or `project_root`.
-- Do not store metadata-v4 device-local paths or observations outside `device_bindings` or inside portable `project.yaml`.
-- Do not write any registry data to an independently hardcoded default when bootstrap declares another `project_registry` path.
-- Do not require portable metadata mutation when publishing or refreshing only a metadata-v4 device binding.
-- Do not apply metadata-v3 local working-state ownership to metadata v4.
-
-## Validation
-
-- Inspect the command or workflow and verify registry paths are resolved through bootstrap.
-- Verify all locator and device-binding IO uses only the bootstrap-resolved `project_registry`.
-- Verify initialized workspaces have both a registry entry and matching `$workspace_root/.work-bundle/project.yaml`; the workspace is the metadata anchor and each distinct direct member `project_root` owns source scope.
-- Verify metadata-v4 portable repositories remain path-free while matching device bindings contain local materialization and observation fields.
-- Verify metadata-v2/v3 local fields are admitted only by explicit migration commands and are never ordinary current reads.
-
-## On Violation
-
-Stop project registration or lookup and report the missing bootstrap-resolved registry, missing locator or device binding, misplaced versioned authority field, unsafe partial publication, or missing slug decision.
+- Infer project locations from conversation memory when registry access is required, register without an explicit slug decision, or write to a hardcoded default when bootstrap declares another `project_registry`.
+- Store registry state under `work_bundle_root` or `project_root`, or store metadata-v4 device-local paths/observations outside `device_bindings` or inside portable `project.yaml`.
+- Require portable metadata mutation when refreshing only a device binding, or apply metadata-v3 local working-state ownership to metadata v4.

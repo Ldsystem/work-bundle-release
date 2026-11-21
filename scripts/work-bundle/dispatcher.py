@@ -7,7 +7,8 @@ from pathlib import Path
 
 from core import CLI_HELP_EPILOG, LEGACY_COMMAND_MIGRATIONS, WBArgumentParser, out
 from infrastructure import find_workspace_root, sprint_policy_module
-from invocation_observation import NO_COMMAND, UNKNOWN_COMMAND, observation_active, report_command, report_workspace
+from invocation_observation import NO_COMMAND, UNKNOWN_COMMAND, observation_active, report_command, report_failure, report_workspace
+import script_guide
 from doctor import cmd_doctor
 from instruction_audit import cmd_instruction_audit
 from legacy import cmd_legacy_command_removed
@@ -85,6 +86,7 @@ def _set_sprint_enabled(args):
 def command_routes():
     """The authoritative native route table, including aliases and retired routes."""
     routes = {
+        'guide': lambda args: _cmd_guide(args, routes),
         'set-sprint-enabled': _set_sprint_enabled,
         'perspective-list': lambda args: cmd_perspective_read('perspective-list', args),
         'perspective-query': lambda args: cmd_perspective_read('perspective-query', args),
@@ -187,6 +189,18 @@ def _credential_list(args):
         return 1
 
 
+def _cmd_guide(args, routes):
+    parser = script_guide.build_guide_parser('wb')
+    parsed = parser.parse_args(args)
+    return script_guide.run_guide(
+        'wb',
+        parsed.target,
+        fmt=parsed.format,
+        all_surfaces=bool(getattr(parsed, 'all_surfaces', False)),
+        active_routes=routes,
+    )
+
+
 class _SelectCommand(argparse.Action):
     def __init__(self, *args, routes, **kwargs):
         self.routes = routes
@@ -200,6 +214,7 @@ class _SelectCommand(argparse.Action):
 
 class _DispatchArgumentParser(argparse.ArgumentParser):
     command_selected = False
+    guide_surface = 'wb'
 
     def _parse_optional(self, arg_string):
         result = super()._parse_optional(arg_string)
@@ -208,8 +223,20 @@ class _DispatchArgumentParser(argparse.ArgumentParser):
         return result
 
     def error(self, message):
-        if not self.command_selected and message != 'the following arguments are required: command':
+        absent = message == 'the following arguments are required: command'
+        if not self.command_selected and not absent:
             report_command(UNKNOWN_COMMAND)
+        is_unknown = (not absent) and (not self.command_selected or message.startswith('unknown command: '))
+        code, safe_msg, stderr_hint = script_guide.diagnose_parser_error(
+            self,
+            message,
+            command_absent=absent,
+            unknown_command=is_unknown,
+        )
+        report_failure(code=code, message=safe_msg, code_safe=True, message_safe=True)
+        if stderr_hint:
+            self.print_usage(sys.stderr)
+            self.exit(2, f'{self.prog}: error: {message}\n{stderr_hint}\n')
         return super().error(message)
 
 

@@ -13,34 +13,19 @@ requires: []
 
 ## Purpose
 
-Separate durable product source from workspace execution evidence and bind historical checks to immutable repository identities.
+Separate durable product source from workspace execution evidence, bind historical checks to immutable repository identities, and bound finalization Git effects.
 
 ## Must
 
 - Follow source authority and resolve the selected repository before inspection, mutation, validation, or commit.
 - Keep issue-run artifacts, execution manifests, task packets, and transient review evidence in the workspace control plane, never in product source.
-- Retain historical specifications, plans and orchestration evidence through their archive owner. Cleanup of obsolete executable paths or temporary builds/caches is separate from recorded history; do not create issue-named replacements or a historical manifest as a live inventory.
-- Treat a user's authorization to finalize as authorization for scoped local commits of the accepted source work and its control-plane changes, unless the user explicitly excludes commits or the repository's operation policy forbids them. After script-owned archival and projection updates, persist those changes in their respective repositories; preserve unrelated dirty work and exclude ignored runtime, local-only projections and protected data. Report the resulting commits or a concrete limitation, without requesting the same local commit permission again.
-- Where an existing full-workflow finalizer requires a committed baseline, commit accepted implementation before archival, reusing valid existing commits. Persist archive and projection changes afterward; do not add per-artifact readiness states or repeat product acceptance.
-- User-authorized finalization also authorizes necessary local integration of accepted committed scope into the declared nonprotected working branch. The controller uses scoped ordinary Git for implementation/control-plane commits; `execution-workspace-integrate` never stages files or creates implementation commits. Its safe Git merge may create a merge commit.
-- A requested PR includes necessary local working integration and directed remote publication of that integrated working head toward the intended release target. Finalization alone does not authorize remote push or PR creation. Protected/release-branch merges, unrelated publication, force pushes, protection edits, release and installation require separate direction. A commit or merge does not qualify pending content or substitute for controller acceptance.
-- Bind historical validation to an exact baseline and endpoint commit/tree pair and require ancestry when the contract depends on a repository interval.
-- Reject an open-ended live `HEAD` endpoint for reusable historical validation; current-head checks must state that current binding explicitly and remain non-reusable across source changes.
-- Keep runtime files compact.
+- Retain historical specifications, plans, and orchestration evidence through their archive owner; keep cleanup of temporary builds/caches separate from recorded history and do not build issue-named replacements or live historical manifests.
+- Treat user finalization authorization as authorization for scoped local commits of accepted source and control-plane changes (unless explicitly excluded or forbidden by repository policy) and for local integration of accepted committed scope into the declared nonprotected working branch. Commit accepted implementation before archival when required (reusing valid commits), persist archive/projection updates in their respective repositories afterward while preserving unrelated dirty work and excluding ignored/protected data, and report resulting commits or concrete limitations without re-asking for the same local commit permission.
+- Use scoped ordinary Git for implementation and control-plane commits; `execution-workspace-integrate` never stages files or creates implementation commits (its safe merge may create a merge commit).
+- Treat a requested PR as authorizing necessary local working integration plus directed remote publication toward the intended release target. Finalization alone does not authorize remote push or PR creation; protected/release-branch merges, unrelated publication, force pushes, protection edits, release, and installation require separate direction.
+- Bind historical validation to exact baseline and endpoint commit/tree pairs (requiring ancestry when an interval matters); reject open-ended live `HEAD` endpoints for reusable checks, stating current-head bindings explicitly as non-reusable.
 
 ## Must Not
 
-- Do not generate `.mdc` files.
-- Do not include raw logs or secrets.
-- Do not store issue-run artifacts under source `evals/`, source tests, or another product directory.
-- Do not mutate historical accepted evidence merely because later repository files exist.
-
-## Validation
-
-- Required fields exist and source/runtime placement follows the repository boundary.
-- Historical checks name the exact baseline and endpoint; reusable checks contain no live `HEAD` endpoint.
-- Source contains no newly created issue-run artifacts.
-
-## On Violation
-
-- Stop the operation, report the violated rule, and make the minimal correction before continuing.
+- Generate `.mdc` files, include raw logs or secrets, store issue-run artifacts under product source directories (`evals/`, tests, etc.), or mutate historical accepted evidence because later files exist.
+- Treat a commit or merge as qualifying pending content or substituting for controller acceptance.

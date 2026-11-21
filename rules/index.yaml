@@ -3,16 +3,17 @@ rules:
     path: agent-codegraph-first.md
     applies_when:
       - task investigates, plans, reviews, changes, or traces programming source or source templates in a selected repository
-      - task needs symbols, relationships, callers, dependencies, module boundaries, or impact context with meaningful CodeGraph extraction or bounded capability assessment
-      - task handles generated `.codegraph/` state, its current Git tracking, or its presence in repository Git history
+      - task needs symbols, relationships, callers, dependencies, module boundaries, or impact context with CodeGraph extraction or capability assessment
+      - task handles generated `.codegraph/` state, its Git tracking, or its presence in repository Git history
     enforcement: must
     load: conditional
     requires: []
   - id: agent-facing-reference-maintenance
     path: agent-facing-reference-maintenance.md
     applies_when:
-      - an agent creates, changes or removes a capability exposed through agent tools, commands, skills or workflows
-      - an agent authors or changes a capability-discovery rule, companion skill or other agent usage instructions
+      - an agent creates, changes, or removes a capability exposed through agent tools, commands, skills, or workflows
+      - an agent authors, migrates, syncs, or validates Markdown runtime rules under rules/ or rules/index.yaml across toolkit, global, or project stores
+      - an agent authors or changes a capability-discovery rule, companion skill, or other agent usage instructions
       - an agent creates or updates contributor AGENTS.md guidance for a project with agent-facing capabilities
     enforcement: must
     load: conditional
@@ -29,93 +30,31 @@ rules:
   - id: execution-path-selection
     path: execution-path-selection.md
     applies_when:
-      - a user requests implementation, a fix, a refactor or another substantive change in a WorkBundle workspace
-      - a controller starts new implementation work or materially changes its scope, dependencies or uncertainty
+      - a user requests implementation, a fix, a refactor, or another substantive change in a WorkBundle workspace
+      - a controller starts new implementation work or materially changes its scope, dependencies, or uncertainty
     enforcement: must
     load: conditional
     requires:
       - verification-evidence-before-claim
-  - id: ks-context-pack-policy
-    path: keep-summarizing/ks-context-pack-policy.md
+  - id: ks-persistence-and-scope
+    path: keep-summarizing/ks-persistence-and-scope.md
     applies_when:
-      - context packs are requested
-      - context-pack maintenance or migration is performed
+      - an agent evaluates a candidate durable conclusion or prepares a durable knowledge note or context-pack write
+      - a durable note needs canonical leaf perspective selection, catalog inspection, or explicitly selected relocation
+      - source content is inspected for or written to durable knowledge or projections
+      - managed knowledge mutates, reports projection outcomes, or a user requests regeneration of stale, missing, or deleted derived indexes
+      - a Git operation concerns managed knowledge content or projections, including in a shared control-plane repository
     enforcement: must
     load: conditional
-    requires: []
-  - id: ks-git-authority
-    path: keep-summarizing/ks-git-authority.md
+    requires:
+      - rule-work-bundle-security-exclusion
+  - id: ks-retrieval-and-authority
+    path: keep-summarizing/ks-retrieval-and-authority.md
     applies_when:
-      - a Git operation concerns managed knowledge content or its projections, including in a shared control-plane repository
-      - knowledge migration or maintenance evaluates repository scope and Git effect authorization
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-index-maintenance
-    path: keep-summarizing/ks-index-maintenance.md
-    applies_when:
-      - managed knowledge changes or an explicitly selected legacy transfer reports projection effects
-      - completion reports a knowledge mutation or selected projection rebuild
-      - a user requests regeneration of stale, missing, or deleted derived knowledge indexes
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-knowledge-boundary
-    path: keep-summarizing/ks-knowledge-boundary.md
-    applies_when:
-      - managed durable project knowledge is retrieved, persisted, or selected for migration or read-only intake
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-note-state-authority
-    path: keep-summarizing/ks-note-state-authority.md
-    applies_when:
-      - an agent retrieves or persists a knowledge note whose lifecycle state controls its authority
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-off-switches
-    path: keep-summarizing/ks-off-switches.md
-    applies_when:
-      - a user restricts, pauses, stops or reauthorizes knowledge persistence, including draft-only requests
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-open-question-policy
-    path: keep-summarizing/ks-open-question-policy.md
-    applies_when:
-      - an unmigrated knowledge open-question record is read or reported as watch context
-      - legacy knowledge watchpoints are explicitly selected for transfer to orchestration agendas
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-persistence-gate
-    path: keep-summarizing/ks-persistence-gate.md
-    applies_when:
-      - an agent prepares a durable knowledge note or context-pack write
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-perspective-routing
-    path: keep-summarizing/ks-perspective-routing.md
-    applies_when:
-      - a durable knowledge note needs canonical path, leaf perspective, or ownership selection
-      - legacy knowledge records are explicitly selected for perspective relocation
-      - an agent selects or changes a workspace perspective catalog or its local placement descriptions
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-sensitivity-filter
-    path: keep-summarizing/ks-sensitivity-filter.md
-    applies_when:
-      - source content is inspected for or written to durable knowledge
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: ks-structural-value
-    path: keep-summarizing/ks-structural-value.md
-    applies_when:
-      - candidate durable point is evaluated
+      - managed durable project knowledge is retrieved, read, or assessed for authority, lifecycle state, or conflicts
+      - an unmigrated knowledge open-question record is read as watch context or explicitly selected for transfer to orchestration agendas
+      - context packs are explicitly requested, refreshed, migrated, or decomposed
+      - a user restricts, pauses, stops, or reauthorizes knowledge persistence, including draft-only requests
     enforcement: must
     load: conditional
     requires: []
@@ -183,9 +122,9 @@ rules:
   - id: pattern-first-composition
     path: pattern-first-composition.md
     applies_when:
-      - a user requests a software feature, implementation, repair, refactor or business-flow change in a WorkBundle workspace
-      - an agent designs, plans, implements or materially refactors software capabilities or business flows in a WorkBundle workspace
-      - an agent reviews development changes for capability boundaries, reuse, composition or architectural coherence
+      - a user requests a software feature, implementation, repair, refactor, or business-flow change in a WorkBundle workspace
+      - an agent designs, plans, implements, or materially refactors software capabilities or business flows in a WorkBundle workspace
+      - an agent reviews development changes for capability boundaries, reuse, composition, or architectural coherence
     enforcement: must
     load: conditional
     requires:
@@ -196,8 +135,7 @@ rules:
       - an orchestration task result is accepted, released as a dependency, resumed, finalized, or archived
       - accepted execution authority or its freshness binding is validated for lifecycle progression
       - an accepted grouped stage is settled, reopened for amendment, or consumed by outline archive
-      - an agent finalizes or cleans up orchestration specifications, plans, evidence, or archive directories
-      - an agent finalizes direct, lightweight, full or staged work with temporary files, builds, packages, deployment backups or containers
+      - an agent finalizes or cleans up orchestration records, archive directories, or owned temporary build, package, deployment, or container resources
     enforcement: must
     load: conditional
     requires: []
@@ -213,9 +151,9 @@ rules:
   - id: rule-work-bundle-security-exclusion
     path: security-exclusion.md
     applies_when:
-      - workspace credential registration/import is requested or a local script will read or write protected credential material
-      - a task, script index entry, plan, or handoff identifies a credential requirement
-      - initialization, doctor, migration, discovery, indexing, or validation touches credential-store structure or redacted credential-use evidence
+      - workspace credential registration or import is requested, or a local script accesses protected credential material
+      - a user, task, plan, handoff, or script/index.yaml entry declares a credential ID, target, or requested operation
+      - initialization, doctor, migration, discovery, indexing, or validation touches credential-store structure or redacted evidence
       - an operation could expose credential material through agent-visible or tracked surfaces
     enforcement: must
     load: conditional
@@ -233,72 +171,26 @@ rules:
     applies_when:
       - an agent selects, runs, or repeats tests, diagnostics, or completion checks for a WorkBundle-guided task
       - an agent is about to state that code, a task, a workflow, a review, an archive, or a knowledge update is complete, fixed, passing, clean, validated, or resolved
-      - an agent settles or materially changes a design decision, architectural boundary or reusable project constraint during WorkBundle-guided work
+      - an agent settles or materially changes a design decision, architectural boundary, or reusable project constraint during WorkBundle-guided work
     enforcement: must
     load: conditional
     requires: []
-  - id: wb-create-rule
-    path: work-bundle/wb-create-rule.md
-    applies_when:
-      - user requests creation, update, migration, or validation of work-bundle runtime rules
-      - agent creates or edits Markdown rule files under rules/
-      - agent registers or syncs rules in rules/index.yaml
-      - agent creates, validates, registers, or syncs toolkit, global user, or project rule-store scopes
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: wb-credential-use
-    path: work-bundle/wb-credential-use.md
-    applies_when:
-      - a user requests workspace credential registration or import, or an agent designs its local script
-      - a user explicitly requests an operation that requires a named workspace credential ID
-      - a script/index.yaml entry declares one or more credential IDs for a requested utility
-      - an orchestration plan or task declares a credential ID, target, and requested operation
-    enforcement: must
-    load: conditional
-    requires:
-      - rule-work-bundle-security-exclusion
-  - id: wb-defect-evaluation
-    path: work-bundle/wb-defect-evaluation.md
+  - id: wb-defect-handling
+    path: work-bundle/wb-defect-handling.md
     applies_when:
       - a conflict, violation, error, failed validation, contradictory workflow behavior, user interruption, or user correction occurs during WorkBundle-guided work
-      - visible task evidence suggests a WorkBundle skill, rule, script, specification, plan, handoff, workflow contract, or toolkit execution surface may have caused or contributed to the problem
-      - an agent must decide whether an observed problem is work-bundle-scoped, project-scoped, mixed, or undetermined before creating defect evidence or reporting a blocker
+      - visible evidence suggests a WorkBundle skill, rule, script, specification, plan, handoff, contract, or toolkit surface caused or contributed to a problem
+      - a WorkBundle-guided task must classify an observed problem or consider recording first-observed defect evidence
     enforcement: must
     load: conditional
     requires: []
-  - id: wb-defect-evidence
-    path: work-bundle/wb-defect-evidence.md
-    applies_when:
-      - a conflict, violation, contradiction, or user correction occurs during WorkBundle-guided work
-      - a WorkBundle-guided task considers recording first-observed defect evidence
-    enforcement: must
-    load: conditional
-    requires: []
-  - id: wb-migrate-to-multi-repository
-    path: work-bundle/wb-migrate-to-multi-repository.md
-    applies_when:
-      - a user requests creation of a metadata-v4 multi-repository workspace
-      - explicit historical container metadata upgrade or legacy single-layout conversion, including metadata v4 single, needs the current proposal-bound transaction
-      - a repository is added to an existing metadata-v4 workspace
-      - a request names the retired single-to-multi topology producer and needs routing to its current v4 owner
-    enforcement: must
-    load: conditional
-    requires:
-      - wb-project-context-preflight
-      - wb-project-registry
-      - rule-work-bundle-security-exclusion
   - id: wb-project-context-preflight
     path: work-bundle/wb-project-context-preflight.md
     applies_when:
-      - a user request starts WorkBundle-guided work for a project repository
-      - task requires source-code browsing, inspection, review, planning, repair, refactor, migration, or editing in a WorkBundle-registered project
-      - task requires resolving workspace structure, member source repositories, work directories, project metadata, or repository structure before acting
-      - orchestration workflow resolves project metadata before specification evidence, implementation planning, execution, review, or project scope updates
-      - repository preflight evaluates metadata-v4 portable repositories together with device-local bindings
-      - agent checks branch baseline, commit baseline, registry locator, or CodeGraph support for a source repository
-      - agent sends instructions to another task or thread that could authorize repository or worktree mutation
-      - agent imports, accepts, or merges source changes produced by another task or thread
+      - a user starts WorkBundle-guided work, source inspection, planning, repair, refactor, or review in a project repository
+      - a task resolves workspace structure, member repositories, metadata-v4 topology, device bindings, branch/commit baselines, or CodeGraph support
+      - a user creates a metadata-v4 workspace, adds a member, runs historical metadata migration or legacy single conversion, or names the retired single-to-multi producer
+      - an agent sends cross-task mutation instructions or imports/merges changes from another task
     enforcement: must
     load: conditional
     requires: []
@@ -314,8 +206,8 @@ rules:
   - id: wb-script-runtime
     path: work-bundle/wb-script-runtime.md
     applies_when:
-      - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py or scripts/ks.py
-      - a WorkBundle command reports missing Python dependencies, package hydration or an embedding-model download
+      - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py, or scripts/ks.py
+      - a WorkBundle command reports missing Python dependencies, package hydration, or an embedding-model download
       - an agent selects Python environments or dependency/model cache paths for WorkBundle commands
     enforcement: must
     load: conditional
@@ -331,7 +223,7 @@ rules:
   - id: wb-truth-basis-evidence
     path: work-bundle/wb-truth-basis-evidence.md
     applies_when:
-      - a user requests investigation, design, implementation or correction of WorkBundle-guided project or workflow behavior
+      - a user requests investigation, design, implementation, or correction of WorkBundle-guided project or workflow behavior
       - an agent begins source, repository, knowledge, or workflow investigation for WorkBundle-guided work
       - an agent plans, debugs, reviews, repairs, refactors, or implements a WorkBundle-guided change
     enforcement: must

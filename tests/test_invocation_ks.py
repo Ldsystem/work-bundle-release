@@ -62,7 +62,14 @@ def test_native_selection_and_original_output(tmp_path, argv, command, code):
     assert enabled.returncode == disabled.returncode == code
     assert (enabled.stdout, enabled.stderr) == (disabled.stdout, disabled.stderr)
     assert len(rows) == 1 and rows[0]["command"] == command
-    assert rows[0]["failure_diagnostic_json"] is None
+    if code == 0:
+        assert rows[0]["failure_diagnostic_json"] is None
+    else:
+        diag = json.loads(rows[0]["failure_diagnostic_json"])
+        assert diag["version"] == 1
+        assert diag["code"] in {"CLI_COMMAND_REQUIRED", "CLI_UNKNOWN_COMMAND", "CLI_ARGUMENT_ERROR"}
+        assert isinstance(diag["message"], str) and "ks.py guide" in diag["message"]
+        assert "canary" not in rows[0]["failure_diagnostic_json"]
     assert_private(tmp_path, "canary")
 
 

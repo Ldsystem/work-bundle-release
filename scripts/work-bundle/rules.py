@@ -28,7 +28,8 @@ del _CORE_NAME, _CORE_MODULE, _CORE_PATH, _CORE_SPEC, _importlib_util, _Path
 VALIDATION_MANIFEST_REL = "references/wb-create-rule-validation.yaml"
 
 _DEFAULT_REQUIRED_FRONT_MATTER = ["id", "applies_when", "enforcement", "load", "requires"]
-_DEFAULT_REQUIRED_BODY_SECTIONS = ["Purpose", "Must", "Must Not", "Validation", "On Violation"]
+_DEFAULT_REQUIRED_BODY_SECTIONS = ["Purpose", "Must", "Must Not"]
+_DEFAULT_OPTIONAL_BODY_SECTIONS = ["Validation", "On Violation"]
 _DEFAULT_PROHIBITED_RULE_FIELDS = {"scope", "type", "blocks", "severity", "status", "source_authority"}
 _DEFAULT_ALLOWED_SCOPES = ["work-bundle", "keep-summarizing", "orchestration"]
 _DEFAULT_ID_PREFIX_SCOPE_MAP = {
@@ -100,14 +101,16 @@ def metadata_shape_failures(front: dict[str, object], *, indexed: bool = False) 
 
 
 def _validation_manifest_path() -> Path | None:
+    script_repo_root = Path(__file__).resolve().parents[2]
+    candidate = script_repo_root / VALIDATION_MANIFEST_REL
+    if candidate.is_file():
+        return candidate
     wb_root = resolve_work_bundle_root()
     if wb_root is not None:
         candidate = wb_root / VALIDATION_MANIFEST_REL
         if candidate.is_file():
             return candidate
-    script_repo_root = Path(__file__).resolve().parents[2]
-    candidate = script_repo_root / VALIDATION_MANIFEST_REL
-    return candidate if candidate.is_file() else None
+    return None
 
 
 def _parse_nested_yaml_map(text: str, key: str) -> dict[str, str]:
@@ -165,6 +168,7 @@ def load_validation_manifest() -> dict[str, object]:
         _VALIDATION_MANIFEST_CACHE = {
             "required_front_matter": list(_DEFAULT_REQUIRED_FRONT_MATTER),
             "required_body_sections": list(_DEFAULT_REQUIRED_BODY_SECTIONS),
+            "optional_body_sections": list(_DEFAULT_OPTIONAL_BODY_SECTIONS),
             "prohibited_rule_fields": sorted(_DEFAULT_PROHIBITED_RULE_FIELDS),
             "allowed_scopes": list(_DEFAULT_ALLOWED_SCOPES),
             "id_prefix_scope_map": dict(_DEFAULT_ID_PREFIX_SCOPE_MAP),
@@ -184,6 +188,7 @@ def load_validation_manifest() -> dict[str, object]:
     _VALIDATION_MANIFEST_CACHE = {
         "required_front_matter": yaml_list(parsed.get("required_front_matter"), _DEFAULT_REQUIRED_FRONT_MATTER),
         "required_body_sections": yaml_list(parsed.get("required_body_sections"), _DEFAULT_REQUIRED_BODY_SECTIONS),
+        "optional_body_sections": yaml_list(parsed.get("optional_body_sections"), _DEFAULT_OPTIONAL_BODY_SECTIONS),
         "prohibited_rule_fields": yaml_list(parsed.get("prohibited_rule_fields"), sorted(_DEFAULT_PROHIBITED_RULE_FIELDS)),
         "allowed_scopes": yaml_list(parsed.get("allowed_scopes"), _DEFAULT_ALLOWED_SCOPES),
         "id_prefix_scope_map": prefix_map or dict(_DEFAULT_ID_PREFIX_SCOPE_MAP),
@@ -198,6 +203,10 @@ def required_front_matter() -> list[str]:
 
 def required_body_sections() -> list[str]:
     return yaml_list(load_validation_manifest().get("required_body_sections"), _DEFAULT_REQUIRED_BODY_SECTIONS)
+
+
+def optional_body_sections() -> list[str]:
+    return yaml_list(load_validation_manifest().get("optional_body_sections"), _DEFAULT_OPTIONAL_BODY_SECTIONS)
 
 
 def prohibited_rule_fields() -> set[str]:
@@ -495,13 +504,17 @@ def render_rule(front: dict[str, object], body: dict[str, list[str]] | None = No
     else:
         lines[-1] = "requires: []"
     lines.extend(["---", "", f"# {title_from_id(rule_id)}", ""])
-    sections = {
+    sections: dict[str, list[str]] = {
         "Purpose": body.get("Purpose") or [f"Define the enforceable contract for `{rule_id}`."],
         "Must": body.get("Must") or yaml_list(front.get("required_behavior"), ["Follow this rule when its activation conditions match."]),
         "Must Not": body.get("Must Not") or yaml_list(front.get("prohibited_behavior"), ["Do not bypass this rule when it is selected."]),
-        "Validation": body.get("Validation") or yaml_list(front.get("validation"), ["Verify required rule front matter and body sections exist."]),
-        "On Violation": body.get("On Violation") or ["Stop the operation, report the violated rule, and make the minimal correction before continuing."],
     }
+    validation_items = body.get("Validation") or yaml_list(front.get("validation"))
+    if validation_items:
+        sections["Validation"] = validation_items
+    on_violation_items = body.get("On Violation")
+    if on_violation_items:
+        sections["On Violation"] = on_violation_items
     for section, items in sections.items():
         lines.extend([f"## {section}", ""])
         for item in items:

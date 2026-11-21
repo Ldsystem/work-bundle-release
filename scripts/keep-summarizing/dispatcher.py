@@ -7,6 +7,7 @@ from pathlib import Path
 from core import RETRIEVAL_POLICY_HINTS, PerspectiveCatalogError, _infrastructure
 import json
 from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
+import script_guide
 from doctor import cmd_doctor
 from git_ops import cmd_git
 from indexes import cmd_index, cmd_index_open_questions
@@ -20,8 +21,16 @@ from transactions import cmd_mutate_knowledge, cmd_migrate_references
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = ObservedArgumentParser()
+    parser = ObservedArgumentParser(
+        prog="ks.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=script_guide.render_help_epilog("ks"),
+    )
+    parser.guide_surface = "ks"
     sub = parser.add_subparsers(dest="command", required=True)
+    guide = sub.add_parser("guide", help="Browse categorized knowledge CLI commands and contract ASTs")
+    script_guide.add_guide_arguments(guide, "ks")
+    guide.set_defaults(func=lambda a, p=parser: script_guide.run_guide("ks", a.target, fmt=a.format, active_parser=p))
 
     def add_resolution_args(command: argparse.ArgumentParser) -> None:
         command.add_argument("--workspace-root")
@@ -141,11 +150,11 @@ def main() -> int:
             except Exception:
                 pass
     try:
-        args.func(args)
+        rc = args.func(args)
     except PerspectiveCatalogError as exc:
         print(json.dumps({"code": exc.code, "error": str(exc), "details": exc.details}, ensure_ascii=False))
         return 2
-    return 0
+    return rc if isinstance(rc, int) else 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,453 @@
+"""Parity, AST compilation, progressive CLI guide, and pre-strict diagnostic tests."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import jsonschema
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import script_guide
+
+
+EXPECTED_CATEGORIES = {
+    "wb": (
+        "workspace-setup",
+        "execution-workspaces",
+        "rules-and-audit",
+        "credentials-and-defects",
+        "perspectives",
+        "skill-registry",
+        "diagnostics-and-events",
+    ),
+    "orch": (
+        "specifications-and-outlines",
+        "plans-and-tasks",
+        "execution-and-review",
+        "semantic-flows",
+        "planning-and-sprints",
+        "diagnostics-and-state",
+    ),
+    "ks": (
+        "knowledge-retrieval",
+        "knowledge-mutation",
+        "knowledge-maintenance",
+        "knowledge-registry",
+    ),
+}
+
+FORBIDDEN_SEMANTIC_VERDICT_KEYS = frozenset({
+    "semantic_verdict",
+    "applicability_score",
+    "confidence_score",
+    "workflow_gate",
+    "recommended_verdict",
+    "auto_remediate",
+})
+
+
+def run_cli(tmp_path: Path, script_name: str, argv: list[str], *, log: bool = True) -> tuple[subprocess.CompletedProcess[str], list[dict]]:
+    config = tmp_path / "home" / ".work-bundle"
+    config.mkdir(parents=True, exist_ok=True)
+    env = {
+        **os.environ,
+        "HOME": str(tmp_path / "home"),
+        "USERPROFILE": str(tmp_path / "home"),
+        "WB_CONFIG_ROOT": str(config),
+        "WB_WORK_BUNDLE_ROOT": str(ROOT),
+        "WORK_BUNDLE_INVOCATION_LOG": "1" if log else "0",
+    }
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / script_name), *argv],
+        cwd=tmp_path,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    rows: list[dict] = []
+    db = config / "usage" / "invocations.sqlite3"
+    if db.exists():
+        with sqlite3.connect(db) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = [dict(r) for r in conn.execute("SELECT * FROM invocation ORDER BY id")]
+    return result, rows
+
+
+def _live_command_names(surface: str) -> set[str]:
+    with script_guide._isolated_surface(surface) as surface_dir:
+        disp = script_guide._load_module_file(f"_test_parity_{surface}", surface_dir / "dispatcher.py")
+        if surface == "wb":
+            return set(disp.command_routes().keys())
+        parser = disp.build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        return set(sub.choices.keys())
+
+
+def _walk_keys(obj: object) -> set[str]:
+    found: set[str] = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            found.add(str(k))
+            found.update(_walk_keys(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            found.update(_walk_keys(item))
+    return found
+
+
+# ---------------------------------------------------------------------------
+# 1. Registry Parity & Disjointness (REQ-003, AC-002, VAL-001)
+# ---------------------------------------------------------------------------
+
+def test_registry_invariants_and_exact_category_slugs():
+    assert script_guide.validate_registry_invariants() == []
+    for surface, expected_slugs in EXPECTED_CATEGORIES.items():
+        actual_slugs = tuple(cat.slug for cat in script_guide.categories_for_surface(surface))
+        assert actual_slugs == expected_slugs
+
+
+@pytest.mark.parametrize("surface", ["wb", "orch", "ks"])
+def test_100_percent_live_route_parity_and_disjoint_categories(surface: str):
+    live_routes = _live_command_names(surface)
+    canonical = set(script_guide.canonical_command_names(surface))
+    aliases = {a.alias for a in script_guide.alias_specs(surface)}
+    retired = {r.command for r in script_guide.retired_specs(surface)}
+    categories = {c.slug for c in script_guide.categories_for_surface(surface)}
+
+    # 100% live parity: every live route is classified once and only once
+    classified = canonical | aliases | retired
+    assert classified == live_routes, f"{surface} drift: missing={live_routes - classified}, extra={classified - live_routes}"
+    assert canonical.isdisjoint(aliases)
+    assert canonical.isdisjoint(retired)
+    assert aliases.isdisjoint(retired)
+    # Category slugs strictly disjoint from ALL canonical, aliased, and retired command names
+    assert categories.isdisjoint(live_routes)
+
+
+# ---------------------------------------------------------------------------
+# 2. Level 0, Cross-Surface Level 0, Level 1, and Level 2 Reachability (API-001, DEC-005)
+# ---------------------------------------------------------------------------
+
+def test_level0_all_and_per_surface_reachability():
+    all_data = script_guide.build_level0_all()
+    assert all_data["level"] == 0
+    assert all_data["scope"] == "all"
+    assert [s["surface"] for s in all_data["surfaces"]] == ["wb", "orch", "ks"]
+
+    total = 0
+    for surf_entry in all_data["surfaces"]:
+        surface = surf_entry["surface"]
+        lvl0 = script_guide.build_level0(surface)
+        assert lvl0 == surf_entry
+        assert sum(c["command_count"] for c in lvl0["categories"]) == lvl0["canonical_command_count"]
+        total += lvl0["canonical_command_count"]
+
+        seen_in_level1: set[str] = set()
+        aliases = {a.alias for a in script_guide.alias_specs(surface)}
+        retired = {r.command for r in script_guide.retired_specs(surface)}
+        for cat in lvl0["categories"]:
+            lvl1 = script_guide.build_level1(surface, cat["slug"])
+            assert lvl1["level"] == 1
+            assert lvl1["command_count"] == cat["command_count"]
+            names = {c["command"] for c in lvl1["commands"]}
+            # Aliases and retired routes MUST stay hidden from Level 1
+            assert names.isdisjoint(aliases)
+            assert names.isdisjoint(retired)
+            seen_in_level1.update(names)
+
+        assert seen_in_level1 == set(script_guide.canonical_command_names(surface))
+    assert all_data["total_canonical_commands"] == total
+
+
+@pytest.mark.parametrize("surface", ["wb", "orch", "ks"])
+def test_level2_compiles_every_canonical_command_bounded_and_pure_mechanics(surface: str):
+    required_keys = {
+        "level", "status", "surface", "script", "category", "command",
+        "alias_of", "retired_replacement", "summary", "effect_kind",
+        "workspace_resolution_flags", "cli_args", "payload_contract",
+        "output_contract", "error_codes", "minimal_example",
+    }
+    for cmd_name in script_guide.canonical_command_names(surface):
+        ast = script_guide.build_level2(surface, cmd_name)
+        assert required_keys <= set(ast.keys())
+        assert ast["level"] == 2
+        assert ast["status"] == "canonical"
+        assert ast["surface"] == surface
+        assert ast["command"] == cmd_name
+        assert ast["alias_of"] is None
+        assert ast["retired_replacement"] is None
+        assert ast["effect_kind"] in {"read", "write", "lifecycle", "diagnostic"}
+        assert isinstance(ast["cli_args"], list)
+        assert isinstance(ast["output_contract"], dict)
+        assert "write_effect" in ast["output_contract"] and "index_effect" in ast["output_contract"]
+        assert isinstance(ast["minimal_example"], dict) and "cli" in ast["minimal_example"]
+
+        # Bounded serialized JSON size and compact rendering works cleanly
+        serialized = json.dumps(ast, ensure_ascii=False)
+        assert len(serialized.encode("utf-8")) < 128 * 1024, f"{surface} {cmd_name} AST exceeded 128 KiB"
+        compact = script_guide.render_compact(ast)
+        assert cmd_name in compact
+
+        # CON-002: zero script-owned semantic verdict or applicability score fields
+        assert _walk_keys(ast).isdisjoint(FORBIDDEN_SEMANTIC_VERDICT_KEYS)
+
+
+def test_wb_live_parser_introspection_covers_all_handlers():
+    """Verify wb.py handlers' real WBArgumentParser flags are introspected directly."""
+    init_ast = script_guide.build_level2("wb", "init-workspace")
+    init_flags = {f for arg in init_ast["cli_args"] for f in arg["flags"]}
+    assert {"--slug", "--repository", "--mode", "--dry-run", "--apply"} <= init_flags
+    # Mutually exclusive group captured cleanly
+    dry_run = next(arg for arg in init_ast["cli_args"] if "--dry-run" in arg["flags"])
+    apply_arg = next(arg for arg in init_ast["cli_args"] if "--apply" in arg["flags"])
+    assert dry_run["mutex_group"] is not None and dry_run["mutex_group"] == apply_arg["mutex_group"]
+
+    # Zero-arg route merge-skill-hints does not crash or print side-effect stdout
+    hints_ast = script_guide.build_level2("wb", "merge-skill-hints")
+    assert hints_ast["cli_args"] == []
+
+    # evaluation-identity-freeze (ObservedArgumentParser in scripts/orchestration/evaluation_identity.py)
+    eval_ast = script_guide.build_level2("wb", "evaluation-identity-freeze")
+    assert len(eval_ast["cli_args"]) >= 10
+
+
+def test_level2_alias_and_retired_resolution():
+    for alias in script_guide.alias_specs("wb"):
+        ast = script_guide.build_level2("wb", alias.alias)
+        assert ast["status"] == "alias"
+        assert ast["command"] == alias.canonical
+        assert ast["alias_of"] == alias.canonical
+        assert ast["requested_alias"] == alias.alias
+        assert ast["retired_replacement"] is None
+        assert "Alias:" in script_guide.render_compact(ast)
+
+    for retired in script_guide.retired_specs("wb"):
+        ast = script_guide.build_level2("wb", retired.command)
+        assert ast["status"] == "retired"
+        assert ast["command"] == retired.command
+        assert ast["retired_replacement"] == retired.replacement
+        assert ast["error_code"] == retired.error_code
+        assert retired.replacement in ast["next"]
+        compact = script_guide.render_compact(ast)
+        assert "[RETIRED]" in compact and retired.replacement in compact
+
+
+# ---------------------------------------------------------------------------
+# 3. Contract & Schema AST Compilation Across ALL Authoritative Sources (REQ-004, AC-003)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "command,expected_schema,expected_caller_keys,expected_script_owned",
+    [
+        ("write-spec", "specification-v3", {"truth_basis", "scope", "business_flow", "implementation_flow", "knowledge_disposition"}, {"artifact_type", "id", "title", "status"}),
+        ("write-plan", "plan-v2", {"source_coverage", "strategy", "phase_index", "completion_criteria"}, {"artifact_type", "id", "source_spec_id"}),
+        ("write-phase", "phase-v3", {"order", "source_ids", "task_index", "completion_criteria"}, {"artifact_type", "id", "plan_id"}),
+        ("write-task", "task-v5", {"order", "task_type", "truth_basis", "source_obligations", "steps", "completion_criteria"}, {"artifact_type", "id", "plan_id", "phase_id"}),
+        ("write-task-plan", "task-plan-v3", {"goal", "truth_basis", "methodology", "scope", "steps", "knowledge_disposition"}, {"artifact_type", "id", "title"}),
+        ("write-executor-result", "executor-result-v2", {"result_state", "summary", "changes", "validation_observations"}, {"artifact_type", "id", "plan_id", "task_id"}),
+        ("write-implementation-review", "implementation-review-v3", {"scope", "target", "verdict", "findings"}, {"artifact_type", "id", "plan_id"}),
+        ("write-accepted-task-result", "accepted-task-result-v3", {"product_identity", "executor_result", "implementation_review", "validation_outcomes"}, {"artifact_type", "id", "plan_id", "task_id", "authority_identity"}),
+        ("write-final-workflow-review", "final-workflow-review-v2", {"specification_id", "plan_identity", "verdict", "archive_ready"}, {"artifact_type", "id", "plan_id", "stage_binding"}),
+        ("write-outline", "outline-specification-v2", {"project", "outcomes", "boundaries", "stages", "completion"}, {"artifact_type", "id", "title"}),
+        ("write-agenda", "agenda-v1", {"title", "kind", "status", "description"}, {"artifact_type", "id", "workspace_id"}),
+        ("write-sprint", "sprint-v1", {"title", "goal", "status", "members"}, {"artifact_type", "id", "workspace_id"}),
+        ("write-semantic-model", "semantic-model-v2", {"title", "summary", "partitions", "relations_present"}, {"artifact_type", "schema_version", "id", "workspace_id"}),
+    ],
+)
+def test_orchestration_catalog_v15_ast_compilation(command, expected_schema, expected_caller_keys, expected_script_owned):
+    ast = script_guide.build_level2("orch", command)
+    pc = ast["payload_contract"]
+    assert pc["schema_id"] == expected_schema
+    caller_fields = pc["caller_fields"]
+    script_owned = set(pc["script_owned_fields"])
+
+    assert expected_caller_keys <= set(caller_fields.keys())
+    assert expected_script_owned <= script_owned
+    # Strict separation: no script-owned field appears in caller_fields or minimal_example payload
+    assert set(caller_fields.keys()).isdisjoint(script_owned)
+    payload_example = ast["minimal_example"].get("payload")
+    assert isinstance(payload_example, dict)
+    assert set(payload_example.keys()).isdisjoint(script_owned)
+
+
+def test_orchestration_reader_schemas_and_cross_file_ref_resolution():
+    # plan-v1 -> plan-v2 and phase-v1 -> phase-v3 reader_schemas mappings
+    plan_ast = script_guide.build_level2("orch", "write-plan")
+    assert {"plan-v1", "plan-v2"} <= set(plan_ast["payload_contract"]["reader_compatible_schemas"])
+
+    phase_ast = script_guide.build_level2("orch", "write-phase")
+    assert {"phase-v1", "phase-v2", "phase-v3"} <= set(phase_ast["payload_contract"]["reader_compatible_schemas"])
+
+    # Cross-file $ref resolution in specification-v3 (specification-v2 + task-v3 + semantic-flow-v1)
+    spec_ast = script_guide.build_level2("orch", "write-spec")
+    cf = spec_ast["payload_contract"]["caller_fields"]
+    assert "fields" in cf["truth_basis"]
+    assert {"purpose", "as_is_evidence", "decision_authority", "expected_delta", "conflict_status"} <= set(cf["truth_basis"]["fields"].keys())
+    assert "fields" in cf["scope"]
+    assert "fields" in cf["business_flow"]
+    assert "fields" in cf["implementation_flow"]
+    assert "fields" in cf["knowledge_disposition"]
+
+
+def test_standalone_orchestration_request_schemas():
+    # watchpoint-migration-request-v1
+    wp = script_guide.build_level2("orch", "migrate-watchpoints")
+    assert wp["payload_contract"]["schema_id"] == "watchpoint-migration-request-v1"
+    assert {"schema_version", "watchpoints", "references"} <= set(wp["payload_contract"]["caller_fields"].keys())
+
+    # task-plan-migration-v1
+    tpm = script_guide.build_level2("orch", "migrate-task-plans")
+    assert tpm["payload_contract"]["schema_id"] == "task-plan-migration-v1"
+    assert {"schema_version", "items"} <= set(tpm["payload_contract"]["caller_fields"].keys())
+    item_fields = tpm["payload_contract"]["caller_fields"]["items"]["items"]["fields"]
+    assert "classification" in item_fields and "plan" in item_fields
+
+    # sprint-entry-v1 with script-owned fields separated
+    se = script_guide.build_level2("orch", "append-sprint-entry")
+    assert se["payload_contract"]["schema_id"] == "sprint-entry-v1"
+    assert set(se["payload_contract"]["script_owned_fields"]) == {"id", "recorded_at", "schema_version", "workspace_id"}
+    assert {"kind", "text", "target"} <= set(se["payload_contract"]["caller_fields"].keys())
+    assert set(se["payload_contract"]["caller_fields"]).isdisjoint({"id", "recorded_at", "schema_version", "workspace_id"})
+
+
+@pytest.mark.parametrize("command", ["write-note", "mutate-knowledge"])
+def test_ks_note_contract_and_request_envelope_ast_and_valid_example(command: str):
+    ast = script_guide.build_level2("ks", command)
+    pc = ast["payload_contract"]
+    assert pc["schema_id"] == "note-contract-v2"
+    envelope = pc["request_envelope"]
+    assert set(envelope["required_fields"]) == {"effect", "kind", "path", "expected_digest", "record", "body"}
+    assert set(envelope["effects"]) == {"create", "update", "transition", "supersede", "deprecate"}
+
+    # $ref #/$defs/evidence resolved into oneOf variants
+    evidence_items = pc["caller_fields"]["evidence"]["items"]
+    assert evidence_items["combinator"] == "oneOf"
+    assert len(evidence_items["variants"]) == 2
+
+    # First-attempt valid authoring check: minimal_example["payload"]["record"] validates directly against note-contract-v2.schema.json!
+    payload = ast["minimal_example"]["payload"]
+    assert set(payload.keys()) == {"effect", "kind", "path", "expected_digest", "record", "body"}
+    schema = json.loads((ROOT / "references/assets/keep-summarizing/contract/note-contract-v2.schema.json").read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(payload["record"])
+
+
+def test_infrastructure_catalog_and_work_bundle_schemas():
+    infra_catalog = yaml.safe_load((ROOT / "references/assets/infrastructure/contract/infrastructure-schema-catalog-v2.yaml").read_text(encoding="utf-8"))
+    covered_infra_families: set[str] = set()
+    for surface in ("wb", "orch", "ks"):
+        for cmd in script_guide.commands_for_surface(surface):
+            if cmd.contract.kind == "infrastructure-catalog" and cmd.contract.family:
+                covered_infra_families.add(cmd.contract.family)
+                ast = script_guide.build_level2(surface, cmd.command)
+                assert ast["payload_contract"]["family"] == cmd.contract.family
+                assert ast["payload_contract"]["caller_fields"]
+    # All 9 families in infrastructure-schema-catalog-v2.yaml are bound and compiled!
+    assert covered_infra_families == set(infra_catalog["families"].keys())
+
+    # deferred-remote-v1.schema.json
+    defer_ast = script_guide.build_level2("wb", "defer-workspace-member")
+    assert defer_ast["payload_contract"]["family"] == "deferred-remote"
+    assert {"member_id", "repository_id", "materialization", "device_binding"} <= set(defer_ast["payload_contract"]["caller_fields"].keys())
+
+    # stage-event-v1.schema.json (top-level $ref resolution)
+    event_ast = script_guide.build_level2("wb", "stage-event-append")
+    assert event_ast["payload_contract"]["family"] == "stage-event"
+    assert {"event_id", "event_type", "timestamp", "join_ids"} <= set(event_ast["payload_contract"]["caller_fields"].keys())
+
+
+# ---------------------------------------------------------------------------
+# 4. Live CLI Guide, Top-Level --help, and Pre-Strict Error Diagnostics (REQ-005, AC-004, VAL-003)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("script_name,surface", [("wb.py", "wb"), ("orch.py", "orch"), ("ks.py", "ks")])
+def test_top_level_help_includes_level0_categories_and_guide_pointer(tmp_path: Path, script_name: str, surface: str):
+    res, rows = run_cli(tmp_path, script_name, ["--help"])
+    assert res.returncode == 0, res.stderr
+    for slug in EXPECTED_CATEGORIES[surface]:
+        assert slug in res.stdout
+    assert f"{script_name} guide <category|command>" in res.stdout
+    assert rows[0]["failure_diagnostic_json"] is None
+
+
+def test_live_cli_guide_commands_compact_and_json(tmp_path: Path):
+    # wb.py guide --all
+    res_all, _ = run_cli(tmp_path, "wb.py", ["guide", "--all", "--format", "json"])
+    assert res_all.returncode == 0, res_all.stderr
+    data_all = json.loads(res_all.stdout)
+    assert data_all["scope"] == "all" and len(data_all["surfaces"]) == 3
+
+    # orch.py guide write-spec --format json
+    res_spec, _ = run_cli(tmp_path, "orch.py", ["guide", "write-spec", "--format", "json"])
+    assert res_spec.returncode == 0, res_spec.stderr
+    spec_ast = json.loads(res_spec.stdout)
+    assert spec_ast["command"] == "write-spec" and spec_ast["payload_contract"]["schema_id"] == "specification-v3"
+
+    # ks.py guide write-note --format compact
+    res_note, _ = run_cli(tmp_path, "ks.py", ["guide", "write-note", "--format", "compact"])
+    assert res_note.returncode == 0, res_note.stderr
+    assert "note-contract-v2" in res_note.stdout and "expected_digest" in res_note.stdout
+
+    # wb.py guide init-project (retired migration pointer)
+    res_ret, _ = run_cli(tmp_path, "wb.py", ["guide", "init-project", "--format", "json"])
+    assert res_ret.returncode == 0, res_ret.stderr
+    ret_data = json.loads(res_ret.stdout)
+    assert ret_data["status"] == "retired" and ret_data["retired_replacement"] == "init-workspace"
+
+    # wb.py guide validate-runtime-artifacts (alias -> doctor)
+    res_alias, _ = run_cli(tmp_path, "wb.py", ["guide", "validate-runtime-artifacts", "--format", "json"])
+    assert res_alias.returncode == 0, res_alias.stderr
+    alias_data = json.loads(res_alias.stdout)
+    assert alias_data["status"] == "alias" and alias_data["alias_of"] == "doctor"
+
+
+@pytest.mark.parametrize(
+    "script_name,argv,expected_code,expected_stderr_sub,expected_diag_sub",
+    [
+        ("ks.py", ["search"], "CLI_UNKNOWN_COMMAND", "ks.py guide", "ks.py guide"),
+        ("orch.py", ["write-specs"], "CLI_UNKNOWN_COMMAND", "Did you mean 'write-spec'", "orch.py guide write-spec"),
+        ("wb.py", ["init-workspac"], "CLI_UNKNOWN_COMMAND", "Did you mean 'init-workspace'", "wb.py guide init-workspace"),
+        ("wb.py", ["bogus-secret-canary"], "CLI_UNKNOWN_COMMAND", "wb.py guide", "wb.py guide"),
+        ("orch.py", ["write-spec"], "CLI_ARGUMENT_ERROR", "orch.py guide write-spec", "--content-file"),
+        ("ks.py", ["write-note", "--unknown-secret-canary"], "CLI_ARGUMENT_ERROR", "ks.py guide write-note", "ks.py guide write-note"),
+        ("wb.py", ["doctor", "--unknown-secret-canary"], "CLI_ARGUMENT_ERROR", "wb.py guide doctor", "wb.py guide doctor"),
+        ("wb.py", ["guide", "nonexistent-secret-canary"], "CLI_GUIDE_UNKNOWN_TARGET", "wb.py guide", "wb.py guide"),
+        ("orch.py", ["guide", "write-specs"], "CLI_GUIDE_UNKNOWN_TARGET", "Did you mean 'write-spec'", "orch.py guide write-spec"),
+    ],
+)
+def test_prestrict_cli_error_diagnostics_and_zero_canary_leakage(
+    tmp_path: Path,
+    script_name: str,
+    argv: list[str],
+    expected_code: str,
+    expected_stderr_sub: str,
+    expected_diag_sub: str,
+):
+    enabled, rows = run_cli(tmp_path, script_name, argv, log=True)
+    disabled, _ = run_cli(tmp_path, script_name, argv, log=False)
+    assert enabled.returncode == disabled.returncode == 2
+    assert (enabled.stdout, enabled.stderr) == (disabled.stdout, disabled.stderr)
+    assert expected_stderr_sub in enabled.stderr
+
+    assert len(rows) == 1
+    raw_diag = rows[0]["failure_diagnostic_json"]
+    assert raw_diag is not None
+    assert len(raw_diag.encode("utf-8")) <= 2048
+    diag = json.loads(raw_diag)
+    assert set(diag.keys()) == {"version", "code", "message"}
+    assert diag["version"] == 1
+    assert diag["code"] == expected_code
+    assert isinstance(diag["message"], str) and expected_diag_sub in diag["message"]
+
+    # Zero canary persistence anywhere in SQLite usage files
+    for path in (tmp_path / "home" / ".work-bundle" / "usage").iterdir():
+        assert b"canary" not in path.read_bytes()

@@ -104,6 +104,7 @@ def project_registry_path() -> Path:
     try:
         return _infrastructure.resolve_project_registry_path()
     except _infrastructure.InfrastructureError as exc:
+        report_failure(code=exc.code, code_safe=True)
         raise SystemExit(exc.code) from exc
 
 

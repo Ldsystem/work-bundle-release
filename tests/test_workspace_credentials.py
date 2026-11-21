@@ -321,7 +321,6 @@ TASK_TARGETS = [
     'skills/wb-credential-use/SKILL.md',
     'skills/wb-credential-use/agents/openai.yaml',
     'rules/security-exclusion.md',
-    'rules/work-bundle/wb-credential-use.md',
     'tests/test_workspace_credentials.py',
     'tests/test_rule_contracts.py',
 ]

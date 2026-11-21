@@ -42,6 +42,8 @@ required_body_sections:
   - Purpose
   - Must
   - Must Not
+
+optional_body_sections:
   - Validation
   - On Violation
 

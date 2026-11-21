@@ -65,3 +65,90 @@ def test_repository_cases_have_valid_shape_and_existing_rule_references():
         assert set(case["carried_rule_ids"]) <= known
     # These checks establish fixture integrity, not the meaning of any prompt,
     # applicability decision, or semantic coverage of the instruction corpus.
+
+
+def test_instruction_audit_differentiated_soft_budgets_and_cli_override(tmp_path: Path):
+    from instruction_audit import audit_instructions
+
+    (tmp_path / "rules").mkdir(parents=True)
+    (tmp_path / "skills/orch-plan").mkdir(parents=True)
+    (tmp_path / "skills/wb-helper").mkdir(parents=True)
+
+    (tmp_path / "rules/long-rule.md").write_text(
+        "---\nid: long-rule\nload: conditional\n---\n\n" + " ".join(["word"] * 455) + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "skills/orch-plan/SKILL.md").write_text(
+        "---\nname: orch-plan\ndescription: Orch skill.\n---\n\n" + " ".join(["word"] * 700) + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "skills/wb-helper/SKILL.md").write_text(
+        "---\nname: wb-helper\ndescription: Ordinary skill.\n---\n\n" + " ".join(["word"] * 610) + "\n",
+        encoding="utf-8",
+    )
+
+    report = audit_instructions(tmp_path)
+    assert report["soft_threshold_words"] is None
+    assert report["soft_budgets"] == {"rule": 450, "orch_skill": 900, "skill": 600}
+    exceeded = {item["path"]: item["soft_budget"] for item in report["soft_threshold_files"]}
+    assert exceeded == {
+        "rules/long-rule.md": 450,
+        "skills/wb-helper/SKILL.md": 600,
+    }
+
+    cli = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/wb.py"), "instruction-audit", "--root", str(tmp_path),
+         "--soft-threshold-words", "800"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert cli.returncode == 0, cli.stdout + cli.stderr
+    cli_report = json.loads(cli.stdout)
+    assert cli_report["soft_threshold_words"] == 800
+    assert cli_report["soft_budgets"] == {"rule": 800, "orch_skill": 800, "skill": 800}
+    assert cli_report["soft_threshold_files"] == []
+
+
+def test_instruction_audit_detects_broken_references_and_mirror_rules(tmp_path: Path):
+    (tmp_path / "rules").mkdir(parents=True)
+    (tmp_path / "references").mkdir(parents=True)
+    (tmp_path / "skills/wb-sample/references").mkdir(parents=True)
+    (tmp_path / "references/existing.yaml").write_text("ok: true\n", encoding="utf-8")
+    (tmp_path / "skills/wb-sample/references/local.md").write_text("# Local\n", encoding="utf-8")
+    (tmp_path / "rules/wb-sample.md").write_text(
+        "---\nid: wb-sample\nload: conditional\n---\n\n"
+        "See `references/existing.yaml`, `references/missing.yaml`, `rules/missing-rule.md`, "
+        "and wildcard `rules/<scope>/*.md`.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "skills/wb-sample/SKILL.md").write_text(
+        "---\nname: wb-sample\ndescription: Sample.\n---\n\n"
+        "Use `references/local.md` and `rules/wb-sample.md`, not references/gone.md.\n",
+        encoding="utf-8",
+    )
+
+    cli = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/wb.py"), "instruction-audit", "--root", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert cli.returncode == 0, cli.stdout + cli.stderr
+    report = json.loads(cli.stdout)
+    assert report["mirror_rule_ids"] == ["wb-sample"]
+    assert report["broken_references"] == [
+        {"path": "rules/wb-sample.md", "reference": "references/missing.yaml"},
+        {"path": "rules/wb-sample.md", "reference": "rules/missing-rule.md"},
+        {"path": "skills/wb-sample/SKILL.md", "reference": "references/gone.md"},
+    ]
+
+
+def test_repository_instruction_audit_has_zero_mirror_rules():
+    from instruction_audit import audit_instructions
+
+    report = audit_instructions(ROOT)
+    assert report["mirror_rule_ids"] == []
+    assert report["soft_budgets"] == {"rule": 450, "orch_skill": 900, "skill": 600}
+    rule_broken = [item for item in report["broken_references"] if item["path"].startswith("rules/")]
+    assert rule_broken == [], rule_broken

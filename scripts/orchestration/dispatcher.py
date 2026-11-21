@@ -6,6 +6,7 @@ import importlib
 from pathlib import Path
 from core import _infrastructure
 from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
+import script_guide
 from doctor import cmd_doctor
 from execution_context import (
     cmd_build_implementation_review_candidate,
@@ -74,7 +75,12 @@ cmd_read_spec_flow = _lazy_command("semantic_projection", "cmd_read_spec_flow")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = ObservedArgumentParser()
+    parser = ObservedArgumentParser(
+        prog="orch.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=script_guide.render_help_epilog("orch"),
+    )
+    parser.guide_surface = "orch"
     parser.add_argument("--project-root")
     parser.add_argument("--workspace-root")
     parser.add_argument("--config-root", help="Explicit WorkBundle configuration root; defaults to ~/.work-bundle")
@@ -87,6 +93,9 @@ def build_parser() -> argparse.ArgumentParser:
     parent.add_argument("--repository-id", observation_safe=True)
     parent.add_argument("--execution-runtime-root")
     sub = parser.add_subparsers(dest="command", required=True)
+    guide = sub.add_parser("guide", help="Browse categorized orchestration CLI commands and contract ASTs")
+    script_guide.add_guide_arguments(guide, "orch")
+    guide.set_defaults(func=lambda a, p=parser: script_guide.run_guide("orch", a.target, fmt=a.format, active_parser=p))
     model_write = sub.add_parser("write-semantic-model", parents=[parent])
     model_write.add_argument("--content-file", required=True)
     model_write.add_argument("--id", observation_safe=True)
@@ -403,8 +412,8 @@ def main() -> int:
                 report_workspace(_infrastructure.find_workspace_root(Path.cwd()))
             except Exception:
                 report_workspace(None)
-    args.func(args)
-    return 0
+    rc = args.func(args)
+    return rc if isinstance(rc, int) else 0
 
 
 if __name__ == "__main__":

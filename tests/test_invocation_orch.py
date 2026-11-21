@@ -73,7 +73,14 @@ def test_native_selection_errors_and_output_are_unchanged(native, monkeypatch, c
     assert caught.value.code == code
     row = recorded(root)[0]
     assert row["command"] == command
-    assert row["failure_diagnostic_json"] is None
+    if code == 0:
+        assert row["failure_diagnostic_json"] is None
+    else:
+        diag = json.loads(row["failure_diagnostic_json"])
+        assert diag["version"] == 1
+        assert diag["code"] in {"CLI_COMMAND_REQUIRED", "CLI_UNKNOWN_COMMAND", "CLI_ARGUMENT_ERROR"}
+        assert isinstance(diag["message"], str) and "orch.py guide" in diag["message"]
+        assert "canary" not in row["failure_diagnostic_json"]
     monkeypatch.setenv("WORK_BUNDLE_INVOCATION_LOG", "0")
     with pytest.raises(SystemExit) as disabled:
         wrapper.main()

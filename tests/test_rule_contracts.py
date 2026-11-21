@@ -531,3 +531,62 @@ def test_register_skill_refuses_builtin_before_registry_mutation(tmp_path: Path)
     assert result.returncode == 2
     assert "built-in-work-bundle-skill-forbidden" in result.stdout
     assert registry.read_text(encoding="utf-8") == "skills: {}\n"
+
+
+def test_validate_rules_requires_core_headings_and_allows_optional_validation_on_violation(tmp_path: Path) -> None:
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
+    try:
+        import rules as rules_module
+
+        assert rules_module.required_body_sections() == ["Purpose", "Must", "Must Not"]
+        assert rules_module.optional_body_sections() == ["Validation", "On Violation"]
+
+        rendered_default = rules_module.render_rule({"id": "minimal-rule", "applies_when": ["event happens"]})
+        assert "## Purpose" in rendered_default
+        assert "## Must" in rendered_default
+        assert "## Must Not" in rendered_default
+        assert "## Validation" not in rendered_default
+        assert "## On Violation" not in rendered_default
+
+        rendered_with_optional = rules_module.render_rule(
+            {"id": "extended-rule", "applies_when": ["event happens"]},
+            body={"Validation": ["Run check"], "On Violation": ["Stop and fix"]},
+        )
+        assert "## Validation" in rendered_with_optional
+        assert "## On Violation" in rendered_with_optional
+    finally:
+        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
+            sys.path.pop(0)
+
+    root = tmp_path / "rules"
+    root.mkdir()
+    minimal_md = (
+        "---\n"
+        "id: minimal-rule\n"
+        "applies_when:\n"
+        "  - task runs\n"
+        "enforcement: must\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# minimal-rule\n\n"
+        "## Purpose\n\n- purpose\n\n"
+        "## Must\n\n- must\n\n"
+        "## Must Not\n\n- must not\n"
+    )
+    (root / "minimal-rule.md").write_text(minimal_md, encoding="utf-8")
+    (root / "full-rule.md").write_text(valid_rule_md("full-rule"), encoding="utf-8")
+    assert run_wb("create-rules", str(root)).returncode == 0
+    valid = run_wb("validate-rules", str(root))
+    assert valid.returncode == 0, valid.stdout + valid.stderr
+
+    for required_heading in ("Purpose", "Must", "Must Not"):
+        broken_root = tmp_path / f"missing-{required_heading.lower().replace(' ', '-')}"
+        broken_root.mkdir()
+        broken_text = minimal_md.replace(f"## {required_heading}", "## Other")
+        (broken_root / "broken-rule.md").write_text(broken_text, encoding="utf-8")
+        assert run_wb("create-rules", str(broken_root)).returncode == 0
+        invalid = run_wb("validate-rules", str(broken_root))
+        assert invalid.returncode == 1
+        failures = json.loads(invalid.stdout)["failures"]
+        assert f"broken-rule.md:missing_section:{required_heading}" in failures, failures

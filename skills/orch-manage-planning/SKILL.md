@@ -11,6 +11,7 @@ public scripts with explicit `--workspace-root`; follow `wb-script-runtime`.
 Toolkit-relative contracts and procedures live at
 `$work_bundle_root/references/assets/orchestration/workflow.md` and
 `$work_bundle_root/scripts/orchestration/README.md`, not beside this installed skill.
+Run `orch.py guide planning-and-sprints` for exact CLI flags and agenda/sprint schema ASTs.
 
 Capture only the tracking or annotation the user requested. An idea needs a title
 and description, not a knowledge perspective, structural-value argument, sprint or

@@ -55,6 +55,14 @@ def test_native_selection_and_original_output(tmp_path, argv, command, code):
         assert json.loads(rows[0]['failure_diagnostic_json']) == {
             'version': 1, 'code': 'WB_LEGACY_COMMAND_REMOVED', 'message': None,
         }
+    elif code == 0:
+        assert rows[0]['failure_diagnostic_json'] is None
+    else:
+        diag = json.loads(rows[0]['failure_diagnostic_json'])
+        assert diag['version'] == 1
+        assert diag['code'] in {'CLI_COMMAND_REQUIRED', 'CLI_UNKNOWN_COMMAND', 'CLI_ARGUMENT_ERROR'}
+        assert isinstance(diag['message'], str) and 'wb.py guide' in diag['message']
+        assert 'canary' not in rows[0]['failure_diagnostic_json']
     for path in (tmp_path / "home/.work-bundle/usage").iterdir():
         assert b"canary" not in path.read_bytes()
 

@@ -19,6 +19,15 @@ from workspace_resources import _load_yaml
 
 WORD = re.compile(r"\b[\w]+(?:[-'][\w]+)*\b", re.UNICODE)
 RULE_LOADING_HEADING = re.compile(r"^## Rule Loading(?: \(mandatory\))?\s*$", re.MULTILINE)
+INLINE_REF_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_./-])((?:rules/[A-Za-z0-9_./*-]+\.md|references/[A-Za-z0-9_./*-]+(?:\.[A-Za-z0-9]+|/)))"
+)
+BACKTICK_REF_PATTERN = re.compile(r"`((?:rules/[^`\s]+\.md|references/[^`\s]+))`")
+PLACEHOLDER_CHARS = set("*?<>{}$")
+
+DEFAULT_RULE_SOFT_BUDGET = 450
+DEFAULT_ORCH_SKILL_SOFT_BUDGET = 900
+DEFAULT_SKILL_SOFT_BUDGET = 600
 
 
 def word_count(text: str) -> int:
@@ -106,24 +115,78 @@ def _instruction_files(root: Path) -> list[tuple[Path, str]]:
     return sorted(selected.items())
 
 
-def audit_instructions(root: Path, *, soft_threshold_words: int = 500) -> dict[str, object]:
-    if soft_threshold_words < 1:
+def _extract_referenced_paths(text: str) -> list[str]:
+    found: set[str] = set()
+    for pattern in (BACKTICK_REF_PATTERN, INLINE_REF_PATTERN):
+        for match in pattern.finditer(text):
+            ref = match.group(1).rstrip(".,:;)")
+            if not ref or any(ch in PLACEHOLDER_CHARS for ch in ref):
+                continue
+            if ".." in Path(ref).parts:
+                continue
+            found.add(ref)
+    return sorted(found)
+
+
+def _soft_budget_for_file(
+    kind: str,
+    skill_name: str,
+    budgets: dict[str, int],
+) -> int:
+    if kind == "rule":
+        return budgets["rule"]
+    if skill_name.startswith("orch-"):
+        return budgets["orch_skill"]
+    return budgets["skill"]
+
+
+def audit_instructions(root: Path, *, soft_threshold_words: int | None = None) -> dict[str, object]:
+    if soft_threshold_words is not None and soft_threshold_words < 1:
         raise ValueError("WB_INSTRUCTION_AUDIT_THRESHOLD_INVALID")
+    if soft_threshold_words is not None:
+        soft_budgets = {
+            "rule": soft_threshold_words,
+            "orch_skill": soft_threshold_words,
+            "skill": soft_threshold_words,
+        }
+    else:
+        soft_budgets = {
+            "rule": DEFAULT_RULE_SOFT_BUDGET,
+            "orch_skill": DEFAULT_ORCH_SKILL_SOFT_BUDGET,
+            "skill": DEFAULT_SKILL_SOFT_BUDGET,
+        }
+
     root = root.expanduser().resolve()
     files: list[dict[str, object]] = []
     always_loaded: list[str] = []
     always_words = 0
     repeated: dict[str, list[dict[str, object]]] = defaultdict(list)
+    broken_references: list[dict[str, str]] = []
+    rule_ids: set[str] = set()
+    skill_names: set[str] = set()
+
     for path, kind in _instruction_files(root):
         text = path.read_text(encoding="utf-8")
         relative = path.relative_to(root).as_posix()
         count = word_count(text)
         front_matter = _front_matter(text)
+        skill_name = ""
+        if kind == "skill":
+            raw_name = front_matter.get("name")
+            skill_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else path.parent.name
+            skill_names.add(skill_name)
+        else:
+            raw_id = front_matter.get("id")
+            rule_id = raw_id.strip() if isinstance(raw_id, str) and raw_id.strip() else path.stem
+            rule_ids.add(rule_id)
+
+        budget = _soft_budget_for_file(kind, skill_name, soft_budgets)
         description = str(front_matter.get("description") or "") if kind == "skill" else ""
         item: dict[str, object] = {
             "path": relative,
             "kind": kind,
             "word_count": count,
+            "soft_budget": budget,
         }
         if kind == "skill":
             item["description_length"] = {
@@ -137,6 +200,14 @@ def audit_instructions(root: Path, *, soft_threshold_words: int = 500) -> dict[s
         for block in _rule_loading_blocks(text):
             digest = hashlib.sha256(block.encode("utf-8")).hexdigest()
             repeated[digest].append({"path": relative, "word_count": word_count(block)})
+        for ref in _extract_referenced_paths(text):
+            target = root / ref
+            exists = target.is_dir() if ref.endswith("/") else target.exists()
+            if not exists and kind == "skill" and ref.startswith("references/"):
+                local_target = path.parent / ref
+                exists = local_target.is_dir() if ref.endswith("/") else local_target.exists()
+            if not exists:
+                broken_references.append({"path": relative, "reference": ref})
 
     repeated_blocks: list[dict[str, object]] = []
     for digest, occurrences in sorted(repeated.items()):
@@ -149,14 +220,20 @@ def audit_instructions(root: Path, *, soft_threshold_words: int = 500) -> dict[s
             "files": [str(item["path"]) for item in occurrences],
         })
     threshold_files = [
-        {"path": str(item["path"]), "kind": str(item["kind"]), "word_count": int(item["word_count"])}
+        {
+            "path": str(item["path"]),
+            "kind": str(item["kind"]),
+            "word_count": int(item["word_count"]),
+            "soft_budget": int(item["soft_budget"]),
+        }
         for item in files
-        if int(item["word_count"]) > soft_threshold_words
+        if int(item["word_count"]) > int(item["soft_budget"])
     ]
     return {
         "status": "reported",
         "root": str(root),
         "soft_threshold_words": soft_threshold_words,
+        "soft_budgets": soft_budgets,
         "files": files,
         "always_loaded_rules": {
             "files": always_loaded,
@@ -164,13 +241,15 @@ def audit_instructions(root: Path, *, soft_threshold_words: int = 500) -> dict[s
         },
         "repeated_rule_loading_blocks": repeated_blocks,
         "soft_threshold_files": threshold_files,
+        "broken_references": broken_references,
+        "mirror_rule_ids": sorted(rule_ids & skill_names),
     }
 
 
 def cmd_instruction_audit(argv: list[str]) -> int:
     parser = WBArgumentParser(prog="wb.py instruction-audit")
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--soft-threshold-words", type=int, default=500)
+    parser.add_argument("--soft-threshold-words", type=int, default=None)
     parser.add_argument("--discovery-fixtures", type=Path, help="Agent-authored YAML scenarios; shape checks only.")
     parsed = parser.parse_args(argv)
     try:
