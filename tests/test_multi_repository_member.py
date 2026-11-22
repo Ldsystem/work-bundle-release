@@ -511,6 +511,15 @@ def test_policy_adoption_refuses_dirty_and_stale_without_effects(multi):
 
 
 def test_new_dispatch_routes_use_current_handler_protocol(monkeypatch):
+    import sys
+
+    work_bundle_scripts = Path(__file__).resolve().parents[1] / "scripts/work-bundle"
+    monkeypatch.syspath_prepend(str(work_bundle_scripts))
+    for name in ("core", "doctor", "dispatcher"):
+        loaded = sys.modules.get(name)
+        loaded_path = Path(getattr(loaded, "__file__", "")) if loaded is not None else None
+        if loaded_path is not None and work_bundle_scripts not in loaded_path.parents:
+            monkeypatch.delitem(sys.modules, name, raising=False)
     import dispatcher
     calls = []
     monkeypatch.setattr(dispatcher, 'cmd_execution_workspace', lambda action, args: calls.append((action, args)) or 17)

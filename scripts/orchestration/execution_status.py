@@ -18,6 +18,7 @@ from core import resolve_workspace_root
 from execution_inventory import ReadContext, _text
 from invocation_observation import report_workspace
 from platform_runtime import contains_link_like_component
+from review_identity import task_authority_identity_is_current
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
@@ -290,7 +291,32 @@ def collect_plan_execution_status(
         ordered_tasks = sorted(tasks, key=task_sort_key)
         counts = {"total": len(ordered_tasks), "planned": 0, "in_progress": 0, "completed": 0, "blocked": 0, "accepted": 0}
         first_by_bucket: dict[str, tuple[str | None, str]] = {}
-        amendment_divergence: bool | None = None if not accepted_by_task else False
+        plan_accepted_refs = [
+            {"id": row["id"], "task_id": row["data"]["task_id"], "sha256": row["digest"]}
+            for row in accepted_by_task.values()
+            if isinstance(row.get("data"), dict) and row["data"].get("task_id")
+        ]
+        orch_dir = root / ".work-bundle/orchestration"
+        authority_paths_safe = (
+            spec is not None
+            and not contains_link_like_component(orch_dir, anchor=root)
+            and not any(
+                d.get("code") == "WB_PLAN_STATUS_ARTIFACT_INVALID"
+                and (
+                    d.get("plan_id") == pid
+                    or (isinstance(d.get("path"), str) and f"/{spec_id}." in d["path"])
+                )
+                for d in diagnostics
+            )
+            and not any(
+                contains_link_like_component(root / row["path"], anchor=root)
+                or not (root / row["path"]).is_file()
+                or (root / row["path"]).is_symlink()
+                for row in (plan, spec, *phases, *tasks, *(r for r in accepted if r["data"].get("plan_id") == pid))
+            )
+        )
+        diverged = False
+        authority_unavailable = False
 
         for task_row in ordered_tasks:
             tid = task_row["id"]
@@ -304,8 +330,34 @@ def collect_plan_execution_status(
                 counts["accepted"] += 1
                 auth = acc["data"].get("authority_identity")
                 if isinstance(auth, dict) and isinstance(auth.get("sha256"), str) and auth.get("id") == tid:
-                    if auth["sha256"] != task_row["digest"]:
-                        amendment_divergence = True
+                    if not authority_paths_safe:
+                        diagnostics.append({
+                            "code": "WB_PLAN_STATUS_AUTHORITY_UNAVAILABLE",
+                            "plan_id": pid,
+                            "path": acc["path"],
+                        })
+                        authority_unavailable = True
+                    else:
+                        try:
+                            current_ok = task_authority_identity_is_current(
+                                root,
+                                pid,
+                                tid,
+                                auth,
+                                state=plan["state"],
+                                finalization=(plan["state"] == "archived"),
+                                accepted_results=plan_accepted_refs if plan["state"] == "archived" else None,
+                            )
+                        except (SystemExit, OSError, ValueError, TypeError, KeyError):
+                            diagnostics.append({
+                                "code": "WB_PLAN_STATUS_AUTHORITY_UNAVAILABLE",
+                                "plan_id": pid,
+                                "path": acc["path"],
+                            })
+                            authority_unavailable = True
+                        else:
+                            if not current_ok:
+                                diverged = True
                 continue
             res_state = str(res["data"].get("result_state") or "") if res else ""
             rev_verdict = str(rev["data"].get("verdict") or "") if rev else ""
@@ -323,6 +375,10 @@ def collect_plan_execution_status(
                 counts["planned"] += 1
                 if plan_status == "verified":
                     first_by_bucket.setdefault("planned", (ph_id, tid))
+
+        amendment_divergence: bool | None = (
+            True if diverged else (None if (not accepted_by_task or authority_unavailable) else False)
+        )
 
         active_phase_id: str | None = None
         active_task_id: str | None = None
