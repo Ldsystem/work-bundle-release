@@ -66,7 +66,7 @@ def resolve_working_workspace(start: Path, *, workspace_id: str | None = None) -
     """Resolve portable authority from a workspace, member, or bound worktree."""
 
     current = Path(os.path.abspath(start.expanduser()))
-    if current.is_file():
+    if not is_link_like(current) and current.is_file():
         current = current.parent
     for candidate in (current, *current.parents):
         metadata = candidate / ".work-bundle/project.yaml"
@@ -126,10 +126,15 @@ def resolve_working_workspace(start: Path, *, workspace_id: str | None = None) -
             if is_link_like(unresolved):
                 continue
             locator = unresolved.resolve()
-            if (
-                (locator == current or locator in current.parents)
-                and not contains_link_like_component(current, anchor=locator)
-            ):
+            anchor = next(
+                (
+                    candidate
+                    for candidate in (current, *current.parents)
+                    if not is_link_like(candidate) and candidate.resolve() == locator
+                ),
+                None,
+            )
+            if anchor is not None and not contains_link_like_component(current, anchor=anchor):
                 return root
     return None
 
