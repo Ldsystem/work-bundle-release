@@ -975,3 +975,267 @@ def test_native_nested_origin_cleanup_and_retry_survive_removed_origin(case, mon
     assert ew.workspace_status(*ids)['status'] == 'cleaned'
     assert ew.cleanup_owned(*ids)['status'] == 'already-cleaned'
     assert git(case['source'], 'branch', '--list', 'work/child') == ''
+
+
+def test_brewing_efficiency_multiwave_dag_finalizes_cleanly(case, monkeypatch, capsys) -> None:
+    """Exact brewing-efficiency topology: legacy 3-part bindings + cached .state + workers merged into integration worktree."""
+    root, source, ew = case["root"], case["source"], case["ew"]
+    for module in (outlines, plans, review_runtime):
+        monkeypatch.setattr(module, "resolve_workspace_root", lambda _args: root)
+    _adopt_case_working(case)
+    anchors = {"workspace_root": root}
+    store = ManagedProvenanceStore(root / ".work-bundle/runtime/completion-provenance")
+
+    # Worker 1: existing case["binding"] ("old", task-stage4), rewritten to legacy 3-part binding ID + cached .state.
+    w1_path = Path(case["binding"]["execution_path"])
+    (w1_path / "src/current.py").write_text("wave1_t1b = True\n")
+    git(w1_path, "add", "src/current.py")
+    git(w1_path, "commit", "-qm", "wave1 t1b")
+    w1_bid = "binding:plan-stage4:task-stage4"
+    old_bid = case["binding"]["ownership"]["binding_id"]
+    with store.locked():
+        sdoc = store._read_unlocked()
+        sdoc["bindings"][w1_bid] = {**sdoc["bindings"].pop(old_bid), "binding_id": w1_bid}
+        sdoc["identities"][w1_bid] = "execution_binding"
+        sdoc["identities"].pop(old_bid, None)
+        store._write_unlocked(sdoc)
+    legacy_w1_owner = sdoc["bindings"][w1_bid]
+    execution_context._persist_binding({**case["binding"], "ownership": legacy_w1_owner}, root)
+
+    # Worker 2: task-sibling ("exec-t2"), also legacy 3-part binding ID + cached .state.
+    prep_w2 = case["prepare"]("exec-t2", "task-sibling")
+    w2_path = Path(prep_w2["execution_workspace_state"]["path"])
+    (w2_path / "src/sibling.py").write_text("wave1_t2 = True\n")
+    git(w2_path, "add", "src/sibling.py")
+    git(w2_path, "commit", "-qm", "wave1 t2")
+    w2_bid = "binding:plan-stage4:task-sibling"
+    w2_own = FailureOwnershipV1.create(store, w2_bid, "isolated_worktree", "task-sibling").to_dict()
+    execution_context._persist_binding({
+        "plan_id": "plan-stage4", "task_id": "task-sibling", "control_root": str(root),
+        "workspace_id": "wb-test", "execution_id": "exec-t2", "repository_id": "repo-main",
+        "runtime_root": str(case["runtime"]), "execution_path": str(w2_path.resolve()),
+        "state_path": prep_w2["state_path"], "git_identity": prep_w2["git_identity"],
+        "write_scope": ["repo-main/src/sibling.py"], "forbidden_scope": [], "mutating": True,
+        "baseline": None, "ownership": w2_own,
+    }, root)
+
+    # Integration worktree (task-integration, "exec-onboarding-ux"): merges both workers, marks workers terminal 'integrated'
+    # without prior working_integration onto target branch.
+    phase_rec = outlines._located_record(root, "phase", "phase-stage4", {"plan": "plan-stage4"})
+    phase_data = copy.deepcopy(phase_rec["data"])
+    phase_data["task_index"].append({"id": "task-integration", "order": 3})
+    write_artifact(outlines.CATALOG_PATH, "phase", anchors, phase_data, state="active", bindings={"plan": "plan-stage4"})
+    sib_task = copy.deepcopy(outlines._located_record(root, "task", "task-sibling", {"plan": "plan-stage4", "phase": "phase-stage4"})["data"])
+    sib_task.update(id="task-integration", order=3, name="Integration convergence", target_files=["repo-main/src/integration.py"])
+    sib_task["evidence_capability"]["invariants"][0]["task_id"] = "task-integration"
+    write_artifact(outlines.CATALOG_PATH, "task", anchors, sib_task, state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
+
+    prep_int = case["prepare"]("exec-onboarding-ux", "task-integration")
+    int_path = Path(prep_int["execution_workspace_state"]["path"])
+    git(int_path, "merge", "--no-edit", "work/old")
+    git(int_path, "merge", "--no-edit", "work/exec-t2")
+    int_bid = "binding:plan-stage4:task-integration"
+    int_own = FailureOwnershipV1.create(store, int_bid, "isolated_worktree", "task-integration").to_dict()
+    execution_context._persist_binding({
+        "plan_id": "plan-stage4", "task_id": "task-integration", "control_root": str(root),
+        "workspace_id": "wb-test", "execution_id": "exec-onboarding-ux", "repository_id": "repo-main",
+        "runtime_root": str(case["runtime"]), "execution_path": str(int_path.resolve()),
+        "state_path": prep_int["state_path"], "git_identity": prep_int["git_identity"],
+        "write_scope": ["repo-main/src/integration.py"], "forbidden_scope": [], "mutating": True,
+        "baseline": None, "ownership": int_own,
+    }, root)
+
+    # Mark worker worktrees integrated into onboarding-ux AND seed legacy cached .state field.
+    for eid, legacy_owner in (("old", legacy_w1_owner), ("exec-t2", w2_own)):
+        ew.mark_terminal(case["runtime"], "wb-test", eid, "repo-main", lifecycle_status="integrated", evidence="merged into onboarding-ux")
+        st_p = ew.state_path(case["runtime"], "wb-test", eid, "repo-main")
+        s_json = json.loads(st_p.read_text())
+        s_json["execution_workspace_state"]["completion_binding_ownership"] = legacy_owner
+        st_p.write_text(json.dumps(s_json))
+
+    _write_case_final(case, baseline_root=int_path, archive_ready=True)
+    capsys.readouterr()
+    plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
+    result = json.loads(capsys.readouterr().out)
+
+    by_eid = {row["execution_id"]: row for row in result["execution_resources"]}
+    assert by_eid["exec-onboarding-ux"]["status"] == "integrated"
+    assert by_eid["old"]["status"] == "already-integrated"
+    assert by_eid["exec-t2"]["status"] == "already-integrated"
+    assert all(row["cleanup"]["status"] == "cleaned" for row in result["execution_resources"])
+    assert all(b["ownership"]["state"] == "released" for b in execution_context._iter_task_bindings(root))
+    assert (source / "src/current.py").read_text() == "wave1_t1b = True\n"
+    assert (source / "src/sibling.py").read_text() == "wave1_t2 = True\n"
+    for eid, wpath, branch in (("old", w1_path, "work/old"), ("exec-t2", w2_path, "work/exec-t2"), ("exec-onboarding-ux", int_path, "work/exec-onboarding-ux")):
+        assert not wpath.exists()
+        assert git(source, "branch", "--list", branch) == ""
+        ids = (case["runtime"], "wb-test", eid, "repo-main")
+        assert ew.load_state(*ids)["execution_workspace_state"]["cleanup_complete"] is True
+        assert ew.workspace_status(*ids)["status"] == "cleaned"
+        assert ew.cleanup_owned(*ids)["status"] == "already-cleaned"
+    assert ew.doctor_stale(case["runtime"], max_age_hours=0)["stale_count"] == 0
+    assert outlines._located_record(root, "root-plan", "plan-stage4", {"source_spec": "spec-stage4"})["state"] == "archived"
+    assert outlines._located_record(root, "specification", "spec-stage4")["state"] == "archived"
+
+
+def test_chained_merge_tree_preflight_blocks_pairwise_task_conflict_before_ref_mutation(case, monkeypatch) -> None:
+    root, source = case["root"], case["source"]
+    for module in (outlines, plans, review_runtime):
+        monkeypatch.setattr(module, "resolve_workspace_root", lambda _args: root)
+    _adopt_case_working(case)
+
+    w1 = Path(case["binding"]["execution_path"])
+    (w1 / "src/current.py").write_text("task1_change = 1\n")
+    git(w1, "add", "src/current.py")
+    git(w1, "commit", "-qm", "task1 change")
+
+    case["prepare"]("sib-conflict", "task-sibling")
+    sib_binding = execution_context.create_or_load_task_execution_binding(
+        control_root=root, plan_id="plan-stage4", task_id="task-sibling", workspace_id="wb-test",
+        execution_id="sib-conflict", repository_id="repo-main", runtime_root=case["runtime"],
+        write_scope=["repo-main/src/current.py"],
+    )
+    w2 = Path(sib_binding["execution_path"])
+    (w2 / "src/current.py").write_text("task2_conflicting_change = 2\n")
+    git(w2, "add", "src/current.py")
+    git(w2, "commit", "-qm", "task2 conflict")
+
+    _write_case_final(case, baseline_root=w1, archive_ready=True, additional_roots=[w2])
+    # Empty git author/committer + isolated global config ensures fallback identity env in commit-tree works.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    for var in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+        monkeypatch.setenv(var, "")
+    head_before = git(source, "rev-parse", "HEAD")
+    refs_before = git(source, "show-ref")
+    with pytest.raises(SystemExit) as caught:
+        plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
+    payload = json.loads(str(caught.value))
+    assert payload["code"] == "WB_EXECUTION_MERGE_PREFLIGHT_FAILED"
+    assert git(source, "rev-parse", "HEAD") == head_before
+    assert git(source, "show-ref") == refs_before
+
+
+def test_multi_task_retry_and_grouped_post_merge_cleanup_preserve_auth002(case, monkeypatch, capsys) -> None:
+    root, source, ew = case["root"], case["source"], case["ew"]
+    for module in (outlines, plans, review_runtime):
+        monkeypatch.setattr(module, "resolve_workspace_root", lambda _args: root)
+    _adopt_case_working(case)
+    pre_merge_head = git(source, "rev-parse", "HEAD")
+
+    w1 = Path(case["binding"]["execution_path"])
+    (w1 / "src/current.py").write_text("task1_retry = True\n")
+    git(w1, "add", "src/current.py")
+    git(w1, "commit", "-qm", "t1")
+    h1 = git(w1, "rev-parse", "HEAD")
+
+    case["prepare"]("sib-retry", "task-sibling")
+    sib_binding = execution_context.create_or_load_task_execution_binding(
+        control_root=root, plan_id="plan-stage4", task_id="task-sibling", workspace_id="wb-test",
+        execution_id="sib-retry", repository_id="repo-main", runtime_root=case["runtime"],
+        write_scope=["repo-main/src/sibling.py"],
+    )
+    w2 = Path(sib_binding["execution_path"])
+    (w2 / "src/sibling.py").write_text("task2_retry = True\n")
+    git(w2, "add", "src/sibling.py")
+    git(w2, "commit", "-qm", "t2")
+    h2 = git(w2, "rev-parse", "HEAD")
+
+    # Part A: Integrate w1 first (T0 -> T1), simulate second task running BEFORE w1 in apply order on retry ->
+    # w1 preserves its recorded expected_target_head (T0) instead of being overwritten by own_target_tips[target] (T2).
+    ew.integrate_working(
+        case["runtime"], "wb-test", "old", "repo-main",
+        workspace_root=root, source_repository=source, target_repository=source,
+        expected_source_head=h1, expected_target_head=pre_merge_head,
+    )
+    monkeypatch.setattr(plans, "_iter_task_bindings", lambda r: sorted(
+        execution_context._iter_task_bindings(r), key=lambda row: row["task_id"] != "task-sibling",
+    ))
+    completed, outcomes = [], []
+    review_multi = {
+        "repository_finalization": {"repositories": [
+            {"repository_id": "repo-main", "root": str(w1), "head": h1},
+            {"repository_id": "repo-main", "root": str(w2), "head": h2},
+        ]},
+    }
+    plans._integrate_plan_resources(
+        root, "plan-stage4", review_multi, plans._iter_task_bindings(root), completed, outcomes,
+        accepted_task_ids={"task-stage4", "task-sibling"},
+    )
+    statuses = {row["task_id"]: row["status"] for row in outcomes}
+    assert statuses == {"task-sibling": "integrated", "task-stage4": "already-integrated"}
+    assert (source / "src/sibling.py").read_text() == "task2_retry = True\n"
+
+    # Part B: Grouped post-merge baseline admission (clean target HEAD at post-merge commit while review baseline was T0),
+    # followed by closure-present uncleaned worktree cleanup retry & idempotent empty retry.
+    outline = _outline(root)
+    outline["stages"][0]["specification_id"] = "spec-stage4"
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": root}, outline, state="active", body="# Program\n")
+    final_grouped = _write_case_final(case, baseline_root=source, archive_ready=False, additional_roots=[w1, w2])
+    # Rewind final review's source baseline entry to pre_merge_head while target is already cleanly post-merge (T2).
+    fg_data = dict(final_grouped["data"])
+    for field in review_runtime.CURRENT_STRUCTURAL_FIELDS | {"stage_binding"}:
+        fg_data.pop(field, None)
+    fg_data["repository_finalization"]["repositories"][0]["head"] = pre_merge_head
+    review_runtime.write_final_workflow_review(_args(root, id="final-repair", plan_id="plan-stage4",
+        content_file=str(_write_yaml(root / ".work-bundle", "fg-postmerge.yaml", fg_data))))
+    # Reset task-sibling's working_integration integrated_head to match current source HEAD after rewinding baseline test:
+    # actually source HEAD IS T1 (old integrated_head) BEFORE task-sibling merged, wait — w2 just merged so source HEAD matches w2's integrated_head!
+    capsys.readouterr()
+    real_cleanup = plans._cleanup_plan_resources
+    monkeypatch.setattr(plans, "_cleanup_plan_resources", lambda *a, **k: (_ for _ in ()).throw(OSError("crash before cleanup")))
+    with pytest.raises(OSError, match="crash before cleanup"):
+        plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
+    assert outlines._located_record(root, outlines.FAMILY, "outline-program")["data"]["stages"][0]["closure"] is not None
+    assert w1.is_dir() and w2.is_dir()
+
+    monkeypatch.setattr(plans, "_cleanup_plan_resources", real_cleanup)
+    capsys.readouterr()
+    plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
+    retried = json.loads(capsys.readouterr().out)
+    assert len(retried["execution_resources"]) == 2
+    assert all(row["cleanup"]["status"] == "cleaned" for row in retried["execution_resources"])
+    assert not w1.exists() and not w2.exists()
+
+    # Subsequent retry after all owned integrated worktrees are cleaned omits execution_resources.
+    plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
+    second_retry = json.loads(capsys.readouterr().out)
+    assert "execution_resources" not in second_retry
+
+
+def test_archived_fast_path_retries_uncleaned_worktree_and_preserves_auth002_spec(case, monkeypatch, capsys) -> None:
+    root, ew = case["root"], case["ew"]
+    for module in (outlines, plans, review_runtime):
+        monkeypatch.setattr(module, "resolve_workspace_root", lambda _args: root)
+    _adopt_case_working(case)
+    anchors = {"workspace_root": root}
+    rp = outlines._located_record(root, "root-plan", "plan-stage4", {"source_spec": "spec-stage4"})["data"]
+    write_artifact(outlines.CATALOG_PATH, "root-plan", anchors, {**rp, "id": "plan-peer-active"}, state="active", bindings={"source_spec": "spec-stage4"})
+
+    w1 = Path(case["binding"]["execution_path"])
+    (w1 / "src/current.py").write_text("archived_retry = True\n")
+    git(w1, "add", "src/current.py")
+    git(w1, "commit", "-qm", "archived retry")
+    _write_case_final(case, baseline_root=w1, archive_ready=True)
+
+    real_cleanup = plans._cleanup_plan_resources
+    monkeypatch.setattr(plans, "_cleanup_plan_resources", lambda *a, **k: (_ for _ in ()).throw(OSError("crash before cleanup")))
+    with pytest.raises(OSError, match="crash before cleanup"):
+        plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
+    assert outlines._located_record(root, "root-plan", "plan-stage4", {"source_spec": "spec-stage4"})["state"] == "archived"
+    assert outlines._located_record(root, "specification", "spec-stage4")["state"] == "active"
+    assert w1.is_dir()
+
+    monkeypatch.setattr(plans, "_cleanup_plan_resources", real_cleanup)
+    capsys.readouterr()
+    plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
+    retried = json.loads(capsys.readouterr().out)
+    assert retried["execution_resources"][0]["cleanup"]["status"] == "cleaned"
+    assert not w1.exists()
+    assert outlines._located_record(root, "specification", "spec-stage4")["state"] == "active"
+
+    # Once all owned integrated worktrees are cleaned, historical fast-path omits execution_resources and retains active spec.
+    plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
+    second = json.loads(capsys.readouterr().out)
+    assert "execution_resources" not in second
+    assert outlines._located_record(root, "specification", "spec-stage4")["state"] == "active"
+

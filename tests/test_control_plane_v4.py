@@ -2836,6 +2836,42 @@ def test_single_conversion_terminal_state_uses_live_provenance(tmp_path: Path, m
     assert json.loads(blocked.stdout)["failure_code"] == "WB_EXECUTION_BINDING_RETAINED"
 
 
+def test_single_conversion_unblocked_after_mark_terminal_retires_existing(tmp_path: Path, monkeypatch) -> None:
+    from execution_workspace import cmd_execution_workspace, register_existing
+
+    config, workspace, args = single_conversion_fixture(tmp_path, 4)
+    monkeypatch.setenv("HOME", str(config.parent))
+    monkeypatch.setenv("USERPROFILE", str(config.parent))
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(config))
+    monkeypatch.setenv("WB_WORK_BUNDLE_ROOT", str(REPO_ROOT))
+    metadata = workspace / ".work-bundle/project.yaml"
+    workspace_id = yaml.safe_load(metadata.read_text(encoding="utf-8"))["workspace"]["id"]
+    git(workspace, "checkout", "-qb", "fixture-work")
+    runtime = tmp_path / "existing-runtime"
+    historical_metadata = metadata.read_bytes()
+    metadata.unlink()
+    try:
+        register_existing(
+            workspace, workspace_id=workspace_id, execution_id="ext-active", repository_id="source-main",
+            created_for="task-ext", owner="user", runtime_root=runtime,
+        )
+    finally:
+        metadata.write_bytes(historical_metadata)
+    blocked = run_wb(config, "migrate-control-plane", str(workspace), *args, "--execution-runtime-root", str(runtime), "--dry-run")
+    assert blocked.returncode == 1
+    assert json.loads(blocked.stdout)["failure_code"] == "WB_CONTROL_PLANE_ACTIVE_EXECUTION_BINDING"
+
+    rc = cmd_execution_workspace("mark-terminal", [
+        "--runtime-root", str(runtime), "--workspace-id", workspace_id,
+        "--execution-id", "ext-active", "--repository-id", "source-main",
+        "--status", "retired", "--evidence", "retired external registration before conversion",
+    ])
+    assert rc == 0
+    ok = run_wb(config, "migrate-control-plane", str(workspace), *args, "--execution-runtime-root", str(runtime), "--dry-run")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert json.loads(ok.stdout)["migration"]["proposal_id"]
+
+
 class DirectMemberLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

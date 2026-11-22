@@ -13,6 +13,10 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ORCHESTRATION = REPO_ROOT / "scripts" / "orchestration"
+loaded_core = sys.modules.get("core")
+loaded_core_path = Path(getattr(loaded_core, "__file__", "")) if loaded_core is not None else None
+if loaded_core_path is not None and ORCHESTRATION not in loaded_core_path.parents:
+    sys.modules.pop("core", None)
 sys.path.insert(0, str(ORCHESTRATION))
 
 from artifact_store import family_policy, load_catalog, read_artifact, write_artifact  # noqa: E402

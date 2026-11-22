@@ -613,13 +613,20 @@ def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, An
         tree = chain["tree"]
         repositories = review["data"]["repository_finalization"]["repositories"]
         accepted = review["data"]["stage_outcome"] == "accepted"
+        from plans import _repository_post_merge_baseline_matches
         for baseline in repositories:
             source = Path(baseline["root"]).expanduser().resolve()
             head = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, text=True)
             dirty = subprocess.run(["git", "-C", str(source), "status", "--porcelain"], capture_output=True, text=True)
-            if head.returncode or dirty.returncode or head.stdout.strip() != baseline["head"]:
+            current_head = head.stdout.strip()
+            post_merge = (
+                not head.returncode and not dirty.returncode and not dirty.stdout
+                and current_head != baseline["head"]
+                and _repository_post_merge_baseline_matches(root, str(args.plan_id), baseline, current_head)
+            )
+            if head.returncode or dirty.returncode or (current_head != baseline["head"] and not post_merge):
                 _fail("Stage settlement repository baseline is not exact and safely retained", code="outline.repository-baseline")
-            if accepted:
+            if accepted and not post_merge:
                 _preflight_stage_candidate(source, baseline, repositories, chain,
                                            review["data"]["candidate_identity"], dirty=bool(dirty.stdout))
     else:

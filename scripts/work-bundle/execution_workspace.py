@@ -23,6 +23,7 @@ utc_now_rfc3339 = _work_bundle_core.utc_now_rfc3339
 work_bundle_config_root = _work_bundle_core.work_bundle_config_root
 from workspace_resources import _load_yaml
 from invocation_observation import report_workspace
+from platform_runtime import contains_link_like_component
 from branch_policy import BranchPolicyError, require_nonprotected_working_branch, resolve_branch_policy
 
 
@@ -779,6 +780,52 @@ def retain_binding_owner(
     return {"status": "binding-owner-retained", "completion_binding_ownership": normalized}
 
 
+def _tombstone_command_root(
+    runtime_root: Path,
+    workspace_id: str,
+    repository_id: str,
+    state: dict[str, object],
+    identity: dict[str, str],
+) -> tuple[bool, Path | None]:
+    """Resolve and verify a missing-checkout cleanup tombstone across branch switches."""
+    target = Path(str(state["path"]))
+    tombstone = (
+        state.get("cleanup_complete") is True
+        and isinstance(state.get("working_integration"), dict)
+        and not target.exists()
+    )
+    command_root = (
+        _integration_command_root(
+            state, identity, workspace_id, repository_id, require_working_branch=not tombstone,
+        )
+        if isinstance(state.get("working_integration"), dict)
+        else None
+    )
+    if tombstone and command_root is not None:
+        _prove_missing_owned_worktree(runtime_root, state, identity, command_root=command_root)
+    elif (
+        command_root is None
+        and not tombstone
+        and target.is_dir()
+        and not target.is_symlink()
+        and state.get("kind") == "worktree"
+        and state.get("owner") == "work-bundle"
+    ):
+        source_raw = identity.get("source_repository", "")
+        common_raw = identity.get("git_common_dir", "")
+        if source_raw and common_raw:
+            source_path = Path(source_raw)
+            common_dir = Path(common_raw)
+            if (
+                not source_path.exists()
+                and _inside(runtime_root, source_path)
+                and common_dir.is_dir()
+                and not common_dir.is_symlink()
+            ):
+                command_root = common_dir
+    return tombstone, command_root
+
+
 def workspace_status(
     runtime_root: Path,
     workspace_id: str,
@@ -788,14 +835,13 @@ def workspace_status(
     record = state_path(runtime_root, workspace_id, execution_id, repository_id)
     state, identity = _read_record(record)
     target = Path(str(state["path"]))
-    command_root = None
     try:
-        if isinstance(state.get('working_integration'), dict):
-            command_root = _integration_command_root(state, identity, workspace_id, repository_id)
+        tombstone, command_root = _tombstone_command_root(
+            runtime_root, workspace_id, repository_id, state, identity,
+        )
         matched = _identity_matches(state, identity, command_root=command_root)
         status = "active" if matched else ("stale-missing" if not target.exists() else "identity-mismatch")
-        if command_root is not None and state.get('cleanup_complete') is True and not target.exists():
-            _prove_missing_owned_worktree(runtime_root, state, identity, command_root=command_root)
+        if command_root is not None and tombstone:
             if not _git('-C', str(command_root), 'rev-parse', '--verify', identity['branch_ref'], check=False):
                 status = 'cleaned'
     except ExecutionWorkspaceError:
@@ -952,6 +998,7 @@ def integrate_working(
     expected_source_head: str, expected_target_head: str, dry_run: bool = False,
     finalizing_plan_id: str | None = None,
     accepted_task_ids: set[str] | frozenset[str] | None = None,
+    projected_target_heads: tuple[str, ...] | set[str] | frozenset[str] | None = None,
 ) -> dict[str, object]:
     """Merge an exact committed execution into its selected persistent working ref.
 
@@ -967,6 +1014,12 @@ def integrate_working(
     execution = Path(str(state['path'])).resolve()
     command_root = (_integration_command_root(state, identity, workspace_id, repository_id)
                     if isinstance(state.get('working_integration'), dict) else None)
+    if command_root is None and not source_repository.is_dir() and target.is_dir() and not target.is_symlink():
+        try:
+            if _git_identity(target, target).get('git_common_dir') == identity.get('git_common_dir'):
+                command_root = target
+        except ExecutionWorkspaceError:
+            command_root = None
     if (state['id'] != execution_id or state['repository_id'] != repository_id
             or Path(identity.get('source_repository', '')).resolve() != source_repository
             or not _identity_matches(state, identity, command_root=command_root)):
@@ -1006,6 +1059,12 @@ def integrate_working(
         'workspace_root': str(workspace_root),
     }.items())
     already = _ancestor(target, expected_source_head, target_head)
+    effective_already = already or (
+        dry_run
+        and bool(finalizing_plan_id)
+        and bool(projected_target_heads)
+        and any(_ancestor(target, expected_source_head, head) for head in projected_target_heads)
+    )
     if target_head != expected_target_head and not (retry and already):
         raise ExecutionWorkspaceError('WB_EXECUTION_TARGET_TIP_CHANGED')
     allowed_observed_heads = {target_head, previous['target_head_before']} if retry else {target_head}
@@ -1013,16 +1072,18 @@ def integrate_working(
                                                        target, identity, working, allowed_observed_heads)
     if not _git('-C', str(target), 'merge-base', expected_source_head, target_head, check=False):
         raise ExecutionWorkspaceError('WB_EXECUTION_UNRELATED_HISTORIES')
-    if state.get('lifecycle_status', 'active') != 'active' and not retry:
+    lifecycle = state.get('lifecycle_status', 'active')
+    if lifecycle != 'active' and not retry and not (lifecycle == 'integrated' and effective_already):
         raise ExecutionWorkspaceError('WB_EXECUTION_WORKSPACE_NOT_ACTIVE')
-    if not already:
+    if not effective_already:
         preflight = subprocess.run(['git', '-C', str(target), 'merge-tree', '--write-tree', target_head,
                                     expected_source_head], capture_output=True, text=True, check=False)
         if preflight.returncode:
             raise ExecutionWorkspaceError('WB_EXECUTION_MERGE_PREFLIGHT_FAILED', {'git_exit_code': preflight.returncode})
     if dry_run:
-        return {'status': 'already-integrated' if already else 'integration-ready', 'source_head': expected_source_head,
-                'target_head': target_head, 'target_ref': f'refs/heads/{working}', 'operation_policy': operation_policy}
+        return {'status': 'already-integrated' if effective_already else 'integration-ready',
+                'source_head': expected_source_head, 'target_head': target_head,
+                'target_ref': f'refs/heads/{working}', 'operation_policy': operation_policy}
     # Recheck observable facts immediately before the ref/index mutation.
     if (not _identity_matches(state, identity, command_root=command_root) or _git('-C', str(execution), 'rev-parse', 'HEAD') != expected_source_head
             or _git_identity(command_root or source_repository, target) != actual):
@@ -1084,8 +1145,14 @@ def integrate_working(
             'completed_operations': effects + (['selected-device-observation'] if observation['changed_files'] else [])}
 
 
-def _integration_command_root(state: dict[str, object], identity: dict[str, str],
-                              workspace_id: str, repository_id: str) -> Path:
+def _integration_command_root(
+    state: dict[str, object],
+    identity: dict[str, str],
+    workspace_id: str,
+    repository_id: str,
+    *,
+    require_working_branch: bool = True,
+) -> Path:
     """Use the recorded persistent target without changing creation provenance."""
     integration = state['working_integration']
     target = Path(str(integration['target_path'])).expanduser().resolve()
@@ -1096,7 +1163,9 @@ def _integration_command_root(state: dict[str, object], identity: dict[str, str]
             or Path(str(local.get('project_root', ''))).expanduser().resolve() != target):
         raise ExecutionWorkspaceError('WB_EXECUTION_INTEGRATION_TARGET_MISMATCH')
     actual = _git_identity(target, target)
-    if actual['git_common_dir'] != identity['git_common_dir'] or actual['branch_ref'] != integration['target_ref']:
+    if actual['git_common_dir'] != identity['git_common_dir'] or (
+        require_working_branch and actual['branch_ref'] != integration['target_ref']
+    ):
         raise ExecutionWorkspaceError('WB_EXECUTION_GIT_IDENTITY_MISMATCH')
     return target
 
@@ -1138,8 +1207,6 @@ def _cleanup_integrated(runtime_root: Path, workspace_id: str, execution_id: str
         if not current or not _identity_matches(state, identity, command_root=source):
             raise ExecutionWorkspaceError('WB_EXECUTION_GIT_IDENTITY_MISMATCH')
         _require_clean(execution)
-    if state.get('cleanup_policy') != 'after_integration':
-        raise ExecutionWorkspaceError('WB_EXECUTION_CLEANUP_POLICY_MANUAL')
     effects = []
     try:
         if not missing:
@@ -1198,18 +1265,36 @@ def cleanup_owned(
     expected_target = workspace_path(runtime_root, workspace_id, execution_id, repository_id)
     if Path(str(state.get("path", ""))).resolve() != expected_target:
         raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
-    command_root = (_integration_command_root(state, identity, workspace_id, repository_id)
-                    if isinstance(state.get('working_integration'), dict) else None)
+    tombstone, command_root = _tombstone_command_root(
+        runtime_root, workspace_id, repository_id, state, identity,
+    )
     missing = not expected_target.exists()
-    if missing and (state.get("lifecycle_status") == "retired" or isinstance(state.get("working_integration"), dict)):
+    if missing and not tombstone and (state.get("lifecycle_status") == "retired" or isinstance(state.get("working_integration"), dict)):
         _prove_missing_owned_worktree(runtime_root, state, identity, command_root=command_root)
-    elif not _identity_matches(state, identity, command_root=command_root):
+    elif not missing and not _identity_matches(state, identity, command_root=command_root):
+        raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+    elif missing and not tombstone:
         raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
     if state.get("lifecycle_status", "active") not in TERMINAL_LIFECYCLE_STATUSES:
         raise ExecutionWorkspaceError("WB_EXECUTION_WORKSPACE_NOT_TERMINAL")
     owners = _current_binding_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity)
     for ownership in owners:
         assert_binding_released_for_cleanup(ownership)
+    if tombstone and command_root is not None:
+        integration = state["working_integration"]
+        tip = str(integration["source_head"])
+        target_tip = _git("-C", str(command_root), "rev-parse", "--verify", integration["target_ref"], check=False)
+        if not target_tip or not _ancestor(command_root, tip, target_tip):
+            raise ExecutionWorkspaceError("WB_EXECUTION_BRANCH_NOT_INTEGRATED")
+        if _git("-C", str(command_root), "rev-parse", "--verify", identity["branch_ref"], check=False):
+            raise ExecutionWorkspaceError("WB_EXECUTION_WORKTREE_STILL_REGISTERED")
+        return {
+            "status": "already-cleaned",
+            "path": str(expected_target),
+            "state_path": str(record),
+            "branch_removed": str(state["branch"]),
+            "completed_operations": [],
+        }
     if isinstance(state.get("working_integration"), dict):
         return _cleanup_integrated(runtime_root, workspace_id, execution_id, repository_id, record, state, identity)
     cached = state.get("completion_binding_ownership")
@@ -1238,6 +1323,37 @@ def cleanup_owned(
     return result
 
 
+def _validate_existing_retirement(record: Path, runtime_root: Path, state: dict[str, object], identity: dict[str, str]) -> None:
+    """Validate kind='existing' provenance without modifying the external checkout or requiring branch preservation."""
+    if contains_link_like_component(record, anchor=runtime_root):
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
+    if any(not isinstance(identity.get(key), str) or not identity[key] for key in
+           ("source_repository", "git_common_dir", "git_dir", "head", "branch_ref")):
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", identity["head"]):
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
+    if identity["branch_ref"] != f"refs/heads/{state.get('branch', '')}":
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
+    existing_target = Path(str(state.get("path", "")))
+    if not existing_target.is_absolute() or contains_link_like_component(existing_target, anchor=Path(existing_target.anchor)):
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
+    if existing_target.exists():
+        if not existing_target.is_dir():
+            raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+        actual = _git_identity(existing_target, existing_target)
+        if actual.get("git_common_dir") != identity["git_common_dir"] or actual.get("git_dir") != identity["git_dir"]:
+            raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+        return
+    common_dir = Path(identity["git_common_dir"])
+    if common_dir.is_symlink():
+        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
+    if common_dir.is_dir():
+        resolved_target = existing_target.resolve(strict=False)
+        for entry in _worktree_entries(common_dir):
+            if Path(entry.get("worktree", "")).resolve(strict=False) == resolved_target:
+                raise ExecutionWorkspaceError("WB_EXECUTION_WORKTREE_STILL_REGISTERED")
+
+
 def mark_terminal(
     runtime_root: Path,
     workspace_id: str,
@@ -1257,26 +1373,38 @@ def mark_terminal(
     runtime_root = runtime_root.expanduser().resolve()
     record = state_path(runtime_root, workspace_id, execution_id, repository_id)
     state, identity = _read_record(record)
-    if state.get("owner") != "work-bundle" or state.get("kind") != "worktree":
+    kind = state.get("kind")
+    if kind == "existing":
+        if lifecycle_status != "retired":
+            raise ExecutionWorkspaceError("WB_EXECUTION_WORKSPACE_NOT_OWNED")
+    elif kind != "worktree" or state.get("owner") != "work-bundle":
         raise ExecutionWorkspaceError("WB_EXECUTION_WORKSPACE_NOT_OWNED")
     if state.get("id") != execution_id or state.get("repository_id") != repository_id:
         raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
-    expected_target = workspace_path(runtime_root, workspace_id, execution_id, repository_id)
-    if Path(str(state.get("path", ""))).resolve() != expected_target:
-        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
-    if identity.get("branch_ref") != f"refs/heads/{state.get('branch', '')}":
-        raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
-    command_root = (_integration_command_root(state, identity, workspace_id, repository_id)
-                    if isinstance(state.get('working_integration'), dict) else None)
-    missing = not expected_target.exists()
-    if missing and (lifecycle_status == "retired" or isinstance(state.get("working_integration"), dict)):
-        _prove_missing_owned_worktree(runtime_root, state, identity, command_root=command_root)
-    elif not _identity_matches(state, identity, command_root=command_root):
-        raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
-    owners = _current_binding_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity)
-    if missing:
+    if kind == "existing":
+        _validate_existing_retirement(record, runtime_root, state, identity)
+        owners = _current_binding_owners(
+            runtime_root, workspace_id, execution_id, repository_id, state, identity, require_current_layout=False,
+        )
         for ownership in owners:
             assert_binding_released_for_cleanup(ownership)
+    else:
+        expected_target = workspace_path(runtime_root, workspace_id, execution_id, repository_id)
+        if Path(str(state.get("path", ""))).resolve() != expected_target:
+            raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
+        if identity.get("branch_ref") != f"refs/heads/{state.get('branch', '')}":
+            raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
+        command_root = (_integration_command_root(state, identity, workspace_id, repository_id)
+                        if isinstance(state.get('working_integration'), dict) else None)
+        missing = not expected_target.exists()
+        if missing and (lifecycle_status == "retired" or isinstance(state.get("working_integration"), dict)):
+            _prove_missing_owned_worktree(runtime_root, state, identity, command_root=command_root)
+        elif not _identity_matches(state, identity, command_root=command_root):
+            raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+        owners = _current_binding_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity)
+        if missing:
+            for ownership in owners:
+                assert_binding_released_for_cleanup(ownership)
     if completion_binding_ownership is not None:
         supplied = _validated_binding_ownership(completion_binding_ownership)
         if supplied not in owners:
@@ -1314,7 +1442,7 @@ def doctor_stale(runtime_root: Path, *, max_age_hours: int = 168, cleanup: bool 
             except (ExecutionWorkspaceError, TypeError, ValueError):
                 stale.append({"state_path": str(record), "reason": "invalid-provenance", "cleaned": False})
                 continue
-            if state.get("owner") != "work-bundle" or created > cutoff:
+            if state.get("owner") != "work-bundle" or state.get("cleanup_complete") is True or created > cutoff:
                 continue
             item: dict[str, object] = {
                 "state_path": str(record),

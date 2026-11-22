@@ -855,6 +855,95 @@ def cmd_amend_task(args: argparse.Namespace) -> None:
     }, sort_keys=True))
 
 
+def _is_uncleaned_integrated_worktree(state: dict[str, object]) -> bool:
+    """Return whether state describes an owned after_integration worktree awaiting final cleanup."""
+    return (
+        state.get('owner') == 'work-bundle'
+        and state.get('kind') == 'worktree'
+        and state.get('cleanup_policy') == 'after_integration'
+        and isinstance(state.get('working_integration'), dict)
+        and state.get('cleanup_complete') is not True
+    )
+
+
+def _order_convergent_resources(candidates: list[dict[str, object]], ew) -> list[dict[str, object]]:
+    """Order active resources first, then integrated resources descendant-before-ancestor per target."""
+    non_integrated = [res for res in candidates if res['state'].get('lifecycle_status', 'active') != 'integrated']
+    integrated = [res for res in candidates if res['state'].get('lifecycle_status', 'active') == 'integrated']
+    if len(integrated) <= 1:
+        return [*non_integrated, *integrated]
+    remaining = list(integrated)
+    ordered_integrated: list[dict[str, object]] = []
+    while remaining:
+        picked_idx = 0
+        for idx, candidate in enumerate(remaining):
+            c_target = candidate['target']
+            c_head = str(candidate['args']['expected_source_head'])
+            has_strict_descendant = any(
+                other['target'] == c_target
+                and str(other['args']['expected_source_head']) != c_head
+                and ew._ancestor(c_target, c_head, str(other['args']['expected_source_head']))
+                for j, other in enumerate(remaining)
+                if j != idx
+            )
+            if not has_strict_descendant:
+                picked_idx = idx
+                break
+        ordered_integrated.append(remaining.pop(picked_idx))
+    return [*non_integrated, *ordered_integrated]
+
+
+def _preflight_chained_target_merges(unintegrated_by_target: dict[str, list[dict[str, object]]], ew) -> None:
+    """Simulate sequential refless merges per target repo before mutating any persistent branch ref."""
+    env = dict(os.environ)
+    for key, default in (
+        ('GIT_AUTHOR_NAME', 'WorkBundle Preflight'),
+        ('GIT_AUTHOR_EMAIL', 'workbundle-preflight@localhost'),
+        ('GIT_COMMITTER_NAME', 'WorkBundle Preflight'),
+        ('GIT_COMMITTER_EMAIL', 'workbundle-preflight@localhost'),
+    ):
+        if not env.get(key):
+            env[key] = default
+    for items in unintegrated_by_target.values():
+        if len(items) < 2:
+            continue
+        target_repo = items[0]['target']
+        sim_head = ew._git('-C', str(target_repo), 'rev-parse', 'HEAD')
+        for resource in items:
+            task_head = str(resource['args']['expected_source_head'])
+            if ew._ancestor(target_repo, task_head, sim_head):
+                continue
+            mt = subprocess.run(
+                ['git', '-C', str(target_repo), 'merge-tree', '--write-tree', sim_head, task_head],
+                capture_output=True, text=True, check=False,
+            )
+            tree_oid = mt.stdout.splitlines()[0].strip() if mt.returncode == 0 and mt.stdout.strip() else ''
+            if mt.returncode or not tree_oid:
+                raise SystemExit(json.dumps({
+                    'status': 'blocked',
+                    'code': 'WB_EXECUTION_MERGE_PREFLIGHT_FAILED',
+                    'task_id': resource['task_id'],
+                    'execution_id': resource['binding']['execution_id'],
+                    'repository_id': resource['binding']['repository_id'],
+                    'git_exit_code': mt.returncode,
+                }, sort_keys=True))
+            ct = subprocess.run(
+                ['git', '-C', str(target_repo), 'commit-tree', tree_oid, '-p', sim_head, '-p', task_head, '-m', 'preflight'],
+                capture_output=True, text=True, check=False, env=env,
+            )
+            commit_oid = ct.stdout.strip()
+            if ct.returncode or not commit_oid:
+                raise SystemExit(json.dumps({
+                    'status': 'blocked',
+                    'code': 'WB_EXECUTION_MERGE_PREFLIGHT_FAILED',
+                    'task_id': resource['task_id'],
+                    'execution_id': resource['binding']['execution_id'],
+                    'repository_id': resource['binding']['repository_id'],
+                    'git_exit_code': ct.returncode,
+                }, sort_keys=True))
+            sim_head = commit_oid
+
+
 def _integrate_plan_resources(
     root: Path, plan_id: str, review: dict[str, object], bindings: list[dict[str, object]],
     completed: list[dict[str, str]], outcomes: list[dict[str, object]],
@@ -868,7 +957,7 @@ def _integrate_plan_resources(
                         for binding in bindings)
         return
     baselines = review.get('repository_finalization', {}).get('repositories', [])
-    selected = []
+    candidates: list[dict[str, object]] = []
     seen = set()
     for snapshot in bindings:
         task_id = str(snapshot.get('task_id') or '')
@@ -877,14 +966,37 @@ def _integrate_plan_resources(
             continue
         binding = _load_task_binding_ownership(root, plan_id, task_id)
         if binding['ownership']['state'] == 'released':
-            outcomes.append({
-                'task_id': task_id,
-                'execution_id': binding['execution_id'],
-                'repository_id': binding['repository_id'],
-                'status': 'retained',
-                'reason': 'binding-already-released',
-            })
-            continue
+            uncleaned_state = None
+            try:
+                loaded_rel = ew.load_state(
+                    Path(binding['runtime_root']), binding['workspace_id'],
+                    binding['execution_id'], binding['repository_id'],
+                )
+                rel_state = loaded_rel['execution_workspace_state']
+                if _is_uncleaned_integrated_worktree(rel_state):
+                    uncleaned_state = rel_state
+            except ew.ExecutionWorkspaceError:
+                uncleaned_state = None
+            if uncleaned_state is None:
+                outcomes.append({
+                    'task_id': task_id,
+                    'execution_id': binding['execution_id'],
+                    'repository_id': binding['repository_id'],
+                    'status': 'retained',
+                    'reason': 'binding-already-released',
+                })
+                continue
+            if not Path(binding['execution_path']).is_dir():
+                outcomes.append({
+                    'task_id': task_id,
+                    'execution_id': binding['execution_id'],
+                    'repository_id': binding['repository_id'],
+                    'status': 'already-integrated',
+                    'source_head': uncleaned_state['working_integration']['source_head'],
+                    'target_ref': uncleaned_state['working_integration']['target_ref'],
+                    '_binding': binding,
+                })
+                continue
         key = (binding['runtime_root'], binding['workspace_id'], binding['execution_id'], binding['repository_id'])
         if key in seen:
             continue
@@ -906,11 +1018,17 @@ def _integrate_plan_resources(
         for baseline in baselines:
             if baseline.get('repository_id') != binding['repository_id']:
                 continue
-            baseline_root = Path(str(baseline.get('root') or '')).resolve()
-            if baseline_root not in {execution, target, Path(identity['source_repository']).resolve()}:
+            baseline_root = Path(str(baseline.get('root') or '')).expanduser()
+            if not baseline_root.is_dir() or baseline_root.is_symlink():
                 continue
-            common = ew._git('-C', str(baseline_root), 'rev-parse', '--path-format=absolute', '--git-common-dir')
-            if Path(common).resolve() == Path(identity['git_common_dir']).resolve() and ew._ancestor(
+            baseline_root = baseline_root.resolve()
+            common_proc = subprocess.run(
+                ['git', '-C', str(baseline_root), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                capture_output=True, text=True, check=False,
+            )
+            if common_proc.returncode or not common_proc.stdout.strip():
+                continue
+            if Path(common_proc.stdout.strip()).resolve() == Path(identity['git_common_dir']).resolve() and ew._ancestor(
                     execution, source_head, str(baseline['head'])):
                 accepted.append(baseline)
         if not accepted:
@@ -919,22 +1037,39 @@ def _integrate_plan_resources(
                     target_repository=target, expected_source_head=source_head,
                     expected_target_head=ew._git('-C', str(target), 'rev-parse', 'HEAD'))
         previous = state.get('working_integration')
-        if isinstance(previous, dict) and previous.get('source_head') == source_head:
+        has_previous = isinstance(previous, dict) and previous.get('source_head') == source_head
+        if has_previous:
             args['expected_target_head'] = previous['target_head_before']
-        resource = {'task_id': task_id, 'binding': binding, 'state': state, 'args': args, 'target': target}
-        # No merge/ref effect occurs until every selected resource is eligible.
+        candidates.append({
+            'task_id': task_id, 'binding': binding, 'state': state, 'args': args,
+            'target': target, 'has_previous': has_previous,
+        })
+    selected = _order_convergent_resources(candidates, ew)
+    projected_heads_by_target: dict[str, list[str]] = {}
+    unintegrated_by_target: dict[str, list[dict[str, object]]] = {}
+    for resource in selected:
+        binding, args = resource['binding'], resource['args']
+        target_key = str(resource['target'])
         try:
-            ew.integrate_working(Path(binding['runtime_root']), binding['workspace_id'], binding['execution_id'],
-                                 binding['repository_id'], **args,
-                                 finalizing_plan_id=plan_id, accepted_task_ids=accepted_task_ids, dry_run=True)
+            dry = ew.integrate_working(
+                Path(binding['runtime_root']), binding['workspace_id'], binding['execution_id'],
+                binding['repository_id'], **args,
+                finalizing_plan_id=plan_id, accepted_task_ids=accepted_task_ids,
+                projected_target_heads=tuple(projected_heads_by_target.get(target_key, ())),
+                dry_run=True,
+            )
         except ew.ExecutionWorkspaceError as error:
             raise SystemExit(json.dumps({'status': 'blocked', 'code': error.code, **error.result}, sort_keys=True)) from error
-        selected.append(resource)
+        if resource['state'].get('lifecycle_status', 'active') != 'integrated':
+            projected_heads_by_target.setdefault(target_key, []).append(str(args['expected_source_head']))
+        if dry.get('status') != 'already-integrated':
+            unintegrated_by_target.setdefault(target_key, []).append(resource)
+    _preflight_chained_target_merges(unintegrated_by_target, ew)
     own_target_tips = {}
     for resource in selected:
         binding, args = resource['binding'], dict(resource['args'])
         target_key = str(resource['target'])
-        if target_key in own_target_tips:
+        if target_key in own_target_tips and not resource['has_previous']:
             args['expected_target_head'] = own_target_tips[target_key]
         operation = {'operation': 'working-integration', 'task_id': resource['task_id'], 'execution_id': binding['execution_id']}
         try:
@@ -1171,6 +1306,104 @@ def _verify_retained_in_place_source(
     return True
 
 
+def _repository_post_merge_baseline_matches(
+    workspace: Path, plan_id: str, baseline: dict[str, object], current_head: str,
+) -> bool:
+    """Admit clean target HEAD shifts that exactly reflect recorded working integrations for this plan."""
+    from execution_context import _execution_workspace_module
+    ew = _execution_workspace_module()
+    root_raw = Path(str(baseline.get('root') or '')).expanduser()
+    if not root_raw.is_dir() or root_raw.is_symlink():
+        return False
+    root = root_raw.resolve()
+    repo_id = str(baseline.get('repository_id') or '')
+    ws_resolved = workspace.expanduser().resolve()
+    matching: list[dict[str, object]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for binding in _iter_task_bindings(ws_resolved):
+        if binding.get('plan_id') != plan_id or binding.get('repository_id') != repo_id or not binding.get('execution_id'):
+            continue
+        ids = (
+            str(binding.get('runtime_root') or ''),
+            str(binding.get('workspace_id') or ''),
+            str(binding.get('execution_id') or ''),
+            repo_id,
+        )
+        if ids in seen:
+            continue
+        seen.add(ids)
+        try:
+            loaded = ew.load_state(Path(ids[0]), ids[1], ids[2], ids[3])
+        except ew.ExecutionWorkspaceError:
+            continue
+        integration = loaded['execution_workspace_state'].get('working_integration')
+        if not isinstance(integration, dict):
+            continue
+        if (
+            Path(str(integration.get('workspace_root') or '')).expanduser().resolve() == ws_resolved
+            and Path(str(integration.get('target_path') or '')).expanduser().resolve() == root
+        ):
+            matching.append(integration)
+    if not matching:
+        return False
+    try:
+        actual = ew._git_identity(root, root)
+    except ew.ExecutionWorkspaceError:
+        return False
+    base_head = str(baseline.get('head') or '')
+    if not base_head or not ew._ancestor(root, base_head, current_head):
+        return False
+    integrated_heads = set()
+    for integration in matching:
+        if actual.get('branch_ref') != integration.get('target_ref'):
+            return False
+        source_head = str(integration.get('source_head') or '')
+        integrated_head = str(integration.get('integrated_head') or '')
+        if not source_head or not integrated_head:
+            return False
+        if not ew._ancestor(root, source_head, current_head) or not ew._ancestor(root, integrated_head, current_head):
+            return False
+        integrated_heads.add(integrated_head)
+    return current_head in integrated_heads
+
+
+def _pending_cleanup_outcomes(workspace: Path, plan_id: str) -> list[dict[str, object]]:
+    """Collect integrated owned after_integration worktrees whose cleanup tombstone is not yet complete."""
+    from execution_context import _execution_workspace_module
+    ew = _execution_workspace_module()
+    pending: list[dict[str, object]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for binding in _iter_task_bindings(workspace):
+        if binding.get('plan_id') != plan_id or not binding.get('execution_id'):
+            continue
+        ids = (
+            str(binding.get('runtime_root') or ''),
+            str(binding.get('workspace_id') or ''),
+            str(binding.get('execution_id') or ''),
+            str(binding.get('repository_id') or ''),
+        )
+        if ids in seen:
+            continue
+        seen.add(ids)
+        try:
+            loaded = ew.load_state(Path(ids[0]), ids[1], ids[2], ids[3])
+        except ew.ExecutionWorkspaceError:
+            continue
+        state = loaded['execution_workspace_state']
+        if _is_uncleaned_integrated_worktree(state):
+            integration = state['working_integration']
+            pending.append({
+                'task_id': str(binding.get('task_id') or ''),
+                'execution_id': binding['execution_id'],
+                'repository_id': binding['repository_id'],
+                'status': 'already-integrated',
+                'source_head': integration['source_head'],
+                'target_ref': integration['target_ref'],
+                '_binding': binding,
+            })
+    return pending
+
+
 def _validate_finalization_baselines(
     workspace: Path, plan_id: str, data: dict[str, object], chain: dict[str, object],
 ) -> None:
@@ -1182,7 +1415,13 @@ def _validate_finalization_baselines(
         root = Path(str(baseline.get('root') or '')).expanduser().resolve()
         head = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, check=False)
         dirty = subprocess.run(['git', '-C', str(root), 'status', '--porcelain'], capture_output=True, text=True, check=False)
-        if head.returncode or dirty.returncode or head.stdout.strip() != baseline.get('head'):
+        current_head = head.stdout.strip()
+        post_merge = (
+            not head.returncode and not dirty.returncode and not dirty.stdout
+            and current_head != baseline.get('head')
+            and _repository_post_merge_baseline_matches(workspace, plan_id, baseline, current_head)
+        )
+        if head.returncode or dirty.returncode or (current_head != baseline.get('head') and not post_merge):
             raise SystemExit(f"Finalization repository baseline is not exact and clean: {baseline.get('repository_id')}")
         if dirty.stdout and not _verify_retained_in_place_source(workspace, plan_id, baseline, chain):
             raise SystemExit(f"Finalization repository baseline is not exact and clean: {baseline.get('repository_id')}")
@@ -1209,6 +1448,10 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         # Historical closure is already recorded. Retention cannot requalify it
         # against later specification/source changes or retire that newer scope.
         result = _archive_plan_bundle(args, plan_record, archive_specification=False, anchors=anchors)
+        pending = _pending_cleanup_outcomes(anchors['workspace_root'], str(args.plan_id))
+        if pending:
+            result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], pending,
+                f"final-workflow-review:{args.final_review_id}")
         result["final_review_id"] = str(args.final_review_id)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return
@@ -1223,8 +1466,9 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         result = settle_reviewed_stage(args, association, review, before_release=lambda bindings, completed:
             _integrate_plan_resources(anchors['workspace_root'], str(args.plan_id), data, bindings, completed, outcomes,
                                       accepted_task_ids=grouped_accepted))
-        if outcomes:
-            result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], outcomes,
+        pending = outcomes or _pending_cleanup_outcomes(anchors['workspace_root'], str(args.plan_id))
+        if pending:
+            result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], pending,
                 f"final-workflow-review:{args.final_review_id}")
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return

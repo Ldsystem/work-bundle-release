@@ -897,3 +897,183 @@ def test_shared_execution_id_across_repositories_does_not_leak_owners(tmp_path, 
     assert cleaned["branch_removed"] == "codex/exec-1"
     assert not execution1.exists()
     assert execution2.is_dir()
+
+
+def test_integrate_working_guards_ancestry_and_removed_intermediate_parent(tmp_path: Path, monkeypatch) -> None:
+    # Discarded, retired, and non-ancestor integrated worktrees remain rejected with WB_EXECUTION_WORKSPACE_NOT_ACTIVE.
+    for status in ("discarded", "retired", "integrated"):
+        case_dir = tmp_path / status
+        case_dir.mkdir(parents=True, exist_ok=True)
+        ew, source, execution, runtime, kwargs, _ = working_integration(case_dir, monkeypatch)
+        if status == "integrated":
+            # Make execution branch head diverge so it is NOT an ancestor of target HEAD.
+            (execution / "extra.txt").write_text("unmerged work\n")
+            git(execution, "add", "extra.txt")
+            git(execution, "commit", "-qm", "unmerged")
+            kwargs["expected_source_head"] = git(execution, "rev-parse", "HEAD")
+        mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status=status, evidence=f"test {status}")
+        with pytest.raises(ExecutionWorkspaceError, match="WB_EXECUTION_WORKSPACE_NOT_ACTIVE"):
+            ew.integrate_working(runtime, "workspace-1", "exec-1", "repo-1", **kwargs)
+        assert not git(source, "log", "-n1", "--format=%s").startswith("Merge")
+
+    # Removed intermediate parent worktree integrates cleanly when same git_common_dir target matches.
+    conv_dir = tmp_path / "removed-parent"
+    conv_dir.mkdir(parents=True, exist_ok=True)
+    ew, source, parent_exec, runtime, _kwargs_parent, _ = working_integration(conv_dir, monkeypatch)
+    child_prep = prepare_worktree(
+        parent_exec,
+        workspace_id="workspace-1",
+        execution_id="child-1",
+        repository_id="repo-1",
+        branch="codex/child-1",
+        created_for="task-child",
+        runtime_root=runtime,
+    )
+    child_exec = Path(child_prep["execution_workspace_state"]["path"])
+    (child_exec / "child.txt").write_text("child work\n")
+    git(child_exec, "add", "child.txt")
+    git(child_exec, "commit", "-qm", "child work")
+    child_head = git(child_exec, "rev-parse", "HEAD")
+    # Remove intermediate parent worktree before child integrates.
+    git(source, "worktree", "remove", "--force", str(parent_exec))
+    assert not parent_exec.exists()
+    assert ew.workspace_status(runtime, "workspace-1", "child-1", "repo-1")["status"] == "active"
+
+    res = ew.integrate_working(
+        runtime, "workspace-1", "child-1", "repo-1",
+        workspace_root=conv_dir,
+        source_repository=parent_exec,
+        target_repository=source,
+        expected_source_head=child_head,
+        expected_target_head=git(source, "rev-parse", "HEAD"),
+    )
+    assert res["status"] == "integrated"
+    assert (source / "child.txt").read_text() == "child work\n"
+
+
+def test_explicit_cleanup_and_branch_switch_resilient_tombstone(tmp_path: Path, monkeypatch) -> None:
+    import time
+
+    # Manual policy blocks automatic doctor_stale cleanup, but explicit cleanup_owned removes integrated worktree + branch.
+    man_dir = tmp_path / "manual"
+    man_dir.mkdir(parents=True, exist_ok=True)
+    ew, source, execution, runtime, kwargs, _ = working_integration(man_dir, monkeypatch)
+    state_file = state_path(runtime, "workspace-1", "exec-1", "repo-1")
+    doc = json.loads(state_file.read_text())
+    doc["execution_workspace_state"]["cleanup_policy"] = "manual"
+    state_file.write_text(json.dumps(doc))
+    ew.integrate_working(runtime, "workspace-1", "exec-1", "repo-1", **kwargs)
+    mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status="integrated", evidence="accepted")
+    report = doctor_stale(runtime, max_age_hours=0, cleanup=True)
+    assert report["cleaned_count"] == 0
+    assert execution.is_dir()
+    cleaned_manual = cleanup_owned(runtime, "workspace-1", "exec-1", "repo-1")
+    assert cleaned_manual["status"] == "cleaned"
+    assert not execution.exists()
+    assert git(source, "branch", "--list", "codex/exec-1") == ""
+
+    # cleanup_complete=true tombstones stay clean across target branch switches and are skipped by doctor_stale.
+    tomb_dir = tmp_path / "tombstone"
+    tomb_dir.mkdir(parents=True, exist_ok=True)
+    ew, source, execution, runtime, kwargs, _ = working_integration(tomb_dir, monkeypatch)
+    ew.integrate_working(runtime, "workspace-1", "exec-1", "repo-1", **kwargs)
+    mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status="integrated", evidence="accepted")
+    assert cleanup_owned(runtime, "workspace-1", "exec-1", "repo-1")["status"] == "cleaned"
+    git(source, "checkout", "-q", "main")
+    time.sleep(0.01)
+    assert doctor_stale(runtime, max_age_hours=0)["stale_count"] == 0
+    assert doctor_stale(runtime, max_age_hours=0, cleanup=True)["stale_count"] == 0
+    assert ew.workspace_status(runtime, "workspace-1", "exec-1", "repo-1")["status"] == "cleaned"
+    assert cleanup_owned(runtime, "workspace-1", "exec-1", "repo-1")["status"] == "already-cleaned"
+    assert ew.load_state(runtime, "workspace-1", "exec-1", "repo-1")["execution_workspace_state"]["cleanup_complete"] is True
+
+
+def test_mark_terminal_retires_existing_registrations_safely(tmp_path: Path, monkeypatch) -> None:
+    import sys
+    orch_dir = str(Path(__file__).resolve().parents[1] / "scripts/orchestration")
+    if orch_dir not in sys.path:
+        sys.path.append(orch_dir)
+    from completion_provenance import ManagedProvenanceStore, FailureOwnershipV1, release_completion_binding
+    import execution_context as ec
+
+    # State 1: present on original nonprotected branch with bound task -> enforces released owner & refuses integrated/discarded.
+    root = tmp_path / "ws"
+    root.mkdir(parents=True, exist_ok=True)
+    source = root / "repo-ext"
+    seed_repository(source)
+    git(source, "checkout", "-qb", "working")
+    (source / "local-untracked.txt").write_text("user checkout note\n")
+    (root / ".work-bundle").mkdir(parents=True)
+    (root / ".work-bundle/project.yaml").write_text(
+        yaml.safe_dump({
+            "metadata_version": 4,
+            "authority": "canonical",
+            "workspace": {"id": "wb-ext-1", "slug": "ws", "mode": "multi-repository"},
+            "control_plane": {
+                "schema_version": 1,
+                "repository": {"remote": "https://example.invalid/cp.git"},
+                "sync_policy": {"mode": "manual"},
+            },
+            "source_repositories": [{
+                "id": "repo-ext",
+                "role": "source",
+                "remote": {"canonical": "https://example.invalid/repo-ext.git", "aliases": []},
+                "default_branch": "working",
+                "workspace_binding": {"type": "member", "name": "repo-ext"},
+                "materialization": {"required": True},
+                "operation_policy": "inherit",
+            }],
+        }),
+        encoding="utf-8",
+    )
+    runtime = tmp_path / "runtime"
+    reg = register_existing(
+        source, workspace_id="wb-ext-1", execution_id="ext-1", repository_id="repo-ext",
+        created_for="task-ext", owner="user", runtime_root=runtime, workspace_root=root,
+    )
+    store = ManagedProvenanceStore(root / ".work-bundle/runtime/completion-provenance")
+    bid = "binding:plan-ext:task-ext:ext-1"
+    own = FailureOwnershipV1.create(store, bid, "git_backed", "task-ext").to_dict()
+    ec._persist_binding({
+        "plan_id": "plan-ext", "task_id": "task-ext", "control_root": str(root),
+        "workspace_id": "wb-ext-1", "execution_id": "ext-1", "repository_id": "repo-ext",
+        "runtime_root": str(runtime), "execution_path": str(source.resolve()),
+        "state_path": reg["state_path"], "git_identity": reg["git_identity"],
+        "write_scope": ["repo-ext/README.md"], "forbidden_scope": [], "mutating": True,
+        "baseline": None, "ownership": own,
+    }, root)
+    for bad_status in ("integrated", "discarded"):
+        with pytest.raises(ExecutionWorkspaceError, match="WB_EXECUTION_WORKSPACE_NOT_OWNED"):
+            mark_terminal(runtime, "wb-ext-1", "ext-1", "repo-ext", lifecycle_status=bad_status, evidence="nope")
+    with pytest.raises(ExecutionWorkspaceError, match="WB_EXECUTION_BINDING_RETAINED"):
+        mark_terminal(runtime, "wb-ext-1", "ext-1", "repo-ext", lifecycle_status="retired", evidence="still bound")
+    release_completion_binding(store, bid, owner="task-ext")
+
+    res1 = mark_terminal(runtime, "wb-ext-1", "ext-1", "repo-ext", lifecycle_status="retired", evidence="done existing")
+    assert res1["execution_workspace_state"]["lifecycle_status"] == "retired"
+    assert (source / "local-untracked.txt").read_text() == "user checkout note\n"
+    with pytest.raises(ExecutionWorkspaceError, match="WB_EXECUTION_WORKSPACE_NOT_OWNED"):
+        cleanup_owned(runtime, "wb-ext-1", "ext-1", "repo-ext")
+
+    # State 2: present after external branch switch -> retires cleanly without disturbing checkout.
+    git(source, "checkout", "-qb", "user-later-branch")
+    state_doc = json.loads(Path(reg["state_path"]).read_text())
+    state_doc["execution_workspace_state"]["lifecycle_status"] = "active"
+    state_doc["execution_workspace_state"]["terminal_evidence"] = None
+    state_doc["execution_workspace_state"]["terminal_recorded_at"] = None
+    Path(reg["state_path"]).write_text(json.dumps(state_doc))
+    res2 = mark_terminal(runtime, "wb-ext-1", "ext-1", "repo-ext", lifecycle_status="retired", evidence="branch switched")
+    assert res2["execution_workspace_state"]["lifecycle_status"] == "retired"
+    assert git(source, "branch", "--show-current") == "user-later-branch"
+
+    # State 3: already missing linked harness checkout -> retires cleanly after git worktree remove.
+    ext_wt = tmp_path / "harness-wt"
+    git(source, "worktree", "add", "-b", "work/harness", str(ext_wt), "HEAD")
+    register_existing(
+        ext_wt, workspace_id="wb-ext-1", execution_id="ext-missing", repository_id="repo-ext",
+        created_for="task-ext2", owner="harness", runtime_root=runtime, workspace_root=root,
+    )
+    git(source, "worktree", "remove", str(ext_wt))
+    res3 = mark_terminal(runtime, "wb-ext-1", "ext-missing", "repo-ext", lifecycle_status="retired", evidence="removed")
+    assert res3["execution_workspace_state"]["lifecycle_status"] == "retired"
+
