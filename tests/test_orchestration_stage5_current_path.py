@@ -2667,6 +2667,16 @@ def test_transition_review_and_acceptance_supersede_refuse_archive_and_unblock_d
         with pytest.raises(SystemExit, match="Direct archival"):
             parsed.func(parsed)
 
+    # Empty or mismatched --task-id on task review transition is rejected.
+    for bad_task in ("", "task-peer"):
+        bad_args = dispatcher.build_parser().parse_args([
+            "--workspace-root", str(workspace), "transition-implementation-review",
+            "--id", "review-stage5", "--plan-id", "plan-stage5",
+            "--task-id", bad_task, "--current-state", "active", "--target-state", "superseded",
+        ])
+        with pytest.raises(SystemExit):
+            bad_args.func(bad_args)
+
     # Superseding via CLI (omitting optional --task-id on review transition, supplying required --task-id on acceptance).
     for cmd_argv in (
         ["--workspace-root", str(workspace), "transition-accepted-task-result", "--id", "accepted-stage5", "--plan-id", "plan-stage5", "--task-id", "task-stage5", "--current-state", "active", "--target-state", "superseded"],
@@ -2675,6 +2685,15 @@ def test_transition_review_and_acceptance_supersede_refuse_archive_and_unblock_d
         parsed = dispatcher.build_parser().parse_args(cmd_argv)
         parsed.func(parsed)
         capsys.readouterr()
+
+    # Superseded review cannot be transitioned again to superseded.
+    re_sup = dispatcher.build_parser().parse_args([
+        "--workspace-root", str(workspace), "transition-implementation-review",
+        "--id", "review-stage5", "--plan-id", "plan-stage5",
+        "--current-state", "superseded", "--target-state", "superseded",
+    ])
+    with pytest.raises(SystemExit):
+        re_sup.func(re_sup)
 
     # Dependent task authority unblocks cleanly with one active accepted result remaining.
     peer_auth = review_identity.canonical_task_authority_identity(workspace, "plan-stage5", "task-peer")
@@ -2685,6 +2704,10 @@ def test_transition_review_and_acceptance_supersede_refuse_archive_and_unblock_d
         accepted_results=[{"id": "accepted-second", "task_id": "task-stage5", "sha256": acc2["digest"]}],
     )
 
+    sup_rev = read_artifact(
+        review_runtime.CURRENT_CATALOG, "implementation-review", {"workspace_root": workspace},
+        identity="review-stage5", state="superseded", bindings={"plan": "plan-stage5"},
+    )
     # Superseded review/accepted refs cannot be reused by active writers.
     with pytest.raises(SystemExit, match="not active"):
         review_runtime.write_accepted_task_result(_args(
@@ -2694,10 +2717,7 @@ def test_transition_review_and_acceptance_supersede_refuse_archive_and_unblock_d
                 {
                     "product_identity": {"kind": cand["kind"], "sha256": cand["sha256"]},
                     "executor_result": {"id": "result-stage5", "sha256": exec_rec["digest"]},
-                    "implementation_review": {"id": "review-stage5", "sha256": read_artifact(
-                        review_runtime.CURRENT_CATALOG, "implementation-review", {"workspace_root": workspace},
-                        identity="review-stage5", state="superseded", bindings={"plan": "plan-stage5"},
-                    )["digest"]},
+                    "implementation_review": {"id": "review-stage5", "sha256": sup_rev["digest"]},
                     "knowledge_disposition": {"action": "none", "reason": "No"},
                     "validation_outcomes": [{"id": "V1", "result": "passed", "summary": "Ok"}],
                     "unresolved_material_defects": [],
@@ -2715,6 +2735,104 @@ def test_transition_review_and_acceptance_supersede_refuse_archive_and_unblock_d
     integ_args.func(integ_args)
     capsys.readouterr()
     assert (workspace / ".work-bundle/orchestration/review/implementation/superseded/plan-stage5/review-integrated.implementation-review.yaml").is_file()
+
+
+def test_validate_final_workflow_chain_rejects_superseded_refs(
+    workspace: Path, capsys,
+) -> None:
+    _write_finalization_case(workspace)
+    cand = _candidate(workspace)
+    rev2 = review_runtime.write_implementation_review(_args(
+        workspace, id="review-second", plan_id="plan-stage5", task_id="task-stage5",
+        source_root=str(workspace),
+        content_file=str(_write_yaml(
+            workspace / ".work-bundle", "rev2.yaml",
+            _review_semantics(cand, authority_identity=_task_authority(workspace)),
+        )),
+    ))
+    exec_rec = read_artifact(
+        CATALOG, "executor-result", {"workspace_root": workspace},
+        identity="result-stage5", state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )
+    acc2 = review_runtime.write_accepted_task_result(_args(
+        workspace, id="accepted-second", plan_id="plan-stage5", task_id="task-stage5",
+        content_file=str(_write_yaml(
+            workspace / ".work-bundle", "acc2.yaml",
+            {
+                "product_identity": {"kind": cand["kind"], "sha256": cand["sha256"]},
+                "executor_result": {"id": "result-stage5", "sha256": exec_rec["digest"]},
+                "implementation_review": {"id": "review-second", "sha256": rev2["digest"]},
+                "knowledge_disposition": {"action": "none", "reason": "Replacement"},
+                "validation_outcomes": [{"id": "V1", "result": "passed", "summary": "Ok"}],
+                "unresolved_material_defects": [],
+            },
+        )),
+    ))
+    integ_ref = _plan_integrated_review_reference(workspace)
+    base_final = dict(read_artifact(
+        CATALOG, "final-workflow-review", {"workspace_root": workspace},
+        identity="final-stage5", state="active", bindings={"plan": "plan-stage5"},
+    )["data"])
+    acc1 = read_artifact(
+        CATALOG, "accepted-task-result", {"workspace_root": workspace},
+        identity="accepted-stage5", state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )
+
+    for cmd_argv in (
+        ["--workspace-root", str(workspace), "transition-implementation-review", "--id", "review-stage5", "--plan-id", "plan-stage5", "--current-state", "active", "--target-state", "superseded"],
+    ):
+        parsed = dispatcher.build_parser().parse_args(cmd_argv)
+        parsed.func(parsed)
+        capsys.readouterr()
+
+    sup_rev = read_artifact(
+        review_runtime.CURRENT_CATALOG, "implementation-review", {"workspace_root": workspace},
+        identity="review-stage5", state="superseded", bindings={"plan": "plan-stage5"},
+    )
+    stale_rev_final = {
+        **base_final,
+        "accepted_results": [{"id": "accepted-stage5", "task_id": "task-stage5", "sha256": acc1["digest"]}],
+        "accepted_reviews": [{"id": "review-stage5", "sha256": sup_rev["digest"]}],
+    }
+    for finalization_flag in (False, True):
+        with pytest.raises(SystemExit, match="Accepted task result implementation review is not current"):
+            review_runtime.validate_final_workflow_chain(
+                _args(workspace, plan_id="plan-stage5"), stale_rev_final, finalization=finalization_flag,
+            )
+
+    for cmd_argv in (
+        ["--workspace-root", str(workspace), "transition-accepted-task-result", "--id", "accepted-stage5", "--plan-id", "plan-stage5", "--task-id", "task-stage5", "--current-state", "active", "--target-state", "superseded"],
+        ["--workspace-root", str(workspace), "transition-implementation-review", "--id", "review-integrated", "--plan-id", "plan-stage5", "--current-state", "active", "--target-state", "superseded"],
+    ):
+        parsed = dispatcher.build_parser().parse_args(cmd_argv)
+        parsed.func(parsed)
+        capsys.readouterr()
+
+    sup_acc = read_artifact(
+        review_runtime.CURRENT_CATALOG, "accepted-task-result", {"workspace_root": workspace},
+        identity="accepted-stage5", state="superseded", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )
+    stale_acc_final = {
+        **base_final,
+        "accepted_results": [{"id": "accepted-stage5", "task_id": "task-stage5", "sha256": sup_acc["digest"]}],
+        "accepted_reviews": [{"id": "review-second", "sha256": rev2["digest"]}],
+    }
+    for finalization_flag in (False, True):
+        with pytest.raises(SystemExit, match="Final workflow review accepted result is not current"):
+            review_runtime.validate_final_workflow_chain(
+                _args(workspace, plan_id="plan-stage5"), stale_acc_final, finalization=finalization_flag,
+            )
+
+    stale_integ_final = {
+        **base_final,
+        "accepted_results": [{"id": "accepted-second", "task_id": "task-stage5", "sha256": acc2["digest"]}],
+        "accepted_reviews": [{"id": "review-second", "sha256": rev2["digest"]}, integ_ref],
+    }
+    for finalization_flag in (False, True):
+        with pytest.raises(SystemExit, match="integrated review reference is not current"):
+            review_runtime.validate_final_workflow_chain(
+                _args(workspace, plan_id="plan-stage5"), stale_integ_final, finalization=finalization_flag,
+            )
 
 
 def test_execution_status_reviews_by_task_prefers_active_over_archived(workspace: Path) -> None:

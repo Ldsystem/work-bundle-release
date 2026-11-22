@@ -470,7 +470,7 @@ def validate_final_workflow_chain(
         reviewed = _reference(
             args, "implementation-review", identity, {"plan": str(args.plan_id)}, anchors=anchors
         )
-        if reviewed["digest"] != digest or (not finalization and reviewed["state"] != "active"):
+        if reviewed["digest"] != digest or reviewed["state"] == "superseded" or (not finalization and reviewed["state"] != "active"):
             raise SystemExit("Final workflow review integrated review reference is not current")
         integrated = reviewed["data"]
         if integrated.get("scope") != "integrated" or integrated.get("task_id") is not None:
@@ -655,6 +655,11 @@ def _transition_review_or_acceptance(
         )
     if target_state != "superseded":
         raise SystemExit(f"Unsupported transition target state for {family}: {target_state}")
+    current_state = str(args.current_state)
+    if current_state != "active":
+        raise SystemExit(
+            f"Only active -> superseded transitions are permitted for {family}; got {current_state} -> {target_state}"
+        )
     anchors = _anchors(args)
     result = transition_artifact(
         CURRENT_CATALOG,
@@ -671,6 +676,10 @@ def _transition_review_or_acceptance(
 
 def transition_implementation_review(args: argparse.Namespace) -> dict[str, Any]:
     task_id = getattr(args, "task_id", None)
+    if task_id is not None:
+        task_id = str(task_id).strip()
+        if not task_id:
+            raise SystemExit("--task-id must not be empty")
     if task_id is None and str(args.target_state) == "superseded":
         anchors = _anchors(args)
         policy = family_policy(load_catalog(CURRENT_CATALOG), "implementation-review")
@@ -694,10 +703,13 @@ def transition_implementation_review(args: argparse.Namespace) -> dict[str, Any]
 
 
 def transition_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
+    task_id = str(args.task_id).strip()
+    if not task_id:
+        raise SystemExit("--task-id must not be empty")
     return _transition_review_or_acceptance(
         args,
         "accepted-task-result",
-        _bindings("accepted-task-result", plan_id=str(args.plan_id), task_id=str(args.task_id)),
+        _bindings("accepted-task-result", plan_id=str(args.plan_id), task_id=task_id),
     )
 
 
