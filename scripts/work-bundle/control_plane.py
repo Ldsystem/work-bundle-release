@@ -839,7 +839,7 @@ def _conversion_execution_facts(workspace_root: Path, workspace_id: str, runtime
                     raise ControlPlaneError("WB_CONTROL_PLANE_ACTIVE_EXECUTION_BINDING", {"state_path": str(record)})
                 for live_owner in _current_binding_owners(
                     runtime, workspace_id, str(state["id"]), str(state["repository_id"]),
-                    state, identity, workspace_root=workspace_root,
+                    state, identity, workspace_root=workspace_root, require_current_layout=False,
                 ):
                     assert_binding_released_for_cleanup(live_owner)
             except ExecutionWorkspaceError as exc:

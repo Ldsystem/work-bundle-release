@@ -613,6 +613,7 @@ def _current_binding_owners(
     state: dict[str, object], identity: dict[str, str], *, workspace_root: Path | None = None,
     finalizing_plan_id: str | None = None,
     accepted_task_ids: set[str] | frozenset[str] | None = None,
+    require_current_layout: bool = True,
 ) -> list[dict[str, object]]:
     """Resolve exact current owners; retained completion snapshots are locators only."""
     helper = Path(__file__).resolve().parents[1] / "orchestration/execution_context.py"
@@ -631,7 +632,8 @@ def _current_binding_owners(
         recorded_root = (state.get('working_integration') or {}).get('workspace_root')
         root = workspace_root or (Path(str(recorded_root)).resolve() if recorded_root else None)
         if root is not None:
-            _selected_repository(root, workspace_id, repository_id)
+            if require_current_layout:
+                _selected_repository(root, workspace_id, repository_id)
         else:
             root = resolve_working_workspace(Path(identity.get("source_repository", "")), workspace_id=workspace_id)
         if root is None:
@@ -642,6 +644,10 @@ def _current_binding_owners(
         record = state_path(runtime_root, workspace_id, execution_id, repository_id)
         owners = []
         all_bindings = owner._iter_task_bindings(root)
+        binding_targets = {
+            (b.get("plan_id"), b.get("task_id")): (b.get("workspace_id"), b.get("repository_id"))
+            for b in all_bindings
+        }
         for candidate in all_bindings:
             same_path = Path(str(candidate.get("execution_path", ""))).resolve() == target
             same_ids = (candidate.get("workspace_id"), candidate.get("execution_id"), candidate.get("repository_id")) == (workspace_id, execution_id, repository_id)
@@ -680,6 +686,9 @@ def _current_binding_owners(
         for bid, raw_owner in store_bindings.items():
             parsed = cp.parse_execution_binding_id(bid)
             if parsed is None or parsed[2] != execution_id or bid in seen_bids:
+                continue
+            key = (parsed[0], parsed[1])
+            if key in binding_targets and binding_targets[key] != (workspace_id, repository_id):
                 continue
             owners.append(cp.validate_ownership_shape(raw_owner))
             seen_bids.add(bid)

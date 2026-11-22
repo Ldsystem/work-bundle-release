@@ -882,3 +882,65 @@ def test_retain_and_mark_terminal_omit_state_snapshot_and_read_live_provenance(t
         doc2["execution_workspace_state"], reloaded["git_identity"], workspace_root=tmp_path,
     )
     assert live_owners == [released]
+
+
+def test_shared_execution_id_across_repositories_does_not_leak_owners(tmp_path, monkeypatch):
+    import sys
+    orch_dir = str(Path(__file__).resolve().parents[1] / "scripts/orchestration")
+    if orch_dir not in sys.path:
+        sys.path.append(orch_dir)
+    from completion_provenance import ManagedProvenanceStore, FailureOwnershipV1, release_completion_binding
+    import execution_context as ec
+
+    ew, source1, execution1, runtime, kwargs1, repo1 = working_integration(tmp_path, monkeypatch)
+    source2 = tmp_path / "source-2"
+    seed_repository(source2)
+    git(source2, "checkout", "-qb", "working")
+    repo2 = {**repo1, "id": "repo-2"}
+    prep2 = prepare_worktree(
+        source2, workspace_id="workspace-1", execution_id="exec-1",
+        repository_id="repo-2", branch="codex/exec-1", created_for="task-r2", runtime_root=runtime,
+    )
+    execution2 = Path(prep2["execution_workspace_state"]["path"])
+    (tmp_path / ".work-bundle").mkdir(exist_ok=True)
+    (tmp_path / ".work-bundle/project.yaml").write_text(
+        yaml.safe_dump({"schema_version": 4, "workspace": {"id": "workspace-1"}}), encoding="utf-8",
+    )
+    store = ManagedProvenanceStore(tmp_path / ".work-bundle/runtime/completion-provenance")
+    id1 = "binding:plan-multi:task-r1:exec-1"
+    id2 = "binding:plan-multi:task-r2:exec-1"
+    own1 = FailureOwnershipV1.create(store, id1, "isolated_worktree", "task-r1").to_dict()
+    own2 = FailureOwnershipV1.create(store, id2, "isolated_worktree", "task-r2").record_failure("foreign-r2", "busy").to_dict()
+    doc1 = ew.load_state(runtime, "workspace-1", "exec-1", "repo-1")
+    doc2 = ew.load_state(runtime, "workspace-1", "exec-1", "repo-2")
+    ec._persist_binding({
+        "plan_id": "plan-multi", "task_id": "task-r1", "control_root": str(tmp_path),
+        "workspace_id": "workspace-1", "execution_id": "exec-1", "repository_id": "repo-1",
+        "runtime_root": str(runtime), "execution_path": str(execution1.resolve()),
+        "state_path": doc1["state_path"], "git_identity": doc1["git_identity"],
+        "write_scope": ["repo-1/feature.txt"], "forbidden_scope": [], "mutating": True,
+        "baseline": None, "ownership": own1,
+    }, tmp_path)
+    ec._persist_binding({
+        "plan_id": "plan-multi", "task_id": "task-r2", "control_root": str(tmp_path),
+        "workspace_id": "workspace-1", "execution_id": "exec-1", "repository_id": "repo-2",
+        "runtime_root": str(runtime), "execution_path": str(execution2.resolve()),
+        "state_path": doc2["state_path"], "git_identity": doc2["git_identity"],
+        "write_scope": ["repo-2/other.txt"], "forbidden_scope": [], "mutating": True,
+        "baseline": None, "ownership": own2,
+    }, tmp_path)
+
+    rel1 = release_completion_binding(store, id1, owner="task-r1").to_dict()
+    ec._persist_binding({**ec._read_binding_file(ec._binding_path(tmp_path, "plan-multi", "task-r1")), "ownership": rel1}, tmp_path)
+
+    assert ew._current_binding_owners(
+        runtime, "workspace-1", "exec-1", "repo-1",
+        doc1["execution_workspace_state"], doc1["git_identity"], workspace_root=tmp_path,
+    ) == [rel1]
+    ew.integrate_working(runtime, "workspace-1", "exec-1", "repo-1", **kwargs1)
+    mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status="integrated", evidence="r1 done")
+    cleaned = cleanup_owned(runtime, "workspace-1", "exec-1", "repo-1")
+    assert cleaned["status"] == "cleaned"
+    assert cleaned["branch_removed"] == "codex/exec-1"
+    assert not execution1.exists()
+    assert execution2.is_dir()

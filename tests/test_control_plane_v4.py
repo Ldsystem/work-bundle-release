@@ -2813,6 +2813,65 @@ def test_conversion_execution_facts_uses_live_provenance_over_stale_state_cache(
         control_plane._conversion_execution_facts(workspace, workspace_id, [runtime], source_roots=[source])
 
 
+@pytest.mark.parametrize("version", [3, 4])
+def test_single_conversion_terminal_state_uses_live_provenance(tmp_path: Path, monkeypatch, version: int) -> None:
+    import control_plane
+    orch_dir = str(REPO_ROOT / "scripts/orchestration")
+    if orch_dir not in sys.path:
+        sys.path.append(orch_dir)
+    from completion_provenance import ManagedProvenanceStore, FailureOwnershipV1, release_completion_binding
+    from execution_workspace import prepare_worktree, mark_terminal, state_path
+
+    config, workspace, args = single_conversion_fixture(tmp_path, version)
+    monkeypatch.setenv("HOME", str(config.parent))
+    monkeypatch.setenv("USERPROFILE", str(config.parent))
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(config))
+    monkeypatch.setenv("WB_WORK_BUNDLE_ROOT", str(REPO_ROOT))
+    metadata = workspace / ".work-bundle/project.yaml"
+    doc = yaml.safe_load(metadata.read_text(encoding="utf-8"))
+    if version == 4:
+        workspace_id = doc["workspace"]["id"]
+    else:
+        rendered_v4 = yaml.safe_load(control_plane._render_v4(workspace.resolve(), metadata.read_text(encoding="utf-8"))[0])
+        workspace_id = rendered_v4["workspace"]["id"]
+    git(workspace, "checkout", "-qb", "fixture-work")
+    runtime = tmp_path / "custom-execution-root"
+    historical_metadata = metadata.read_bytes()
+    metadata.unlink()
+    try:
+        prep = prepare_worktree(
+            workspace, workspace_id=workspace_id, execution_id="term-conv", repository_id="source-main",
+            branch="work/term-conv", created_for="task-conv", runtime_root=runtime,
+        )
+        worktree_path = Path(prep["execution_workspace_state"]["path"])
+        git(workspace, "worktree", "remove", str(worktree_path))
+        git(workspace, "checkout", "main")
+        store = ManagedProvenanceStore(workspace / ".work-bundle/runtime/completion-provenance")
+        scoped_id = "binding:plan-conv:task-conv:term-conv"
+        FailureOwnershipV1.create(store, scoped_id, "isolated_worktree", "task-conv")
+        released = release_completion_binding(store, scoped_id, owner="task-conv").to_dict()
+        mark_terminal(runtime, workspace_id, "term-conv", "source-main", lifecycle_status="retired", evidence="orphan")
+    finally:
+        metadata.write_bytes(historical_metadata)
+    assert state_path(runtime, workspace_id, "term-conv", "source-main").is_file()
+
+    # With released provenance on a v3 or v4 single-repo workspace, dry-run conversion succeeds.
+    ok = run_wb(config, "migrate-control-plane", str(workspace), *args, "--execution-runtime-root", str(runtime), "--dry-run")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    proposal = json.loads(ok.stdout)
+    assert proposal["migration"]["proposal_id"]
+    assert proposal["proposal"]["source_root"] == str(workspace.resolve())
+
+    # If live provenance still has a repair_owned binding, conversion stays blocked cleanly.
+    with store.locked():
+        s = store._read_unlocked()
+        s["bindings"][scoped_id] = {**released, "state": "repair_owned", "current_owner": "foreign", "repair_owner": "foreign", "releasable": False}
+        store._write_unlocked(s)
+    blocked = run_wb(config, "migrate-control-plane", str(workspace), *args, "--execution-runtime-root", str(runtime), "--dry-run")
+    assert blocked.returncode == 1
+    assert json.loads(blocked.stdout)["failure_code"] == "WB_EXECUTION_BINDING_RETAINED"
+
+
 class DirectMemberLifecycleTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
