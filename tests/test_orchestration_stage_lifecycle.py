@@ -10,21 +10,21 @@ import sys
 
 import pytest
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ORCHESTRATION = REPO_ROOT / "scripts" / "orchestration"
+loaded_core = sys.modules.get("core")
+loaded_core_file = getattr(loaded_core, "__file__", None) if loaded_core is not None else None
+loaded_core_path = Path(loaded_core_file) if isinstance(loaded_core_file, str) and loaded_core_file else None
+if loaded_core is not None and (loaded_core_path is None or ORCHESTRATION not in loaded_core_path.parents):
+    sys.modules.pop("core", None)
+if not sys.path or sys.path[0] != str(ORCHESTRATION):
+    sys.path.insert(0, str(ORCHESTRATION))
+
 from test_orchestration_stage5_current_path import (
     workspace, _args, _write_yaml, _write_finalization_case, _write_peer_task, _executor_semantics,
     _plan_integrated_review_reference,
 )
 from test_orchestration_binding_renewal import case, git, renewal_args
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-ORCHESTRATION = REPO_ROOT / "scripts" / "orchestration"
-loaded_core = sys.modules.get("core")
-loaded_core_path = Path(getattr(loaded_core, "__file__", "")) if loaded_core is not None else None
-if loaded_core_path is not None and ORCHESTRATION not in loaded_core_path.parents:
-    sys.modules.pop("core", None)
-if not sys.path or sys.path[0] != str(ORCHESTRATION):
-    sys.path.insert(0, str(ORCHESTRATION))
-
 from artifact_store import write_artifact, transition_artifact
 import outlines
 import plans

@@ -13,8 +13,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ORCHESTRATION = ROOT / "scripts/orchestration"
 loaded_core = sys.modules.get("core")
-loaded_core_path = Path(getattr(loaded_core, "__file__", "")) if loaded_core is not None else None
-if loaded_core_path is not None and ORCHESTRATION not in loaded_core_path.parents:
+loaded_core_file = getattr(loaded_core, "__file__", None) if loaded_core is not None else None
+loaded_core_path = Path(loaded_core_file) if isinstance(loaded_core_file, str) and loaded_core_file else None
+if loaded_core is not None and (loaded_core_path is None or ORCHESTRATION not in loaded_core_path.parents):
     sys.modules.pop("core", None)
 if not sys.path or sys.path[0] != str(ORCHESTRATION):
     sys.path.insert(0, str(ORCHESTRATION))
@@ -37,8 +38,9 @@ def _write_canonical_plan_tree(
     phase_id: str,
     tasks: list[dict],
     questions: list[dict] | None = None,
+    state: str = "active",
 ) -> None:
-    _write_yaml(ws / f".work-bundle/orchestration/spec/active/{spec_id}.spec.yaml", {
+    _write_yaml(ws / f".work-bundle/orchestration/spec/{state}/{spec_id}.spec.yaml", {
         "artifact_type": "specification",
         "schema_version": 2,
         "id": spec_id,
@@ -93,7 +95,7 @@ def _write_canonical_plan_tree(
         "knowledge_disposition": {"disposition": "not-needed", "rationale": "Test fixture only."},
     })
     task_ids = [t["id"] for t in tasks]
-    _write_yaml(ws / f".work-bundle/orchestration/plan/active/{plan_id}.plan.yaml", {
+    _write_yaml(ws / f".work-bundle/orchestration/plan/{state}/{plan_id}.plan.yaml", {
         "artifact_type": "root-plan",
         "schema_version": 1,
         "id": plan_id,
@@ -117,7 +119,7 @@ def _write_canonical_plan_tree(
         "semantic_loop": {"status": "closed"},
         "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
     })
-    _write_yaml(ws / f".work-bundle/orchestration/plan/active/{plan_id}/{phase_id}.phase.yaml", {
+    _write_yaml(ws / f".work-bundle/orchestration/plan/{state}/{plan_id}/{phase_id}.phase.yaml", {
         "artifact_type": "phase",
         "schema_version": 1,
         "id": phase_id,
@@ -138,7 +140,7 @@ def _write_canonical_plan_tree(
     })
     for order, spec in enumerate(tasks, 1):
         tid = spec["id"]
-        _write_yaml(ws / f".work-bundle/orchestration/plan/active/{plan_id}/{phase_id}/{tid}.task.yaml", _task_payload(
+        _write_yaml(ws / f".work-bundle/orchestration/plan/{state}/{plan_id}/{phase_id}/{tid}.task.yaml", _task_payload(
             spec_id=spec_id,
             plan_id=plan_id,
             phase_id=phase_id,
@@ -240,9 +242,10 @@ def _write_accepted_task_result(
     authority_identity: dict,
     review_id: str = "review-1",
     result_id: str = "result-1",
-) -> None:
-    _write_yaml(
-        ws / f".work-bundle/orchestration/result/accepted/active/{plan_id}/{task_id}/{accepted_id}.accepted-task-result.yaml",
+    state: str = "active",
+) -> str:
+    return _write_yaml(
+        ws / f".work-bundle/orchestration/result/accepted/{state}/{plan_id}/{task_id}/{accepted_id}.accepted-task-result.yaml",
         {
             "artifact_type": "accepted-task-result",
             "schema_version": 3,
@@ -729,3 +732,150 @@ def test_plan_execution_status_canonical_authority_divergence_and_unavailable_di
         "plan_id": "plan-link",
         "path": ".work-bundle/orchestration/result/accepted/active/plan-link/task-a/accepted-a.accepted-task-result.yaml",
     } in symlinked["diagnostics"]
+
+
+def test_plan_execution_status_archived_plan_final_review_and_filtering(tmp_path: Path):
+    ws, _config = _setup_workspace(tmp_path, "wb-arch", "arch")
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-arch",
+        plan_id="plan-arch",
+        phase_id="phase-1",
+        tasks=[
+            {"id": "task-a"},
+            {"id": "task-b", "depends_on": ["task-a"]},
+        ],
+        state="archived",
+    )
+    auth_a = review_identity.canonical_task_authority_identity(
+        ws, "plan-arch", "task-a", state="archived", finalization=True,
+    )
+    digest_a = _write_accepted_task_result(
+        ws,
+        accepted_id="accepted-a",
+        plan_id="plan-arch",
+        task_id="task-a",
+        authority_identity=auth_a,
+        state="archived",
+    )
+    # Retired accepted history with later lexicographical ID and stale hash on same date
+    _write_accepted_task_result(
+        ws,
+        accepted_id="accepted-z-retired",
+        plan_id="plan-arch",
+        task_id="task-a",
+        authority_identity={"id": "task-a", "sha256": "0" * 64},
+        state="archived",
+    )
+    accepted_refs = [{"id": "accepted-a", "task_id": "task-a", "sha256": digest_a}]
+    auth_b = review_identity._task_authority_identities(
+        ws, "plan-arch", "task-b", state="archived", finalization=True, accepted_results=accepted_refs,
+    )[0]
+    digest_b = _write_accepted_task_result(
+        ws,
+        accepted_id="accepted-b",
+        plan_id="plan-arch",
+        task_id="task-b",
+        authority_identity=auth_b,
+        state="archived",
+    )
+    _write_yaml(
+        ws / ".work-bundle/orchestration/review/final/archived/plan-arch/final-arch.final-workflow-review.yaml",
+        {
+            "artifact_type": "final-workflow-review",
+            "schema_version": 2,
+            "id": "final-arch",
+            "plan_id": "plan-arch",
+            "specification_id": "spec-arch",
+            "accepted_results": [
+                {"id": "accepted-a", "task_id": "task-a", "sha256": digest_a},
+                {"id": "accepted-b", "task_id": "task-b", "sha256": digest_b},
+            ],
+            "verdict": "accept",
+            "date_created": "2026-11-21",
+            "last_updated": "2026-11-21",
+        },
+    )
+
+    archived_data = execution_status.collect_plan_execution_status(ws, plan_id="plan-arch")
+    _validate(archived_data)
+    assert archived_data["diagnostics"] == []
+    assert archived_data["plans"][0]["state"] == "archived"
+    assert archived_data["plans"][0]["lifecycle_stage"] == "archived"
+    assert archived_data["plans"][0]["stage_counts"]["accepted"] == 2
+    assert archived_data["plans"][0]["amendment_divergence"] is False
+
+    # Symlink placed in active/ under archived plan is caught by ReadContext before finalization load
+    external_probe = tmp_path / "external-active-probe.yaml"
+    external_probe.write_text("artifact_type: phase\n", encoding="utf-8")
+    probe_path = ws / ".work-bundle/orchestration/plan/active/plan-arch/phase-probe.phase.yaml"
+    probe_path.parent.mkdir(parents=True, exist_ok=True)
+    probe_path.symlink_to(external_probe)
+    archived_probe = execution_status.collect_plan_execution_status(ws, plan_id="plan-arch")
+    _validate(archived_probe)
+    assert archived_probe["plans"][0]["amendment_divergence"] is None
+    assert any(
+        d["code"] == "WB_PLAN_STATUS_AUTHORITY_UNAVAILABLE" and d.get("plan_id") == "plan-arch"
+        for d in archived_probe["diagnostics"]
+    )
+
+    # Active plan ignores retired archived history, non-string task_id, orphan records,
+    # and corrupt non-authority executor-result YAML
+    ws_filt, _cfg_filt = _setup_workspace(tmp_path, "wb-filt", "filt")
+    _write_canonical_plan_tree(
+        ws_filt,
+        spec_id="spec-filt",
+        plan_id="plan-filt",
+        phase_id="phase-1",
+        tasks=[{"id": "task-a"}],
+    )
+    _write_accepted_task_result(
+        ws_filt,
+        accepted_id="accepted-z-retired",
+        plan_id="plan-filt",
+        task_id="task-a",
+        authority_identity={"id": "task-a", "sha256": "0" * 64},
+        state="archived",
+    )
+    _write_yaml(
+        ws_filt / ".work-bundle/orchestration/result/accepted/active/plan-filt/task-a/accepted-bad-tid.accepted-task-result.yaml",
+        {
+            "artifact_type": "accepted-task-result",
+            "schema_version": 3,
+            "id": "accepted-bad-tid",
+            "plan_id": "plan-filt",
+            "task_id": ["bad"],
+            "authority_identity": {"id": "task-a", "sha256": "0" * 64},
+            "date_created": "2026-11-21",
+            "last_updated": "2026-11-21",
+        },
+    )
+    _write_accepted_task_result(
+        ws_filt,
+        accepted_id="accepted-orphan",
+        plan_id="plan-filt",
+        task_id="task-nonexistent",
+        authority_identity={"id": "task-nonexistent", "sha256": "0" * 64},
+    )
+    corrupt_rel = ".work-bundle/orchestration/result/executor/active/plan-filt/task-a/result-corrupt.executor-result.yaml"
+    corrupt_path = ws_filt / corrupt_rel
+    corrupt_path.parent.mkdir(parents=True, exist_ok=True)
+    corrupt_path.write_text(": [unclosed\n", encoding="utf-8")
+
+    before_filt = execution_status.collect_plan_execution_status(ws_filt, plan_id="plan-filt")
+    _validate(before_filt)
+    assert before_filt["plans"][0]["stage_counts"]["accepted"] == 0
+    assert before_filt["plans"][0]["amendment_divergence"] is None
+
+    _write_accepted_task_result(
+        ws_filt,
+        accepted_id="accepted-a",
+        plan_id="plan-filt",
+        task_id="task-a",
+        authority_identity=review_identity.canonical_task_authority_identity(ws_filt, "plan-filt", "task-a"),
+    )
+    after_filt = execution_status.collect_plan_execution_status(ws_filt, plan_id="plan-filt")
+    _validate(after_filt)
+    assert after_filt["plans"][0]["stage_counts"]["accepted"] == 1
+    assert after_filt["plans"][0]["amendment_divergence"] is False
+    assert after_filt["diagnostics"] == [{"code": "WB_PLAN_STATUS_ARTIFACT_INVALID", "plan_id": "plan-filt", "path": corrupt_rel}]

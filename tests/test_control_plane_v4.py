@@ -18,14 +18,32 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORK_BUNDLE_SCRIPTS = REPO_ROOT / "scripts/work-bundle"
-loaded_core = sys.modules.get("core")
-loaded_core_path = Path(getattr(loaded_core, "__file__", "")) if loaded_core is not None else None
-if loaded_core_path is not None and WORK_BUNDLE_SCRIPTS not in loaded_core_path.parents:
+_previous_core = sys.modules.get("core")
+_previous_core_file = getattr(_previous_core, "__file__", None) if _previous_core is not None else None
+_loaded_core_path = Path(_previous_core_file) if isinstance(_previous_core_file, str) and _previous_core_file else None
+_swapped_core = _previous_core is not None and (
+    _loaded_core_path is None or WORK_BUNDLE_SCRIPTS not in _loaded_core_path.parents
+)
+if _swapped_core:
     sys.modules.pop("core", None)
-sys.path.insert(0, str(WORK_BUNDLE_SCRIPTS))
-from workspace_resources import CREDENTIAL_TEMPLATE, SCRIPT_INDEX_TEMPLATE, _load_yaml
-from control_plane import ControlPlaneError, _protected_tracked_paths
-from project import project_failures
+_sys_path_prepended = False
+if not sys.path or sys.path[0] != str(WORK_BUNDLE_SCRIPTS):
+    sys.path.insert(0, str(WORK_BUNDLE_SCRIPTS))
+    _sys_path_prepended = True
+try:
+    from workspace_resources import CREDENTIAL_TEMPLATE, SCRIPT_INDEX_TEMPLATE, _load_yaml
+    from control_plane import ControlPlaneError, _protected_tracked_paths
+    from project import project_failures
+finally:
+    if _sys_path_prepended:
+        try:
+            sys.path.remove(str(WORK_BUNDLE_SCRIPTS))
+        except ValueError:
+            pass
+        if str(WORK_BUNDLE_SCRIPTS) not in sys.path:
+            sys.path.append(str(WORK_BUNDLE_SCRIPTS))
+    if _swapped_core:
+        sys.modules["core"] = _previous_core
 
 
 def test_strict_project_diagnostics_do_not_require_role_profiles() -> None:

@@ -45,18 +45,47 @@ def _blocking_open_questions(spec_data: dict[str, Any]) -> int:
     return count
 
 
-def _latest_by(items: list[dict[str, Any]], key_fn) -> dict[Any, dict[str, Any]]:
-    chosen: dict[Any, tuple[tuple[str, str], dict[str, Any]]] = {}
+def _latest_by(
+    items: list[dict[str, Any]],
+    key_fn,
+    *,
+    prefer_active: bool = False,
+) -> dict[Any, dict[str, Any]]:
+    chosen: dict[Any, tuple[tuple[int, str, str], dict[str, Any]]] = {}
     for row in items:
         k = key_fn(row)
+        if not isinstance(k, str) or not k:
+            continue
         prev = chosen.get(k)
         stamp = (
+            1 if (prefer_active and row.get("state") == "active") else 0,
             str(row["data"].get("accepted_at") or row["data"].get("last_updated") or row["data"].get("date_created") or ""),
             row["path"],
         )
         if prev is None or stamp > prev[0]:
             chosen[k] = (stamp, row)
     return {k: v[1] for k, v in chosen.items()}
+
+
+def _is_canonical_accepted_row(
+    row: dict[str, Any],
+    pid: str,
+    task_ids: set[str],
+    *,
+    allowed_states: tuple[str, ...],
+) -> bool:
+    if row.get("state") not in allowed_states:
+        return False
+    data = row.get("data")
+    if not isinstance(data, dict) or data.get("plan_id") != pid:
+        return False
+    tid = _nullable_id(data.get("task_id"))
+    rid = _nullable_id(row.get("id"))
+    if tid is None or rid is None or tid not in task_ids:
+        return False
+    return row.get("path") == (
+        f".work-bundle/orchestration/result/accepted/{row['state']}/{pid}/{tid}/{rid}.accepted-task-result.yaml"
+    )
 
 
 def _scan_family(
@@ -224,7 +253,13 @@ def collect_plan_execution_status(
             "path": ".work-bundle/runtime/completion-provenance/completion-provenance-v1.json",
         })
 
+    spec_diag_start = len(diagnostics)
     specs = _scan_family(ctx, catalog, "specification", ("active", "archived"), diagnostics)
+    spec_invalid_paths = {
+        str(d.get("path"))
+        for d in diagnostics[spec_diag_start:]
+        if d.get("code") == "WB_PLAN_STATUS_ARTIFACT_INVALID" and isinstance(d.get("path"), str)
+    }
     specs_by_id = {row["id"]: row for row in specs}
     plans = _scan_family(ctx, catalog, "root-plan", states, diagnostics, plan_id=plan_id)
     if plan_id:
@@ -245,14 +280,27 @@ def collect_plan_execution_status(
         plan_status = str(pdata.get("status")) if pdata.get("status") in {"draft", "verified", "superseded"} else "draft"
         blocking_q = _blocking_open_questions(spec["data"]) if spec else 0
 
+        auth_diag_start = len(diagnostics)
         phases = _scan_family(ctx, catalog, "phase", (plan["state"],), diagnostics, plan_id=pid)
         phases = [ph for ph in phases if ph["data"].get("plan_id") == pid]
         tasks = _scan_family(ctx, catalog, "task", (plan["state"],), diagnostics, plan_id=pid)
         tasks = [t for t in tasks if t["data"].get("plan_id") == pid]
+        accepted = _scan_family(ctx, catalog, "accepted-task-result", ("active", "archived"), diagnostics, plan_id=pid)
+        plan_authority_invalid = any(
+            d.get("code") == "WB_PLAN_STATUS_ARTIFACT_INVALID"
+            for d in diagnostics[auth_diag_start:]
+        )
+
+        final_diag_start = len(diagnostics)
+        finals = _scan_family(ctx, catalog, "final-workflow-review", ("active", "archived"), diagnostics, plan_id=pid)
+        if plan["state"] == "archived" and any(
+            d.get("code") == "WB_PLAN_STATUS_ARTIFACT_INVALID"
+            for d in diagnostics[final_diag_start:]
+        ):
+            plan_authority_invalid = True
+
         results = _scan_family(ctx, catalog, "executor-result", ("active", "reviewed", "archived"), diagnostics, plan_id=pid)
         reviews = _scan_family(ctx, catalog, "implementation-review", ("active", "archived"), diagnostics, plan_id=pid)
-        accepted = _scan_family(ctx, catalog, "accepted-task-result", ("active", "archived"), diagnostics, plan_id=pid)
-        finals = _scan_family(ctx, catalog, "final-workflow-review", ("active", "archived"), diagnostics, plan_id=pid)
         bindings = _read_plan_bindings(ctx, wid, pid, provenance_bindings, diagnostics)
 
         bindings_by_task: dict[str, dict[str, Any]] = {}
@@ -263,7 +311,6 @@ def collect_plan_execution_status(
             [r for r in reviews if r["data"].get("plan_id") == pid and r["data"].get("task_id")],
             lambda r: r["data"].get("task_id"),
         )
-        accepted_by_task = _latest_by([r for r in accepted if r["data"].get("plan_id") == pid], lambda r: r["data"].get("task_id"))
         plan_finals = [f for f in finals if f["data"].get("plan_id") == pid]
         plan_reviews = [r for r in reviews if r["data"].get("plan_id") == pid]
 
@@ -289,34 +336,113 @@ def collect_plan_execution_status(
             return (p_ord, t_ord, task_row["id"])
 
         ordered_tasks = sorted(tasks, key=task_sort_key)
+        task_ids = {t["id"] for t in ordered_tasks}
         counts = {"total": len(ordered_tasks), "planned": 0, "in_progress": 0, "completed": 0, "blocked": 0, "accepted": 0}
         first_by_bucket: dict[str, tuple[str | None, str]] = {}
-        plan_accepted_refs = [
-            {"id": row["id"], "task_id": row["data"]["task_id"], "sha256": row["digest"]}
-            for row in accepted_by_task.values()
-            if isinstance(row.get("data"), dict) and row["data"].get("task_id")
+
+        is_archived_plan = plan["state"] == "archived"
+        allowed_accepted_states = ("active", "archived") if is_archived_plan else ("active",)
+        plan_accepted = [
+            r for r in accepted
+            if _is_canonical_accepted_row(r, pid, task_ids, allowed_states=allowed_accepted_states)
         ]
+
+        accepted_by_task: dict[str, dict[str, Any]] = {}
+        plan_accepted_refs: list[dict[str, Any]] = []
+        diverged = False
+        authority_unavailable = False
+
+        if is_archived_plan:
+            selected_final = max(
+                plan_finals,
+                key=lambda row: (
+                    1 if row["data"].get("verdict") == "accept" else 0,
+                    1 if row.get("state") == "archived" else 0,
+                    str(row["data"].get("last_updated") or row["data"].get("date_created") or ""),
+                    row["path"],
+                ),
+                default=None,
+            )
+            raw_refs = selected_final["data"].get("accepted_results") if selected_final is not None else None
+            if isinstance(raw_refs, list) and raw_refs:
+                seen_final_tasks: set[str] = set()
+                for ref in raw_refs:
+                    if not isinstance(ref, dict):
+                        authority_unavailable = True
+                        continue
+                    tid = _nullable_id(ref.get("task_id"))
+                    rid = _nullable_id(ref.get("id"))
+                    sha = ref.get("sha256")
+                    if not tid or not rid or not isinstance(sha, str) or tid not in task_ids or tid in seen_final_tasks:
+                        authority_unavailable = True
+                        continue
+                    seen_final_tasks.add(tid)
+                    plan_accepted_refs.append({"id": rid, "task_id": tid, "sha256": sha})
+                    matches = [
+                        r for r in plan_accepted
+                        if r["id"] == rid and r["data"].get("task_id") == tid and r["digest"] == sha
+                    ]
+                    if not matches:
+                        matches = [
+                            r for r in plan_accepted
+                            if r["id"] == rid and r["data"].get("task_id") == tid
+                        ]
+                    if matches:
+                        accepted_by_task[tid] = max(
+                            matches,
+                            key=lambda r: (1 if r.get("state") == "active" else 0, r["path"]),
+                        )
+                    else:
+                        diagnostics.append({
+                            "code": "WB_PLAN_STATUS_AUTHORITY_UNAVAILABLE",
+                            "plan_id": pid,
+                            "path": selected_final["path"],
+                        })
+                        authority_unavailable = True
+            else:
+                accepted_by_task = _latest_by(plan_accepted, lambda r: r["data"].get("task_id"), prefer_active=True)
+                plan_accepted_refs = [
+                    {"id": row["id"], "task_id": tid, "sha256": row["digest"]}
+                    for tid, row in accepted_by_task.items()
+                ]
+
+            active_plan_dir = root / ".work-bundle/orchestration/plan/active" / pid
+            if active_plan_dir.exists() or active_plan_dir.is_symlink():
+                if contains_link_like_component(active_plan_dir, anchor=root) or not active_plan_dir.is_dir():
+                    plan_authority_invalid = True
+                else:
+                    for probe_path in sorted(
+                        [*active_plan_dir.glob("*.phase.yaml"), *active_plan_dir.glob("*/*.task.yaml")]
+                    ):
+                        try:
+                            if (
+                                contains_link_like_component(probe_path, anchor=root)
+                                or probe_path.is_symlink()
+                                or not probe_path.is_file()
+                            ):
+                                plan_authority_invalid = True
+                                break
+                            ctx.read(probe_path, ctx.root)
+                        except (OSError, ValueError, TypeError, SystemExit):
+                            plan_authority_invalid = True
+                            break
+        else:
+            accepted_by_task = _latest_by(plan_accepted, lambda r: r["data"].get("task_id"), prefer_active=True)
+
+        spec_authority_invalid = any(f"/{spec_id}." in p for p in spec_invalid_paths)
         orch_dir = root / ".work-bundle/orchestration"
         authority_paths_safe = (
             spec is not None
             and not contains_link_like_component(orch_dir, anchor=root)
-            and not any(
-                d.get("code") == "WB_PLAN_STATUS_ARTIFACT_INVALID"
-                and (
-                    d.get("plan_id") == pid
-                    or (isinstance(d.get("path"), str) and f"/{spec_id}." in d["path"])
-                )
-                for d in diagnostics
-            )
+            and not spec_authority_invalid
+            and not plan_authority_invalid
             and not any(
                 contains_link_like_component(root / row["path"], anchor=root)
                 or not (root / row["path"]).is_file()
                 or (root / row["path"]).is_symlink()
-                for row in (plan, spec, *phases, *tasks, *(r for r in accepted if r["data"].get("plan_id") == pid))
+                for row in (plan, spec, *phases, *tasks, *accepted_by_task.values())
             )
         )
-        diverged = False
-        authority_unavailable = False
 
         for task_row in ordered_tasks:
             tid = task_row["id"]
@@ -345,8 +471,8 @@ def collect_plan_execution_status(
                                 tid,
                                 auth,
                                 state=plan["state"],
-                                finalization=(plan["state"] == "archived"),
-                                accepted_results=plan_accepted_refs if plan["state"] == "archived" else None,
+                                finalization=is_archived_plan,
+                                accepted_results=plan_accepted_refs if is_archived_plan else None,
                             )
                         except (SystemExit, OSError, ValueError, TypeError, KeyError):
                             diagnostics.append({
@@ -377,7 +503,7 @@ def collect_plan_execution_status(
                     first_by_bucket.setdefault("planned", (ph_id, tid))
 
         amendment_divergence: bool | None = (
-            True if diverged else (None if (not accepted_by_task or authority_unavailable) else False)
+            True if diverged else (None if (counts["accepted"] == 0 or authority_unavailable) else False)
         )
 
         active_phase_id: str | None = None

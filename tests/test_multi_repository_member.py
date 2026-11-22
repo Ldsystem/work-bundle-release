@@ -511,23 +511,29 @@ def test_policy_adoption_refuses_dirty_and_stale_without_effects(multi):
 
 
 def test_new_dispatch_routes_use_current_handler_protocol(monkeypatch):
+    import importlib
     import sys
 
     work_bundle_scripts = Path(__file__).resolve().parents[1] / "scripts/work-bundle"
+    module_names = ("core", "doctor", "dispatcher")
+    previous = {name: sys.modules.get(name) for name in module_names}
+    for name in module_names:
+        sys.modules.pop(name, None)
     monkeypatch.syspath_prepend(str(work_bundle_scripts))
-    for name in ("core", "doctor", "dispatcher"):
-        loaded = sys.modules.get(name)
-        loaded_path = Path(getattr(loaded, "__file__", "")) if loaded is not None else None
-        if loaded_path is not None and work_bundle_scripts not in loaded_path.parents:
-            monkeypatch.delitem(sys.modules, name, raising=False)
-    import dispatcher
-    calls = []
-    monkeypatch.setattr(dispatcher, 'cmd_execution_workspace', lambda action, args: calls.append((action, args)) or 17)
-    monkeypatch.setattr(dispatcher, 'cmd_set_repository_branch_policy', lambda args: calls.append(('policy', args)) or 19)
-    routes = dispatcher.command_routes()
-    assert routes['execution-workspace-integrate'](['payload']) == 17
-    assert routes['set-repository-branch-policy'](['selected']) == 19
-    assert calls == [('integrate', ['payload']), ('policy', ['selected'])]
+    try:
+        dispatcher = importlib.import_module("dispatcher")
+        calls = []
+        monkeypatch.setattr(dispatcher, 'cmd_execution_workspace', lambda action, args: calls.append((action, args)) or 17)
+        monkeypatch.setattr(dispatcher, 'cmd_set_repository_branch_policy', lambda args: calls.append(('policy', args)) or 19)
+        routes = dispatcher.command_routes()
+        assert routes['execution-workspace-integrate'](['payload']) == 17
+        assert routes['set-repository-branch-policy'](['selected']) == 19
+        assert calls == [('integrate', ['payload']), ('policy', ['selected'])]
+    finally:
+        for name in module_names:
+            sys.modules.pop(name, None)
+            if previous[name] is not None:
+                sys.modules[name] = previous[name]
 
 
 def test_policy_adoption_publication_failure_restores_checkout_and_metadata(multi, monkeypatch, capsys):
