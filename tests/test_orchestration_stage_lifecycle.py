@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ORCHESTRATION = REPO_ROOT / "scripts" / "orchestration"
@@ -384,7 +385,7 @@ def test_knowledge_parent_refresh_failure_has_exact_bounded_retry(workspace: Pat
     _settle(workspace)
 
 
-def test_stopped_stage_partitions_actual_acceptance_and_rejects_live_missing_owner(workspace: Path) -> None:
+def test_stopped_stage_partitions_actual_acceptance_and_rejects_live_repair_owner(workspace: Path) -> None:
     final = _group(workspace)
     _write_peer_task(workspace)
     data = _semantic(final)
@@ -394,12 +395,14 @@ def test_stopped_stage_partitions_actual_acceptance_and_rejects_live_missing_own
                 unresolved_material_defects=["Peer scope was not implemented"], reasons=["Controller stopped the remaining scope"])
     _update_final(workspace, data)
     owner = _binding(workspace, task_id="task-peer")
+    repairing = owner.record_failure("repair-agent", "Live repair still owns task-peer")
+    execution_context._persist_binding({"plan_id": "plan-stage5", "task_id": "task-peer", "ownership": repairing.to_dict()}, workspace)
     before = outlines._located_record(workspace, "outline-specification", "outline-program")["data"]
     with pytest.raises(SystemExit, match="unsettled execution"):
         _settle(workspace)
     assert outlines._located_record(workspace, "outline-specification", "outline-program")["data"] == before
-    releasable = owner.mark_releasable("task-peer")
-    execution_context._persist_binding({"plan_id": "plan-stage5", "task_id": "task-peer", "ownership": releasable.to_dict()}, workspace)
+    reviewed = repairing.complete_repair("repair-agent", "reviewer-peer").complete_rereview("reviewer-peer")
+    execution_context._persist_binding({"plan_id": "plan-stage5", "task_id": "task-peer", "ownership": reviewed.to_dict()}, workspace)
     _settle(workspace)
     stage = outlines._located_record(workspace, "outline-specification", "outline-program")["data"]["stages"][0]
     assert stage["disposition"] == "omitted" and stage["closure"] is not None
@@ -1249,4 +1252,166 @@ def test_archived_fast_path_retries_uncleaned_worktree_and_preserves_auth002_spe
     second = json.loads(capsys.readouterr().out)
     assert "execution_resources" not in second
     assert outlines._located_record(root, "specification", "spec-stage4")["state"] == "active"
+
+
+def test_stopped_stage_and_superseded_group_plan_release_active_bindings(workspace: Path, capsys) -> None:
+    final = _group(workspace, version=2)
+    _write_peer_task(workspace)
+    data = _semantic(final)
+    data.update(
+        stage_outcome="stopped", verdict="blocked", delivery=None,
+        coverage={"planned": 2, "accepted": 1, "missing": ["task-peer"]},
+        plan_identity=review_runtime.canonical_plan_tree_identity(workspace, "plan-stage5"),
+        unresolved_material_defects=["Peer scope stopped"],
+        reasons=["Stopped stage releases repair-free active bindings"],
+    )
+    _update_final(workspace, data)
+    _binding(workspace, task_id="task-peer")
+
+    # Superseded peer plan on the same stage with its own active task binding.
+    rp = outlines._located_record(workspace, "root-plan", "plan-stage5", {"source_spec": "spec-stage5"})["data"]
+    ph = outlines._located_record(workspace, "phase", "phase-stage5", {"plan": "plan-stage5"})["data"]
+    tk = outlines._located_record(workspace, "task", "task-stage5", {"plan": "plan-stage5", "phase": "phase-stage5"})["data"]
+    anchors = {"workspace_root": workspace}
+    write_artifact(outlines.CATALOG_PATH, "root-plan", anchors, {**rp, "id": "plan-old", "status": "superseded"}, state="active", bindings={"source_spec": "spec-stage5"})
+    write_artifact(outlines.CATALOG_PATH, "phase", anchors, {**ph, "plan_id": "plan-old"}, state="active", bindings={"plan": "plan-old"})
+    write_artifact(outlines.CATALOG_PATH, "task", anchors, {**tk, "plan_id": "plan-old", "task_id": "task-stage5"} if "task_id" in tk else {**tk, "plan_id": "plan-old"}, state="active", bindings={"plan": "plan-old", "phase": "phase-stage5"})
+    sup_owner = FailureOwnershipV1.create(
+        ManagedProvenanceStore(workspace / ".work-bundle/runtime/completion-provenance"),
+        "binding:plan-old:task-stage5", "local_project", "task-stage5",
+    )
+    execution_context._persist_binding({"plan_id": "plan-old", "task_id": "task-stage5", "ownership": sup_owner.to_dict()}, workspace)
+
+    _settle(workspace)
+    capsys.readouterr()
+    by_plan = {(row["plan_id"], row["task_id"]): row["ownership"]["state"] for row in execution_context._iter_task_bindings(workspace)}
+    assert by_plan[("plan-stage5", "task-peer")] == "released"
+    assert by_plan[("plan-old", "task-stage5")] == "active"
+
+    # cmd_write_plan rejects lightweight stages before writes, and set-outline-status --status archived directs callers cleanly.
+    with pytest.raises(SystemExit, match="open"):
+        outlines.cmd_set_outline_status(_args(workspace, id="outline-program", status="archived"))
+    _close(workspace, state="stopped")
+    with pytest.raises(SystemExit, match="finalize-outline"):
+        outlines.cmd_set_outline_status(_args(workspace, id="outline-program", status="archived"))
+
+    outlines.cmd_finalize_outline(_args(workspace, id="outline-program"))
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "archived"
+    by_plan_after = {(row["plan_id"], row["task_id"]): row["ownership"]["state"] for row in execution_context._iter_task_bindings(workspace)}
+    assert by_plan_after[("plan-old", "task-stage5")] == "released"
+
+
+def test_write_plan_refuses_lightweight_outline_stage(workspace: Path, tmp_path: Path) -> None:
+    from test_orchestration_outlines import _lightweight_spec
+    from test_orchestration_plans import _args as plan_args, _plan_semantics
+    _write_finalization_case(workspace)
+    _lightweight_spec(workspace)
+    outline_doc = _outline(workspace)
+    outline_doc["schema_version"] = 2
+    outline_doc["stages"][0]["execution_path"] = "full"
+    outline_doc["stages"].append({
+        "id": "stage-light", "title": "Light", "intended_outcome": "Light",
+        "source_ids": ["OUT-001"], "disposition": "selected", "specification_id": "spec-light",
+        "execution_path": "lightweight", "closure": None, "reason": None,
+    })
+    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace}, outline_doc, state="active", body="# Program\n")
+    content = tmp_path / "plan-light.yaml"
+    content.write_text(yaml.safe_dump(_plan_semantics()), encoding="utf-8")
+    with pytest.raises(SystemExit, match="selected full stage"):
+        plans.cmd_write_plan(plan_args(workspace, content_file=str(content), source_spec_id="spec-light"))
+
+
+def test_parallel_worktrees_commit_candidate_and_settled_bookkeeping_integrated_carry(
+    workspace: Path, tmp_path: Path, monkeypatch,
+) -> None:
+    for module in (outlines, review_runtime):
+        monkeypatch.setattr(module, "resolve_workspace_root", lambda _args: workspace)
+    w1 = workspace
+    w2 = workspace / ".work-bundle/worktree-peer"
+    subprocess.run(["git", "-C", str(w1), "worktree", "add", "-q", "-b", "work/peer-slice", str(w2), "HEAD"], check=True)
+    (w2 / "src/peer.py").write_text("peer = True\n")
+    git(w2, "add", "src/peer.py")
+    git(w2, "commit", "-qm", "peer commit")
+    h1 = git(w1, "rev-parse", "HEAD")
+    h2 = git(w2, "rev-parse", "HEAD")
+
+    _write_finalization_case(workspace)
+    _plan_integrated_review_reference(workspace)
+    data = _outline(workspace)
+    data["schema_version"] = 2
+    data["stages"][0]["execution_path"] = "full"
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, data, state="active", body="# Program\n")
+
+    # Initial final review omits integrated review in input; auto-append adds it, with both shared-common-dir worktrees listed.
+    old = review_runtime._reference(_args(workspace), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})
+    semantic = _semantic(old)
+    semantic.update(
+        stage_outcome="accepted", archive_ready=False,
+        delivery={"reference": "src/current.py", "instructions": "Run", "observable_result": "Pass", "limitations": []},
+        knowledge_return={"status": "pending", "reference": "note"},
+        repository_finalization={"repositories": [
+            {"repository_id": "main", "root": str(w1), "head": h1},
+            {"repository_id": "main", "root": str(w2), "head": h2},
+        ]},
+    )
+    review_runtime.write_final_workflow_review(_args(
+        workspace, id="final-stage5", plan_id="plan-stage5",
+        content_file=str(_write_yaml(workspace / ".work-bundle", "parallel-final.yaml", semantic)),
+    ))
+    _settle(workspace)
+
+    # Settled bookkeeping update omitting the auto-appended integrated review preserves it and updates knowledge_return.
+    semantic["knowledge_return"] = {"status": "completed", "reference": "notes/ok.md"}
+    _update_final(workspace, semantic)
+    updated = review_runtime._reference(_args(workspace), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})["data"]
+    assert updated["knowledge_return"]["status"] == "completed"
+    assert len(updated["accepted_reviews"]) == len(old["data"]["accepted_reviews"]) + 1
+
+
+def test_commit_mode_stage_preflight_rejects_unreviewed_dirty_files(workspace: Path, monkeypatch) -> None:
+    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda _args: workspace)
+    _write_finalization_case(workspace)
+    commit_head = git(workspace, "rev-parse", "HEAD")
+    cand = execution_context.build_implementation_review_candidate(
+        source_root=workspace, kind="commit", candidate_commit=commit_head, changed_paths=["src/current.py"],
+    )
+    rev_path = next(workspace.rglob("*.implementation-review.yaml"))
+    rev_data = yaml.safe_load(rev_path.read_text())
+    rev_sem = {k: v for k, v in rev_data.items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    rev_sem.update(target=cand, reviewer={"agent_id": "rev-1"}, implementor_agent_id="worker-1")
+    rev_out = review_runtime.write_implementation_review(_args(
+        workspace, id=rev_data["id"], plan_id="plan-stage5", task_id="task-stage5",
+        source_root=str(workspace), content_file=str(_write_yaml(workspace / ".work-bundle", "rev-commit.yaml", rev_sem)),
+    ))
+    acc_path = next(workspace.rglob("*.accepted-task-result.yaml"))
+    acc_data = yaml.safe_load(acc_path.read_text())
+    acc_sem = {k: v for k, v in acc_data.items() if k not in (review_runtime.CURRENT_STRUCTURAL_FIELDS | review_runtime.ACCEPTED_STRUCTURAL_FIELDS)}
+    acc_sem["product_identity"] = {"kind": cand["kind"], "sha256": cand["sha256"]}
+    acc_sem["implementation_review"] = {"id": rev_data["id"], "sha256": rev_out["digest"]}
+    acc_out = review_runtime.write_accepted_task_result(_args(
+        workspace, id=acc_data["id"], plan_id="plan-stage5", task_id="task-stage5",
+        content_file=str(_write_yaml(workspace / ".work-bundle", "acc-commit.yaml", acc_sem)),
+    ))
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, _outline(workspace), state="active", body="# P\n")
+    fin_data = review_runtime._reference(_args(workspace), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})["data"]
+    fin_sem = {k: v for k, v in fin_data.items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    fin_sem.update(
+        stage_outcome="accepted", archive_ready=False,
+        delivery={"reference": "src/current.py", "instructions": "Run", "observable_result": "Ok", "limitations": []},
+        candidate_identity={"kind": cand["kind"], "sha256": cand["sha256"]},
+        accepted_results=[{"id": acc_data["id"], "task_id": "task-stage5", "sha256": acc_out["digest"]}],
+        accepted_reviews=[{"id": rev_data["id"], "sha256": rev_out["digest"]}],
+    )
+    review_runtime.write_final_workflow_review(_args(
+        workspace, id="final-stage5", plan_id="plan-stage5",
+        content_file=str(_write_yaml(workspace / ".work-bundle", "fin-commit.yaml", fin_sem)),
+    ))
+    # Dirty uncommitted change must NOT be excused by commit-mode review.
+    (workspace / "src/current.py").write_text("dirty uncommitted change\n")
+    with pytest.raises(SystemExit, match="dirty repository"):
+        _settle(workspace)
+    git(workspace, "checkout", "--", "src/current.py")
+    _settle(workspace)
+
 

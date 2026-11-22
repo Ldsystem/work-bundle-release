@@ -201,3 +201,45 @@ def test_group_partial_io_reports_applied_items_and_retry_preserves_history(tmp_
     invoke(tmp_path, "finalize-outline", "--id", "outline-program")
     assert json.loads(capsys.readouterr().out)["archived"] == 2
     assert (tmp_path / ".work-bundle/orchestration/plan/archived/task-plan-one.task-plan.md").read_bytes() == original
+
+
+def test_task_plan_blocks_superseded_edits_archived_nonterminal_and_full_or_archived_outlines(
+    tmp_path: Path, capsys,
+) -> None:
+    specification(tmp_path)
+    create_plan(tmp_path, capsys, identity="task-plan-sup", status="superseded")
+    source = payload(tmp_path / "sup-edit.md", outcome=outcome())
+    with pytest.raises(SystemExit, match="Superseded task plan"):
+        invoke(tmp_path, "write-task-plan", "--id", "task-plan-sup", "--title", "Edit superseded",
+               "--status", "active", "--source-spec-id", "spec-known", "--content-file", str(source))
+
+    # Full outline stage rejects lightweight task-plan binding.
+    full_outline = outline(schema_version=2, status="verified")
+    full_outline["project"] = "artifact-foundation"
+    full_outline["stages"][0].update(specification_id="spec-known", execution_path="full", disposition="selected")
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": tmp_path},
+                   full_outline, state="active", body="# Full Group\n")
+    with pytest.raises(SystemExit, match="full outline stage"):
+        create_plan(tmp_path, capsys, identity="task-plan-full-leak", status="draft")
+
+    # Archived outline rejects new task-plan binding (even with terminal disposition).
+    specification(tmp_path, identity="spec-arch-out")
+    arch_outline = outline(schema_version=2, status="verified", id="outline-arch")
+    arch_outline["project"] = "artifact-foundation"
+    arch_outline["stages"][0].update(specification_id="spec-arch-out", execution_path="lightweight", disposition="omitted", reason="Closed")
+    arch_outline["completion"] = {"state": "stopped", "summary": "Closed"}
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": tmp_path},
+                   arch_outline, state="active", body="# Archived Group\n")
+    invoke(tmp_path, "finalize-outline", "--id", "outline-arch")
+    term_source = payload(tmp_path / "term-arch-out.md", outcome=outcome())
+    with pytest.raises(SystemExit, match="archived outline"):
+        invoke(tmp_path, "write-task-plan", "--id", "task-plan-arch-out", "--title", "Terminal",
+               "--source-spec-id", "spec-arch-out", "--status", "stopped", "--content-file", str(term_source))
+
+    # Non-terminal write against archived standalone spec is rejected.
+    specification(tmp_path, identity="spec-arch", state="archived")
+    nonterm = payload(tmp_path / "nonterm.md")
+    with pytest.raises(SystemExit, match="archived specification"):
+        invoke(tmp_path, "write-task-plan", "--id", "task-plan-arch-spec", "--title", "Non-terminal",
+               "--source-spec-id", "spec-arch", "--status", "active", "--content-file", str(nonterm))
+

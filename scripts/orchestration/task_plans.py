@@ -98,8 +98,22 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
             existing = read_source(paths[0]["path"], representation=paths[0]["policy"]["representation"])[0]
         except ArtifactError:
             pass  # The shared writer still checks target identity and binding conflicts.
+    if existing.get("status") == "superseded":
+        _fail("Superseded task plan content cannot be changed", code="task-plan.superseded")
+    source_spec = None
+    if source_spec_id is not None:
+        from outlines import execution_path, specification_association
+        source_spec = source_specification(root, source_spec_id)
+        if source_spec["state"] == "archived" and args.status not in TERMINAL_STATUSES:
+            _fail("Non-terminal task plan cannot bind to an archived specification", code="task-plan.archived-source")
+        association = specification_association(root, source_spec_id)
+        if association is not None:
+            if association["state"] == "archived":
+                _fail("Task plan cannot bind to an archived outline specification", code="task-plan.archived-outline")
+            if execution_path(association["outline"], association["stage"]) == "full":
+                _fail("Lightweight task plan cannot bind to a full outline stage", code="outline.execution-path")
     today = now_date()
-    project = project_context(root, source_spec_id)
+    project = source_spec["data"]["project"] if source_spec is not None else project_context(root, None)
     data = {
         "outcome": None, **retain_fields(existing, semantic), "artifact_type": FAMILY, "schema_version": version,
         "id": identity, "project": project, "title": args.title,
@@ -107,7 +121,7 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
         "date_created": _creation_date(existing, today), "last_updated": today,
     }
     validate_artifact(policy, data, catalog_path=CATALOG, bindings=bindings)
-    validate_light(data, source_specification(root, source_spec_id) if source_spec_id else None)
+    validate_light(data, source_spec)
     return write_artifact(CATALOG, FAMILY, anchors, data, state="active", bindings=bindings, body=body)
 
 

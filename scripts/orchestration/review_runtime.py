@@ -565,6 +565,31 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
         data["target_sha256"] = candidate["sha256"]
         if closure["plan_id"] != args.plan_id:
             raise SystemExit("Stage settlement reference is stale")
+        declared_ids = {
+            str(reference.get("id")) for reference in declared_reviews
+            if isinstance(reference, dict)
+        }
+        carried_integrated: list[dict[str, str]] = []
+        for old_ref in old["data"].get("accepted_reviews", []):
+            if not isinstance(old_ref, dict):
+                continue
+            ref_id = str(old_ref.get("id") or "")
+            if not ref_id or ref_id in declared_ids:
+                continue
+            try:
+                reviewed = _reference(
+                    args, "implementation-review", ref_id, {"plan": str(args.plan_id)}, anchors=anchors,
+                )
+            except SystemExit:
+                continue
+            if (
+                reviewed["digest"] == old_ref.get("sha256")
+                and reviewed["data"].get("scope") == "integrated"
+                and reviewed["data"].get("task_id") is None
+            ):
+                carried_integrated.append({"id": ref_id, "sha256": reviewed["digest"]})
+        if carried_integrated:
+            data["accepted_reviews"] = [*declared_reviews, *carried_integrated]
         document = _document(args, "final-workflow-review", data, existing=old)
         validate_artifact(_policy("final-workflow-review"), document, catalog_path=CURRENT_CATALOG, bindings={"plan": str(args.plan_id)})
         if closure["final_review"]["sha256"] != old["digest"]:

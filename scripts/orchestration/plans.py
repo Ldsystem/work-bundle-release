@@ -543,7 +543,7 @@ def cmd_write_plan(args: argparse.Namespace) -> None:
     )
     if source["data"].get("status") != "verified":
         raise SystemExit("Root plan source specification must be active and verified")
-    from outlines import specification_association
+    from outlines import execution_path, specification_association
     association = specification_association(resolve_workspace_root(args), source_spec_id)
     if association is not None and (
         association["state"] != "active"
@@ -551,8 +551,9 @@ def cmd_write_plan(args: argparse.Namespace) -> None:
         or association["outline"]["completion"]["state"] != "open"
         or association["stage"]["disposition"] != "selected"
         or association["stage"]["closure"] is not None
+        or execution_path(association["outline"], association["stage"]) != "full"
     ):
-        raise SystemExit("Grouped planning requires a selected stage with closure null in a verified active open outline")
+        raise SystemExit("Grouped planning requires a selected full stage with closure null in a verified active open outline")
     result = write_artifact(
         CATALOG_PATH, "root-plan", _plan_anchors(args), data, state="active",
         bindings=bindings,

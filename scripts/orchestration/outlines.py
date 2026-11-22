@@ -380,15 +380,9 @@ def cmd_set_outline_status(args: argparse.Namespace) -> None:
     anchors = {"workspace_root": resolve_workspace_root(args)}
     if args.status == "archived":
         if record["state"] != "archived":
-            result = transition_artifact(CATALOG_PATH, FAMILY, anchors, identity=args.id,
-                                         current_state="active", target_state="archived")
-            try:
-                rebuild_index(CATALOG_PATH, FAMILY, anchors)
-            except (OSError, SystemExit) as error:
-                raise ArtifactError("Outline moved but index rebuild failed (partial effect)",
-                                    getattr(error, "diagnostics", [{"code": "index.io", "path": result["path"]}]),
-                                    total=getattr(error, "diagnostic_count", None),
-                                    write_effect="applied", index_effect="stale") from error
+            if record["data"]["completion"]["state"] == "open":
+                _fail("Cannot archive outline while it is open", code="outline.retained")
+            _fail("Use finalize-outline to archive a closed outline and its grouped members", code="outline.archive-scope")
     else:
         data = dict(record["data"])
         if record["state"] != "active":
@@ -496,7 +490,14 @@ def refresh_stage_reference(root: Path, association: Mapping[str, Any], review: 
                           state="active", body=body)
 
 
-def preflight_stage_bindings(root: Path, plan_id: str, *, task_ids: set[str], accepted_ids: set[str]) -> list[dict[str, Any]]:
+def preflight_stage_bindings(
+    root: Path,
+    plan_id: str,
+    *,
+    task_ids: set[str],
+    accepted_ids: set[str],
+    allow_active_release: bool = False,
+) -> list[dict[str, Any]]:
     from plans import (_iter_task_bindings, validate_ownership_shape,
                        CompletionProvenanceError)
     from completion_provenance import matches_execution_binding_id, reconcile_released_binding_ownership
@@ -529,15 +530,57 @@ def preflight_stage_bindings(root: Path, plan_id: str, *, task_ids: set[str], ac
                 or ownership["current_owner"] != ownership["original_owner"]
                 or ownership["repair_owner"] is not None or ownership["rereview_owner"] is not None
                 or (state in {"released", "releasable"} and ownership["releasable"] is not True)
-                or (state == "active" and task_id not in accepted_ids)):
+                or (state == "active" and not allow_active_release and task_id not in accepted_ids)):
             _fail("Stage binding has an unsettled execution or repair owner", code="outline.release-live-owner")
     return bindings
+
+
+def _git_common_dir(source: Path) -> Path | None:
+    completed = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "--git-common-dir"],
+        capture_output=True, text=True, check=False,
+    )
+    if completed.returncode or not completed.stdout.strip():
+        return None
+    raw = Path(completed.stdout.strip())
+    return raw.resolve() if raw.is_absolute() else (source / raw).resolve()
+
+
+def _candidate_matches_root(
+    source_root: Path,
+    target: Mapping[str, Any],
+    builder,
+) -> bool:
+    kind = str(target["kind"])
+    changed_paths = [item["path"] for item in target["manifest"]]
+    try:
+        if kind == "commit":
+            current = builder(
+                source_root=source_root,
+                kind="commit",
+                candidate_commit=target["base_commit"],
+                changed_paths=changed_paths,
+            )
+        else:
+            current = builder(
+                source_root=source_root,
+                kind="worktree",
+                base_commit=target["base_commit"],
+                changed_paths=changed_paths,
+            )
+    except (ValueError, SystemExit):
+        return False
+    return current["manifest"] == target["manifest"] and current["sha256"] == target["sha256"]
 
 
 def _preflight_stage_candidate(source: Path, baseline: Mapping[str, Any],
                                repositories: list[dict[str, Any]], chain: Mapping[str, Any],
                                candidate: Mapping[str, Any], *, dirty: bool) -> None:
     from execution_context import build_implementation_review_candidate
+
+    repo_roots = [Path(item["root"]).expanduser().resolve() for item in repositories]
+    common_dirs = {root_path: _git_common_dir(root_path) for root_path in repo_roots}
+    source_common = common_dirs.get(source)
 
     paths: set[str] = set()
     if dirty:
@@ -547,7 +590,7 @@ def _preflight_stage_candidate(source: Path, baseline: Mapping[str, Any],
             _fail("Stage repository changes are unavailable", code="outline.repository-candidate")
         paths = set((changed.stdout + untracked.stdout).split("\0")) - {""}
     covered: set[str] = set()
-    checked: set[tuple[str, str]] = set()
+    checked: set[tuple[str, str, str]] = set()
     for record in chain["review_records"]:
         reviewed = record["data"]
         target = reviewed["target"]
@@ -564,35 +607,53 @@ def _preflight_stage_candidate(source: Path, baseline: Mapping[str, Any],
         if len(repository_ids) == 1:
             if baseline["repository_id"] not in repository_ids:
                 continue
+            peer_roots = [
+                Path(item["root"]).expanduser().resolve()
+                for item in repositories
+                if item.get("repository_id") == baseline["repository_id"]
+                and common_dirs.get(Path(item["root"]).expanduser().resolve()) == source_common
+            ]
         else:
             # An unscoped review is usable only where its exact Git basis has
-            # one declared repository; equal file bytes alone do not bind it.
+            # one declared repository common-dir; multiple worktrees of one repo share it.
             roots = {
-                Path(item["root"]).expanduser().resolve() for item in repositories
-                if subprocess.run(["git", "-C", str(item["root"]), "cat-file", "-e",
+                root_path for root_path in repo_roots
+                if subprocess.run(["git", "-C", str(root_path), "cat-file", "-e",
                                    target["base_commit"] + "^{commit}"], capture_output=True).returncode == 0
             }
-            if roots != {source}:
-                if source in roots and final_candidate:
-                    _fail("Stage candidate repository association is ambiguous", code="outline.repository-candidate")
+            if source not in roots:
                 continue
-        identity = (target["base_commit"], target["sha256"])
+            matched_commons = {common_dirs.get(root_path) for root_path in roots}
+            if None in matched_commons or len(matched_commons) != 1:
+                if len(matched_commons) > 1 or roots != {source}:
+                    if final_candidate:
+                        _fail("Stage candidate repository association is ambiguous", code="outline.repository-candidate")
+                    continue
+            peer_roots = [
+                root_path for root_path in roots
+                if common_dirs.get(root_path) == source_common
+            ]
+        target_kind = str(target["kind"])
+        identity = (target_kind, target["base_commit"], target["sha256"])
         if identity in checked:
             continue
         checked.add(identity)
-        try:
-            current = build_implementation_review_candidate(
-                source_root=source, kind="worktree", base_commit=target["base_commit"],
-                changed_paths=[item["path"] for item in target["manifest"]],
-            )
-        except (ValueError, SystemExit):
-            if not dirty:
+        if target_kind == "commit":
+            if _candidate_matches_root(source, target, build_implementation_review_candidate):
+                # Commit reviews verify immutable commit bytes, never uncommitted dirty worktree files.
+                continue
+            if not dirty and final_candidate:
                 _fail("Stage reviewed candidate is not exact", code="outline.repository-candidate")
             continue
-        if current["manifest"] == target["manifest"] and current["sha256"] == target["sha256"]:
+        matched_source = _candidate_matches_root(source, target, build_implementation_review_candidate)
+        if matched_source:
             covered.update(item["path"] for item in target["manifest"])
-        elif not dirty:
-            _fail("Stage reviewed candidate is not exact", code="outline.repository-candidate")
+        elif not dirty and final_candidate:
+            if not any(
+                peer != source and _candidate_matches_root(peer, target, build_implementation_review_candidate)
+                for peer in peer_roots
+            ):
+                _fail("Stage reviewed candidate is not exact", code="outline.repository-candidate")
     if dirty and (not paths or not paths.issubset(covered)):
         _fail("Stage dirty repository lacks an exact repository-bound candidate covering its changes",
               code="outline.repository-candidate")
@@ -609,7 +670,9 @@ def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, An
     if closure is not None and closure != exact:
         _fail("Stage settlement reference is stale; refresh through its final writer", code="outline.settlement-stale")
     if closure is None:
-        chain = validate_final_workflow_chain(args, review["data"], finalization=True)
+        chain = validate_final_workflow_chain(
+            args, review["data"], finalization=True, anchors={"workspace_root": root},
+        )
         tree = chain["tree"]
         repositories = review["data"]["repository_finalization"]["repositories"]
         accepted = review["data"]["stage_outcome"] == "accepted"
@@ -635,7 +698,13 @@ def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, An
         _closure(root, association["outline"], association["stage"])
         tree = load_canonical_plan_tree(root, str(args.plan_id), finalization=True)
     accepted_ids = {reference["task_id"] for reference in review["data"]["accepted_results"]}
-    bindings = preflight_stage_bindings(root, str(args.plan_id), task_ids=set(tree["tasks"]), accepted_ids=accepted_ids)
+    allow_active_release = (
+        closure is None and review["data"].get("stage_outcome") == "stopped"
+    )
+    bindings = preflight_stage_bindings(
+        root, str(args.plan_id), task_ids=set(tree["tasks"]),
+        accepted_ids=accepted_ids, allow_active_release=allow_active_release,
+    )
     validate_outline_write({"workspace_root": root}, data)
     completed: list[dict[str, str]] = []
     if closure is None and before_release is not None:
@@ -727,11 +796,27 @@ def cmd_finalize_outline(args: argparse.Namespace) -> None:
         started = factual or any(binding.get("plan_id") in plan_ids for binding in current_bindings)
         if started:
             _fail("Started omitted stage requires its exact stopped final reference", code="outline.stop-reference")
+    plan_items = {item["data"]["id"]: item["data"] for item in members if item["family"] == "root-plan"}
+    stopped_plan_ids = {
+        stage["closure"]["plan_id"]
+        for stage in outline["stages"]
+        if stage["disposition"] == "omitted" and stage["closure"] is not None
+    }
     releases: list[tuple[str, list[dict[str, Any]]]] = []
-    for plan_id in sorted({item["data"]["id"] for item in members if item["family"] == "root-plan"}):
+    for plan_id in sorted(plan_items):
         task_ids = {item["data"]["id"] for item in members if item["family"] == "task" and item["data"]["plan_id"] == plan_id}
-        # At group closure all live owners must already be explicitly releasable.
-        releases.append((plan_id, preflight_stage_bindings(root, plan_id, task_ids=task_ids, accepted_ids=set())))
+        allow_active_release = (
+            plan_items[plan_id].get("status") == "superseded"
+            or plan_id in stopped_plan_ids
+        )
+        # Superseded/stopped grouped plans may still retain repair-free active bindings after abandonment.
+        releases.append((
+            plan_id,
+            preflight_stage_bindings(
+                root, plan_id, task_ids=task_ids, accepted_ids=set(),
+                allow_active_release=allow_active_release,
+            ),
+        ))
     for item in members:
         if item["state"] == "archived":
             continue
