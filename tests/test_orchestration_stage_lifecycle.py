@@ -1288,6 +1288,18 @@ def test_stopped_stage_and_superseded_group_plan_release_active_bindings(workspa
     assert by_plan[("plan-stage5", "task-peer")] == "released"
     assert by_plan[("plan-old", "task-stage5")] == "active"
 
+    # Also include a stopped lightweight stage (whose closure has no plan_id) to ensure finalize-outline handles mixed stopped stages.
+    from test_orchestration_outlines import _lightweight_input
+    outline_rec = outlines._located_record(workspace, "outline-specification", "outline-program")
+    outline_data = copy.deepcopy(outline_rec["data"])
+    light_closure = {**_lightweight_input()["closure"], "outcome": "stopped"} if "outcome" in _lightweight_input()["closure"] else copy.deepcopy(_lightweight_input()["closure"])
+    outline_data["stages"].append({
+        "id": "stage-light-stopped", "title": "Light stopped", "intended_outcome": "Light",
+        "source_ids": ["OUT-001"], "disposition": "omitted", "specification_id": None,
+        "execution_path": "lightweight", "closure": light_closure, "reason": "Light stage stopped",
+    })
+    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, anchors, outline_data, state="active", body=outline_rec["body"])
+
     # cmd_write_plan rejects lightweight stages before writes, and set-outline-status --status archived directs callers cleanly.
     with pytest.raises(SystemExit, match="open"):
         outlines.cmd_set_outline_status(_args(workspace, id="outline-program", status="archived"))

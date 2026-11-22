@@ -800,7 +800,11 @@ def cmd_finalize_outline(args: argparse.Namespace) -> None:
     stopped_plan_ids = {
         stage["closure"]["plan_id"]
         for stage in outline["stages"]
-        if stage["disposition"] == "omitted" and stage["closure"] is not None
+        if (
+            execution_path(outline, stage) == "full"
+            and stage["disposition"] == "omitted"
+            and stage["closure"] is not None
+        )
     }
     releases: list[tuple[str, list[dict[str, Any]]]] = []
     for plan_id in sorted(plan_items):
