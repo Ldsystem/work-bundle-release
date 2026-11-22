@@ -2770,49 +2770,6 @@ def set_member_declared_remotes(
     metadata.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
-def test_conversion_execution_facts_uses_live_provenance_over_stale_state_cache(tmp_path: Path, monkeypatch) -> None:
-    import sys
-    import control_plane
-    orch_dir = str(REPO_ROOT / "scripts/orchestration")
-    if orch_dir not in sys.path:
-        sys.path.append(orch_dir)
-    from completion_provenance import ManagedProvenanceStore, FailureOwnershipV1, release_completion_binding
-    from execution_workspace import prepare_worktree, mark_terminal, state_path
-
-    config, workspace, _, workspace_id = init_one_member_v4(tmp_path)
-    monkeypatch.setenv("WB_CONFIG_ROOT", str(config))
-    source = workspace / "source-main"
-    runtime = tmp_path / "runtime"
-    prepare_worktree(
-        source, workspace_id=workspace_id, execution_id="exec-live", repository_id="source-main",
-        branch="work/live", created_for="task-live", runtime_root=runtime,
-    )
-    store = ManagedProvenanceStore(workspace / ".work-bundle/runtime/completion-provenance")
-    scoped_id = "binding:plan-live:task-live:exec-live"
-    active = FailureOwnershipV1.create(store, scoped_id, "isolated_worktree", "task-live").to_dict()
-    mark_terminal(runtime, workspace_id, "exec-live", "source-main", lifecycle_status="retired", evidence="retired")
-
-    # Inject stale cached "active" snapshot in .state/*.json while live store is "released".
-    released = release_completion_binding(store, scoped_id, owner="task-live").to_dict()
-    record = state_path(runtime, workspace_id, "exec-live", "source-main")
-    doc = json.loads(record.read_text(encoding="utf-8"))
-    doc["execution_workspace_state"]["completion_binding_ownership"] = active
-    record.write_text(json.dumps(doc), encoding="utf-8")
-
-    facts = control_plane._conversion_execution_facts(workspace, workspace_id, [runtime], source_roots=[source])
-    assert str(runtime.resolve()) in facts["inspected_runtime_roots"]
-
-    # Conversely, stale cached "released" snapshot while live store is repair_owned must block!
-    with store.locked():
-        s = store._read_unlocked()
-        s["bindings"][scoped_id] = {**released, "state": "repair_owned", "current_owner": "foreign", "repair_owner": "foreign", "releasable": False}
-        store._write_unlocked(s)
-    doc["execution_workspace_state"]["completion_binding_ownership"] = released
-    record.write_text(json.dumps(doc), encoding="utf-8")
-    with pytest.raises(control_plane.ControlPlaneError):
-        control_plane._conversion_execution_facts(workspace, workspace_id, [runtime], source_roots=[source])
-
-
 @pytest.mark.parametrize("version", [3, 4])
 def test_single_conversion_terminal_state_uses_live_provenance(tmp_path: Path, monkeypatch, version: int) -> None:
     import control_plane
@@ -2848,25 +2805,32 @@ def test_single_conversion_terminal_state_uses_live_provenance(tmp_path: Path, m
         git(workspace, "checkout", "main")
         store = ManagedProvenanceStore(workspace / ".work-bundle/runtime/completion-provenance")
         scoped_id = "binding:plan-conv:task-conv:term-conv"
-        FailureOwnershipV1.create(store, scoped_id, "isolated_worktree", "task-conv")
+        active = FailureOwnershipV1.create(store, scoped_id, "isolated_worktree", "task-conv").to_dict()
         released = release_completion_binding(store, scoped_id, owner="task-conv").to_dict()
         mark_terminal(runtime, workspace_id, "term-conv", "source-main", lifecycle_status="retired", evidence="orphan")
     finally:
         metadata.write_bytes(historical_metadata)
-    assert state_path(runtime, workspace_id, "term-conv", "source-main").is_file()
+    record = state_path(runtime, workspace_id, "term-conv", "source-main")
+    assert record.is_file()
 
-    # With released provenance on a v3 or v4 single-repo workspace, dry-run conversion succeeds.
+    # Seed legacy cached active snapshot in .state/*.json while live store is released (CON-002).
+    state_doc = json.loads(record.read_text(encoding="utf-8"))
+    state_doc["execution_workspace_state"]["completion_binding_ownership"] = active
+    record.write_text(json.dumps(state_doc), encoding="utf-8")
+
     ok = run_wb(config, "migrate-control-plane", str(workspace), *args, "--execution-runtime-root", str(runtime), "--dry-run")
     assert ok.returncode == 0, ok.stdout + ok.stderr
     proposal = json.loads(ok.stdout)
     assert proposal["migration"]["proposal_id"]
     assert proposal["proposal"]["source_root"] == str(workspace.resolve())
 
-    # If live provenance still has a repair_owned binding, conversion stays blocked cleanly.
+    # Stale cached released snapshot in .state/*.json must not bypass a live repair_owned binding.
     with store.locked():
         s = store._read_unlocked()
         s["bindings"][scoped_id] = {**released, "state": "repair_owned", "current_owner": "foreign", "repair_owner": "foreign", "releasable": False}
         store._write_unlocked(s)
+    state_doc["execution_workspace_state"]["completion_binding_ownership"] = released
+    record.write_text(json.dumps(state_doc), encoding="utf-8")
     blocked = run_wb(config, "migrate-control-plane", str(workspace), *args, "--execution-runtime-root", str(runtime), "--dry-run")
     assert blocked.returncode == 1
     assert json.loads(blocked.stdout)["failure_code"] == "WB_EXECUTION_BINDING_RETAINED"

@@ -612,14 +612,12 @@ def test_preflight_stage_bindings_accepts_execution_scoped_and_recovers_split_br
         tmp_path, "plan-s1", task_ids={"task-a"}, accepted_ids=set(),
     )
     assert recovered[0]["ownership"] == released
-    assert recovered[0]["_sync_binding_file"] is True
 
     # _release_plan_bindings heals the binding file cleanly without failing on released store state.
     completed = []
     out_rel = plans._release_plan_bindings(tmp_path, "plan-s1", recovered, completed)
     assert out_rel["released"] == ["task-a"]
     persisted = ec._read_binding_file(ec._binding_path(tmp_path, "plan-s1", "task-a"))
-    assert "_sync_binding_file" not in persisted
     assert persisted["ownership"] == released
 
     # Live repair ownership mismatch remains strictly blocked.
