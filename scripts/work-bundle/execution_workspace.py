@@ -588,9 +588,31 @@ def _validated_binding_ownership(ownership: dict[str, object]) -> dict[str, obje
         raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID") from error
 
 
+def _is_same_plan_accepted(
+    binding: Mapping[str, object] | dict[str, object],
+    finalizing_plan_id: str | None,
+    accepted_task_ids: set[str] | frozenset[str] | None,
+) -> bool:
+    if not finalizing_plan_id or not accepted_task_ids:
+        return False
+    if binding.get("plan_id") != finalizing_plan_id or binding.get("task_id") not in accepted_task_ids:
+        return False
+    ownership = binding.get("ownership")
+    if not isinstance(ownership, dict):
+        return False
+    return (
+        ownership.get("state") in {"active", "releasable", "released"}
+        and ownership.get("current_owner") == ownership.get("original_owner")
+        and ownership.get("repair_owner") is None
+        and ownership.get("rereview_owner") is None
+    )
+
+
 def _current_binding_owners(
     runtime_root: Path, workspace_id: str, execution_id: str, repository_id: str,
     state: dict[str, object], identity: dict[str, str], *, workspace_root: Path | None = None,
+    finalizing_plan_id: str | None = None,
+    accepted_task_ids: set[str] | frozenset[str] | None = None,
 ) -> list[dict[str, object]]:
     """Resolve exact current owners; retained completion snapshots are locators only."""
     helper = Path(__file__).resolve().parents[1] / "orchestration/execution_context.py"
@@ -619,18 +641,18 @@ def _current_binding_owners(
         target = Path(str(state["path"])).resolve()
         record = state_path(runtime_root, workspace_id, execution_id, repository_id)
         owners = []
-        for candidate in owner._iter_task_bindings(root):
+        all_bindings = owner._iter_task_bindings(root)
+        for candidate in all_bindings:
             same_path = Path(str(candidate.get("execution_path", ""))).resolve() == target
             same_ids = (candidate.get("workspace_id"), candidate.get("execution_id"), candidate.get("repository_id")) == (workspace_id, execution_id, repository_id)
-            same_cached = isinstance(cached, dict) and (candidate.get("ownership") or {}).get("binding_id") == cached.get("binding_id")
             same_git = candidate.get("git_identity") == identity
-            if not (same_path or same_ids or same_cached or same_git):
+            if not (same_path or same_ids or same_git):
                 continue
             binding = owner._load_task_binding_ownership(root, str(candidate.get("plan_id", "")), str(candidate.get("task_id", "")))
             # A released prior registration can name this reused checkout without
             # owning its current execution. Validate provenance before exclusion;
             # creation HEAD/source locators may differ, but the Git resource may not.
-            if (same_path and not same_ids and not same_cached
+            if (same_path and not same_ids
                     and binding["execution_id"] != execution_id
                     and (binding["workspace_id"], binding["repository_id"]) == (workspace_id, repository_id)
                     and Path(str(binding["execution_path"])).resolve() == target
@@ -641,7 +663,8 @@ def _current_binding_owners(
                     and all(binding["git_identity"].get(key) == identity.get(key)
                             for key in ("git_common_dir", "git_dir", "branch_ref"))
                     and binding["ownership"]["original_owner"] == binding["task_id"]):
-                assert_binding_released_for_cleanup(binding["ownership"])
+                if not _is_same_plan_accepted(binding, finalizing_plan_id, accepted_task_ids):
+                    assert_binding_released_for_cleanup(binding["ownership"])
                 continue
             if (not same_path or not same_ids
                     or Path(str(binding["runtime_root"])).resolve() != runtime_root.resolve()
@@ -650,8 +673,38 @@ def _current_binding_owners(
                     or binding["ownership"]["original_owner"] != binding["task_id"]):
                 raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
             owners.append(binding["ownership"])
-        if cached is not None and not any(item["binding_id"] == cached.get("binding_id") for item in owners):
-            raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+        cp = _completion_provenance_module()
+        snapshot = cp.read_provenance_snapshot(root / ".work-bundle/runtime/completion-provenance")
+        store_bindings = snapshot.get("bindings", {}) if isinstance(snapshot, dict) else {}
+        seen_bids = {item["binding_id"] for item in owners if isinstance(item, dict) and "binding_id" in item}
+        for bid, raw_owner in store_bindings.items():
+            parsed = cp.parse_execution_binding_id(bid)
+            if parsed is None or parsed[2] != execution_id or bid in seen_bids:
+                continue
+            owners.append(cp.validate_ownership_shape(raw_owner))
+            seen_bids.add(bid)
+        if cached is not None and cached.get("binding_id") not in seen_bids:
+            cached_bid = cached.get("binding_id")
+            stored = store_bindings.get(cached_bid)
+            parsed_cached = cp.parse_execution_binding_id(cached_bid)
+            if not isinstance(stored, dict):
+                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+            stored_owner = cp.validate_ownership_shape(stored)
+            if stored_owner["state"] != "released":
+                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+            renewed_elsewhere = (
+                parsed_cached is not None
+                and any(
+                    b.get("plan_id") == parsed_cached[0]
+                    and b.get("task_id") == parsed_cached[1]
+                    and b.get("execution_id") != execution_id
+                    for b in all_bindings
+                )
+            )
+            if not (parsed_cached is not None and parsed_cached[2] == execution_id) and not renewed_elsewhere:
+                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+            owners.append(stored_owner)
+            seen_bids.add(str(cached_bid))
         return owners
     except (SystemExit, ValueError, TypeError, KeyError, OSError, ImportError, AttributeError) as error:
         raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID") from error
@@ -714,8 +767,6 @@ def retain_binding_owner(
     if Path(str(state.get("path", ""))).resolve() != expected_target or not _identity_matches(state, identity):
         raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
     normalized = _validated_binding_ownership(ownership)
-    state["completion_binding_ownership"] = normalized
-    _write_state(record, state, identity)
     return {"status": "binding-owner-retained", "completion_binding_ownership": normalized}
 
 
@@ -795,7 +846,13 @@ def _ancestor(repository: Path, ancestor: str, descendant: str) -> bool:
                           capture_output=True, text=True, check=False).returncode == 0
 
 
-def _require_no_target_writer(workspace_root: Path, target: Path) -> None:
+def _require_no_target_writer(
+    workspace_root: Path,
+    target: Path,
+    *,
+    finalizing_plan_id: str | None = None,
+    accepted_task_ids: set[str] | frozenset[str] | None = None,
+) -> None:
     helper = Path(__file__).resolve().parents[1] / 'orchestration/execution_context.py'
     prior_path, prior_core = sys.path[:], sys.modules.get('core')
     try:
@@ -809,7 +866,11 @@ def _require_no_target_writer(workspace_root: Path, target: Path) -> None:
             if Path(str(candidate.get('execution_path', ''))).resolve() != target:
                 continue
             current = owner._load_task_binding_ownership(workspace_root, candidate['plan_id'], candidate['task_id'])
-            if current.get('mutating') and current['ownership']['state'] != 'released':
+            if (
+                current.get('mutating')
+                and current['ownership']['state'] != 'released'
+                and not _is_same_plan_accepted(current, finalizing_plan_id, accepted_task_ids)
+            ):
                 raise ExecutionWorkspaceError('WB_EXECUTION_INTEGRATION_TARGET_OWNED',
                                               {'binding_id': current['ownership']['binding_id']})
     except (OSError, ValueError, KeyError, TypeError, SystemExit) as error:
@@ -823,9 +884,13 @@ def _require_no_target_writer(workspace_root: Path, target: Path) -> None:
 
 
 def _require_source_owners(runtime_root: Path, workspace_id: str, execution_id: str, repository_id: str,
-                           state: dict[str, object], identity: dict[str, str], workspace_root: Path) -> None:
+                           state: dict[str, object], identity: dict[str, str], workspace_root: Path,
+                           *, finalizing_plan_id: str | None = None,
+                           accepted_task_ids: set[str] | frozenset[str] | None = None) -> None:
     for ownership in _current_binding_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity,
-                                              workspace_root=workspace_root):
+                                              workspace_root=workspace_root,
+                                              finalizing_plan_id=finalizing_plan_id,
+                                              accepted_task_ids=accepted_task_ids):
         if (ownership['state'] not in {'active', 'releasable', 'released'}
                 or ownership['current_owner'] != ownership['original_owner']
                 or ownership['repair_owner'] is not None or ownership['rereview_owner'] is not None):
@@ -876,6 +941,8 @@ def integrate_working(
     runtime_root: Path, workspace_id: str, execution_id: str, repository_id: str,
     *, workspace_root: Path, source_repository: Path, target_repository: Path,
     expected_source_head: str, expected_target_head: str, dry_run: bool = False,
+    finalizing_plan_id: str | None = None,
+    accepted_task_ids: set[str] | frozenset[str] | None = None,
 ) -> dict[str, object]:
     """Merge an exact committed execution into its selected persistent working ref.
 
@@ -917,8 +984,9 @@ def integrate_working(
         raise ExecutionWorkspaceError('WB_EXECUTION_SOURCE_TIP_CHANGED')
     _require_clean(execution)
     _require_clean(target)
-    _require_no_target_writer(workspace_root, target)
-    _require_source_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity, workspace_root)
+    _require_no_target_writer(workspace_root, target, finalizing_plan_id=finalizing_plan_id, accepted_task_ids=accepted_task_ids)
+    _require_source_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity, workspace_root,
+                           finalizing_plan_id=finalizing_plan_id, accepted_task_ids=accepted_task_ids)
     if not _ancestor(target, identity['head'], expected_source_head):
         raise ExecutionWorkspaceError('WB_EXECUTION_SOURCE_ANCESTRY_MISMATCH')
     target_head = actual['head']
@@ -952,8 +1020,9 @@ def integrate_working(
         raise ExecutionWorkspaceError('WB_EXECUTION_GIT_IDENTITY_MISMATCH')
     _require_clean(execution)
     _require_clean(target)
-    _require_no_target_writer(workspace_root, target)
-    _require_source_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity, workspace_root)
+    _require_no_target_writer(workspace_root, target, finalizing_plan_id=finalizing_plan_id, accepted_task_ids=accepted_task_ids)
+    _require_source_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity, workspace_root,
+                           finalizing_plan_id=finalizing_plan_id, accepted_task_ids=accepted_task_ids)
     _integration_registry_snapshot(workspace_root, workspace_id, repository_id, registry_snapshot['local'],
                                    target, identity, working, allowed_observed_heads)
     effects = []
@@ -1203,10 +1272,7 @@ def mark_terminal(
         supplied = _validated_binding_ownership(completion_binding_ownership)
         if supplied not in owners:
             raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-    cached = state.get("completion_binding_ownership")
-    current = next((item for item in owners if isinstance(cached, dict) and item["binding_id"] == cached.get("binding_id")), owners[0] if len(owners) == 1 else None)
-    if current is not None:
-        state["completion_binding_ownership"] = current
+    state.pop("completion_binding_ownership", None)
     state["lifecycle_status"] = lifecycle_status
     state["terminal_evidence"] = evidence.strip()
     state["terminal_recorded_at"] = utc_now_rfc3339()

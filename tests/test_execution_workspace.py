@@ -839,3 +839,46 @@ def test_native_integration_preserves_relative_common_dir_observation(tmp_path, 
     assert result['status'] == 'integrated'
     assert yaml.safe_load(path.read_text())['device_bindings']['workspace-1']['repositories']['repo-1']['git_common_dir'] == '.git'
     assert git(source, 'rev-parse', 'HEAD') == kwargs['expected_source_head']
+
+
+def test_retain_and_mark_terminal_omit_state_snapshot_and_read_live_provenance(tmp_path, monkeypatch):
+    import sys
+    orch_dir = str(Path(__file__).resolve().parents[1] / "scripts/orchestration")
+    if orch_dir not in sys.path:
+        sys.path.append(orch_dir)
+    from completion_provenance import ManagedProvenanceStore, FailureOwnershipV1, release_completion_binding
+
+    ew, source, execution, runtime, kwargs, _ = working_integration(tmp_path, monkeypatch)
+    (tmp_path / ".work-bundle").mkdir(exist_ok=True)
+    (tmp_path / ".work-bundle/project.yaml").write_text(
+        yaml.safe_dump({"schema_version": 4, "workspace": {"id": "workspace-1"}}), encoding="utf-8",
+    )
+    store = ManagedProvenanceStore(tmp_path / ".work-bundle/runtime/completion-provenance")
+    scoped_id = "binding:plan-ew:task-ew:exec-1"
+    active = FailureOwnershipV1.create(store, scoped_id, "isolated_worktree", "task-ew").to_dict()
+    ret = ew.retain_binding_owner(runtime, "workspace-1", "exec-1", "repo-1", ownership=active)
+    assert ret["status"] == "binding-owner-retained"
+    state_doc = ew.load_state(runtime, "workspace-1", "exec-1", "repo-1")
+    assert "completion_binding_ownership" not in state_doc["execution_workspace_state"]
+
+    # Seed legacy stale cached active snapshot on disk while live provenance store is released.
+    record_path = Path(state_doc["state_path"])
+    doc = json.loads(record_path.read_text())
+    doc["execution_workspace_state"]["completion_binding_ownership"] = active
+    record_path.write_text(json.dumps(doc))
+    released = release_completion_binding(store, scoped_id, owner="task-ew").to_dict()
+
+    # mark_terminal clears mutable snapshot instead of persisting new .state/*.json caches.
+    term = mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status="integrated", evidence="done")
+    assert "completion_binding_ownership" not in term["execution_workspace_state"]
+
+    # _current_binding_owners reads live provenance store for legacy cached state when needed.
+    reloaded = ew.load_state(runtime, "workspace-1", "exec-1", "repo-1")
+    doc2 = json.loads(record_path.read_text())
+    doc2["execution_workspace_state"]["completion_binding_ownership"] = active
+    record_path.write_text(json.dumps(doc2))
+    live_owners = ew._current_binding_owners(
+        runtime, "workspace-1", "exec-1", "repo-1",
+        doc2["execution_workspace_state"], reloaded["git_identity"], workspace_root=tmp_path,
+    )
+    assert live_owners == [released]

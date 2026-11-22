@@ -789,7 +789,7 @@ def _conversion_git_facts(root: Path) -> dict[str, object]:
 
 
 def _conversion_execution_facts(workspace_root: Path, workspace_id: str, runtime_roots: list[Path], *, source_roots: list[Path] | None = None) -> dict[str, object]:
-    from execution_workspace import default_runtime_root, _read_record, assert_binding_released_for_cleanup, ExecutionWorkspaceError
+    from execution_workspace import default_runtime_root, _read_record, _current_binding_owners, assert_binding_released_for_cleanup, ExecutionWorkspaceError
     roots = {default_runtime_root(), workspace_root / ".work-bundle/runtime/worktrees", *runtime_roots}
     bindings = []
     selected_roots = {path.resolve() for path in (source_roots or [workspace_root])}
@@ -837,8 +837,11 @@ def _conversion_execution_facts(workspace_root: Path, workspace_id: str, runtime
                     continue
                 if state.get("lifecycle_status", "active") == "active":
                     raise ControlPlaneError("WB_CONTROL_PLANE_ACTIVE_EXECUTION_BINDING", {"state_path": str(record)})
-                if state.get("completion_binding_ownership"):
-                    assert_binding_released_for_cleanup(state["completion_binding_ownership"])
+                for live_owner in _current_binding_owners(
+                    runtime, workspace_id, str(state["id"]), str(state["repository_id"]),
+                    state, identity, workspace_root=workspace_root,
+                ):
+                    assert_binding_released_for_cleanup(live_owner)
             except ExecutionWorkspaceError as exc:
                 raise ControlPlaneError(exc.code, {"state_path": str(record)}) from exc
     return {"inspected_runtime_roots": inspected, "released_task_bindings": bindings}

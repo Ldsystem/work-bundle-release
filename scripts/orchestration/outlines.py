@@ -498,7 +498,8 @@ def refresh_stage_reference(root: Path, association: Mapping[str, Any], review: 
 
 def preflight_stage_bindings(root: Path, plan_id: str, *, task_ids: set[str], accepted_ids: set[str]) -> list[dict[str, Any]]:
     from plans import (_iter_task_bindings, validate_ownership_shape,
-                       validate_execution_binding_ownership, CompletionProvenanceError)
+                       CompletionProvenanceError)
+    from completion_provenance import matches_execution_binding_id, reconcile_released_binding_ownership
     bindings = [binding for binding in _iter_task_bindings(root) if binding.get("plan_id") == plan_id]
     seen: set[str] = set()
     for binding in bindings:
@@ -508,11 +509,21 @@ def preflight_stage_bindings(root: Path, plan_id: str, *, task_ids: set[str], ac
         seen.add(task_id)
         try:
             ownership = validate_ownership_shape(binding.get("ownership"))
-            validate_execution_binding_ownership(root / ".work-bundle/runtime/completion-provenance", ownership)
+            ownership, reconciled = reconcile_released_binding_ownership(
+                root / ".work-bundle/runtime/completion-provenance", ownership,
+            )
+            if reconciled:
+                binding["ownership"] = ownership
+                binding["_sync_binding_file"] = True
         except (CompletionProvenanceError, TypeError) as error:
             _fail("Stage binding ownership is invalid", code="outline.release-ownership")
         state = ownership["state"]
-        if (ownership["binding_id"] != f"binding:{plan_id}:{task_id}"
+        if (not matches_execution_binding_id(
+                ownership["binding_id"],
+                plan_id=plan_id,
+                task_id=task_id,
+                execution_id=binding.get("execution_id") if isinstance(binding.get("execution_id"), str) else None,
+            )
                 or ownership["original_owner"] != task_id
                 or state not in {"active", "releasable", "released"}
                 or ownership["current_owner"] != ownership["original_owner"]

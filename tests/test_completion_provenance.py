@@ -375,7 +375,7 @@ def test_kernel_execution_context_creates_typed_binding_ownership(tmp_path, monk
     )
     assert binding["ownership"] == {
         **binding["ownership"],
-        "binding_id": "binding:plan-001:task-001",
+        "binding_id": "binding:plan-001:task-001:exec-001",
         "target_kind": "isolated_worktree",
         "state": "active",
         "original_owner": "task-001",
@@ -775,3 +775,63 @@ def test_execution_workspace_cleanup_rejects_retained_binding():
         module.assert_binding_released_for_cleanup(retained)
     released = {**retained, "state": "released", "current_owner": "task-c01", "repair_owner": None, "releasable": True}
     assert module.assert_binding_released_for_cleanup(released)["original_owner"] == "task-c01"
+
+
+def test_execution_scoped_binding_id_parse_discard_renewal_and_split_brain_reconcile(tmp_path):
+    assert completion_provenance.execution_binding_id("plan-001", "task-001", "exec-1") == "binding:plan-001:task-001:exec-1"
+    assert completion_provenance.execution_binding_id("plan-001", "task-001") == "binding:plan-001:task-001"
+    assert completion_provenance.parse_execution_binding_id("binding:plan-001:task-001") == ("plan-001", "task-001", None)
+    assert completion_provenance.parse_execution_binding_id("binding:plan-001:task-001:exec-1") == ("plan-001", "task-001", "exec-1")
+    assert completion_provenance.parse_execution_binding_id("binding:plan-001") is None
+    assert completion_provenance.matches_execution_binding_id(
+        "binding:plan-001:task-001:exec-1", plan_id="plan-001", task_id="task-001", execution_id="exec-1"
+    ) is True
+    assert completion_provenance.matches_execution_binding_id(
+        "binding:plan-001:task-001:exec-1", plan_id="plan-001", task_id="task-001", execution_id="exec-2"
+    ) is False
+    assert completion_provenance.matches_execution_binding_id(
+        "binding:plan-001:task-001", plan_id="plan-001", task_id="task-001", execution_id="exec-2"
+    ) is True
+
+    store = ManagedProvenanceStore(tmp_path / ".work-bundle/runtime/completion-provenance")
+    scoped_id = completion_provenance.execution_binding_id("plan-001", "task-001", "exec-1")
+    ownership = completion_provenance.execution_binding_ownership(
+        store.root, binding_id=scoped_id, target_kind="isolated_worktree", owner="task-001",
+    )
+    path = tmp_path / ".work-bundle/runtime/execution/plan-001/task-001/execution-binding.json"
+    discarded = completion_provenance.discard_uninstalled_execution_binding_registration(
+        store.root, ownership=ownership, owner="task-001", target_kind="isolated_worktree", binding_path=path,
+    )
+    assert discarded["discarded"] is True
+
+    prior = FailureOwnershipV1.create(store, scoped_id, "isolated_worktree", "task-001")
+    active_snapshot = prior.to_dict()
+    released = release_completion_binding(store, scoped_id, owner="task-001").to_dict()
+    reconciled, changed = completion_provenance.reconcile_released_binding_ownership(store.root, active_snapshot)
+    assert changed is True and reconciled == released
+    exact_reconciled, exact_changed = completion_provenance.reconcile_released_binding_ownership(store.root, released)
+    assert exact_changed is False and exact_reconciled == released
+
+    # Split-brain reconciliation never admits store-active or foreign-repair mismatches.
+    foreign_id = completion_provenance.execution_binding_id("plan-001", "task-002", "exec-f")
+    foreign = FailureOwnershipV1.create(store, foreign_id, "isolated_worktree", "task-002")
+    foreign.record_failure("repair-other", "blocked")
+    with pytest.raises(CompletionProvenanceError):
+        completion_provenance.reconcile_released_binding_ownership(store.root, foreign.to_dict())
+
+    next_id = completion_provenance.execution_binding_id("plan-001", "task-001", "exec-2")
+    seen_install = []
+    renewed = completion_provenance.renew_execution_binding_ownership(
+        store.root,
+        prior_ownership=released,
+        target_kind="isolated_worktree",
+        owner="task-001",
+        new_binding_id=next_id,
+        install=lambda fresh: seen_install.append(fresh["binding_id"]),
+    )
+    assert seen_install == [next_id]
+    assert renewed["binding_id"] == next_id
+    state = json.loads(store.path.read_text(encoding="utf-8"))
+    assert state["bindings"][scoped_id]["state"] == "released"
+    assert state["bindings"][next_id]["state"] == "active"
+    assert state["identities"][next_id] == "execution_binding"

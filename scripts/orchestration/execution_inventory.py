@@ -18,7 +18,7 @@ import yaml
 import artifact_store as store
 from completion_provenance import (
     CompletionProvenanceError, ID_RE,
-    open_record_snapshot, read_provenance_snapshot, validate_ownership_shape,
+    matches_execution_binding_id, open_record_snapshot, read_provenance_snapshot, validate_ownership_shape,
 )
 from core import _infrastructure as infra
 from invocation_observation import report_workspace
@@ -281,7 +281,12 @@ def _valid_binding(ctx: ReadContext, path: Path, data: dict, wid: str, rid: str,
     if _path(data.get("state_path")) != expected or contains_link_like_component(expected, anchor=runtime):
         raise ObservationError("IDENTITY_MISMATCH")
     validate_ownership_shape(data.get("ownership"))
-    if (data["ownership"]["binding_id"] != f'binding:{data["plan_id"]}:{data["task_id"]}'
+    if (not matches_execution_binding_id(
+            data["ownership"]["binding_id"],
+            plan_id=data["plan_id"],
+            task_id=data["task_id"],
+            execution_id=data["execution_id"],
+        )
             or data["ownership"]["original_owner"] != data["task_id"]):
         raise ObservationError("IDENTITY_MISMATCH")
     execution_path = _path(data.get("execution_path"))

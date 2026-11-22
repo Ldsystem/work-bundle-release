@@ -29,6 +29,7 @@ from artifact_store import (
 from completion_provenance import (
     CompletionProvenanceError,
     ManagedProvenanceStore,
+    reconcile_released_binding_ownership,
     release_completion_binding,
     validate_execution_binding_ownership,
     validate_ownership_shape,
@@ -658,14 +659,44 @@ def _release_plan_bindings(
     for binding in bindings:
         if binding.get("plan_id") != plan_id:
             continue
-        ownership = binding.get("ownership")
+        clean_binding = {key: value for key, value in binding.items() if key != "_sync_binding_file"}
+        ownership = clean_binding.get("ownership")
         assert isinstance(ownership, dict)
         state = str(ownership.get("state") or "")
-        if state == "released":
-            released.append(str(binding.get("task_id") or ""))
-            continue
-        task_id = str(binding.get("task_id") or "unknown")
+        task_id = str(clean_binding.get("task_id") or "unknown")
         binding_id = str(ownership["binding_id"])
+        if state == "released":
+            if binding.get("_sync_binding_file"):
+                persist_operation = {
+                    "operation": "binding-file-persist",
+                    "task_id": task_id,
+                    "binding_id": binding_id,
+                }
+                try:
+                    _persist_binding(clean_binding, control_root)
+                except (Exception, SystemExit) as error:
+                    _raise_finalization_partial(completed_operations, persist_operation, error)
+                completed_operations.append(persist_operation)
+            released.append(str(clean_binding.get("task_id") or ""))
+            continue
+        if store.path.is_file():
+            try:
+                reconciled_ownership, synced = reconcile_released_binding_ownership(store.root, ownership)
+            except CompletionProvenanceError:
+                reconciled_ownership, synced = None, False
+            if synced and reconciled_ownership is not None:
+                persist_operation = {
+                    "operation": "binding-file-persist",
+                    "task_id": task_id,
+                    "binding_id": binding_id,
+                }
+                try:
+                    _persist_binding({**clean_binding, "ownership": reconciled_ownership}, control_root)
+                except (Exception, SystemExit) as error:
+                    _raise_finalization_partial(completed_operations, persist_operation, error)
+                completed_operations.append(persist_operation)
+                released.append(task_id)
+                continue
         release_operation = {
             "operation": "binding-release",
             "task_id": task_id,
@@ -690,7 +721,7 @@ def _release_plan_bindings(
             "binding_id": binding_id,
         }
         try:
-            _persist_binding({**binding, "ownership": updated_ownership}, control_root)
+            _persist_binding({**clean_binding, "ownership": updated_ownership}, control_root)
         except (Exception, SystemExit) as error:
             _raise_finalization_partial(completed_operations, persist_operation, error)
         completed_operations.append(persist_operation)
@@ -827,6 +858,7 @@ def cmd_amend_task(args: argparse.Namespace) -> None:
 def _integrate_plan_resources(
     root: Path, plan_id: str, review: dict[str, object], bindings: list[dict[str, object]],
     completed: list[dict[str, str]], outcomes: list[dict[str, object]],
+    *, accepted_task_ids: set[str] | frozenset[str] | None = None,
 ) -> None:
     """Use only exact plan-bound execution resources and reviewed committed scope."""
     from execution_context import _execution_workspace_module, _load_task_binding_ownership, _verify_binding_provenance
@@ -844,6 +876,15 @@ def _integrate_plan_resources(
             outcomes.append({'task_id': task_id, 'status': 'retained', 'reason': 'no-native-execution-resource'})
             continue
         binding = _load_task_binding_ownership(root, plan_id, task_id)
+        if binding['ownership']['state'] == 'released':
+            outcomes.append({
+                'task_id': task_id,
+                'execution_id': binding['execution_id'],
+                'repository_id': binding['repository_id'],
+                'status': 'retained',
+                'reason': 'binding-already-released',
+            })
+            continue
         key = (binding['runtime_root'], binding['workspace_id'], binding['execution_id'], binding['repository_id'])
         if key in seen:
             continue
@@ -884,7 +925,8 @@ def _integrate_plan_resources(
         # No merge/ref effect occurs until every selected resource is eligible.
         try:
             ew.integrate_working(Path(binding['runtime_root']), binding['workspace_id'], binding['execution_id'],
-                                 binding['repository_id'], **args, dry_run=True)
+                                 binding['repository_id'], **args,
+                                 finalizing_plan_id=plan_id, accepted_task_ids=accepted_task_ids, dry_run=True)
         except ew.ExecutionWorkspaceError as error:
             raise SystemExit(json.dumps({'status': 'blocked', 'code': error.code, **error.result}, sort_keys=True)) from error
         selected.append(resource)
@@ -897,7 +939,8 @@ def _integrate_plan_resources(
         operation = {'operation': 'working-integration', 'task_id': resource['task_id'], 'execution_id': binding['execution_id']}
         try:
             result = ew.integrate_working(Path(binding['runtime_root']), binding['workspace_id'], binding['execution_id'],
-                                          binding['repository_id'], **args)
+                                          binding['repository_id'], **args,
+                                          finalizing_plan_id=plan_id, accepted_task_ids=accepted_task_ids)
         except ew.ExecutionWorkspaceError as error:
             if completed or error.result.get('status') == 'partial':
                 _raise_finalization_partial(completed, operation, json.dumps({'code': error.code, **error.result}, sort_keys=True))
@@ -1017,6 +1060,8 @@ def _verify_retained_in_place_source(
     roots = {root}
     for snapshot in bindings:
         binding = _load_task_binding_ownership(workspace, plan_id, str(snapshot['task_id']))
+        if binding['ownership']['state'] == 'released':
+            continue
         loaded = _verify_binding_provenance(binding)
         roots.add(Path(binding['execution_path']).resolve())
         if binding['repository_id'] != baseline['repository_id']:
@@ -1171,8 +1216,13 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     association = specification_association(anchors["workspace_root"], str(data.get("specification_id") or ""))
     if association is not None:
         outcomes: list[dict[str, object]] = []
+        grouped_accepted = frozenset(
+            str(ref["task_id"]) for ref in data.get("accepted_results", [])
+            if isinstance(ref, dict) and ref.get("task_id")
+        )
         result = settle_reviewed_stage(args, association, review, before_release=lambda bindings, completed:
-            _integrate_plan_resources(anchors['workspace_root'], str(args.plan_id), data, bindings, completed, outcomes))
+            _integrate_plan_resources(anchors['workspace_root'], str(args.plan_id), data, bindings, completed, outcomes,
+                                      accepted_task_ids=grouped_accepted))
         if outcomes:
             result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], outcomes,
                 f"final-workflow-review:{args.final_review_id}")
@@ -1187,10 +1237,15 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     chain = validate_final_workflow_chain(args, data, finalization=True, anchors=anchors)
     _validate_finalization_baselines(anchors['workspace_root'], str(args.plan_id), data, chain)
 
+    standalone_accepted = frozenset(
+        str(accepted["data"]["task_id"]) for accepted, _b in chain.get("accepted_records", [])
+        if isinstance(accepted, dict) and isinstance(accepted.get("data"), dict) and accepted["data"].get("task_id")
+    )
     outcomes: list[dict[str, object]] = []
     result = _archive_plan_bundle(args, plan_record, archive_specification=True, anchors=anchors,
         before_release=lambda bindings, completed: _integrate_plan_resources(
-            anchors['workspace_root'], str(args.plan_id), data, bindings, completed, outcomes))
+            anchors['workspace_root'], str(args.plan_id), data, bindings, completed, outcomes,
+            accepted_task_ids=standalone_accepted))
     if outcomes:
         result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], outcomes,
             f"final-workflow-review:{args.final_review_id}")
@@ -1221,10 +1276,15 @@ def _archive_plan_bundle(
         try:
             validated_ownership = validate_ownership_shape(ownership) if isinstance(ownership, dict) else None
             if validated_ownership is not None and validated_ownership.get("state") != "released":
-                validate_execution_binding_ownership(
-                    workspace_root / ".work-bundle/runtime/completion-provenance",
-                    validated_ownership,
-                )
+                store_root = workspace_root / ".work-bundle/runtime/completion-provenance"
+                try:
+                    validate_execution_binding_ownership(store_root, validated_ownership)
+                except CompletionProvenanceError:
+                    reconciled_ownership, synced = reconcile_released_binding_ownership(store_root, validated_ownership)
+                    validated_ownership = reconciled_ownership
+                    if synced:
+                        binding["ownership"] = reconciled_ownership
+                        binding["_sync_binding_file"] = True
         except CompletionProvenanceError as error:
             raise SystemExit("Finalization task binding ownership is invalid") from error
         if validated_ownership is None or validated_ownership.get("state") not in {"active", "releasable", "released"}:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import importlib
 from datetime import datetime, timedelta, timezone
 import json
@@ -558,3 +559,29 @@ def test_retired_missing_record_remains_visible_with_observed_counts(case):
     assert data["counts"]["observed_records"] == 1
     assert data["counts"]["observed_missing"] == 1
     assert data["counts"]["observed_retired"] == 1
+
+
+def test_valid_binding_accepts_execution_scoped_and_legacy_binding_ids(case):
+    assert case["binding"]["ownership"]["binding_id"] == f"binding:{PLAN}:{TASK}:old"
+    scoped_data = observe(case)
+    validate(scoped_data)
+    assert len(scoped_data["records"]) == 1
+    assert scoped_data["records"][0]["observed_binding_count"] == 1
+    assert scoped_data["counts"]["invalid_candidates"] == 0
+
+    binding_path = case["root"] / f".work-bundle/runtime/execution/{PLAN}/{TASK}/execution-binding.json"
+    legacy = json.loads(binding_path.read_text())
+    legacy["ownership"]["binding_id"] = f"binding:{PLAN}:{TASK}"
+    binding_path.write_text(json.dumps(legacy))
+    legacy_data = observe(case)
+    validate(legacy_data)
+    assert len(legacy_data["records"]) == 1
+    assert legacy_data["records"][0]["observed_binding_count"] == 1
+    assert legacy_data["counts"]["invalid_candidates"] == 0
+
+    wrong_exec = copy.deepcopy(legacy)
+    wrong_exec["ownership"]["binding_id"] = f"binding:{PLAN}:{TASK}:other-exec"
+    binding_path.write_text(json.dumps(wrong_exec))
+    bad_data = observe(case)
+    validate(bad_data)
+    assert bad_data["counts"]["invalid_candidates"] == 1

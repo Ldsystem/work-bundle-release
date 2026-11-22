@@ -217,7 +217,7 @@ def test_orphan_retirement_consumes_released_current_canonical_owner(case):
     canonical = {path: path.read_bytes() for path in [ec._binding_path(case["root"], PLAN, TASK), store.path]}
     terminal = case["ew"].mark_terminal(case["runtime"], "wb-test", "old", "repo-main",
         lifecycle_status="retired", evidence="selected orphan retirement")
-    assert terminal["execution_workspace_state"]["completion_binding_ownership"] == old["ownership"]
+    assert "completion_binding_ownership" not in terminal["execution_workspace_state"]
     result = case["ew"].cleanup_owned(case["runtime"], "wb-test", "old", "repo-main")
     assert result["removed"] == "runtime-state-only"
     assert all(path.read_bytes() == before for path, before in canonical.items())
@@ -512,18 +512,20 @@ def test_retry_requires_the_exact_fresh_identity_and_current_authority(case, cha
 
 def test_partial_workspace_effect_is_reported_without_fabricating_provenance(case, monkeypatch):
     release(case)
-    case["prepare"]("fresh")
+    fresh_prepared = case["prepare"]("fresh")
     before = ec._binding_path(case["root"], PLAN, TASK).read_bytes()
     store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
     provenance_before = store.path.read_bytes()
+    state_before = Path(fresh_prepared["state_path"]).read_bytes()
     def fail(*_args): raise OSError("injected binding write failure")
     monkeypatch.setattr(ec, "_persist_binding", fail)
-    with pytest.raises(SystemExit) as raised: ec.renew_task_execution_binding(**renewal_args(case))
-    result = json.loads(str(raised.value))
-    assert result["status"] == "partial"
-    assert result["completed_operations"] == ["fresh-workspace-ownership"]
+    with pytest.raises(SystemExit, match="injected binding write failure") as raised:
+        ec.renew_task_execution_binding(**renewal_args(case))
+    assert "status" not in str(raised.value) or "partial" not in str(raised.value)
     assert ec._binding_path(case["root"], PLAN, TASK).read_bytes() == before
     assert store.path.read_bytes() == provenance_before
+    assert Path(fresh_prepared["state_path"]).read_bytes() == state_before
+    assert "completion_binding_ownership" not in json.loads(state_before.decode("utf-8"))["execution_workspace_state"]
 
 
 def test_binding_overlap_refuses_before_ownership_registration(case):
@@ -1188,3 +1190,198 @@ def test_reused_checkout_integration_retains_unproven_and_current_resource_guard
     assert git(case['source'], 'rev-parse', 'HEAD') == kwargs['expected_target_head']
     assert state.read_bytes() == before
     assert all(path.read_bytes() == content for path, content in history.items())
+
+
+def test_execution_scoped_binding_and_prior_worktree_cleanup_after_renewal(case):
+    old = case["binding"]
+    assert old["ownership"]["binding_id"] == f"binding:{PLAN}:{TASK}:old"
+    assert ec.task_binding_started_at(case["root"], PLAN, TASK) == old["ownership"]["history"][0]["timestamp"]
+
+    old_exec = Path(old["execution_path"])
+    (old_exec / "old.txt").write_text("old-attempt\n")
+    git(old_exec, "add", "old.txt")
+    git(old_exec, "commit", "-qm", "old attempt")
+
+    released_old = release(case, cleanup=False)
+    case["prepare"]("fresh")
+    fresh = ec.renew_task_execution_binding(
+        control_root=case["root"],
+        plan_id=PLAN,
+        task_id=TASK,
+        controller_authorized=True,
+        prior_execution_id="old",
+        prior_ownership_transition_id=released_old["ownership"]["history"][-1]["transition_id"],
+        workspace_id="wb-test",
+        execution_id="fresh",
+        repository_id="repo-main",
+        runtime_root=case["runtime"],
+        write_scope=SCOPE,
+    )
+    assert fresh["ownership"]["binding_id"] == f"binding:{PLAN}:{TASK}:fresh"
+    fresh_state = case["ew"].load_state(case["runtime"], "wb-test", "fresh", "repo-main")
+    assert "completion_binding_ownership" not in fresh_state["execution_workspace_state"]
+
+    # After renewal onto fresh worktree, prior released worktree cleans up cleanly!
+    cleaned = case["ew"].cleanup_owned(case["runtime"], "wb-test", "old", "repo-main")
+    assert cleaned["status"] == "cleaned"
+    assert not old_exec.exists()
+    assert ec.load_task_execution_binding(case["root"], PLAN, TASK) == fresh
+
+    # Legacy 3-part binding IDs remain accepted for loading and integration (CON-002).
+    store = cp.ManagedProvenanceStore(case["root"] / ".work-bundle/runtime/completion-provenance")
+    legacy_id = f"binding:{PLAN}:task-sibling"
+    legacy_owner = cp.FailureOwnershipV1.create(store, legacy_id, "isolated_worktree", "task-sibling").to_dict()
+    prep_sib = case["prepare"]("sib-legacy", "task-sibling")
+    legacy_binding = {
+        **fresh,
+        "task_id": "task-sibling",
+        "execution_id": "sib-legacy",
+        "execution_path": prep_sib["execution_workspace_state"]["path"],
+        "state_path": prep_sib["state_path"],
+        "git_identity": prep_sib["git_identity"],
+        "write_scope": ["repo-main/src/sibling.py"],
+        "ownership": legacy_owner,
+    }
+    ec._persist_binding(legacy_binding, case["root"])
+    assert ec.load_task_execution_binding(case["root"], PLAN, "task-sibling")["ownership"]["binding_id"] == legacy_id
+    assert ec.task_binding_started_at(case["root"], PLAN, "task-sibling") == legacy_owner["history"][0]["timestamp"]
+
+
+def test_same_plan_integration_skips_released_and_exempts_accepted_siblings_only(case):
+    root, source, ew = case["root"], case["source"], case["ew"]
+    git(source, "checkout", "-qb", "working")
+    metadata = root / ".work-bundle/project.yaml"
+    metadata.write_text(metadata.read_text().replace("default_branch: main", "default_branch: working"))
+    registry = yaml.safe_load(case["registry"].read_text())
+    registry["device_bindings"]["wb-test"]["repositories"]["repo-main"].update(
+        observed_branch="working", observed_head=git(source, "rev-parse", "HEAD"),
+    )
+    case["registry"].write_text(yaml.safe_dump(registry))
+
+    # Release primary task and remove its execution worktree cleanly (simulating cleaned sibling).
+    release(case, cleanup=True)
+
+    # Create a second isolated sibling committed change.
+    case["prepare"]("sib-iso", "task-sibling")
+    sib_binding = ec.create_or_load_task_execution_binding(
+        control_root=root, plan_id=PLAN, task_id="task-sibling", workspace_id="wb-test",
+        execution_id="sib-iso", repository_id="repo-main", runtime_root=case["runtime"],
+        write_scope=["repo-main/src/sibling.py"],
+    )
+    sib_exec = Path(sib_binding["execution_path"])
+    (sib_exec / "src/sibling.py").write_text("sibling_accepted = True\n")
+    git(sib_exec, "add", "src/sibling.py")
+    git(sib_exec, "commit", "-qm", "sibling accepted")
+    sib_head = git(sib_exec, "rev-parse", "HEAD")
+
+    # Also register an active mutating kind='existing' writer directly on the target checkout!
+    # Unverified CLI / direct integrate_working without finalizing_plan_id still blocks it.
+    ew.register_existing(
+        source, workspace_id="wb-test", execution_id="target-writer", repository_id="repo-main",
+        created_for="task-in-place", owner="user", runtime_root=case["runtime"],
+    )
+    store = cp.ManagedProvenanceStore(root / ".work-bundle/runtime/completion-provenance")
+    writer_id = cp.execution_binding_id(PLAN, "task-in-place", "target-writer")
+    writer_owner = cp.FailureOwnershipV1.create(store, writer_id, "git_backed", "task-in-place").to_dict()
+    loaded_writer = ew.load_state(case["runtime"], "wb-test", "target-writer", "repo-main")
+    ec._persist_binding({
+        "plan_id": PLAN, "task_id": "task-in-place", "control_root": str(root),
+        "workspace_id": "wb-test", "execution_id": "target-writer", "repository_id": "repo-main",
+        "runtime_root": str(case["runtime"]), "execution_path": str(source.resolve()),
+        "state_path": loaded_writer["state_path"], "git_identity": loaded_writer["git_identity"],
+        "write_scope": ["repo-main/src/inplace.py"], "forbidden_scope": [], "mutating": True,
+        "baseline": None, "ownership": writer_owner,
+    }, root)
+
+    direct_args = dict(
+        workspace_root=root, source_repository=source, target_repository=source,
+        expected_source_head=sib_head, expected_target_head=git(source, "rev-parse", "HEAD"),
+    )
+    with pytest.raises(ew.ExecutionWorkspaceError, match="WB_EXECUTION_INTEGRATION_TARGET_OWNED"):
+        ew.integrate_working(case["runtime"], "wb-test", "sib-iso", "repo-main", **direct_args)
+
+    # Verified finalizing_plan_id + accepted_task_ids unblocks the accepted same-plan sibling,
+    # while skipping the already-released TASK binding!
+    review = {
+        "repository_finalization": {"repositories": [{"repository_id": "repo-main", "root": str(sib_exec), "head": sib_head}]},
+    }
+    completed, outcomes = [], []
+    all_bindings = [b for b in ec._iter_task_bindings(root) if b["plan_id"] == PLAN]
+    plans._integrate_plan_resources(
+        root, PLAN, review, all_bindings, completed, outcomes,
+        accepted_task_ids={TASK, "task-sibling", "task-in-place"},
+    )
+    statuses = {row["task_id"]: row for row in outcomes}
+    assert statuses[TASK]["status"] == "retained" and statuses[TASK]["reason"] == "binding-already-released"
+    assert statuses["task-sibling"]["status"] == "integrated"
+    assert statuses["task-in-place"]["status"] == "retained" and statuses["task-in-place"]["reason"] == "persistent-in-place-execution"
+
+    # Unrelated plan writer on target remains strictly blocked even with finalizing_plan_id!
+    other_id = cp.execution_binding_id("plan-other", "task-other", "target-writer")
+    other_owner = cp.FailureOwnershipV1.create(store, other_id, "git_backed", "task-other").to_dict()
+    ec._persist_binding({
+        "plan_id": "plan-other", "task_id": "task-other", "control_root": str(root),
+        "workspace_id": "wb-test", "execution_id": "target-writer", "repository_id": "repo-main",
+        "runtime_root": str(case["runtime"]), "execution_path": str(source.resolve()),
+        "state_path": loaded_writer["state_path"], "git_identity": loaded_writer["git_identity"],
+        "write_scope": ["repo-main/src/other.py"], "forbidden_scope": [], "mutating": True,
+        "baseline": None, "ownership": other_owner,
+    }, root)
+    with pytest.raises(SystemExit, match="WB_EXECUTION_INTEGRATION_TARGET_OWNED"):
+        plans._integrate_plan_resources(
+            root, PLAN, review, [sib_binding], [], [],
+            accepted_task_ids={TASK, "task-sibling", "task-in-place"},
+        )
+
+    # Clean up prior target-writer bindings and verify two accepted serial siblings sharing ONE
+    # kind='existing' checkout integrate cleanly under verified finalizing_plan_id + accepted_task_ids,
+    # while a non-accepted sibling sharing the same checkout remains blocked (AC-003(c), CON-001).
+    ec._binding_path(root, "plan-other", "task-other").unlink()
+    ec._binding_path(root, PLAN, "task-in-place").unlink()
+    ec._binding_path(root, PLAN, TASK).unlink()
+    ec._binding_path(root, PLAN, "task-sibling").unlink()
+    shared_prep = case["prepare"]("shared-checkout", TASK)
+    shared_exec = Path(shared_prep["execution_workspace_state"]["path"])
+    (shared_exec / "serial_a.txt").write_text("serial a\n")
+    git(shared_exec, "add", "serial_a.txt")
+    git(shared_exec, "commit", "-qm", "serial a commit")
+    head_a = git(shared_exec, "rev-parse", "HEAD")
+    ec.create_or_load_task_execution_binding(
+        control_root=root, plan_id=PLAN, task_id=TASK, workspace_id="wb-test",
+        execution_id="shared-checkout", repository_id="repo-main", runtime_root=case["runtime"],
+        write_scope=SCOPE,
+    )
+    ew.register_existing(
+        shared_exec, workspace_id="wb-test", execution_id="shared-checkout-b", repository_id="repo-main",
+        created_for="task-sibling", owner="user", runtime_root=case["runtime"],
+    )
+    loaded_b = ew.load_state(case["runtime"], "wb-test", "shared-checkout-b", "repo-main")
+    b_b_owner = cp.FailureOwnershipV1.create(
+        store, cp.execution_binding_id(PLAN, "task-sibling", "shared-checkout-b"), "git_backed", "task-sibling",
+    ).to_dict()
+    ec._persist_binding({
+        "plan_id": PLAN, "task_id": "task-sibling", "control_root": str(root),
+        "workspace_id": "wb-test", "execution_id": "shared-checkout-b", "repository_id": "repo-main",
+        "runtime_root": str(case["runtime"]), "execution_path": str(shared_exec.resolve()),
+        "state_path": loaded_b["state_path"], "git_identity": loaded_b["git_identity"],
+        "write_scope": ["repo-main/src/sibling.py"], "forbidden_scope": [], "mutating": True,
+        "baseline": None, "ownership": b_b_owner,
+    }, root)
+
+    shared_kwargs = dict(
+        workspace_root=root, source_repository=source, target_repository=source,
+        expected_source_head=head_a, expected_target_head=git(source, "rev-parse", "HEAD"),
+    )
+    # Without task-sibling in accepted_task_ids, same-path active sibling blocks!
+    with pytest.raises(ew.ExecutionWorkspaceError, match="WB_EXECUTION_BINDING_RETAINED"):
+        ew.integrate_working(
+            case["runtime"], "wb-test", "shared-checkout", "repo-main",
+            **shared_kwargs, finalizing_plan_id=PLAN, accepted_task_ids={TASK},
+        )
+    # With both TASK and task-sibling verified accepted in finalizing_plan_id, succeeds!
+    res_shared = ew.integrate_working(
+        case["runtime"], "wb-test", "shared-checkout", "repo-main",
+        **shared_kwargs, finalizing_plan_id=PLAN, accepted_task_ids={TASK, "task-sibling"},
+    )
+    assert res_shared["status"] == "integrated"
+    assert (source / "serial_a.txt").read_text() == "serial a\n"

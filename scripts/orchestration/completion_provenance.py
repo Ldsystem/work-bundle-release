@@ -914,6 +914,83 @@ def execution_binding_ownership(
     ).to_dict()
 
 
+def execution_binding_id(plan_id: str, task_id: str, execution_id: str | None = None) -> str:
+    """Build canonical execution-scoped (or legacy 3-part) binding identifier."""
+    _identifier(plan_id, "plan_id")
+    _identifier(task_id, "task_id")
+    if execution_id is not None and execution_id != "":
+        _identifier(execution_id, "execution_id")
+        return f"binding:{plan_id}:{task_id}:{execution_id}"
+    return f"binding:{plan_id}:{task_id}"
+
+
+def parse_execution_binding_id(binding_id: Any) -> tuple[str, str, str | None] | None:
+    """Parse 4-part execution-scoped or legacy 3-part binding IDs into (plan, task, exec|None)."""
+    if not isinstance(binding_id, str) or not binding_id:
+        return None
+    parts = binding_id.split(":")
+    if len(parts) == 3 and parts[0] == "binding" and parts[1] and parts[2]:
+        return parts[1], parts[2], None
+    if len(parts) == 4 and parts[0] == "binding" and parts[1] and parts[2] and parts[3]:
+        return parts[1], parts[2], parts[3]
+    return None
+
+
+def matches_execution_binding_id(
+    binding_id: Any,
+    *,
+    plan_id: str,
+    task_id: str,
+    execution_id: str | None = None,
+) -> bool:
+    """Match execution-scoped or legacy 3-part binding IDs for one task binding."""
+    parsed = parse_execution_binding_id(binding_id)
+    if parsed is None:
+        return False
+    parsed_plan, parsed_task, parsed_exec = parsed
+    if parsed_plan != plan_id or parsed_task != task_id:
+        return False
+    return parsed_exec is None or execution_id is None or parsed_exec == execution_id
+
+
+def reconcile_released_binding_ownership(
+    store_root: str | Path,
+    ownership: Mapping[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Validate ownership against the managed store, recovering store-released split-brain."""
+    normalized = _validate_ownership_shape(ownership)
+    store = ManagedProvenanceStore(store_root)
+    with store.locked():
+        state = store._read_unlocked()
+        stored = state.get("bindings", {}).get(normalized["binding_id"])
+    if stored == normalized:
+        return normalized, False
+    if isinstance(stored, Mapping):
+        try:
+            stored_normalized = _validate_ownership_shape(stored)
+        except CompletionProvenanceError:
+            stored_normalized = None
+        if (
+            stored_normalized is not None
+            and stored_normalized["binding_id"] == normalized["binding_id"]
+            and stored_normalized["target_kind"] == normalized["target_kind"]
+            and stored_normalized["original_owner"] == normalized["original_owner"]
+            and stored_normalized["state"] == "released"
+            and stored_normalized["releasable"] is True
+            and stored_normalized["current_owner"] == stored_normalized["original_owner"]
+            and stored_normalized["repair_owner"] is None
+            and stored_normalized["rereview_owner"] is None
+            and normalized["state"] in {"active", "releasable"}
+            and normalized["current_owner"] == normalized["original_owner"]
+            and normalized["repair_owner"] is None
+            and normalized["rereview_owner"] is None
+            and len(stored_normalized["history"]) > len(normalized["history"])
+            and stored_normalized["history"][:len(normalized["history"])] == normalized["history"]
+        ):
+            return stored_normalized, True
+    raise CompletionProvenanceError("execution binding ownership does not match managed store")
+
+
 def discard_uninstalled_execution_binding_registration(
     store_root: str | Path,
     *,
@@ -930,10 +1007,10 @@ def discard_uninstalled_execution_binding_registration(
     """
     initial = _validate_ownership_shape(ownership)
     _identifier(owner, "owner")
-    identity = initial["binding_id"].split(":")
-    if len(identity) != 3 or identity[0] != "binding" or identity[2] != owner:
+    parsed = parse_execution_binding_id(initial["binding_id"])
+    if parsed is None or parsed[1] != owner:
         raise CompletionProvenanceError("discard requires an exact task execution binding identity")
-    plan_id, task_id = identity[1:]
+    plan_id, task_id, _execution_id = parsed
     root = Path(store_root).expanduser().resolve()
     actual_path = root.parent / "execution" / plan_id / task_id / "execution-binding.json"
     if Path(binding_path).expanduser().resolve() != actual_path.resolve():
@@ -980,6 +1057,7 @@ def renew_execution_binding_ownership(
     target_kind: str,
     owner: str,
     install: Callable[[dict[str, Any]], None],
+    new_binding_id: str | None = None,
 ) -> dict[str, Any]:
     """Replace one exact released current owner; the caller preflights execution facts.
 
@@ -994,19 +1072,26 @@ def renew_execution_binding_ownership(
         raise CompletionProvenanceError("renewal requires exact released ownership by this task")
     if target_kind not in TARGET_KINDS:
         raise CompletionProvenanceError("target_kind is invalid")
+    target_binding_id = prior["binding_id"] if new_binding_id is None else _identifier(new_binding_id, "new_binding_id")
     store = ManagedProvenanceStore(store_root)
     transition = {"transition_id": _transition_id(), "from": "active", "to": "active",
                   "owner": owner, "reason": "binding renewed after controller-authorized amendment",
                   "timestamp": _now_text()}
-    fresh = FailureOwnershipV1(prior["binding_id"], target_kind, "active", owner, owner,
+    fresh = FailureOwnershipV1(target_binding_id, target_kind, "active", owner, owner,
         transition["reason"], None, None, False, (transition,), store).to_dict()
     with store.locked():
         state = store._read_unlocked()
         if state["bindings"].get(prior["binding_id"]) != prior:
             raise CompletionProvenanceError("binding changed concurrently")
+        if target_binding_id != prior["binding_id"] and (
+            target_binding_id in state["bindings"] or target_binding_id in state["identities"]
+        ):
+            raise CompletionProvenanceError("renewed binding identity already registered")
         install(fresh)
         store._register_unlocked(state, transition["transition_id"], "ownership_transition")
-        state["bindings"][prior["binding_id"]] = fresh
+        if target_binding_id != prior["binding_id"]:
+            store._register_unlocked(state, target_binding_id, "execution_binding")
+        state["bindings"][target_binding_id] = fresh
         store._write_unlocked(state)
     return fresh
 

@@ -918,7 +918,12 @@ def task_binding_started_at(control_root: Path, plan_id: str, task_id: str) -> s
         if binding.get("plan_id") != plan_id or binding.get("task_id") != task_id:
             return None
         ownership = binding.get("ownership")
-        if not isinstance(ownership, dict) or ownership.get("binding_id") != f"binding:{plan_id}:{task_id}":
+        if not isinstance(ownership, dict) or not _completion_provenance_module().matches_execution_binding_id(
+            ownership.get("binding_id"),
+            plan_id=plan_id,
+            task_id=task_id,
+            execution_id=binding.get("execution_id") if isinstance(binding.get("execution_id"), str) else None,
+        ):
             return None
         history = ownership.get("history")
         if not isinstance(history, list) or not history or not isinstance(history[0], dict):
@@ -1184,7 +1189,7 @@ def create_or_load_task_execution_binding(
     provenance = _completion_provenance_module()
     store_root = control_root / ".work-bundle/runtime/completion-provenance"
     binding["ownership"] = provenance.execution_binding_ownership(
-        store_root, binding_id=f"binding:{plan_id}:{task_id}",
+        store_root, binding_id=provenance.execution_binding_id(plan_id, task_id, execution_id),
         target_kind=target_kind, owner=task_id,
     )
     try:
@@ -1228,15 +1233,23 @@ def _load_task_binding_ownership(control_root: Path, plan_id: str, task_id: str)
         raise SystemExit("Task execution binding provenance is invalid")
     if binding.get("plan_id") != plan_id or binding.get("task_id") != task_id:
         raise SystemExit("Task execution binding identity mismatch")
+    provenance = _completion_provenance_module()
     try:
-        ownership = _completion_provenance_module().validate_execution_binding_ownership(
+        ownership, reconciled = provenance.reconcile_released_binding_ownership(
             control_root.expanduser().resolve() / ".work-bundle/runtime/completion-provenance",
             binding["ownership"],
         )
-    except (KeyError, TypeError, _completion_provenance_module().CompletionProvenanceError) as error:
+    except (KeyError, TypeError, provenance.CompletionProvenanceError) as error:
         raise SystemExit("Task execution binding ownership is invalid") from error
-    if ownership.get("binding_id") != f"binding:{plan_id}:{task_id}":
+    if not provenance.matches_execution_binding_id(
+        ownership.get("binding_id"),
+        plan_id=plan_id,
+        task_id=task_id,
+        execution_id=binding.get("execution_id") if isinstance(binding.get("execution_id"), str) else None,
+    ):
         raise SystemExit("Task execution binding ownership identity mismatch")
+    if reconciled:
+        return {**binding, "ownership": ownership}
     return binding
 
 
@@ -1341,20 +1354,19 @@ def renew_task_execution_binding(
         "renewal": renewal, "task_authority_identity": authority_identity, "mutating": True}
     _assert_no_overlapping_mutating_siblings(control_root, fresh)
     effects: list[str] = []
+    provenance = _completion_provenance_module()
     def install(ownership: dict[str, Any]) -> None:
         if _read_binding_file(_binding_path(control_root, plan_id, task_id)) != current:
             raise SystemExit("Task binding renewal current binding changed concurrently")
         fresh["ownership"] = ownership
-        if state["kind"] == "worktree":
-            ew.retain_binding_owner(runtime_root, workspace_id, execution_id, repository_id, ownership=ownership)
-            effects.append("fresh-workspace-ownership")
         _persist_binding(fresh, control_root)
         effects.append("current-task-binding")
     try:
-        _completion_provenance_module().renew_execution_binding_ownership(
+        provenance.renew_execution_binding_ownership(
             control_root / ".work-bundle/runtime/completion-provenance", prior_ownership=prior,
             target_kind="isolated_worktree" if state["kind"] == "worktree" else "git_backed",
-            owner=task_id, install=install)
+            owner=task_id, install=install,
+            new_binding_id=provenance.execution_binding_id(plan_id, task_id, execution_id))
     except (Exception, SystemExit) as error:
         if effects:
             raise SystemExit(json.dumps({"status": "partial", "code": "WB_BINDING_RENEWAL_PARTIAL_EFFECT",

@@ -12,7 +12,12 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts/orchestration"))
+ORCHESTRATION = ROOT / "scripts/orchestration"
+loaded_core = sys.modules.get("core")
+loaded_core_path = Path(getattr(loaded_core, "__file__", "")) if loaded_core is not None else None
+if loaded_core_path is not None and ORCHESTRATION not in loaded_core_path.parents:
+    sys.modules.pop("core", None)
+sys.path.insert(0, str(ORCHESTRATION))
 import artifact_store as store
 import dispatcher
 import scaffolds
@@ -578,3 +583,57 @@ def test_outline_finalizer_reports_archive_with_stale_projection(tmp_path, monke
     assert sibling.read_text(encoding="utf-8") == "---\nid: outline-invalid\n---\n"
     assert not (sibling.parent / "outline-program.outline.md").exists()
     assert (tmp_path / ".work-bundle/orchestration/outline/archived/outline-program.outline.md").exists()
+
+
+def test_preflight_stage_bindings_accepts_execution_scoped_and_recovers_split_brain(tmp_path):
+    from completion_provenance import ManagedProvenanceStore, FailureOwnershipV1, release_completion_binding
+    import execution_context as ec
+
+    store = ManagedProvenanceStore(tmp_path / ".work-bundle/runtime/completion-provenance")
+    scoped_id = "binding:plan-s1:task-a:exec-a"
+    ownership = FailureOwnershipV1.create(store, scoped_id, "isolated_worktree", "task-a").to_dict()
+    binding = {
+        "plan_id": "plan-s1",
+        "task_id": "task-a",
+        "execution_id": "exec-a",
+        "ownership": copy.deepcopy(ownership),
+    }
+    ec._persist_binding(binding, tmp_path)
+
+    checked = outlines.preflight_stage_bindings(
+        tmp_path, "plan-s1", task_ids={"task-a"}, accepted_ids={"task-a"},
+    )
+    assert len(checked) == 1
+    assert checked[0]["ownership"]["binding_id"] == scoped_id
+
+    # Simulate crash after releasing store entry but before execution-binding.json persisted.
+    released = release_completion_binding(store, scoped_id, owner="task-a").to_dict()
+    recovered = outlines.preflight_stage_bindings(
+        tmp_path, "plan-s1", task_ids={"task-a"}, accepted_ids=set(),
+    )
+    assert recovered[0]["ownership"] == released
+    assert recovered[0]["_sync_binding_file"] is True
+
+    # _release_plan_bindings heals the binding file cleanly without failing on released store state.
+    completed = []
+    out_rel = plans._release_plan_bindings(tmp_path, "plan-s1", recovered, completed)
+    assert out_rel["released"] == ["task-a"]
+    persisted = ec._read_binding_file(ec._binding_path(tmp_path, "plan-s1", "task-a"))
+    assert "_sync_binding_file" not in persisted
+    assert persisted["ownership"] == released
+
+    # Live repair ownership mismatch remains strictly blocked.
+    bad_id = "binding:plan-s1:task-b:exec-b"
+    bad_owner = FailureOwnershipV1.create(store, bad_id, "isolated_worktree", "task-b")
+    bad_snapshot = bad_owner.to_dict()
+    bad_owner.record_failure("foreign-repair", "blocked")
+    ec._persist_binding({
+        "plan_id": "plan-s1", "task_id": "task-b", "execution_id": "exec-b",
+        "ownership": bad_snapshot,
+    }, tmp_path)
+    from artifact_store import ArtifactError
+    with pytest.raises(ArtifactError, match="Stage binding ownership is invalid") as raised:
+        outlines.preflight_stage_bindings(
+            tmp_path, "plan-s1", task_ids={"task-a", "task-b"}, accepted_ids={"task-a", "task-b"},
+        )
+    assert raised.value.diagnostics == [{"code": "outline.release-ownership"}]
