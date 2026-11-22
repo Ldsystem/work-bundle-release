@@ -32,6 +32,22 @@ _CATALOG_SCHEMA = (
 )
 _ASSETS_ROOT = Path(__file__).resolve().parents[2] / "references/assets"
 
+_JSON_MAPPING_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
+_CATALOG_META_VALIDATOR_CACHE: dict[Path, tuple[tuple[int, int], jsonschema.Draft202012Validator]] = {}
+_CATALOG_CACHE: dict[Path, tuple[tuple[tuple[Path, int, int], ...], dict[str, Any]]] = {}
+_ARTIFACT_VALIDATOR_CACHE: dict[
+    tuple[Path, bool],
+    tuple[dict[Path, tuple[int, int]], jsonschema.Draft202012Validator],
+] = {}
+
+
+def _stat_pair(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
 DIAGNOSTIC_LIMIT = 20
 ALTERNATIVE_LIMIT = 3
 
@@ -277,12 +293,20 @@ def parse_yaml_value(text: str, *, source: str = "content") -> Any:
 
 
 def _json_mapping(path: Path) -> dict[str, Any]:
+    resolved = path.resolve()
+    sig = _stat_pair(resolved)
+    if sig is not None:
+        cached = _JSON_MAPPING_CACHE.get(resolved)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         _fail(f"Invalid JSON Schema {path}: {exc}")
     if not isinstance(value, dict):
         _fail(f"Expected JSON Schema mapping: {path}")
+    if sig is not None:
+        _JSON_MAPPING_CACHE[resolved] = (sig, value)
     return value
 
 
@@ -318,13 +342,32 @@ def _safe_relative(raw: str, *, label: str, reject_glob: bool = False) -> Path:
 
 def load_catalog(catalog_path: Path) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
+    cached_entry = _CATALOG_CACHE.get(catalog_path)
+    if cached_entry is not None:
+        fingerprints, cached_catalog = cached_entry
+        if all(_stat_pair(dep_path) == (mtime_ns, size) for dep_path, mtime_ns, size in fingerprints):
+            return copy.deepcopy(cached_catalog)
+    deps: dict[Path, tuple[int, int]] = {}
+    cat_sig = _stat_pair(catalog_path)
+    if cat_sig is not None:
+        deps[catalog_path] = cat_sig
     catalog = read_yaml_mapping(catalog_path)
     version = catalog.get("schema_version")
     if type(version) is not int or version not in {1, 2}:
         _fail(f"Unsupported artifact-family catalog schema version: {version}")
-    schema = _json_mapping(_CATALOG_SCHEMA.with_name(f"artifact-family-catalog-v{version}.schema.json"))
+    meta_path = _CATALOG_SCHEMA.with_name(f"artifact-family-catalog-v{version}.schema.json").resolve()
+    meta_sig = _stat_pair(meta_path)
+    if meta_sig is not None:
+        deps[meta_path] = meta_sig
+    cached_meta = _CATALOG_META_VALIDATOR_CACHE.get(meta_path)
+    if cached_meta is not None and meta_sig is not None and cached_meta[0] == meta_sig:
+        meta_validator = cached_meta[1]
+    else:
+        meta_validator = jsonschema.Draft202012Validator(_json_mapping(meta_path))
+        if meta_sig is not None:
+            _CATALOG_META_VALIDATOR_CACHE[meta_path] = (meta_sig, meta_validator)
     try:
-        jsonschema.Draft202012Validator(schema).validate(catalog)
+        meta_validator.validate(catalog)
     except jsonschema.ValidationError as exc:
         _fail(f"Invalid artifact-family catalog {catalog_path}: {exc.message}")
     names: set[str] = set()
@@ -342,6 +385,9 @@ def load_catalog(catalog_path: Path) -> dict[str, Any]:
         namespace = set(policy["locator"]["variables"]) - {"id", "state"}
         for variant in variants:
             schema_path = _schema_path(catalog_path, variant)
+            s_sig = _stat_pair(schema_path)
+            if s_sig is not None:
+                deps[schema_path] = s_sig
             artifact_schema = _json_mapping(schema_path)
             expected = str(variant["schema"]["id"])
             if artifact_schema.get("$id") != expected:
@@ -372,6 +418,9 @@ def load_catalog(catalog_path: Path) -> dict[str, Any]:
                 or policy["identity"]["field"] not in index["projection"]
             ):
                 _fail(f"Incomplete artifact index policy for {name}")
+    if len(deps) == len(set(deps)):
+        fingerprints = tuple((dep_path, sig[0], sig[1]) for dep_path, sig in sorted(deps.items()))
+        _CATALOG_CACHE[catalog_path] = (fingerprints, copy.deepcopy(catalog))
     return catalog
 
 
@@ -465,6 +514,18 @@ def validate_artifact(
 
 def _artifact_validator(catalog_path: Path, policy: Mapping[str, Any]) -> jsonschema.Draft202012Validator:
     schema_path = _schema_path(catalog_path.resolve(), policy)
+    use_format_checker = policy["name"] in {"outline-specification", "agenda", "sprint"}
+    cache_key = (schema_path, use_format_checker)
+    cached_entry = _ARTIFACT_VALIDATOR_CACHE.get(cache_key)
+    if cached_entry is not None:
+        dep_stats, cached_validator = cached_entry
+        if all(_stat_pair(dep_path) == sig for dep_path, sig in dep_stats.items()):
+            return cached_validator
+
+    dep_stats: dict[Path, tuple[int, int]] = {}
+    root_sig = _stat_pair(schema_path)
+    if root_sig is not None:
+        dep_stats[schema_path] = root_sig
     resource = Resource.from_contents(_json_mapping(schema_path))
 
     def retrieve(uri: str) -> Resource:
@@ -476,15 +537,21 @@ def _artifact_validator(catalog_path: Path, policy: Mapping[str, Any]) -> jsonsc
         if (not path.is_relative_to(_ASSETS_ROOT.resolve())
                 or re.fullmatch(r"[a-z0-9-]+\.schema\.json", path.name) is None):
             _fail("Artifact schema reference escapes toolkit assets", code="schema.reference")
+        dep_sig = _stat_pair(path)
+        if dep_sig is not None:
+            dep_stats[path] = dep_sig
         return Resource.from_contents(_json_mapping(path))
 
     uri = schema_path.as_uri()
     registry = Registry(retrieve=retrieve).with_resource(uri, resource)
-    checker = jsonschema.FormatChecker() if policy["name"] in {"outline-specification", "agenda", "sprint"} else None
-    return jsonschema.Draft202012Validator(
+    checker = jsonschema.FormatChecker() if use_format_checker else None
+    validator = jsonschema.Draft202012Validator(
         {"$schema": "https://json-schema.org/draft/2020-12/schema", "$ref": uri},
         format_checker=checker, registry=registry,
     )
+    if root_sig is not None:
+        _ARTIFACT_VALIDATOR_CACHE[cache_key] = (dep_stats, validator)
+    return validator
 
 
 def select_artifact_policy(

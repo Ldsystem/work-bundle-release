@@ -5,6 +5,7 @@ watcher, hook, private lock/DB manipulation, installer or index transfer.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -29,13 +30,27 @@ def _protected(value: str) -> bool:
             or path.suffix.lower() in {".pem", ".key", ".secret", ".p12", ".pfx"})
 
 
+_COMPAT_PROFILE_CACHE: tuple[tuple[int, int], tuple[int, int], dict] | None = None
+
+
 def compatibility_profile() -> dict:
+    global _COMPAT_PROFILE_CACHE
+    profile_path = (ROOT / "references/codegraph-compatibility-v1.yaml").resolve()
+    schema_path = (ROOT / "references/codegraph-compatibility-v1.schema.json").resolve()
+    st_p = profile_path.stat()
+    st_s = schema_path.stat()
+    sig_p = (st_p.st_mtime_ns, st_p.st_size)
+    sig_s = (st_s.st_mtime_ns, st_s.st_size)
+    cached = _COMPAT_PROFILE_CACHE
+    if cached is not None and cached[0] == sig_p and cached[1] == sig_s:
+        return deepcopy(cached[2])
     import jsonschema
     import yaml
-    profile = yaml.safe_load((ROOT / "references/codegraph-compatibility-v1.yaml").read_text())
-    schema = json.loads((ROOT / "references/codegraph-compatibility-v1.schema.json").read_text())
+    profile = yaml.safe_load(profile_path.read_text())
+    schema = json.loads(schema_path.read_text())
     jsonschema.Draft202012Validator(schema).validate(profile)
-    return profile
+    _COMPAT_PROFILE_CACHE = (sig_p, sig_s, profile)
+    return deepcopy(profile)
 
 
 def _git(root: Path, *args: str) -> str:

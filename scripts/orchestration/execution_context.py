@@ -860,6 +860,20 @@ def _compile_evidence_capability(
 
 _EW_MODULE = None
 _CP_MODULE = None
+_CODEGRAPH_POLICY_MODULE = None
+
+
+def _codegraph_policy_module():
+    global _CODEGRAPH_POLICY_MODULE
+    if _CODEGRAPH_POLICY_MODULE is None:
+        graph_path = Path(__file__).resolve().parents[1] / "work-bundle/codegraph.py"
+        graph_spec = importlib.util.spec_from_file_location("_candidate_codegraph", graph_path)
+        if graph_spec is None or graph_spec.loader is None:
+            raise SystemExit("CodeGraph policy helper is unavailable")
+        graph_policy = importlib.util.module_from_spec(graph_spec)
+        graph_spec.loader.exec_module(graph_policy)
+        _CODEGRAPH_POLICY_MODULE = graph_policy
+    return _CODEGRAPH_POLICY_MODULE
 
 
 def _execution_workspace_module():
@@ -2317,9 +2331,7 @@ def build_implementation_review_candidate(
     )
     if resolved.returncode or resolved.stdout.strip() != commit:
         raise SystemExit(f"Implementation candidate {label} is not a canonical Git commit")
-    graph_spec = importlib.util.spec_from_file_location('_candidate_codegraph', Path(__file__).resolve().parents[1] / 'work-bundle/codegraph.py')
-    graph_policy = importlib.util.module_from_spec(graph_spec)
-    graph_spec.loader.exec_module(graph_policy)
+    graph_policy = _codegraph_policy_module()
     normalized: list[str] = []
     for raw in changed_paths:
         path = Path(str(raw))

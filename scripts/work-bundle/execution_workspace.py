@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
@@ -25,6 +26,49 @@ from workspace_resources import _load_yaml
 from invocation_observation import report_workspace
 from platform_runtime import contains_link_like_component
 from branch_policy import BranchPolicyError, require_nonprotected_working_branch, resolve_branch_policy
+
+
+_ORCHESTRATION_MODULE_CACHE: dict[tuple[str, str], object] = {}
+
+
+@contextmanager
+def _orchestration_context():
+    orch_dir = Path(__file__).resolve().parents[1] / "orchestration"
+    prior_path, prior_core = sys.path[:], sys.modules.get("core")
+    loaded_file = getattr(prior_core, "__file__", None) if prior_core is not None else None
+    loaded_path = Path(loaded_file) if isinstance(loaded_file, str) and loaded_file else None
+    swapped_core = prior_core is not None and (loaded_path is None or orch_dir not in loaded_path.parents)
+    try:
+        if not sys.path or sys.path[0] != str(orch_dir):
+            sys.path.insert(0, str(orch_dir))
+        if swapped_core:
+            sys.modules.pop("core", None)
+        yield orch_dir
+    finally:
+        sys.path[:] = prior_path
+        if swapped_core:
+            if prior_core is None:
+                sys.modules.pop("core", None)
+            else:
+                sys.modules["core"] = prior_core
+        elif prior_core is None and "core" in sys.modules:
+            sys.modules.pop("core", None)
+
+
+def _load_orchestration_module(filename: str, *, alias: str):
+    key = (filename, alias)
+    cached = _ORCHESTRATION_MODULE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    module_path = Path(__file__).resolve().parents[1] / "orchestration" / filename
+    spec = importlib.util.spec_from_file_location(alias, module_path)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    _ORCHESTRATION_MODULE_CACHE[key] = module
+    return module
 
 
 OWNERS = frozenset({"work-bundle", "harness", "user"})
@@ -265,19 +309,35 @@ def _worktree_entries(source_repository: Path) -> list[dict[str, str]]:
     return entries
 
 
-def _git_identity(source_repository: Path, target: Path) -> dict[str, str]:
+def _git_identity(
+    source_repository: Path,
+    target: Path,
+    *,
+    entries: list[dict[str, str]] | None = None,
+) -> dict[str, str]:
     target = target.resolve()
+    worktrees = entries if entries is not None else _worktree_entries(source_repository)
     entry = next(
-        (item for item in _worktree_entries(source_repository) if Path(item.get("worktree", "")).resolve() == target),
+        (item for item in worktrees if Path(item.get("worktree", "")).resolve() == target),
         None,
     )
     if entry is None:
         raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
+    parsed = _git(
+        "-C", str(target), "rev-parse", "--path-format=absolute",
+        "--git-common-dir", "--git-dir", "HEAD",
+    ).splitlines()
+    if len(parsed) == 3:
+        common_raw, git_dir_raw, head = parsed
+    else:
+        common_raw = _git("-C", str(target), "rev-parse", "--path-format=absolute", "--git-common-dir")
+        git_dir_raw = _git("-C", str(target), "rev-parse", "--path-format=absolute", "--git-dir")
+        head = _git("-C", str(target), "rev-parse", "HEAD")
     return {
         "source_repository": str(source_repository.resolve()),
-        "git_common_dir": str(Path(_git("-C", str(target), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()),
-        "git_dir": str(Path(_git("-C", str(target), "rev-parse", "--path-format=absolute", "--git-dir")).resolve()),
-        "head": _git("-C", str(target), "rev-parse", "HEAD"),
+        "git_common_dir": str(Path(common_raw).resolve()),
+        "git_dir": str(Path(git_dir_raw).resolve()),
+        "head": head,
         "branch_ref": entry.get("branch", ""),
     }
 
@@ -303,20 +363,17 @@ def prepare_worktree(
     flow_id: str | None = None,
 ) -> dict[str, object]:
     source_repository = source_repository.expanduser().resolve()
-    import importlib.util
-    module_path = Path(__file__).resolve().parents[1] / "orchestration" / "bounded_closure.py"
-    spec = importlib.util.spec_from_file_location("_wb_execution_admission", module_path)
-    if spec is None or spec.loader is None:
-        raise ExecutionWorkspaceError("WB_ORCHESTRATION_ADMISSION_UNAVAILABLE")
-    admission = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(admission)
-    authority = Path(workspace_root).expanduser().resolve() if workspace_root else admission.resolve_working_workspace(source_repository, workspace_id=workspace_id)
-    if authority is not None:
-        try:
-            admission.require_orchestration_admission(authority, operation="ordinary_new", flow_id=flow_id)
-        except admission.BoundedClosureError as error:
-            raise ExecutionWorkspaceError(error.code, {"detail": error.detail or str(error)}) from error
-        report_workspace(authority)
+    with _orchestration_context():
+        admission = _load_orchestration_module("bounded_closure.py", alias="_wb_execution_admission")
+        if admission is None:
+            raise ExecutionWorkspaceError("WB_ORCHESTRATION_ADMISSION_UNAVAILABLE")
+        authority = Path(workspace_root).expanduser().resolve() if workspace_root else admission.resolve_working_workspace(source_repository, workspace_id=workspace_id)
+        if authority is not None:
+            try:
+                admission.require_orchestration_admission(authority, operation="ordinary_new", flow_id=flow_id)
+            except admission.BoundedClosureError as error:
+                raise ExecutionWorkspaceError(error.code, {"detail": error.detail or str(error)}) from error
+            report_workspace(authority)
     repository = None
     if authority is not None and (authority / ".work-bundle/project.yaml").is_file():
         repository, _ = _selected_repository(authority, workspace_id, repository_id)
@@ -411,11 +468,11 @@ def register_existing(
         raise ExecutionWorkspaceError("WB_EXECUTION_WORKSPACE_COLLISION", {"state_path": str(record)})
     identity = _git_identity(path, path)
     branch_ref = identity.get("branch_ref", "")
-    helper = Path(__file__).resolve().parents[1] / 'orchestration/bounded_closure.py'
-    spec = importlib.util.spec_from_file_location('_wb_existing_workspace_policy', helper)
-    admission = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(admission)
-    authority = workspace_root or admission.resolve_working_workspace(path, workspace_id=workspace_id)
+    with _orchestration_context():
+        admission = _load_orchestration_module("bounded_closure.py", alias="_wb_execution_admission")
+        if admission is None:
+            raise ExecutionWorkspaceError("WB_ORCHESTRATION_ADMISSION_UNAVAILABLE")
+        authority = workspace_root or admission.resolve_working_workspace(path, workspace_id=workspace_id)
     repository = _selected_repository(authority, workspace_id, repository_id)[0] if authority else None
     branch = _require_working_branch(branch_ref.removeprefix("refs/heads/"), repository)
     state: dict[str, object] = {
@@ -526,7 +583,13 @@ def _read_record(path: Path) -> tuple[dict[str, object], dict[str, str]]:
     return state, {str(key): str(value) for key, value in identity.items()}
 
 
-def _identity_matches(state: dict[str, object], expected: dict[str, str], *, command_root: Path | None = None) -> bool:
+def _identity_matches(
+    state: dict[str, object],
+    expected: dict[str, str],
+    *,
+    command_root: Path | None = None,
+    entries: list[dict[str, str]] | None = None,
+) -> bool:
     if state.get("kind") not in KINDS:
         return False
     target = Path(str(state["path"]))
@@ -534,7 +597,7 @@ def _identity_matches(state: dict[str, object], expected: dict[str, str], *, com
     if not target.is_dir() or not source_raw:
         return False
     try:
-        actual = _git_identity(command_root or Path(source_raw), target)
+        actual = _git_identity(command_root or Path(source_raw), target, entries=entries)
     except ExecutionWorkspaceError:
         return False
     # HEAD is creation provenance, not stable identity: task commits may advance it.
@@ -565,21 +628,14 @@ def assert_binding_released_for_cleanup(ownership: dict[str, object]) -> dict[st
     return normalized
 
 
-_COMPLETION_PROVENANCE_MODULE = None
-
-
 def _completion_provenance_module():
-    global _COMPLETION_PROVENANCE_MODULE
-    if _COMPLETION_PROVENANCE_MODULE is None:
-        path = Path(__file__).resolve().parents[1] / "orchestration" / "completion_provenance.py"
-        spec = importlib.util.spec_from_file_location("_execution_workspace_completion_provenance", path)
-        if spec is None or spec.loader is None:
+    with _orchestration_context():
+        module = _load_orchestration_module(
+            "completion_provenance.py", alias="_execution_workspace_completion_provenance",
+        )
+        if module is None:
             raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        _COMPLETION_PROVENANCE_MODULE = module
-    return _COMPLETION_PROVENANCE_MODULE
+        return module
 
 
 def _validated_binding_ownership(ownership: dict[str, object]) -> dict[str, object]:
@@ -617,113 +673,106 @@ def _current_binding_owners(
     require_current_layout: bool = True,
 ) -> list[dict[str, object]]:
     """Resolve exact current owners; retained completion snapshots are locators only."""
-    helper = Path(__file__).resolve().parents[1] / "orchestration/execution_context.py"
-    prior_path, prior_core = sys.path[:], sys.modules.get("core")
     cached = state.get("completion_binding_ownership")
     if cached is not None:
         cached = _validated_binding_ownership(cached)
     try:
-        sys.path.insert(0, str(helper.parent))
-        spec = importlib.util.spec_from_file_location("_wb_cleanup_execution_context", helper)
-        if spec is None or spec.loader is None:
-            raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-        owner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(owner)
-        from bounded_closure import resolve_working_workspace
-        recorded_root = (state.get('working_integration') or {}).get('workspace_root')
-        root = workspace_root or (Path(str(recorded_root)).resolve() if recorded_root else None)
-        if root is not None:
-            if require_current_layout:
-                _selected_repository(root, workspace_id, repository_id)
-        else:
-            root = resolve_working_workspace(Path(identity.get("source_repository", "")), workspace_id=workspace_id)
-        if root is None:
-            if cached is not None:
+        with _orchestration_context():
+            owner = _load_orchestration_module("execution_context.py", alias="_wb_cleanup_execution_context")
+            if owner is None:
                 raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-            return []
-        target = Path(str(state["path"])).resolve()
-        record = state_path(runtime_root, workspace_id, execution_id, repository_id)
-        owners = []
-        all_bindings = owner._iter_task_bindings(root)
-        binding_targets = {
-            (b.get("plan_id"), b.get("task_id")): (b.get("workspace_id"), b.get("repository_id"))
-            for b in all_bindings
-        }
-        for candidate in all_bindings:
-            same_path = Path(str(candidate.get("execution_path", ""))).resolve() == target
-            same_ids = (candidate.get("workspace_id"), candidate.get("execution_id"), candidate.get("repository_id")) == (workspace_id, execution_id, repository_id)
-            same_git = candidate.get("git_identity") == identity
-            if not (same_path or same_ids or same_git):
-                continue
-            binding = owner._load_task_binding_ownership(root, str(candidate.get("plan_id", "")), str(candidate.get("task_id", "")))
-            # A released prior registration can name this reused checkout without
-            # owning its current execution. Validate provenance before exclusion;
-            # creation HEAD/source locators may differ, but the Git resource may not.
-            if (same_path and not same_ids
-                    and binding["execution_id"] != execution_id
-                    and (binding["workspace_id"], binding["repository_id"]) == (workspace_id, repository_id)
-                    and Path(str(binding["execution_path"])).resolve() == target
-                    and Path(str(binding["runtime_root"])).resolve() == runtime_root.resolve()
-                    and Path(str(binding["state_path"])).resolve() == state_path(
-                        runtime_root, workspace_id, binding["execution_id"], repository_id)
-                    and isinstance(binding["git_identity"], dict)
-                    and all(binding["git_identity"].get(key) == identity.get(key)
-                            for key in ("git_common_dir", "git_dir", "branch_ref"))
-                    and binding["ownership"]["original_owner"] == binding["task_id"]):
-                if not _is_same_plan_accepted(binding, finalizing_plan_id, accepted_task_ids):
-                    assert_binding_released_for_cleanup(binding["ownership"])
-                continue
-            if (not same_path or not same_ids
-                    or Path(str(binding["runtime_root"])).resolve() != runtime_root.resolve()
-                    or Path(str(binding["state_path"])).resolve() != record
-                    or binding["git_identity"] != identity
-                    or binding["ownership"]["original_owner"] != binding["task_id"]):
-                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-            owners.append(binding["ownership"])
-        cp = _completion_provenance_module()
-        snapshot = cp.read_provenance_snapshot(root / ".work-bundle/runtime/completion-provenance")
-        store_bindings = snapshot.get("bindings", {}) if isinstance(snapshot, dict) else {}
-        seen_bids = {item["binding_id"] for item in owners if isinstance(item, dict) and "binding_id" in item}
-        for bid, raw_owner in store_bindings.items():
-            parsed = cp.parse_execution_binding_id(bid)
-            if parsed is None or parsed[2] != execution_id or bid in seen_bids:
-                continue
-            key = (parsed[0], parsed[1])
-            if key in binding_targets and binding_targets[key] != (workspace_id, repository_id):
-                continue
-            owners.append(cp.validate_ownership_shape(raw_owner))
-            seen_bids.add(bid)
-        if cached is not None and cached.get("binding_id") not in seen_bids:
-            cached_bid = cached.get("binding_id")
-            stored = store_bindings.get(cached_bid)
-            parsed_cached = cp.parse_execution_binding_id(cached_bid)
-            if not isinstance(stored, dict):
-                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-            stored_owner = cp.validate_ownership_shape(stored)
-            if stored_owner["state"] != "released":
-                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-            renewed_elsewhere = (
-                parsed_cached is not None
-                and any(
-                    b.get("plan_id") == parsed_cached[0]
-                    and b.get("task_id") == parsed_cached[1]
-                    and b.get("execution_id") != execution_id
-                    for b in all_bindings
-                )
+            bounded = sys.modules.get("bounded_closure") or _load_orchestration_module(
+                "bounded_closure.py", alias="_wb_execution_admission",
             )
-            if not (parsed_cached is not None and parsed_cached[2] == execution_id) and not renewed_elsewhere:
-                raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-            owners.append(stored_owner)
-            seen_bids.add(str(cached_bid))
-        return owners
+            resolve_working_workspace = bounded.resolve_working_workspace
+            recorded_root = (state.get('working_integration') or {}).get('workspace_root')
+            root = workspace_root or (Path(str(recorded_root)).resolve() if recorded_root else None)
+            if root is not None:
+                if require_current_layout:
+                    _selected_repository(root, workspace_id, repository_id)
+            else:
+                root = resolve_working_workspace(Path(identity.get("source_repository", "")), workspace_id=workspace_id)
+            if root is None:
+                if cached is not None:
+                    raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+                return []
+            target = Path(str(state["path"])).resolve()
+            record = state_path(runtime_root, workspace_id, execution_id, repository_id)
+            owners = []
+            all_bindings = owner._iter_task_bindings(root)
+            binding_targets = {
+                (b.get("plan_id"), b.get("task_id")): (b.get("workspace_id"), b.get("repository_id"))
+                for b in all_bindings
+            }
+            for candidate in all_bindings:
+                same_path = Path(str(candidate.get("execution_path", ""))).resolve() == target
+                same_ids = (candidate.get("workspace_id"), candidate.get("execution_id"), candidate.get("repository_id")) == (workspace_id, execution_id, repository_id)
+                same_git = candidate.get("git_identity") == identity
+                if not (same_path or same_ids or same_git):
+                    continue
+                binding = owner._load_task_binding_ownership(root, str(candidate.get("plan_id", "")), str(candidate.get("task_id", "")))
+                # A released prior registration can name this reused checkout without
+                # owning its current execution. Validate provenance before exclusion;
+                # creation HEAD/source locators may differ, but the Git resource may not.
+                if (same_path and not same_ids
+                        and binding["execution_id"] != execution_id
+                        and (binding["workspace_id"], binding["repository_id"]) == (workspace_id, repository_id)
+                        and Path(str(binding["execution_path"])).resolve() == target
+                        and Path(str(binding["runtime_root"])).resolve() == runtime_root.resolve()
+                        and Path(str(binding["state_path"])).resolve() == state_path(
+                            runtime_root, workspace_id, binding["execution_id"], repository_id)
+                        and isinstance(binding["git_identity"], dict)
+                        and all(binding["git_identity"].get(key) == identity.get(key)
+                                for key in ("git_common_dir", "git_dir", "branch_ref"))
+                        and binding["ownership"]["original_owner"] == binding["task_id"]):
+                    if not _is_same_plan_accepted(binding, finalizing_plan_id, accepted_task_ids):
+                        assert_binding_released_for_cleanup(binding["ownership"])
+                    continue
+                if (not same_path or not same_ids
+                        or Path(str(binding["runtime_root"])).resolve() != runtime_root.resolve()
+                        or Path(str(binding["state_path"])).resolve() != record
+                        or binding["git_identity"] != identity
+                        or binding["ownership"]["original_owner"] != binding["task_id"]):
+                    raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+                owners.append(binding["ownership"])
+            cp = _completion_provenance_module()
+            snapshot = cp.read_provenance_snapshot(root / ".work-bundle/runtime/completion-provenance")
+            store_bindings = snapshot.get("bindings", {}) if isinstance(snapshot, dict) else {}
+            seen_bids = {item["binding_id"] for item in owners if isinstance(item, dict) and "binding_id" in item}
+            for bid, raw_owner in store_bindings.items():
+                parsed = cp.parse_execution_binding_id(bid)
+                if parsed is None or parsed[2] != execution_id or bid in seen_bids:
+                    continue
+                key = (parsed[0], parsed[1])
+                if key in binding_targets and binding_targets[key] != (workspace_id, repository_id):
+                    continue
+                owners.append(cp.validate_ownership_shape(raw_owner))
+                seen_bids.add(bid)
+            if cached is not None and cached.get("binding_id") not in seen_bids:
+                cached_bid = cached.get("binding_id")
+                stored = store_bindings.get(cached_bid)
+                parsed_cached = cp.parse_execution_binding_id(cached_bid)
+                if not isinstance(stored, dict):
+                    raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+                stored_owner = cp.validate_ownership_shape(stored)
+                if stored_owner["state"] != "released":
+                    raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+                renewed_elsewhere = (
+                    parsed_cached is not None
+                    and any(
+                        b.get("plan_id") == parsed_cached[0]
+                        and b.get("task_id") == parsed_cached[1]
+                        and b.get("execution_id") != execution_id
+                        for b in all_bindings
+                    )
+                )
+                if not (parsed_cached is not None and parsed_cached[2] == execution_id) and not renewed_elsewhere:
+                    raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
+                owners.append(stored_owner)
+                seen_bids.add(str(cached_bid))
+            return owners
     except (SystemExit, ValueError, TypeError, KeyError, OSError, ImportError, AttributeError) as error:
         raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID") from error
-    finally:
-        sys.path[:] = prior_path
-        if prior_core is None:
-            sys.modules.pop("core", None)
-        else:
-            sys.modules["core"] = prior_core
 
 
 def _prove_missing_owned_worktree(runtime_root: Path, state: dict[str, object], identity: dict[str, str], *, command_root: Path | None = None) -> None:
@@ -744,8 +793,12 @@ def _prove_missing_owned_worktree(runtime_root: Path, state: dict[str, object], 
         raise ExecutionWorkspaceError("WB_EXECUTION_GIT_IDENTITY_MISMATCH")
     if not state.get("branch") or identity.get("branch_ref") != f"refs/heads/{state['branch']}":
         raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_IDENTITY_MISMATCH")
-    common = Path(_git("-C", str(source), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
-    source_root = Path(_git("-C", str(source), "rev-parse", "--show-toplevel")).resolve()
+    rev = _git("-C", str(source), "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel").splitlines()
+    if len(rev) == 2:
+        common, source_root = Path(rev[0]).resolve(), Path(rev[1]).resolve()
+    else:
+        common = Path(_git("-C", str(source), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+        source_root = Path(_git("-C", str(source), "rev-parse", "--show-toplevel")).resolve()
     git_dir = Path(identity.get("git_dir", ""))
     if (source_root != source or str(common) != identity.get("git_common_dir") or git_dir.is_symlink()
             or git_dir.parent != common / "worktrees" or not git_dir.name):
@@ -888,8 +941,12 @@ def _require_clean(repository: Path) -> None:
         raise ExecutionWorkspaceError('WB_EXECUTION_WORKSPACE_DIRTY',
                                       {'path': str(repository), 'changed_paths': [line[3:] for line in dirty.splitlines()]})
     # An unfinished operation can have an otherwise clean index/worktree.
-    for marker in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'):
-        path = Path(_git('-C', str(repository), 'rev-parse', '--git-path', marker))
+    markers = ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')
+    marker_args = [item for marker in markers for item in ('--git-path', marker)]
+    for raw in _git('-C', str(repository), 'rev-parse', '--path-format=absolute', *marker_args).splitlines():
+        if not raw:
+            continue
+        path = Path(raw)
         if not path.is_absolute():
             path = repository / path
         if path.exists():
@@ -908,34 +965,26 @@ def _require_no_target_writer(
     finalizing_plan_id: str | None = None,
     accepted_task_ids: set[str] | frozenset[str] | None = None,
 ) -> None:
-    helper = Path(__file__).resolve().parents[1] / 'orchestration/execution_context.py'
-    prior_path, prior_core = sys.path[:], sys.modules.get('core')
     try:
-        sys.path.insert(0, str(helper.parent))
-        spec = importlib.util.spec_from_file_location('_wb_integration_execution_context', helper)
-        owner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(owner)
-        for candidate in owner._iter_task_bindings(workspace_root):
-            # Isolated descendants may read this checkout as their base. Only an
-            # actual writer in the selected integration checkout conflicts.
-            if Path(str(candidate.get('execution_path', ''))).resolve() != target:
-                continue
-            current = owner._load_task_binding_ownership(workspace_root, candidate['plan_id'], candidate['task_id'])
-            if (
-                current.get('mutating')
-                and current['ownership']['state'] != 'released'
-                and not _is_same_plan_accepted(current, finalizing_plan_id, accepted_task_ids)
-            ):
-                raise ExecutionWorkspaceError('WB_EXECUTION_INTEGRATION_TARGET_OWNED',
-                                              {'binding_id': current['ownership']['binding_id']})
+        with _orchestration_context():
+            owner = _load_orchestration_module('execution_context.py', alias='_wb_cleanup_execution_context')
+            if owner is None:
+                raise ExecutionWorkspaceError('WB_EXECUTION_BINDING_OWNERSHIP_INVALID')
+            for candidate in owner._iter_task_bindings(workspace_root):
+                # Isolated descendants may read this checkout as their base. Only an
+                # actual writer in the selected integration checkout conflicts.
+                if Path(str(candidate.get('execution_path', ''))).resolve() != target:
+                    continue
+                current = owner._load_task_binding_ownership(workspace_root, candidate['plan_id'], candidate['task_id'])
+                if (
+                    current.get('mutating')
+                    and current['ownership']['state'] != 'released'
+                    and not _is_same_plan_accepted(current, finalizing_plan_id, accepted_task_ids)
+                ):
+                    raise ExecutionWorkspaceError('WB_EXECUTION_INTEGRATION_TARGET_OWNED',
+                                                  {'binding_id': current['ownership']['binding_id']})
     except (OSError, ValueError, KeyError, TypeError, SystemExit) as error:
         raise ExecutionWorkspaceError('WB_EXECUTION_BINDING_OWNERSHIP_INVALID') from error
-    finally:
-        sys.path[:] = prior_path
-        if prior_core is None:
-            sys.modules.pop('core', None)
-        else:
-            sys.modules['core'] = prior_core
 
 
 def _require_source_owners(runtime_root: Path, workspace_id: str, execution_id: str, repository_id: str,
@@ -1204,7 +1253,7 @@ def _cleanup_integrated(runtime_root: Path, workspace_id: str, execution_id: str
     if missing:
         _prove_missing_owned_worktree(runtime_root, state, identity, command_root=source)
     else:
-        if not current or not _identity_matches(state, identity, command_root=source):
+        if not current or not _identity_matches(state, identity, command_root=source, entries=entries):
             raise ExecutionWorkspaceError('WB_EXECUTION_GIT_IDENTITY_MISMATCH')
         _require_clean(execution)
     effects = []

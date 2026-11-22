@@ -311,3 +311,39 @@ def test_workflow_windows_archive_job_is_native_and_python_owned() -> None:
     assert "wsl" not in install["run"].lower()
     assert "git " not in install["run"].lower()
     assert "uv" not in install["run"].lower()
+
+
+def test_release_gate_parallel_workers_preserve_atomic_events_and_sorted_failures() -> None:
+    events: list[str] = []
+
+    def fake_run(command, **kwargs):
+        module = str(command[-1])
+        failed = module in {"tests/test_c.py", "tests/test_a.py"}
+        return subprocess.CompletedProcess(
+            command,
+            1 if failed else 0,
+            stdout=f"detail-{module}" if failed else "",
+            stderr="",
+        )
+
+    result = _gate_api()(
+        REPO_ROOT,
+        python_executable="/python",
+        test_files=[Path("tests/test_c.py"), Path("tests/test_a.py"), Path("tests/test_b.py")],
+        run_command=fake_run,
+        emit=events.append,
+        workers=3,
+    )
+
+    assert result["exit_code"] == 1
+    assert result["modules"] == ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+    assert result["failed_modules"] == ["tests/test_a.py", "tests/test_c.py"]
+    for mod in result["modules"]:
+        start_idx = events.index(f"WB_CI_MODULE START {mod}")
+        status = "FAIL" if mod in result["failed_modules"] else "PASS"
+        end_idx = events.index(f"WB_CI_MODULE {status} {mod}")
+        assert start_idx < end_idx
+    for mod in result["failed_modules"]:
+        begin_idx = events.index(f"WB_CI_FAILURE_BEGIN {mod}")
+        assert events[begin_idx + 1] == f"detail-{mod}"
+        assert events[begin_idx + 2] == f"WB_CI_FAILURE_END {mod}"

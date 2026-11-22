@@ -243,17 +243,40 @@ def load_yaml_mapping(path: str | Path) -> dict[str, Any]:
     return parse_yaml_mapping(text, source=str(source_path))
 
 
+_DEFAULT_TOOLKIT_ROOT = Path(__file__).resolve().parents[2]
+_BUNDLED_REFERENCES_ROOT = (_DEFAULT_TOOLKIT_ROOT / "references").resolve()
+_SCHEMA_CATALOG_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
+_SCHEMA_DICT_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
+_VALIDATOR_CACHE: dict[tuple[Path, int, int], jsonschema.Draft202012Validator] = {}
+
+
+def _file_sig(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
 def load_schema_catalog(*, toolkit_root: str | Path | None = None) -> dict[str, Any]:
     root = _toolkit_root(toolkit_root)
-    catalog = load_yaml_mapping(root / CATALOG_RELATIVE_PATH)
+    catalog_path = (root / CATALOG_RELATIVE_PATH).resolve()
+    sig = _file_sig(catalog_path)
+    if sig is not None:
+        cached = _SCHEMA_CATALOG_CACHE.get(catalog_path)
+        if cached is not None and cached[0] == sig:
+            return deepcopy(cached[1])
+    catalog = load_yaml_mapping(catalog_path)
     if catalog.get("schema_version") != 1 or not isinstance(catalog.get("families"), dict):
         raise InfrastructureError(
             "WB_INFRASTRUCTURE_CATALOG_INVALID", "Infrastructure schema catalog must be version 1"
         )
+    if sig is not None:
+        _SCHEMA_CATALOG_CACHE[catalog_path] = (sig, deepcopy(catalog))
     return catalog
 
 
-def _schema_for(family: str, *, toolkit_root: str | Path | None) -> dict[str, Any]:
+def _schema_descriptor_path(family: str, *, toolkit_root: str | Path | None) -> Path:
     root = _toolkit_root(toolkit_root)
     catalog = load_schema_catalog(toolkit_root=root)
     descriptor = catalog["families"].get(family)
@@ -268,6 +291,15 @@ def _schema_for(family: str, *, toolkit_root: str | Path | None) -> dict[str, An
     schema_path = (contract_root / relative).resolve()
     if schema_path.parent != contract_root:
         raise InfrastructureError("WB_INFRASTRUCTURE_CATALOG_INVALID", f"Schema path escapes catalog: {relative}")
+    return schema_path
+
+
+def _load_schema_mapping(schema_path: Path) -> tuple[tuple[int, int] | None, dict[str, Any]]:
+    sig = _file_sig(schema_path)
+    if sig is not None:
+        cached = _SCHEMA_DICT_CACHE.get(schema_path)
+        if cached is not None and cached[0] == sig:
+            return sig, cached[1]
     try:
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -276,7 +308,15 @@ def _schema_for(family: str, *, toolkit_root: str | Path | None) -> dict[str, An
         ) from exc
     if not isinstance(schema, dict):
         raise InfrastructureError("WB_INFRASTRUCTURE_SCHEMA_INVALID", f"Schema is not an object: {schema_path}")
-    return schema
+    if sig is not None:
+        _SCHEMA_DICT_CACHE[schema_path] = (sig, schema)
+    return sig, schema
+
+
+def _schema_for(family: str, *, toolkit_root: str | Path | None) -> dict[str, Any]:
+    schema_path = _schema_descriptor_path(family, toolkit_root=toolkit_root)
+    _, schema = _load_schema_mapping(schema_path)
+    return deepcopy(schema)
 
 
 def _require_unique_strings(values: Sequence[Mapping[str, Any]], key: str, *, family: str) -> None:
@@ -296,10 +336,18 @@ def _require_unique_strings(values: Sequence[Mapping[str, Any]], key: str, *, fa
 def validate_infrastructure_document(
     data: Mapping[str, Any], *, family: str, toolkit_root: str | Path | None = None
 ) -> dict[str, Any]:
-    schema = _schema_for(family, toolkit_root=toolkit_root)
+    schema_path = _schema_descriptor_path(family, toolkit_root=toolkit_root)
+    sig = _file_sig(schema_path)
+    validator = _VALIDATOR_CACHE.get((schema_path, sig[0], sig[1])) if sig is not None else None
     try:
-        jsonschema.Draft202012Validator.check_schema(schema)
-        jsonschema.Draft202012Validator(schema).validate(data)
+        if validator is None:
+            sig, schema = _load_schema_mapping(schema_path)
+            if not schema_path.is_relative_to(_BUNDLED_REFERENCES_ROOT):
+                jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema)
+            if sig is not None:
+                _VALIDATOR_CACHE[(schema_path, sig[0], sig[1])] = validator
+        validator.validate(data)
     except (jsonschema.SchemaError, jsonschema.ValidationError) as exc:
         path = "/".join(str(part) for part in getattr(exc, "absolute_path", ()))
         if family.startswith("perspective-") or family == "sprint-settings":

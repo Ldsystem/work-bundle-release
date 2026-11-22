@@ -789,41 +789,34 @@ def _conversion_git_facts(root: Path) -> dict[str, object]:
 
 
 def _conversion_execution_facts(workspace_root: Path, workspace_id: str, runtime_roots: list[Path], *, source_roots: list[Path] | None = None) -> dict[str, object]:
-    from execution_workspace import default_runtime_root, _read_record, _current_binding_owners, assert_binding_released_for_cleanup, ExecutionWorkspaceError
+    from execution_workspace import (
+        default_runtime_root, _read_record, _current_binding_owners, assert_binding_released_for_cleanup,
+        ExecutionWorkspaceError, _orchestration_context, _load_orchestration_module,
+    )
     roots = {default_runtime_root(), workspace_root / ".work-bundle/runtime/worktrees", *runtime_roots}
     bindings = []
     selected_roots = {path.resolve() for path in (source_roots or [workspace_root])}
     # Consume the current task-binding owner without borrowing the other CLI's
     # top-level core module in a mixed-process harness.
-    helper = Path(__file__).resolve().parents[1] / "orchestration/execution_context.py"
-    prior_path, prior_core = sys.path[:], sys.modules.get("core")
     try:
-        sys.path.insert(0, str(helper.parent))
-        spec = importlib.util.spec_from_file_location("_wb_conversion_execution_context", helper)
-        if spec is None or spec.loader is None:
-            raise ControlPlaneError("WB_CONTROL_PLANE_EXECUTION_BINDINGS_UNAVAILABLE")
-        owner = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(owner)
-        for candidate in owner._iter_task_bindings(workspace_root):
-            identity = candidate.get("git_identity", {})
-            source = identity.get("source_repository") if isinstance(identity, dict) else None
-            execution_path = candidate.get("execution_path")
-            affects_source = (source and Path(str(source)).resolve() in selected_roots) or (execution_path and Path(str(execution_path)).resolve() in selected_roots)
-            if candidate.get("workspace_id") != workspace_id or not affects_source:
-                continue
-            binding = owner._load_task_binding_ownership(workspace_root, str(candidate.get("plan_id", "")), str(candidate.get("task_id", "")))
-            roots.add(Path(str(binding["runtime_root"])))
-            bindings.append(binding)
-            if binding["ownership"]["state"] != "released":
-                raise ControlPlaneError("WB_CONTROL_PLANE_ACTIVE_EXECUTION_BINDING", {"plan_id": binding["plan_id"], "task_id": binding["task_id"]})
+        with _orchestration_context():
+            owner = _load_orchestration_module("execution_context.py", alias="_wb_conversion_execution_context")
+            if owner is None:
+                raise ControlPlaneError("WB_CONTROL_PLANE_EXECUTION_BINDINGS_UNAVAILABLE")
+            for candidate in owner._iter_task_bindings(workspace_root):
+                identity = candidate.get("git_identity", {})
+                source = identity.get("source_repository") if isinstance(identity, dict) else None
+                execution_path = candidate.get("execution_path")
+                affects_source = (source and Path(str(source)).resolve() in selected_roots) or (execution_path and Path(str(execution_path)).resolve() in selected_roots)
+                if candidate.get("workspace_id") != workspace_id or not affects_source:
+                    continue
+                binding = owner._load_task_binding_ownership(workspace_root, str(candidate.get("plan_id", "")), str(candidate.get("task_id", "")))
+                roots.add(Path(str(binding["runtime_root"])))
+                bindings.append(binding)
+                if binding["ownership"]["state"] != "released":
+                    raise ControlPlaneError("WB_CONTROL_PLANE_ACTIVE_EXECUTION_BINDING", {"plan_id": binding["plan_id"], "task_id": binding["task_id"]})
     except SystemExit as exc:
         raise ControlPlaneError("WB_CONTROL_PLANE_EXECUTION_BINDING_INVALID") from exc
-    finally:
-        sys.path[:] = prior_path
-        if prior_core is None:
-            sys.modules.pop("core", None)
-        else:
-            sys.modules["core"] = prior_core
     inspected = []
     for runtime in sorted(roots):
         if runtime.is_symlink() or (runtime / workspace_id).is_symlink():

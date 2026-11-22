@@ -456,12 +456,24 @@ def _index_projection(workspace_id: str, metadata: list[CredentialMetadata]) -> 
     }
 
 
+_INDEX_VALIDATOR_CACHE: tuple[Path, int, int, Any] | None = None
+
+
 def _validate_index(data: dict[str, object]) -> None:
+    global _INDEX_VALIDATOR_CACHE
     import jsonschema
     try:
-        schema = json.loads(INDEX_SCHEMA.read_text(encoding='utf-8'))
-        jsonschema.Draft202012Validator.check_schema(schema)
-        jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker()).validate(data)
+        schema_path = INDEX_SCHEMA.resolve()
+        st = schema_path.stat()
+        cached = _INDEX_VALIDATOR_CACHE
+        if cached is not None and cached[:3] == (schema_path, st.st_mtime_ns, st.st_size):
+            validator = cached[3]
+        else:
+            schema = json.loads(schema_path.read_text(encoding='utf-8'))
+            jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema, format_checker=jsonschema.FormatChecker())
+            _INDEX_VALIDATOR_CACHE = (schema_path, st.st_mtime_ns, st.st_size, validator)
+        validator.validate(data)
         # JSON Schema date-time format support may be absent in a minimal runtime.
         # The maintained schema still supplies the UTC lexical boundary.
         datetime.fromisoformat(str(data['generated_at']).removesuffix('Z') + '+00:00')

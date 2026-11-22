@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
@@ -126,20 +127,47 @@ def config_root(tmp_path: Path) -> Path:
     return root
 
 
+_REMOTE_TEMPLATE_ROOT: Path | None = None
+_REMOTE_TEMPLATE_CACHE: dict[str, tuple[Path, Path, str]] = {}
+
+
+def _remote_template(name: str) -> tuple[Path, Path, str]:
+    global _REMOTE_TEMPLATE_ROOT
+    cached = _REMOTE_TEMPLATE_CACHE.get(name)
+    if cached is not None:
+        return cached
+    if _REMOTE_TEMPLATE_ROOT is None:
+        _REMOTE_TEMPLATE_ROOT = Path(tempfile.mkdtemp(prefix="wb-test-remote-tpl-"))
+        atexit.register(shutil.rmtree, _REMOTE_TEMPLATE_ROOT, ignore_errors=True)
+    slot = _REMOTE_TEMPLATE_ROOT / f"tpl-{len(_REMOTE_TEMPLATE_CACHE)}"
+    slot.mkdir(parents=True, exist_ok=True)
+    tpl_remote = slot / f"{name}.git"
+    tpl_checkout = slot / name
+    subprocess.run(["git", "init", "--bare", "-q", str(tpl_remote)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tpl_checkout)], check=True)
+    git(tpl_checkout, "config", "user.email", "test@example.com")
+    git(tpl_checkout, "config", "user.name", "Test")
+    (tpl_checkout / "README.md").write_text(f"# {name}\n", encoding="utf-8")
+    git(tpl_checkout, "add", "README.md")
+    git(tpl_checkout, "commit", "-q", "-m", "init")
+    git(tpl_checkout, "remote", "add", "origin", str(tpl_remote))
+    git(tpl_checkout, "push", "-q", "-u", "origin", "main")
+    subprocess.run(["git", "-C", str(tpl_remote), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+    head = git(tpl_checkout, "rev-parse", "HEAD")
+    _REMOTE_TEMPLATE_CACHE[name] = (tpl_remote, tpl_checkout, head)
+    return _REMOTE_TEMPLATE_CACHE[name]
+
+
 def make_remote(tmp_path: Path, name: str) -> tuple[Path, Path, str]:
+    tpl_remote, tpl_checkout, head = _remote_template(name)
     remote = tmp_path / f"{name}.git"
     checkout = tmp_path / name
-    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
-    subprocess.run(["git", "init", "-q", "-b", "main", str(checkout)], check=True)
-    git(checkout, "config", "user.email", "test@example.com")
-    git(checkout, "config", "user.name", "Test")
-    (checkout / "README.md").write_text(f"# {name}\n", encoding="utf-8")
-    git(checkout, "add", "README.md")
-    git(checkout, "commit", "-q", "-m", "init")
-    git(checkout, "remote", "add", "origin", str(remote))
-    git(checkout, "push", "-q", "-u", "origin", "main")
-    subprocess.run(["git", "-C", str(remote), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
-    return remote, checkout, git(checkout, "rev-parse", "HEAD")
+    remote.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(tpl_remote, remote)
+    shutil.copytree(tpl_checkout, checkout)
+    cfg = checkout / ".git/config"
+    cfg.write_text(cfg.read_text(encoding="utf-8").replace(str(tpl_remote), str(remote)), encoding="utf-8")
+    return remote, checkout, head
 
 
 def make_v3_workspace(tmp_path: Path) -> tuple[Path, Path, str]:
