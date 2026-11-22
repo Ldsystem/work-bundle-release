@@ -15,7 +15,7 @@ from artifact_store import (
     ArtifactError, _scan_candidates,
     canonical_artifact_path, family_policy, load_catalog, read_artifact,
     read_yaml_mapping, rebuild_index,
-    serialize_artifact, validate_artifact,
+    serialize_artifact, transition_artifact, validate_artifact,
 )
 from core import now_date, resolve_workspace_root
 from review_identity import (
@@ -314,12 +314,16 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     executor_record = _reference(args, "executor-result", str(executor.get("id")), {"plan": str(args.plan_id), "task": str(args.task_id)})
     if executor_record["digest"] != executor.get("sha256"):
         raise SystemExit("Accepted task result executor digest mismatch")
+    if executor_record["state"] not in {"active", "reviewed"}:
+        raise SystemExit("Accepted task result executor result is not active")
     if review is not None:
         if not isinstance(review, dict):
             raise SystemExit("Accepted task result implementation review reference is invalid")
         reviewed = _reference(args, "implementation-review", str(review.get("id")), _bindings("implementation-review", plan_id=str(args.plan_id), task_id=str(args.task_id)))
         if reviewed["digest"] != review.get("sha256"):
             raise SystemExit("Accepted task result requires the exact implementation review advice")
+        if reviewed["state"] != "active":
+            raise SystemExit("Accepted task result implementation review is not active")
         if reviewed["data"].get("schema_version") == 3:
             current_authority = canonical_task_authority_identity(
                 _workspace(args), str(args.plan_id), str(args.task_id)
@@ -394,6 +398,8 @@ def validate_final_workflow_chain(
         )
         if accepted["digest"] != reference.get("sha256"):
             raise SystemExit("Final workflow review accepted-result digest mismatch")
+        if accepted["state"] == "superseded" or (not finalization and accepted["state"] != "active"):
+            raise SystemExit("Final workflow review accepted result is not current")
         accepted_data = accepted["data"]
         recorded_authority = None
         if accepted_data.get("schema_version") in {2, 3}:
@@ -412,6 +418,8 @@ def validate_final_workflow_chain(
         executor = _reference(args, "executor-result", str(executor_ref.get("id")), bindings, anchors=anchors)
         if executor["digest"] != executor_ref.get("sha256"):
             raise SystemExit("Accepted task result executor reference is stale")
+        if executor["state"] == "superseded" or (not finalization and executor["state"] not in {"active", "reviewed"}):
+            raise SystemExit("Accepted task result executor reference is not current")
         executor_records.append((executor, bindings, str(executor["state"])))
 
         task = tree["tasks"][task_id]
@@ -430,6 +438,8 @@ def validate_final_workflow_chain(
             )
             if reviewed["digest"] != review_identity[1]:
                 raise SystemExit("Accepted task result implementation review is stale")
+            if reviewed["state"] == "superseded" or (not finalization and reviewed["state"] != "active"):
+                raise SystemExit("Accepted task result implementation review is not current")
             if reviewed["data"].get("schema_version") == 3:
                 review_authority = reviewed["data"].get("authority_identity")
                 if recorded_authority is not None and (
@@ -635,8 +645,68 @@ def list_final_workflow_reviews(args: argparse.Namespace) -> list[dict[str, Any]
     return _rows(args, "final-workflow-review")
 
 
+def _transition_review_or_acceptance(
+    args: argparse.Namespace, family: str, bindings: Mapping[str, str],
+) -> dict[str, Any]:
+    target_state = str(args.target_state)
+    if target_state == "archived":
+        raise SystemExit(
+            "Direct archival is not permitted; use finalize-reviewed-plan, set-plan-status, or finalize-outline"
+        )
+    if target_state != "superseded":
+        raise SystemExit(f"Unsupported transition target state for {family}: {target_state}")
+    anchors = _anchors(args)
+    result = transition_artifact(
+        CURRENT_CATALOG,
+        family,
+        anchors,
+        identity=str(args.id),
+        current_state=str(args.current_state),
+        target_state=target_state,
+        bindings=bindings,
+    )
+    rebuild_index(CURRENT_CATALOG, family, anchors)
+    return result
+
+
+def transition_implementation_review(args: argparse.Namespace) -> dict[str, Any]:
+    task_id = getattr(args, "task_id", None)
+    if task_id is None and str(args.target_state) == "superseded":
+        anchors = _anchors(args)
+        policy = family_policy(load_catalog(CURRENT_CATALOG), "implementation-review")
+        if str(args.current_state) in [str(item) for item in policy["lifecycle"]["states"]]:
+            source = canonical_artifact_path(
+                policy,
+                anchors,
+                identity=str(args.id),
+                state=str(args.current_state),
+                bindings={"plan": str(args.plan_id)},
+            )
+            if source.is_file():
+                stored = read_yaml_mapping(source)
+                if isinstance(stored.get("task_id"), str) and stored["task_id"].strip():
+                    task_id = stored["task_id"].strip()
+    return _transition_review_or_acceptance(
+        args,
+        "implementation-review",
+        _bindings("implementation-review", plan_id=str(args.plan_id), task_id=task_id),
+    )
+
+
+def transition_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
+    return _transition_review_or_acceptance(
+        args,
+        "accepted-task-result",
+        _bindings("accepted-task-result", plan_id=str(args.plan_id), task_id=str(args.task_id)),
+    )
+
+
 def cmd_write_implementation_review(args: argparse.Namespace) -> None:
     print(json.dumps(write_implementation_review(args), ensure_ascii=False, sort_keys=True))
+
+
+def cmd_transition_implementation_review(args: argparse.Namespace) -> None:
+    print(json.dumps(transition_implementation_review(args), ensure_ascii=False, sort_keys=True))
 
 
 def cmd_list_implementation_reviews(args: argparse.Namespace) -> None:
@@ -645,6 +715,10 @@ def cmd_list_implementation_reviews(args: argparse.Namespace) -> None:
 
 def cmd_write_accepted_task_result(args: argparse.Namespace) -> None:
     print(json.dumps(write_accepted_task_result(args), ensure_ascii=False, sort_keys=True))
+
+
+def cmd_transition_accepted_task_result(args: argparse.Namespace) -> None:
+    print(json.dumps(transition_accepted_task_result(args), ensure_ascii=False, sort_keys=True))
 
 
 def cmd_list_accepted_task_results(args: argparse.Namespace) -> None:

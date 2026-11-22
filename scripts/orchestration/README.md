@@ -15,6 +15,8 @@ python3 scripts/orch.py write-plan --source-spec-id spec-example --title "<title
 python3 scripts/orch.py write-executor-result --id <result-id> --plan-id <plan-id> --task-id <task-id> --content-file <file>
 python3 scripts/orch.py build-task-brief --workspace-root <workspace> --task <canonical-task-path>
 python3 scripts/orch.py write-implementation-review --id <review-id> --plan-id <plan-id> --task-id <task-id> --source-root <repository> --content-file <file>
+python3 scripts/orch.py transition-implementation-review --id <review-id> --plan-id <plan-id> --current-state active --target-state superseded
+python3 scripts/orch.py transition-accepted-task-result --id <accepted-id> --plan-id <plan-id> --task-id <task-id> --current-state active --target-state superseded
 python3 scripts/orch.py write-final-workflow-review --id <final-id> --plan-id <plan-id> --content-file <file>
 python3 scripts/orch.py build-implementation-review-candidate --source-root <repository> --kind commit --candidate-commit <40-character-commit> --changed-path <path>
 python3 scripts/orch.py build-implementation-review-candidate --source-root <repository> --kind worktree --base-commit <40-character-baseline> --changed-path <path>

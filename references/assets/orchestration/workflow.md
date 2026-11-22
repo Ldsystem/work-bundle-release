@@ -33,7 +33,7 @@ Run `orch.py guide` (categories: `specifications-and-outlines`, `plans-and-tasks
 
 - Freeze exact commit (`--candidate-commit`) or worktree (`--base-commit`) candidates via `build-implementation-review-candidate` (persisted `target.base_commit` stores candidate commit in commit mode and baseline in worktree mode).
 - Distinct reviewers issue advisory `accept` | `repair` | `blocked` findings in `implementation-review-v3` against complete task authority closure (task scope) or complete plan tree (integrated scope). Supporting-state defects are not product findings unless they make the product ambiguous, unsafe, inaccessible, or unreviewable.
-- Controller assesses advice and records acceptance in one `accepted-task-result-v3` (repaired in place; optional writer-owned `started_at`/`accepted_at` never gate acceptance).
+- Controller assesses advice and records acceptance in one `accepted-task-result-v3` (repaired in place; optional writer-owned `started_at`/`accepted_at` never gate acceptance). Stale active reviews or obsolete active accepted results are superseded via `transition-implementation-review` or `transition-accepted-task-result` (`active -> superseded`; direct archival is refused).
 
 ## Final Workflow Review, Archive & Local Finalization
 

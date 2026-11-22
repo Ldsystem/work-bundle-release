@@ -861,6 +861,20 @@ def _compile_evidence_capability(
 _EW_MODULE = None
 _CP_MODULE = None
 _CODEGRAPH_POLICY_MODULE = None
+_REVIEWER_WORKSPACE_MODULE = None
+
+
+def _reviewer_workspace_module():
+    global _REVIEWER_WORKSPACE_MODULE
+    if _REVIEWER_WORKSPACE_MODULE is None:
+        rw_path = Path(__file__).resolve().parents[1] / "work-bundle/reviewer_workspace.py"
+        rw_spec = importlib.util.spec_from_file_location("_candidate_reviewer_workspace", rw_path)
+        if rw_spec is None or rw_spec.loader is None:
+            raise SystemExit("Reviewer workspace helper is unavailable")
+        module = importlib.util.module_from_spec(rw_spec)
+        rw_spec.loader.exec_module(module)
+        _REVIEWER_WORKSPACE_MODULE = module
+    return _REVIEWER_WORKSPACE_MODULE
 
 
 def _codegraph_policy_module():
@@ -2344,20 +2358,27 @@ def build_implementation_review_candidate(
             raise SystemExit(f"Implementation candidate path is duplicated: {value}")
         normalized.append(value)
     manifest: list[dict[str, str]] = []
+    reviewer_ws = _reviewer_workspace_module() if kind == "commit" else None
     for relative in sorted(normalized):
         if kind == "commit":
-            observed = subprocess.run(
-                ["git", "-C", str(root), "show", f"{candidate_commit}:{relative}"],
-                capture_output=True, check=False,
-            )
-            if observed.returncode:
-                raise SystemExit(f"Implementation candidate commit path is unavailable: {relative}")
-            content = observed.stdout
-            entry = {
-                "path": relative,
-                "state": "present",
-                "sha256": hashlib.sha256(content).hexdigest(),
-            }
+            assert reviewer_ws is not None
+            try:
+                entry_state, content = reviewer_ws.resolve_commit_path(
+                    root, candidate_commit, relative
+                )
+            except reviewer_ws.ReviewerWorkspaceError as error:
+                raise SystemExit(
+                    f"Implementation candidate commit path is unavailable: {relative}"
+                ) from error
+            if entry_state == "present":
+                assert content is not None
+                entry = {
+                    "path": relative,
+                    "state": "present",
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                }
+            else:
+                entry = {"path": relative, "state": "deleted"}
         else:
             worktree_path = root / relative
             path = worktree_path.resolve(strict=False)

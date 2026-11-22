@@ -2602,3 +2602,233 @@ def test_deduplicated_projection_failure_retries_without_rewriting_acceptance(wo
     archived = next(workspace.rglob("*.accepted-task-result.yaml"))
     assert "archived" in archived.relative_to(workspace).parts
     assert archived.read_bytes() == before
+
+
+def test_transition_review_and_acceptance_supersede_refuse_archive_and_unblock_dependents(
+    workspace: Path, capsys,
+) -> None:
+    _write_finalization_case(workspace)
+    _write_peer_task(workspace)
+    peer_rec = read_artifact(
+        CATALOG, "task", {"workspace_root": workspace},
+        identity="task-peer", state="active", bindings={"plan": "plan-stage5", "phase": "phase-stage5"},
+    )
+    peer_data = dict(peer_rec["data"])
+    peer_data["depends_on"] = ["task-stage5"]
+    write_artifact(
+        CATALOG, "task", {"workspace_root": workspace},
+        peer_data, state="active", bindings={"plan": "plan-stage5", "phase": "phase-stage5"},
+    )
+    cand = _candidate(workspace)
+    # Create a stale second active review and second active accepted result.
+    rev2 = review_runtime.write_implementation_review(_args(
+        workspace, id="review-second", plan_id="plan-stage5", task_id="task-stage5",
+        source_root=str(workspace),
+        content_file=str(_write_yaml(
+            workspace / ".work-bundle", "rev2.yaml",
+            _review_semantics(cand, authority_identity=_task_authority(workspace)),
+        )),
+    ))
+    exec_rec = read_artifact(
+        CATALOG, "executor-result", {"workspace_root": workspace},
+        identity="result-stage5", state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )
+    acc2 = review_runtime.write_accepted_task_result(_args(
+        workspace, id="accepted-second", plan_id="plan-stage5", task_id="task-stage5",
+        content_file=str(_write_yaml(
+            workspace / ".work-bundle", "acc2.yaml",
+            {
+                "product_identity": {"kind": cand["kind"], "sha256": cand["sha256"]},
+                "executor_result": {"id": "result-stage5", "sha256": exec_rec["digest"]},
+                "implementation_review": {"id": "review-second", "sha256": rev2["digest"]},
+                "knowledge_disposition": {"action": "none", "reason": "Follow-up"},
+                "validation_outcomes": [{"id": "V1", "result": "passed", "summary": "Ok"}],
+                "unresolved_material_defects": [],
+            },
+        )),
+    ))
+    # Multiple active accepted dependency results block both live and finalization scans while both remain active.
+    with pytest.raises(SystemExit, match="at most one active accepted dependency result"):
+        review_identity.canonical_task_authority_identity(workspace, "plan-stage5", "task-peer")
+    with pytest.raises(SystemExit, match="at most one active accepted dependency result"):
+        review_identity.task_authority_identity_is_current(
+            workspace, "plan-stage5", "task-peer",
+            {"id": "task-peer", "sha256": "0" * 64},
+            finalization=True,
+            accepted_results=[{"id": "accepted-second", "task_id": "task-stage5", "sha256": acc2["digest"]}],
+        )
+
+    # Direct archival through transition commands is refused.
+    for cmd_argv in (
+        ["--workspace-root", str(workspace), "transition-implementation-review", "--id", "review-stage5", "--plan-id", "plan-stage5", "--current-state", "active", "--target-state", "archived"],
+        ["--workspace-root", str(workspace), "transition-accepted-task-result", "--id", "accepted-stage5", "--plan-id", "plan-stage5", "--task-id", "task-stage5", "--current-state", "active", "--target-state", "archived"],
+    ):
+        parsed = dispatcher.build_parser().parse_args(cmd_argv)
+        with pytest.raises(SystemExit, match="Direct archival"):
+            parsed.func(parsed)
+
+    # Superseding via CLI (omitting optional --task-id on review transition, supplying required --task-id on acceptance).
+    for cmd_argv in (
+        ["--workspace-root", str(workspace), "transition-accepted-task-result", "--id", "accepted-stage5", "--plan-id", "plan-stage5", "--task-id", "task-stage5", "--current-state", "active", "--target-state", "superseded"],
+        ["--workspace-root", str(workspace), "transition-implementation-review", "--id", "review-stage5", "--plan-id", "plan-stage5", "--current-state", "active", "--target-state", "superseded"],
+    ):
+        parsed = dispatcher.build_parser().parse_args(cmd_argv)
+        parsed.func(parsed)
+        capsys.readouterr()
+
+    # Dependent task authority unblocks cleanly with one active accepted result remaining.
+    peer_auth = review_identity.canonical_task_authority_identity(workspace, "plan-stage5", "task-peer")
+    assert peer_auth["id"] == "task-peer"
+    assert review_identity.task_authority_identity_is_current(
+        workspace, "plan-stage5", "task-peer", peer_auth,
+        finalization=True,
+        accepted_results=[{"id": "accepted-second", "task_id": "task-stage5", "sha256": acc2["digest"]}],
+    )
+
+    # Superseded review/accepted refs cannot be reused by active writers.
+    with pytest.raises(SystemExit, match="not active"):
+        review_runtime.write_accepted_task_result(_args(
+            workspace, id="accepted-reuse-sup", plan_id="plan-stage5", task_id="task-stage5",
+            content_file=str(_write_yaml(
+                workspace / ".work-bundle", "acc-sup.yaml",
+                {
+                    "product_identity": {"kind": cand["kind"], "sha256": cand["sha256"]},
+                    "executor_result": {"id": "result-stage5", "sha256": exec_rec["digest"]},
+                    "implementation_review": {"id": "review-stage5", "sha256": read_artifact(
+                        review_runtime.CURRENT_CATALOG, "implementation-review", {"workspace_root": workspace},
+                        identity="review-stage5", state="superseded", bindings={"plan": "plan-stage5"},
+                    )["digest"]},
+                    "knowledge_disposition": {"action": "none", "reason": "No"},
+                    "validation_outcomes": [{"id": "V1", "result": "passed", "summary": "Ok"}],
+                    "unresolved_material_defects": [],
+                },
+            )),
+        ))
+
+    # Integrated review without task_id transitions cleanly too.
+    _plan_integrated_review_reference(workspace)
+    integ_args = dispatcher.build_parser().parse_args([
+        "--workspace-root", str(workspace), "transition-implementation-review",
+        "--id", "review-integrated", "--plan-id", "plan-stage5",
+        "--current-state", "active", "--target-state", "superseded",
+    ])
+    integ_args.func(integ_args)
+    capsys.readouterr()
+    assert (workspace / ".work-bundle/orchestration/review/implementation/superseded/plan-stage5/review-integrated.implementation-review.yaml").is_file()
+
+
+def test_execution_status_reviews_by_task_prefers_active_over_archived(workspace: Path) -> None:
+    import execution_status
+    _write_yaml(workspace / ".work-bundle", "project.yaml", {
+        "metadata_version": 4,
+        "authority": "canonical",
+        "workspace": {"id": "wb-test-status", "slug": "test", "mode": "multi-repository"},
+        "control_plane": {
+            "schema_version": 1,
+            "repository": {"remote": "https://example.invalid/cp.git"},
+            "sync_policy": {"mode": "manual"},
+        },
+        "source_repositories": [{
+            "id": "main",
+            "role": "source",
+            "default_branch": "main",
+            "locator": {"type": "manual", "value": "."},
+            "remote": {"canonical": "https://example.invalid/main.git"},
+            "workspace_binding": {"type": "member", "name": "main"},
+            "materialization": {"required": True},
+            "operation_policy": "inherit",
+        }],
+    })
+    _write_stage5_plan_tree(workspace)
+    cand = _candidate(workspace)
+    # Create an active accept review and an archived repair review with lexicographically higher id/same date; active accept must win.
+    write_artifact(
+        review_runtime.CURRENT_CATALOG, "implementation-review", {"workspace_root": workspace},
+        {
+            **_review_semantics(cand, authority_identity=_task_authority(workspace), verdict="accept"),
+            "artifact_type": "implementation-review", "schema_version": 3,
+            "id": "review-stage5", "plan_id": "plan-stage5", "task_id": "task-stage5",
+            "target_sha256": cand["sha256"], "date_created": "2026-09-20", "last_updated": "2026-09-20",
+        },
+        state="active", bindings={"plan": "plan-stage5"},
+    )
+    archived_repair = {
+        **_review_semantics(cand, authority_identity=_task_authority(workspace), verdict="repair"),
+        "artifact_type": "implementation-review", "schema_version": 3,
+        "id": "review-zzz-old", "plan_id": "plan-stage5", "task_id": "task-stage5",
+        "target_sha256": cand["sha256"], "date_created": "2026-09-20", "last_updated": "2026-09-20",
+    }
+    write_artifact(
+        review_runtime.CURRENT_CATALOG, "implementation-review", {"workspace_root": workspace},
+        archived_repair, state="archived", bindings={"plan": "plan-stage5"},
+    )
+    status_doc = execution_status.collect_plan_execution_status(workspace, plan_id="plan-stage5")
+    assert status_doc["plans"][0]["stage_counts"]["blocked"] == 0
+
+
+def test_commit_mode_file_deletion_candidate_and_review_validation(
+    workspace: Path, tmp_path: Path,
+) -> None:
+    root_commit = subprocess.run(
+        ["git", "-C", str(workspace), "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    (workspace / "src/obsolete.py").write_text("to be removed\n")
+    subprocess.run(["git", "-C", str(workspace), "add", "src/obsolete.py"], check=True)
+    subprocess.run(["git", "-C", str(workspace), "commit", "-qm", "add obsolete"], check=True)
+    subprocess.run(["git", "-C", str(workspace), "rm", "-q", "src/obsolete.py"], check=True)
+    subprocess.run(["git", "-C", str(workspace), "commit", "-qm", "delete obsolete"], check=True)
+    del_commit = subprocess.run(
+        ["git", "-C", str(workspace), "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+    cand = execution_context.build_implementation_review_candidate(
+        source_root=workspace, kind="commit", candidate_commit=del_commit,
+        changed_paths=["src/obsolete.py", "src/current.py"],
+    )
+    by_path = {item["path"]: item for item in cand["manifest"]}
+    assert by_path["src/obsolete.py"] == {"path": "src/obsolete.py", "state": "deleted"}
+    assert by_path["src/current.py"]["state"] == "present"
+
+    _write_stage5_plan_tree(workspace)
+    reviewed = review_runtime.write_implementation_review(_args(
+        workspace, id="review-commit-del", plan_id="plan-stage5", task_id="task-stage5",
+        source_root=str(workspace),
+        content_file=str(_write_yaml(
+            tmp_path, "commit-del.yaml",
+            _review_semantics(cand, authority_identity=_task_authority(workspace)),
+        )),
+    ))
+    assert reviewed["write_effect"] == "applied"
+
+    # Rejects still-present file claiming state=deleted, missing-in-parent path, and root commit deletion.
+    tampered_present = json.loads(json.dumps(cand))
+    for item in tampered_present["manifest"]:
+        if item["path"] == "src/current.py":
+            item.clear()
+            item.update({"path": "src/current.py", "state": "deleted"})
+    manifest_bytes = "".join(
+        f"present {i['sha256']}  {i['path']}\n" if i["state"] == "present" else f"deleted -  {i['path']}\n"
+        for i in tampered_present["manifest"]
+    ).encode("utf-8")
+    tampered_present["sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
+    with pytest.raises(SystemExit, match="WB_REVIEW_CURRENT_TARGET_INVALID"):
+        review_runtime.write_implementation_review(_args(
+            workspace, id="review-commit-bad1", plan_id="plan-stage5", task_id="task-stage5",
+            source_root=str(workspace),
+            content_file=str(_write_yaml(
+                tmp_path, "commit-bad1.yaml",
+                _review_semantics(tampered_present, authority_identity=_task_authority(workspace)),
+            )),
+        ))
+
+    with pytest.raises(SystemExit, match="unavailable"):
+        execution_context.build_implementation_review_candidate(
+            source_root=workspace, kind="commit", candidate_commit=del_commit,
+            changed_paths=["src/never_existed.py"],
+        )
+    with pytest.raises(SystemExit, match="unavailable"):
+        execution_context.build_implementation_review_candidate(
+            source_root=workspace, kind="commit", candidate_commit=root_commit,
+            changed_paths=["src/obsolete.py"],
+        )
+

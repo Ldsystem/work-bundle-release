@@ -40,6 +40,35 @@ def _commit(root: Path, value: object) -> str:
     return resolved
 
 
+def resolve_commit_path(root: Path, commit: str, relative: str) -> tuple[str, bytes | None]:
+    """Resolve one canonical relative path as present blob or parent-verified commit deletion."""
+
+    entry_type = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-t", f"{commit}:{relative}"],
+        capture_output=True, text=True, check=False,
+    )
+    if entry_type.returncode == 0:
+        if entry_type.stdout.strip() != "blob":
+            raise ReviewerWorkspaceError("WB_REVIEW_CURRENT_TARGET_INVALID")
+        content = _git(root, "show", f"{commit}:{relative}", binary=True)
+        assert isinstance(content, bytes)
+        return ("present", content)
+    parents_run = subprocess.run(
+        ["git", "-C", str(root), "rev-list", "--parents", "-n", "1", commit],
+        capture_output=True, text=True, check=False,
+    )
+    if parents_run.returncode:
+        raise ReviewerWorkspaceError("WB_REVIEW_CURRENT_TARGET_INVALID")
+    for parent in parents_run.stdout.strip().split()[1:]:
+        parent_type = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "-t", f"{parent}:{relative}"],
+            capture_output=True, text=True, check=False,
+        )
+        if parent_type.returncode == 0 and parent_type.stdout.strip() == "blob":
+            return ("deleted", None)
+    raise ReviewerWorkspaceError("WB_REVIEW_CURRENT_TARGET_INVALID")
+
+
 def _manifest_bytes(manifest: list[dict[str, str]]) -> bytes:
     return "".join(
         (
@@ -95,10 +124,9 @@ def validate_current_candidate_and_independence(
             raise ReviewerWorkspaceError('WB_REVIEW_GENERATED_CODEGRAPH_PATH')
         if kind == "commit":
             candidate_commit = commit
-            if state != "present":
+            actual_state, content = resolve_commit_path(root, candidate_commit, name)
+            if state != actual_state:
                 raise ReviewerWorkspaceError("WB_REVIEW_CURRENT_TARGET_INVALID")
-            content = _git(root, "show", f"{candidate_commit}:{name}", binary=True)
-            assert isinstance(content, bytes)
         else:
             base_commit = commit
             worktree_path = root / relative

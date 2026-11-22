@@ -24,6 +24,8 @@ from review_runtime import (
     cmd_list_accepted_task_results,
     cmd_list_final_workflow_reviews,
     cmd_list_implementation_reviews,
+    cmd_transition_accepted_task_result,
+    cmd_transition_implementation_review,
     cmd_write_accepted_task_result,
     cmd_write_final_workflow_review,
     cmd_write_implementation_review,
@@ -388,6 +390,19 @@ def build_parser() -> argparse.ArgumentParser:
         if has_task:
             current.add_argument("--task-id", observation_safe=True)
         current.set_defaults(func=function)
+    for command, function, task_required in (
+        ("transition-implementation-review", cmd_transition_implementation_review, False),
+        ("transition-accepted-task-result", cmd_transition_accepted_task_result, True),
+    ):
+        transition_cmd = sub.add_parser(command, parents=[parent])
+        for flag in ("id", "plan-id", "current-state", "target-state"):
+            transition_cmd.add_argument(
+                f"--{flag}",
+                observation_safe=flag in {"id", "plan-id"},
+                required=True,
+            )
+        transition_cmd.add_argument("--task-id", observation_safe=True, required=task_required)
+        transition_cmd.set_defaults(func=function)
     task_plan_archive = sub.add_parser("archive-task-plan", parents=[parent], help="Archive an exact terminal canonical lightweight plan")
     task_plan_archive.add_argument("--id", required=True, observation_safe=True)
     task_plan_archive.set_defaults(func=cmd_archive_task_plan)

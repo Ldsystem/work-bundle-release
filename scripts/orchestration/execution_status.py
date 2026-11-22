@@ -310,6 +310,7 @@ def collect_plan_execution_status(
         reviews_by_task = _latest_by(
             [r for r in reviews if r["data"].get("plan_id") == pid and r["data"].get("task_id")],
             lambda r: r["data"].get("task_id"),
+            prefer_active=True,
         )
         plan_finals = [f for f in finals if f["data"].get("plan_id") == pid]
         plan_reviews = [r for r in reviews if r["data"].get("plan_id") == pid]

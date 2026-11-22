@@ -906,6 +906,11 @@ COMMANDS: tuple[CommandSpec, ...] = (
         _orch_family("implementation-review", write_effect="read_only"),
     ),
     CommandSpec(
+        "orch", "execution-and-review", "transition-implementation-review",
+        "Supersede a stale implementation review (active -> superseded; direct archival refused)", "lifecycle",
+        _orch_family("implementation-review", write_effect="transitions_implementation_review", index_effect="updates_implementation_review_index"),
+    ),
+    CommandSpec(
         "orch", "execution-and-review", "write-accepted-task-result",
         "Record controller acceptance for a reviewed task (accepted-task-result-v3)", "write",
         _orch_family(
@@ -920,6 +925,11 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "orch", "execution-and-review", "list-accepted-task-results",
         "List indexed accepted task results", "read",
         _orch_family("accepted-task-result", write_effect="read_only"),
+    ),
+    CommandSpec(
+        "orch", "execution-and-review", "transition-accepted-task-result",
+        "Supersede an obsolete accepted task result (active -> superseded; direct archival refused)", "lifecycle",
+        _orch_family("accepted-task-result", write_effect="transitions_accepted_task_result", index_effect="updates_accepted_task_result_index"),
     ),
     CommandSpec(
         "orch", "execution-and-review", "write-final-workflow-review",
