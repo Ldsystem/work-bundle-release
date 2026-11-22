@@ -88,11 +88,13 @@ def _bindings(args: argparse.Namespace) -> dict[str, str]:
 
 
 def _canonical_task_phase(args: argparse.Namespace) -> str:
-    from review_identity import load_canonical_plan_tree
+    from review_identity import load_canonical_plan_tree, require_qualified_plan_and_spec
 
     root = resolve_workspace_root(args)
     plan_id, task_id = str(args.plan_id), str(args.task_id)
-    tree = load_canonical_plan_tree(root, plan_id, state="active")
+    tree = require_qualified_plan_and_spec(
+        root, plan_id, tree=load_canonical_plan_tree(root, plan_id, state="active")
+    )
     task = tree["tasks"].get(task_id)
     if not isinstance(task, dict):
         raise SystemExit("Executor-result task is not canonical in the active plan")

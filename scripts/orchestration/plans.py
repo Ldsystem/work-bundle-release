@@ -34,7 +34,12 @@ from completion_provenance import (
     validate_execution_binding_ownership,
     validate_ownership_shape,
 )
-from review_identity import canonical_plan_tree_identity, source_obligation_records
+from bounded_closure import require_orchestration_admission, resolve_working_workspace
+from review_identity import (
+    canonical_plan_tree_identity,
+    require_qualified_plan_and_spec,
+    source_obligation_records,
+)
 from task_ownership import canonical_relative_path
 
 
@@ -495,6 +500,12 @@ def cmd_index_plans(args: argparse.Namespace) -> None:
     print(f"indexed {sum(result['count'] for result in results)} plan artifacts")
 
 
+def _require_plan_admission(args: argparse.Namespace, flow_id: str) -> None:
+    authority = resolve_working_workspace(resolve_workspace_root(args))
+    if authority is not None:
+        require_orchestration_admission(authority, operation="ordinary_new", flow_id=flow_id)
+
+
 def cmd_write_plan(args: argparse.Namespace) -> None:
     if getattr(args, "filename", None):
         raise SystemExit("Plan filename override is not supported by the canonical family")
@@ -502,10 +513,11 @@ def cmd_write_plan(args: argparse.Namespace) -> None:
         raise SystemExit(f"Invalid plan qualification status: {args.status}")
     if args.status == "verified":
         raise SystemExit("Create the root plan as draft, then qualify its complete canonical tree with set-plan-status")
+    pid = args.id or _next_plan_id(args)
+    _require_plan_admission(args, pid)
     semantic = _semantic_yaml(
         Path(args.content_file), PLAN_STRUCTURAL_INPUT_FIELDS, "Root plan"
     )
-    pid = args.id or _next_plan_id(args)
     source_spec_id = str(getattr(args, "source_spec_id", "") or "")
     if not source_spec_id:
         raise SystemExit("Root plan requires --source-spec-id")
@@ -733,6 +745,7 @@ def _release_plan_bindings(
 def cmd_write_phase(args: argparse.Namespace) -> None:
     if args.status != PLANNED_STATUS:
         raise SystemExit("Phase status must be planned; execution states require Stage 5")
+    _require_plan_admission(args, str(args.plan_id))
     semantic = _semantic_yaml(
         Path(args.content_file), PHASE_STRUCTURAL_INPUT_FIELDS, "Phase"
     )
@@ -765,6 +778,7 @@ def _prepare_task_write(
 ) -> tuple[dict[str, object], dict[str, str], dict[str, object] | None]:
     if args.status != PLANNED_STATUS:
         raise SystemExit("Task status must be planned; execution states require Stage 5")
+    _require_plan_admission(args, str(args.plan_id))
     semantic = _semantic_yaml(
         Path(args.content_file), TASK_STRUCTURAL_INPUT_FIELDS, "Task"
     )
@@ -1480,6 +1494,7 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         raise SystemExit("Final workflow review knowledge return is not closed")
     require_archive_allowed(anchors, "root-plan", plan_record["data"])
     chain = validate_final_workflow_chain(args, data, finalization=True, anchors=anchors)
+    require_qualified_plan_and_spec(anchors["workspace_root"], str(args.plan_id), tree=chain["tree"])
     _validate_finalization_baselines(anchors['workspace_root'], str(args.plan_id), data, chain)
 
     standalone_accepted = frozenset(

@@ -79,10 +79,10 @@ def _creation_date(existing: dict[str, Any], today: str) -> str:
 
 def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_workspace_root(args)
+    identity = args.id or f"task-plan-{now_date().replace('-', '')}-{uuid4().hex[:8]}"
     authority = resolve_working_workspace(root)
     if authority is not None:
-        require_orchestration_admission(authority, operation="ordinary_new", flow_id=args.id)
-    identity = args.id or f"task-plan-{now_date().replace('-', '')}-{uuid4().hex[:8]}"
+        require_orchestration_admission(authority, operation="ordinary_new", flow_id=identity)
     policy = family_policy(load_catalog(CATALOG), FAMILY)
     anchors = {"workspace_root": root}
     semantic, body, version = _semantic_input(Path(args.content_file))

@@ -126,3 +126,27 @@ def test_doctor_reports_missing_registered_command(
         cmd_doctor(argparse.Namespace())
     assert error.value.code == 1
     assert "missing current orchestration commands: write-executor-result" in capsys.readouterr().out
+
+
+def test_doctor_validates_complete_command_surface_and_plan_semantic_families(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    import script_guide
+
+    assert doctor.CURRENT_COMMANDS == set(script_guide.canonical_command_names("orch"))
+    assert {"transition-implementation-review", "transition-accepted-task-result"} <= doctor.CURRENT_COMMANDS
+
+    orig_fp = doctor.family_policy
+
+    def mutated_policy(cat, fam):
+        policy = orig_fp(cat, fam)
+        if fam == "semantic-model":
+            return {**policy, "lifecycle": {**policy["lifecycle"], "authority": "location"}}
+        return policy
+
+    monkeypatch.setattr(doctor, "family_policy", mutated_policy)
+
+    with pytest.raises(SystemExit) as error:
+        cmd_doctor(argparse.Namespace())
+    assert error.value.code == 1
+    assert "semantic-model family policy is not yaml/current owned" in capsys.readouterr().out

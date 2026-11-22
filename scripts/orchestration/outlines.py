@@ -662,7 +662,7 @@ def _preflight_stage_candidate(source: Path, baseline: Mapping[str, Any],
 def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, Any], review: Mapping[str, Any], *, before_release=None) -> dict[str, Any]:
     from plans import _release_plan_bindings, _raise_finalization_partial
     from review_runtime import validate_final_workflow_chain
-    from review_identity import load_canonical_plan_tree
+    from review_identity import load_canonical_plan_tree, require_qualified_plan_and_spec
     root = resolve_workspace_root(args)
     data = _stage_settlement_data(association, review)
     closure = association["stage"]["closure"]
@@ -670,10 +670,18 @@ def settle_reviewed_stage(args: argparse.Namespace, association: Mapping[str, An
     if closure is not None and closure != exact:
         _fail("Stage settlement reference is stale; refresh through its final writer", code="outline.settlement-stale")
     if closure is None:
+        if (
+            association["outline"].get("status") != "verified"
+            or association["stage"].get("disposition") != "selected"
+        ):
+            _fail(
+                "Stage settlement requires a verified outline and selected stage",
+                code="outline.settlement-qualification",
+            )
         chain = validate_final_workflow_chain(
             args, review["data"], finalization=True, anchors={"workspace_root": root},
         )
-        tree = chain["tree"]
+        tree = require_qualified_plan_and_spec(root, str(args.plan_id), tree=chain["tree"])
         repositories = review["data"]["repository_finalization"]["repositories"]
         accepted = review["data"]["stage_outcome"] == "accepted"
         from plans import _repository_post_merge_baseline_matches

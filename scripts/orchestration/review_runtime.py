@@ -22,8 +22,9 @@ from review_identity import (
     canonical_plan_tree_identity,
     canonical_task_authority_identity,
     canonical_task_data,
-    task_authority_identity_is_current,
     load_canonical_plan_tree,
+    require_qualified_plan_and_spec,
+    task_authority_identity_is_current,
 )
 
 
@@ -205,23 +206,24 @@ def _validate_plan_authority(
 def _validate_review_authority(
     args: argparse.Namespace, data: Mapping[str, Any]
 ) -> dict[str, Any]:
+    root = _workspace(args)
     plan_id = str(args.plan_id)
     task_id = getattr(args, "task_id", None)
     scope = data.get("scope")
     if scope == "task":
         if not task_id:
             raise SystemExit("Task implementation review requires task binding")
-        current = canonical_task_authority_identity(
-            _workspace(args), plan_id, str(task_id)
-        )
+        current = canonical_task_authority_identity(root, plan_id, str(task_id))
     elif scope == "integrated":
         if task_id:
             raise SystemExit("Integrated implementation review cannot use task binding")
-        current = canonical_plan_tree_identity(_workspace(args), plan_id)
+        current = canonical_plan_tree_identity(root, plan_id)
     else:
         raise SystemExit("Implementation review scope is invalid")
     supplied = data.get("authority_identity")
-    tree = load_canonical_plan_tree(_workspace(args), plan_id)
+    tree = require_qualified_plan_and_spec(
+        root, plan_id, tree=load_canonical_plan_tree(root, plan_id)
+    )
     if (
         not isinstance(supplied, dict)
         or supplied != current
@@ -304,7 +306,9 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     product, executor, review, knowledge = (data.get(key) for key in ("product_identity", "executor_result", "implementation_review", "knowledge_disposition"))
     if not all(isinstance(value, dict) for value in (product, executor, knowledge)):
         raise SystemExit("Accepted task result requires canonical product, executor, and knowledge facts")
-    task = canonical_task_data(_workspace(args), str(args.plan_id), str(args.task_id))
+    root = _workspace(args)
+    require_qualified_plan_and_spec(root, str(args.plan_id))
+    task = canonical_task_data(root, str(args.plan_id), str(args.task_id))
     acceptance_review = task.get("acceptance_review")
     required = acceptance_review.get("required") if isinstance(acceptance_review, dict) else None
     if type(required) is not bool:
@@ -326,7 +330,7 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
             raise SystemExit("Accepted task result implementation review is not active")
         if reviewed["data"].get("schema_version") == 3:
             current_authority = canonical_task_authority_identity(
-                _workspace(args), str(args.plan_id), str(args.task_id)
+                root, str(args.plan_id), str(args.task_id)
             )
             if reviewed["data"].get("authority_identity") != current_authority:
                 raise SystemExit("Accepted task result implementation review authority is stale")
@@ -335,7 +339,7 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     data["product_sha256"] = product.get("sha256")
     data["knowledge_action"] = knowledge.get("action")
     data["authority_identity"] = canonical_task_authority_identity(
-        _workspace(args), str(args.plan_id), str(args.task_id)
+        root, str(args.plan_id), str(args.task_id)
     )
     return _write(args, "accepted-task-result", data, _bindings("accepted-task-result", plan_id=str(args.plan_id), task_id=str(args.task_id)))
 
@@ -636,7 +640,10 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
             if reference["id"] not in declared_ids
         ),
     ]
-    validate_final_workflow_chain(args, data, anchors=anchors)
+    chain = validate_final_workflow_chain(args, data, anchors=anchors)
+    require_qualified_plan_and_spec(
+        anchors["workspace_root"], str(args.plan_id), tree=chain["tree"]
+    )
     data["target_sha256"] = candidate["sha256"]
     return _write(args, "final-workflow-review", data, _bindings("final-workflow-review", plan_id=str(args.plan_id)), anchors=anchors)
 

@@ -99,22 +99,38 @@ def resolve_working_workspace(start: Path, *, workspace_id: str | None = None) -
         root_value = raw.get("workspace_root")
         if not isinstance(root_value, str):
             continue
-        root = Path(root_value).expanduser().resolve()
+        raw_root = Path(root_value).expanduser()
+        if is_link_like(raw_root):
+            continue
+        root = raw_root.resolve()
+        metadata = root / ".work-bundle/project.yaml"
+        if (
+            not metadata.is_file()
+            or is_link_like(root)
+            or contains_link_like_component(metadata, anchor=root)
+        ):
+            continue
+        if workspace_id is not None and identity == workspace_id:
+            return root
         repositories = raw.get("repositories", [])
-        locators = [root]
+        raw_locators = [root_value]
         repository_values = repositories.values() if isinstance(repositories, Mapping) else repositories
         if isinstance(repository_values, (list, tuple)) or hasattr(repository_values, "__iter__"):
-            locators.extend(
-                Path(str(item["project_root"])).expanduser().resolve()
+            raw_locators.extend(
+                str(item["project_root"])
                 for item in repository_values
                 if isinstance(item, Mapping) and isinstance(item.get("project_root"), str)
             )
-        bound_identity = workspace_id or next((part for part in current.parts if part == identity), None)
-        if bound_identity == identity and (
-            workspace_id is not None
-            or any(path == current or path in current.parents for path in locators)
-        ):
-            return root if (root / ".work-bundle/project.yaml").is_file() else None
+        for raw_locator in raw_locators:
+            unresolved = Path(raw_locator).expanduser()
+            if is_link_like(unresolved):
+                continue
+            locator = unresolved.resolve()
+            if (
+                (locator == current or locator in current.parents)
+                and not contains_link_like_component(current, anchor=locator)
+            ):
+                return root
     return None
 
 
@@ -200,10 +216,16 @@ def require_orchestration_admission(
     blockers = _active_blockers(workspace, control)
     if blockers:
         exemptions = _control_list(control, "implementation_exemptions")
+        normalized_flow = flow_id.strip() if isinstance(flow_id, str) and flow_id.strip() else None
         exempt_ids = {
             item.get("blocker_id")
             for item in exemptions
-            if item.get("status") == "active" and item.get("flow_id") == flow_id
+            if (
+                normalized_flow is not None
+                and item.get("status") == "active"
+                and isinstance(item.get("flow_id"), str)
+                and item["flow_id"].strip() == normalized_flow
+            )
         }
         denied = next((item for item in blockers if item.get("id") not in exempt_ids), None)
         if denied is not None:
@@ -279,12 +301,11 @@ def restore_implementation_exception(
                 and item.get("blocker_id") == blocker_id
             )
         ]
-        blockers = [
-            dict(item)
-            for item in _control_list(control, "blockers")
-            if item.get("id") != blocker_id
-        ]
-        blockers.append(original_blocker)
+        current_blockers = [dict(item) for item in _control_list(control, "blockers")]
+        if any(item.get("id") == blocker_id for item in current_blockers):
+            blockers = current_blockers
+        else:
+            blockers = [*current_blockers, original_blocker]
         control["implementation_exemptions"] = retained
         control["blockers"] = blockers
         _atomic_write(

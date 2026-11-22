@@ -116,14 +116,14 @@ def _next_identity(args: argparse.Namespace) -> str:
 
 
 def cmd_write_spec(args: argparse.Namespace) -> None:
-    authority = resolve_working_workspace(resolve_workspace_root(args))
-    if authority is not None:
-        require_orchestration_admission(authority, operation="ordinary_new", flow_id=args.id)
     if getattr(args, "filename", None):
         raise SystemExit("Specification filename override is not supported by the canonical family")
     if args.status not in QUALIFICATION_STATUSES:
         raise SystemExit(f"Invalid spec qualification status: {args.status}")
     identity = args.id or _next_identity(args)
+    authority = resolve_working_workspace(resolve_workspace_root(args))
+    if authority is not None:
+        require_orchestration_admission(authority, operation="ordinary_new", flow_id=identity)
     semantic, body, version = _semantic_input(Path(args.content_file))
     paths = [item for item in artifact_locations(_policy(), _anchors(args), identity=identity,
                                                         states=["active"]) if item["path"].exists()]

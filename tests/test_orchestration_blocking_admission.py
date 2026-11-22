@@ -228,3 +228,254 @@ def test_restore_exception_merges_backup_blocker_without_erasing_newer_control(
     assert restored["newer_field"] == {"preserve": True}
     assert {item["id"] for item in restored["blockers"]} == {"OTHER", "BLOCK-1"}
     assert restored.get("implementation_exemptions", []) == []
+
+
+def test_empty_and_none_flow_id_never_match_exemptions(tmp_path: Path) -> None:
+    control = _control()
+    control["implementation_exemptions"] = [
+        {"flow_id": None, "blocker_id": "BLOCK-1", "status": "active"},
+        {"flow_id": "", "blocker_id": "BLOCK-1", "status": "active"},
+        {"flow_id": "   ", "blocker_id": "BLOCK-1", "status": "active"},
+    ]
+    root = tmp_path / "ws"
+    (root / ".work-bundle").mkdir(parents=True)
+    (root / ".work-bundle/project.yaml").write_text(
+        yaml.safe_dump({
+            "metadata_version": 4,
+            "authority": "canonical",
+            "workspace": {"id": "wb-ws-1", "slug": "ws", "mode": "multi-repository"},
+            "control_plane": {
+                "schema_version": 1,
+                "repository": {"remote": "https://example.invalid/cp.git"},
+                "sync_policy": {"mode": "manual"},
+            },
+            "source_repositories": [{
+                "id": "main",
+                "role": "source",
+                "default_branch": "main",
+                "locator": {"type": "manual", "value": "."},
+                "remote": {"canonical": "https://example.invalid/main.git"},
+                "workspace_binding": {"type": "member", "name": "main"},
+                "materialization": {"required": True},
+                "operation_policy": "inherit",
+            }],
+            "orchestration_control": control,
+        }, sort_keys=False),
+        encoding="utf-8",
+    )
+    _write_blocker_evidence(root)
+
+    for flow in (None, "", "   "):
+        with pytest.raises(
+            bounded.BoundedClosureError,
+            match="WB_ORCHESTRATION_ADMISSION_BLOCKED",
+        ):
+            bounded.require_orchestration_admission(
+                root, operation="ordinary_new", flow_id=flow
+            )
+
+
+def test_resolve_working_workspace_external_member_without_id_segment_and_symlink_safety(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = tmp_path / "cfg"
+    (cfg / "registry").mkdir(parents=True)
+    ws = _workspace(tmp_path / "control-plane-ws", control=None)
+    ext_repo = tmp_path / "attached-member-repo"
+    (ext_repo / "sub").mkdir(parents=True)
+    target_file = ext_repo / "sub/file.py"
+    target_file.write_text("# member source\n", encoding="utf-8")
+
+    (cfg / "bootstrap.yaml").write_text(
+        yaml.safe_dump({"project_registry": str(cfg / "registry/projects.yaml")}),
+        encoding="utf-8",
+    )
+    (cfg / "registry/projects.yaml").write_text(
+        yaml.safe_dump({
+            "device_bindings": {
+                "wb-999-missing-segment": {
+                    "workspace_root": str(ws),
+                    "repositories": [{"id": "ext", "project_root": str(ext_repo)}],
+                }
+            }
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(cfg))
+
+    assert bounded.resolve_working_workspace(target_file) == ws.resolve()
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    sub_link = ext_repo / "link-sub"
+    try:
+        sub_link.symlink_to(outside, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"symlink creation unavailable: {error}")
+
+    assert bounded.resolve_working_workspace(sub_link) is None
+
+    # Link-like configured project_root or workspace_root must also be rejected.
+    link_repo = tmp_path / "link-repo"
+    link_repo.symlink_to(ext_repo, target_is_directory=True)
+    (cfg / "registry/projects.yaml").write_text(
+        yaml.safe_dump({
+            "device_bindings": {
+                "wb-999-missing-segment": {
+                    "workspace_root": str(ws),
+                    "repositories": [{"id": "ext", "project_root": str(link_repo)}],
+                }
+            }
+        }),
+        encoding="utf-8",
+    )
+    assert bounded.resolve_working_workspace(link_repo / "sub") is None
+
+
+def test_restore_exception_preserves_existing_blocker_id(tmp_path: Path) -> None:
+    original = _control()
+    original.pop("implementation_exemptions")
+    backup = tmp_path / "before.yaml"
+    backup.write_text(
+        yaml.safe_dump(
+            {"metadata_version": 4, "orchestration_control": original},
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    current = _control()
+    current["blockers"] = [{
+        "id": "BLOCK-1",
+        "status": "active",
+        "origin_plan": "updated-flow",
+        "specification": ".work-bundle/orchestration/spec/active/newer.md",
+    }]
+    root = _workspace(tmp_path / "workspace", control=current)
+
+    bounded.restore_implementation_exception(
+        root,
+        backup_path=backup,
+        backup_sha256=digest,
+        flow_id="allowed-flow",
+        blocker_id="BLOCK-1",
+    )
+
+    restored = yaml.safe_load(
+        (root / ".work-bundle/project.yaml").read_text(encoding="utf-8")
+    )["orchestration_control"]
+    assert len(restored["blockers"]) == 1
+    assert restored["blockers"][0]["origin_plan"] == "updated-flow"
+    assert restored["blockers"][0]["specification"] == ".work-bundle/orchestration/spec/active/newer.md"
+    assert restored.get("implementation_exemptions", []) == []
+
+
+def test_specs_task_plans_and_plans_admission_gates_and_auto_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    import dispatcher
+    import plans
+    import specs
+    import task_plans
+    from core import now_date
+
+    today = now_date().replace("-", "")
+    auto_spec = f"spec-{today}-001"
+    control = _control()
+    control["implementation_exemptions"] = [
+        {"flow_id": None, "blocker_id": "BLOCK-1", "status": "active"},
+        {"flow_id": auto_spec, "blocker_id": "BLOCK-1", "status": "active"},
+        {"flow_id": "plan-exempt", "blocker_id": "BLOCK-1", "status": "active"},
+    ]
+    root = _workspace(tmp_path / "ws", control=control)
+    _write_blocker_evidence(root)
+    for rel_dir in (
+        ".work-bundle/orchestration/spec/active",
+        ".work-bundle/orchestration/spec/archived",
+        ".work-bundle/orchestration/plan/active",
+        ".work-bundle/orchestration/plan/archived",
+    ):
+        (root / rel_dir).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("core.resolve_workspace_root", lambda _args, r=root: r)
+    for module in (specs, task_plans, plans):
+        monkeypatch.setattr(module, "resolve_workspace_root", lambda _args, r=root: r)
+        if hasattr(module, "orchestration_root"):
+            monkeypatch.setattr(module, "orchestration_root", lambda _args, r=root: r / ".work-bundle/orchestration")
+        if hasattr(module, "init_dirs"):
+            monkeypatch.setattr(module, "init_dirs", lambda _args: None)
+        if hasattr(module, "rel"):
+            monkeypatch.setattr(module, "rel", lambda path, _args, r=root: Path(path).resolve().relative_to(r.resolve()).as_posix())
+
+    spec_md = tmp_path / "spec.md"
+    spec_md.write_text(
+        "---\nproject: demo\nsource_knowledge: []\nrelated_handoffs: []\ntags: [orchestration]\n"
+        "execution_workspace: {isolation: existing, profile: default, cleanup: manual}\n---\n"
+        "# Specification\n\n- **REQ-001A:** Admission rule.\n- **AC-001:** Plan check.\n",
+        encoding="utf-8",
+    )
+    tp_yaml = tmp_path / "tp.yaml"
+    tp_yaml.write_text(yaml.safe_dump({"summary": "lightweight", "steps": ["check"]}), encoding="utf-8")
+    plan_yaml = tmp_path / "plan.yaml"
+    plan_yaml.write_text(
+        yaml.safe_dump({
+            "source_coverage": [{
+                "source_id": "REQ-001A", "obligation_kind": "requirement",
+                "phase_ids": ["phase-exempt"], "task_ids": ["task-exempt"], "validation_ids": ["VAL-001"],
+            }],
+            "authority": {"decision_authority": ["none-relevant"]},
+            "strategy": {"summary": "Admission test slice."},
+            "phase_index": [{"id": "phase-exempt", "order": 1}],
+            "dependency_graph": {"edges": []},
+            "risks": [],
+            "validation_strategy": [{"id": "VAL-001", "kind": "process"}],
+            "completion_criteria": ["Admitted cleanly."],
+            "knowledge_base_update": {"action": "update"},
+            "semantic_loop": {"result": "converged"},
+            "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+        }),
+        encoding="utf-8",
+    )
+    phase_yaml = tmp_path / "phase.yaml"
+    phase_yaml.write_text(
+        yaml.safe_dump({
+            "order": 1, "source_ids": ["REQ-001A", "AC-001"], "depends_on": [],
+            "task_index": [{"id": "task-exempt", "order": 1}], "barriers": [],
+            "validation": [{"id": "VAL-001", "kind": "process"}],
+            "completion_criteria": ["Admitted cleanly."],
+            "allocated_rules": [], "allocated_skills": ["dev-test-driven-development"],
+        }),
+        encoding="utf-8",
+    )
+
+    parser = dispatcher.build_parser()
+    # Auto-ID derived before admission allows exempted spec-...-001 and blocks subsequent auto-ID spec-...-002.
+    args = parser.parse_args([
+        "--workspace-root", str(root), "write-spec",
+        "--title", "Auto Exempt", "--purpose", "P", "--component", "orch",
+        "--status", "verified", "--content-file", str(spec_md),
+    ])
+    args.func(args)
+    capsys.readouterr()
+    assert (root / f".work-bundle/orchestration/spec/active/{auto_spec}.spec.md").is_file()
+
+    for argv in (
+        ["--workspace-root", str(root), "write-spec", "--title", "Blocked", "--purpose", "P", "--component", "orch", "--content-file", str(spec_md)],
+        ["--workspace-root", str(root), "write-task-plan", "--title", "Blocked TP", "--content-file", str(tp_yaml)],
+        ["--workspace-root", str(root), "write-plan", "--title", "Blocked", "--purpose", "P", "--component", "orch", "--source-spec-id", auto_spec, "--content-file", str(plan_yaml)],
+        ["--workspace-root", str(root), "write-phase", "--plan-id", "plan-blocked", "--phase-id", "phase-1", "--title", "P", "--content-file", str(phase_yaml)],
+        ["--workspace-root", str(root), "write-task", "--plan-id", "plan-blocked", "--phase-id", "phase-1", "--task-id", "task-1", "--title", "T", "--content-file", str(phase_yaml)],
+        ["--workspace-root", str(root), "amend-task", "--plan-id", "plan-blocked", "--phase-id", "phase-1", "--task-id", "task-1", "--title", "T", "--content-file", str(phase_yaml)],
+    ):
+        blocked = parser.parse_args(argv)
+        with pytest.raises(bounded.BoundedClosureError, match="WB_ORCHESTRATION_ADMISSION_BLOCKED"):
+            blocked.func(blocked)
+
+    for argv in (
+        ["--workspace-root", str(root), "write-plan", "--id", "plan-exempt", "--title", "Exempt", "--purpose", "P", "--component", "orch", "--source-spec-id", auto_spec, "--content-file", str(plan_yaml)],
+        ["--workspace-root", str(root), "write-phase", "--plan-id", "plan-exempt", "--phase-id", "phase-exempt", "--title", "P1", "--content-file", str(phase_yaml)],
+    ):
+        allowed = parser.parse_args(argv)
+        allowed.func(allowed)
+        capsys.readouterr()
+    assert (root / ".work-bundle/orchestration/plan/active/plan-exempt.plan.yaml").is_file()
+    assert (root / ".work-bundle/orchestration/plan/active/plan-exempt/phase-exempt.phase.yaml").is_file()

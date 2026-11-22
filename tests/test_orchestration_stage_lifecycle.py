@@ -26,7 +26,7 @@ from test_orchestration_stage5_current_path import (
     _plan_integrated_review_reference,
 )
 from test_orchestration_binding_renewal import case, git, renewal_args
-from artifact_store import write_artifact, transition_artifact
+from artifact_store import read_artifact, write_artifact, transition_artifact
 import outlines
 import plans
 import review_runtime
@@ -1426,5 +1426,56 @@ def test_commit_mode_stage_preflight_rejects_unreviewed_dirty_files(workspace: P
         _settle(workspace)
     git(workspace, "checkout", "--", "src/current.py")
     _settle(workspace)
+
+
+def test_grouped_settlement_requires_verified_outline_selected_stage_and_verified_plan_spec(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _group(workspace, version=2)
+    anchors = {"workspace_root": workspace}
+
+    # Draft outline or non-selected disposition rejects new grouped settlement.
+    outline = copy.deepcopy(_outline(workspace))
+    outline.update(schema_version=2, status="draft")
+    outline["stages"][0]["execution_path"] = "full"
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body="# Program\n")
+    with pytest.raises(SystemExit, match="verified outline and selected stage"):
+        _settle(workspace)
+
+    outline["status"] = "verified"
+    outline["stages"][0]["disposition"] = "proposed"
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body="# Program\n")
+    with pytest.raises(SystemExit, match="verified outline and selected stage"):
+        _settle(workspace)
+
+    # Preserve legacy v1 binding error precedence over qualification check.
+    bad_v1 = copy.deepcopy(_outline(workspace))
+    bad_v1["status"] = "draft"
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, bad_v1, state="active", body="# Program\n")
+    fin_rec = review_runtime._reference(_args(workspace), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})
+    fin_data = dict(fin_rec["data"])
+    fin_data["stage_binding"] = {"outline_id": "outline-program", "stage_id": "stage-other"}
+    write_artifact(review_runtime.CURRENT_CATALOG, "final-workflow-review", anchors, fin_data, state="active", bindings={"plan": "plan-stage5"})
+    with pytest.raises(SystemExit, match="exact active open outline association"):
+        _settle(workspace)
+
+    # Restore valid final binding and outline, then verify draft spec fails grouped settlement.
+    fin_data["stage_binding"] = {"outline_id": "outline-program", "stage_id": "stage-first"}
+    write_artifact(review_runtime.CURRENT_CATALOG, "final-workflow-review", anchors, fin_data, state="active", bindings={"plan": "plan-stage5"})
+    outline["stages"][0]["disposition"] = "selected"
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body="# Program\n")
+
+    spec_rec = read_artifact(review_runtime.CURRENT_CATALOG, "specification", anchors, identity="spec-stage5", state="active")
+    spec_draft = dict(spec_rec["data"])
+    spec_draft["status"] = "draft"
+    write_artifact(review_runtime.CURRENT_CATALOG, "specification", anchors, spec_draft, state="active", body=str(spec_rec["body"]))
+    with pytest.raises(SystemExit, match="verified source specification"):
+        _settle(workspace)
+
+    # Re-qualifying spec allows clean settlement; historical settled retry keeps working.
+    spec_draft["status"] = "verified"
+    write_artifact(review_runtime.CURRENT_CATALOG, "specification", anchors, spec_draft, state="active", body=str(spec_rec["body"]))
+    _settle(workspace)
+    capsys.readouterr()
 
 

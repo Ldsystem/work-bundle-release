@@ -2950,3 +2950,77 @@ def test_commit_mode_file_deletion_candidate_and_review_validation(
             changed_paths=["src/obsolete.py"],
         )
 
+
+def test_stage5_and_standalone_finalization_require_qualified_plan_and_spec(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _write_finalization_case(workspace)
+    anchors = {"workspace_root": workspace}
+    cand = _candidate(workspace)
+
+    # Counting resolve_workspace_root calls during valid write_final_workflow_review (CON-201).
+    orig_resolve = review_runtime.resolve_workspace_root
+    calls = 0
+
+    def counting_resolve(args_ns):
+        nonlocal calls
+        calls += 1
+        return orig_resolve(args_ns)
+
+    monkeypatch.setattr(review_runtime, "resolve_workspace_root", counting_resolve)
+    monkeypatch.setattr(handoffs, "resolve_workspace_root", lambda _args: workspace)
+    monkeypatch.setattr(plans, "resolve_workspace_root", lambda _args: workspace)
+    monkeypatch.setattr(plans, "rel", lambda path, _args: str(path))
+
+    final_rec = read_artifact(
+        CATALOG, "final-workflow-review", anchors,
+        identity="final-stage5", state="active", bindings={"plan": "plan-stage5"},
+    )
+    final_sem = {k: v for k, v in final_rec["data"].items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    final_file = _write_yaml(workspace / ".work-bundle", "fin-valid.yaml", final_sem)
+    review_runtime.write_final_workflow_review(_args(workspace, id="final-stage5", plan_id="plan-stage5", content_file=str(final_file)))
+    assert calls == 1
+
+    # Prepare payload files for all 4 Stage 5 writer entry points.
+    res_rec = read_artifact(CATALOG, "executor-result", anchors, identity="result-stage5", state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"})
+    res_file = _write_yaml(workspace / ".work-bundle", "res-qual.yaml", {
+        k: v for k, v in res_rec["data"].items()
+        if k not in handoffs.STRUCTURAL_FIELDS
+    })
+    rev_rec = read_artifact(CATALOG, "implementation-review", anchors, identity="review-stage5", state="active", bindings={"plan": "plan-stage5"})
+    rev_file = _write_yaml(workspace / ".work-bundle", "rev-qual.yaml", _review_semantics(cand, authority_identity=_task_authority(workspace)))
+    acc_rec = read_artifact(CATALOG, "accepted-task-result", anchors, identity="accepted-stage5", state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"})
+    acc_file = _write_yaml(workspace / ".work-bundle", "acc-qual.yaml", {
+        "product_identity": {"kind": cand["kind"], "sha256": cand["sha256"]},
+        "executor_result": {"id": "result-stage5", "sha256": res_rec["digest"]},
+        "implementation_review": {"id": "review-stage5", "sha256": rev_rec["digest"]},
+        "knowledge_disposition": {"action": "none", "reason": "Qual check"},
+        "validation_outcomes": [{"id": "V1", "result": "passed", "summary": "Ok"}],
+        "unresolved_material_defects": [],
+    })
+
+    for target_kind in ("root-plan", "specification"):
+        _write_finalization_case(workspace)
+        if target_kind == "root-plan":
+            rec = read_artifact(CATALOG, "root-plan", anchors, identity="plan-stage5", state="active", bindings={"source_spec": "spec-stage5"})
+            data = dict(rec["data"])
+            data["status"] = "draft"
+            write_artifact(CATALOG, "root-plan", anchors, data, state="active", bindings={"source_spec": "spec-stage5"})
+        else:
+            rec = read_artifact(CATALOG, "specification", anchors, identity="spec-stage5", state="active")
+            data = dict(rec["data"])
+            data["status"] = "draft"
+            write_artifact(CATALOG, "specification", anchors, data, state="active", body=str(rec["body"]))
+
+        with pytest.raises(SystemExit, match="verified"):
+            handoffs.write_executor_result(_args(workspace, id="result-draft", plan_id="plan-stage5", task_id="task-stage5", phase_id=None, content_file=str(res_file)))
+        with pytest.raises(SystemExit, match="verified"):
+            review_runtime.write_implementation_review(_args(workspace, id="review-draft", plan_id="plan-stage5", task_id="task-stage5", source_root=str(workspace), content_file=str(rev_file)))
+        with pytest.raises(SystemExit, match="verified"):
+            review_runtime.write_accepted_task_result(_args(workspace, id="accepted-draft", plan_id="plan-stage5", task_id="task-stage5", content_file=str(acc_file)))
+        with pytest.raises(SystemExit, match="verified"):
+            review_runtime.write_final_workflow_review(_args(workspace, id="final-draft", plan_id="plan-stage5", content_file=str(final_file)))
+        with pytest.raises(SystemExit, match="verified"):
+            plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
+        capsys.readouterr()
+

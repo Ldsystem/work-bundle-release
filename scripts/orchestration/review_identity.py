@@ -451,6 +451,42 @@ def load_canonical_plan_tree(
     }
 
 
+def require_qualified_plan_and_spec(
+    root: Path,
+    plan_id: str,
+    *,
+    tree: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Require an active verified root plan bound to an active verified specification."""
+
+    resolved_root = root.expanduser().resolve()
+    plan_tree = (
+        dict(tree)
+        if tree is not None
+        else load_canonical_plan_tree(resolved_root, plan_id, state="active")
+    )
+    if plan_tree.get("state") != "active":
+        raise SystemExit(f"Active execution requires an active root plan: {plan_id}")
+    plan_root = plan_tree.get("root")
+    if not isinstance(plan_root, Mapping) or plan_root.get("status") != "verified":
+        raise SystemExit(f"Active execution requires a verified root plan: {plan_id}")
+    source_spec_id = str(plan_root.get("source_spec_id") or "")
+    if not source_spec_id:
+        raise SystemExit(f"Active execution requires a canonical source specification: {plan_id}")
+    spec_record = read_artifact(
+        CURRENT_PLAN_CATALOG,
+        "specification",
+        {"workspace_root": resolved_root},
+        identity=source_spec_id,
+        state="active",
+    )
+    if spec_record["data"].get("status") != "verified":
+        raise SystemExit(
+            f"Active execution requires a verified source specification: {source_spec_id}"
+        )
+    return plan_tree
+
+
 def _canonical_specification_record(root: Path, specification_id: str) -> dict[str, Any]:
     from planning import located
     record = located(root.expanduser().resolve(), "specification", specification_id, catalog=CURRENT_PLAN_CATALOG)
