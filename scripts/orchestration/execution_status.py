@@ -18,10 +18,15 @@ from core import resolve_workspace_root
 from execution_inventory import ReadContext, _text
 from invocation_observation import report_workspace
 from platform_runtime import contains_link_like_component
-from review_identity import task_authority_identity_is_current
+from review_identity import (
+    _canonical_specification_record,
+    load_canonical_plan_tree,
+    task_authority_identity_is_current,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
 def _nullable_id(value: Any) -> str | None:
@@ -110,7 +115,7 @@ def _scan_family(
                 try:
                     raw = ctx.read(path, ctx.root)
                     if variant["representation"] == "yaml":
-                        data = yaml.safe_load(raw)
+                        data = yaml.load(raw, Loader=_YAML_LOADER)
                     else:
                         data, _ = store.parse_markdown_artifact(raw.decode("utf-8"))
                     if not isinstance(data, dict) or not _nullable_id(data.get("id")):
@@ -445,6 +450,10 @@ def collect_plan_execution_status(
             )
         )
 
+        cached_plan_tree: dict[str, Any] | None = None
+        cached_spec_record: dict[str, Any] | None = None
+        authority_load_failed = False
+
         for task_row in ordered_tasks:
             tid = task_row["id"]
             ph_id = _nullable_id(task_row["data"].get("phase_id"))
@@ -457,7 +466,7 @@ def collect_plan_execution_status(
                 counts["accepted"] += 1
                 auth = acc["data"].get("authority_identity")
                 if isinstance(auth, dict) and isinstance(auth.get("sha256"), str) and auth.get("id") == tid:
-                    if not authority_paths_safe:
+                    if not authority_paths_safe or authority_load_failed:
                         diagnostics.append({
                             "code": "WB_PLAN_STATUS_AUTHORITY_UNAVAILABLE",
                             "plan_id": pid,
@@ -466,6 +475,15 @@ def collect_plan_execution_status(
                         authority_unavailable = True
                     else:
                         try:
+                            if cached_plan_tree is None:
+                                cached_plan_tree = load_canonical_plan_tree(
+                                    root,
+                                    pid,
+                                    state=plan["state"],
+                                    finalization=is_archived_plan,
+                                )
+                            if cached_spec_record is None:
+                                cached_spec_record = _canonical_specification_record(root, spec_id)
                             current_ok = task_authority_identity_is_current(
                                 root,
                                 pid,
@@ -474,8 +492,12 @@ def collect_plan_execution_status(
                                 state=plan["state"],
                                 finalization=is_archived_plan,
                                 accepted_results=plan_accepted_refs if is_archived_plan else None,
+                                plan_tree=cached_plan_tree,
+                                specification_record=cached_spec_record,
                             )
                         except (SystemExit, OSError, ValueError, TypeError, KeyError):
+                            if cached_plan_tree is None or cached_spec_record is None:
+                                authority_load_failed = True
                             diagnostics.append({
                                 "code": "WB_PLAN_STATUS_AUTHORITY_UNAVAILABLE",
                                 "plan_id": pid,

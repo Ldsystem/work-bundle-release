@@ -879,3 +879,322 @@ def test_plan_execution_status_archived_plan_final_review_and_filtering(tmp_path
     assert after_filt["plans"][0]["stage_counts"]["accepted"] == 1
     assert after_filt["plans"][0]["amendment_divergence"] is False
     assert after_filt["diagnostics"] == [{"code": "WB_PLAN_STATUS_ARTIFACT_INVALID", "plan_id": "plan-filt", "path": corrupt_rel}]
+
+
+def test_review_identity_cached_tree_and_spec_match_uncached(tmp_path: Path, monkeypatch):
+    ws, _config = _setup_workspace(tmp_path, "wb-ri-cache", "ri-cache")
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-cache",
+        plan_id="plan-cache",
+        phase_id="phase-1",
+        tasks=[
+            {"id": "task-a", "target_files": ["src/shared.py"]},
+            {"id": "task-b", "depends_on": ["task-a"], "target_files": ["src/shared.py"]},
+            {"id": "task-c", "target_files": ["src/shared.py"]},
+        ],
+    )
+    _write_accepted_task_result(
+        ws,
+        accepted_id="accepted-a",
+        plan_id="plan-cache",
+        task_id="task-a",
+        authority_identity=review_identity.canonical_task_authority_identity(ws, "plan-cache", "task-a"),
+    )
+    uncached_identities = {
+        tid: review_identity._task_authority_identities(ws, "plan-cache", tid)
+        for tid in ("task-a", "task-b", "task-c")
+    }
+    tree = review_identity.load_canonical_plan_tree(ws, "plan-cache", state="active")
+    spec_record = review_identity._canonical_specification_record(ws, "spec-cache")
+
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-cache-arch",
+        plan_id="plan-cache-arch",
+        phase_id="phase-1",
+        tasks=[
+            {"id": "task-a"},
+            {"id": "task-b", "depends_on": ["task-a"]},
+        ],
+        state="archived",
+    )
+    digest_arch_a = _write_accepted_task_result(
+        ws,
+        accepted_id="accepted-arch-a",
+        plan_id="plan-cache-arch",
+        task_id="task-a",
+        authority_identity=review_identity.canonical_task_authority_identity(
+            ws, "plan-cache-arch", "task-a", state="archived", finalization=True,
+        ),
+        state="archived",
+    )
+    arch_refs = [{"id": "accepted-arch-a", "task_id": "task-a", "sha256": digest_arch_a}]
+    uncached_arch_b = review_identity._task_authority_identities(
+        ws, "plan-cache-arch", "task-b", state="archived", finalization=True, accepted_results=arch_refs,
+    )
+    arch_tree = review_identity.load_canonical_plan_tree(ws, "plan-cache-arch", state="archived", finalization=True)
+    arch_spec = review_identity._canonical_specification_record(ws, "spec-cache-arch")
+
+    def _forbid(*_args, **_kwargs):
+        raise AssertionError("cached caller must not reload plan tree or specification")
+
+    monkeypatch.setattr(review_identity, "load_canonical_plan_tree", _forbid)
+    monkeypatch.setattr(review_identity, "_canonical_specification_record", _forbid)
+
+    for tid in ("task-a", "task-b", "task-c"):
+        current_id, historical_id = uncached_identities[tid]
+        assert review_identity._task_authority_identities(
+            ws, "plan-cache", tid, plan_tree=tree, specification_record=spec_record,
+        ) == (current_id, historical_id)
+        assert review_identity.task_authority_identity_is_current(
+            ws, "plan-cache", tid, current_id, plan_tree=tree, specification_record=spec_record,
+        ) is True
+        assert review_identity.task_authority_identity_is_current(
+            ws, "plan-cache", tid, historical_id, plan_tree=tree, specification_record=spec_record,
+        ) is True
+        assert review_identity.task_authority_identity_is_current(
+            ws, "plan-cache", tid, {"id": tid, "sha256": "0" * 64},
+            plan_tree=tree, specification_record=spec_record,
+        ) is False
+
+    assert review_identity._task_authority_identities(
+        ws, "plan-cache-arch", "task-b", state="archived", finalization=True,
+        accepted_results=arch_refs, plan_tree=arch_tree, specification_record=arch_spec,
+    ) == uncached_arch_b
+    assert review_identity.task_authority_identity_is_current(
+        ws, "plan-cache-arch", "task-b", uncached_arch_b[0], state="archived", finalization=True,
+        accepted_results=arch_refs, plan_tree=arch_tree, specification_record=arch_spec,
+    ) is True
+
+
+def test_plan_execution_status_per_plan_authority_caching_clear_diverged_unavailable(tmp_path: Path, monkeypatch):
+    ws, _config = _setup_workspace(tmp_path, "wb-status-cache", "status-cache")
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-multi",
+        plan_id="plan-multi",
+        phase_id="phase-1",
+        tasks=[
+            {"id": "task-a", "target_files": ["src/shared.py"]},
+            {"id": "task-b", "depends_on": ["task-a"], "target_files": ["src/shared.py"]},
+            {"id": "task-c", "target_files": ["src/other.py"]},
+        ],
+    )
+    for tid in ("task-a", "task-b", "task-c"):
+        _write_accepted_task_result(
+            ws,
+            accepted_id=f"accepted-{tid}",
+            plan_id="plan-multi",
+            task_id=tid,
+            authority_identity=review_identity.canonical_task_authority_identity(ws, "plan-multi", tid),
+        )
+
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-idle",
+        plan_id="plan-no-acc",
+        phase_id="phase-1",
+        tasks=[{"id": "task-x"}],
+    )
+
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-arch-multi",
+        plan_id="plan-arch-multi",
+        phase_id="phase-1",
+        tasks=[
+            {"id": "task-a"},
+            {"id": "task-b", "depends_on": ["task-a"]},
+        ],
+        state="archived",
+    )
+    auth_arch_a = review_identity.canonical_task_authority_identity(
+        ws, "plan-arch-multi", "task-a", state="archived", finalization=True,
+    )
+    dig_arch_a = _write_accepted_task_result(
+        ws,
+        accepted_id="accepted-arch-a",
+        plan_id="plan-arch-multi",
+        task_id="task-a",
+        authority_identity=auth_arch_a,
+        state="archived",
+    )
+    refs_arch = [{"id": "accepted-arch-a", "task_id": "task-a", "sha256": dig_arch_a}]
+    auth_arch_b = review_identity._task_authority_identities(
+        ws, "plan-arch-multi", "task-b", state="archived", finalization=True, accepted_results=refs_arch,
+    )[0]
+    dig_arch_b = _write_accepted_task_result(
+        ws,
+        accepted_id="accepted-arch-b",
+        plan_id="plan-arch-multi",
+        task_id="task-b",
+        authority_identity=auth_arch_b,
+        state="archived",
+    )
+    _write_yaml(
+        ws / ".work-bundle/orchestration/review/final/archived/plan-arch-multi/final-arch.final-workflow-review.yaml",
+        {
+            "artifact_type": "final-workflow-review",
+            "schema_version": 2,
+            "id": "final-arch",
+            "plan_id": "plan-arch-multi",
+            "specification_id": "spec-arch-multi",
+            "accepted_results": [
+                {"id": "accepted-arch-a", "task_id": "task-a", "sha256": dig_arch_a},
+                {"id": "accepted-arch-b", "task_id": "task-b", "sha256": dig_arch_b},
+            ],
+            "verdict": "accept",
+            "date_created": "2026-11-21",
+            "last_updated": "2026-11-21",
+        },
+    )
+
+    orig_load_tree = execution_status.load_canonical_plan_tree
+    orig_load_spec = execution_status._canonical_specification_record
+    orig_is_current = execution_status.task_authority_identity_is_current
+
+    def _run_uncached(**kwargs):
+        with monkeypatch.context() as mp:
+            def _uncached_check(root, pid, tid, recorded, *, state=None, finalization=False,
+                                accepted_results=None, plan_tree=None, specification_record=None):
+                return orig_is_current(
+                    root, pid, tid, recorded, state=state, finalization=finalization,
+                    accepted_results=accepted_results, plan_tree=None, specification_record=None,
+                )
+            mp.setattr(execution_status, "task_authority_identity_is_current", _uncached_check)
+            return execution_status.collect_plan_execution_status(ws, **kwargs)
+
+    def _run_spied(**kwargs):
+        tree_calls: list[str] = []
+        spec_calls: list[str] = []
+        check_calls: list[tuple[str, str, bool, bool]] = []
+
+        def _spy_tree(root, pid, *, state=None, finalization=False):
+            tree_calls.append(pid)
+            return orig_load_tree(root, pid, state=state, finalization=finalization)
+
+        def _spy_spec(root, sid):
+            spec_calls.append(sid)
+            return orig_load_spec(root, sid)
+
+        def _spy_check(root, pid, tid, recorded, *, state=None, finalization=False,
+                       accepted_results=None, plan_tree=None, specification_record=None):
+            check_calls.append((pid, tid, plan_tree is not None, specification_record is not None))
+            return orig_is_current(
+                root, pid, tid, recorded, state=state, finalization=finalization,
+                accepted_results=accepted_results, plan_tree=plan_tree, specification_record=specification_record,
+            )
+
+        with monkeypatch.context() as mp:
+            mp.setattr(execution_status, "load_canonical_plan_tree", _spy_tree)
+            mp.setattr(execution_status, "_canonical_specification_record", _spy_spec)
+            mp.setattr(execution_status, "task_authority_identity_is_current", _spy_check)
+            payload = execution_status.collect_plan_execution_status(ws, **kwargs)
+        _validate(payload)
+        return payload, tree_calls, spec_calls, check_calls
+
+    # 1. Clear across active multi-task, idle plan, and archived multi-task
+    clear_cached, tree_calls, spec_calls, check_calls = _run_spied()
+    clear_uncached = _run_uncached()
+    assert clear_cached["plans"] == clear_uncached["plans"]
+    assert clear_cached["diagnostics"] == clear_uncached["diagnostics"] == []
+    assert [p["amendment_divergence"] for p in clear_cached["plans"]] == [False, None, False]
+    assert tree_calls == ["plan-multi", "plan-arch-multi"]
+    assert spec_calls == ["spec-multi", "spec-arch-multi"]
+    assert len(check_calls) == 5
+    assert all(has_tree and has_spec for _, _, has_tree, has_spec in check_calls)
+
+    # 2. Diverged when one accepted task is semantically mutated
+    _write_yaml(
+        ws / ".work-bundle/orchestration/plan/active/plan-multi/phase-1/task-b.task.yaml",
+        _task_payload(
+            spec_id="spec-multi",
+            plan_id="plan-multi",
+            phase_id="phase-1",
+            task_id="task-b",
+            order=2,
+            depends_on=["task-a"],
+            target_files=["src/shared.py"],
+            steps=["Mutated step to trigger divergence."],
+        ),
+    )
+    div_cached, tree_calls, spec_calls, check_calls = _run_spied(plan_id="plan-multi")
+    div_uncached = _run_uncached(plan_id="plan-multi")
+    assert div_cached["plans"] == div_uncached["plans"]
+    assert div_cached["diagnostics"] == div_uncached["diagnostics"] == []
+    assert div_cached["plans"][0]["amendment_divergence"] is True
+    assert tree_calls == ["plan-multi"]
+    assert spec_calls == ["spec-multi"]
+    assert len(check_calls) == 3
+
+    # 3. Unavailable when specification fails semantic validation during authority load
+    spec_multi_path = ws / ".work-bundle/orchestration/spec/active/spec-multi.spec.yaml"
+    spec_multi_orig = yaml.safe_load(spec_multi_path.read_text(encoding="utf-8"))
+    spec_multi_bad = dict(spec_multi_orig)
+    spec_multi_bad["implementation_flow"] = {
+        "nodes": [{
+            "id": "action-selected",
+            "title": "Broken solution",
+            "summary": "References unknown business node.",
+            "repository_ids": [],
+            "business_target_ids": ["behavior-missing"],
+        }],
+    }
+    _write_yaml(spec_multi_path, spec_multi_bad)
+    unavail_cached, tree_calls, spec_calls, check_calls = _run_spied(plan_id="plan-multi")
+    unavail_uncached = _run_uncached(plan_id="plan-multi")
+    assert unavail_cached["plans"] == unavail_uncached["plans"]
+    assert unavail_cached["diagnostics"] == unavail_uncached["diagnostics"]
+    assert unavail_cached["plans"][0]["amendment_divergence"] is None
+    assert len(unavail_cached["diagnostics"]) == 3
+    assert all(d["code"] == "WB_PLAN_STATUS_AUTHORITY_UNAVAILABLE" for d in unavail_cached["diagnostics"])
+    assert tree_calls == ["plan-multi"]
+    assert spec_calls == ["spec-multi"]
+    assert check_calls == []
+
+    # 4. Task-level failure on task-a/task-b leaves cached tree/spec usable for task-c (both None and diverged)
+    _write_yaml(spec_multi_path, spec_multi_orig)
+    _write_yaml(
+        ws / ".work-bundle/orchestration/plan/active/plan-multi/phase-1/task-a.task.yaml",
+        _task_payload(
+            spec_id="spec-multi",
+            plan_id="plan-multi",
+            phase_id="phase-1",
+            task_id="task-a",
+            order=1,
+            depends_on=["task-missing"],
+            target_files=["src/shared.py"],
+        ),
+    )
+    partial_cached, tree_calls, spec_calls, check_calls = _run_spied(plan_id="plan-multi")
+    partial_uncached = _run_uncached(plan_id="plan-multi")
+    assert partial_cached["plans"] == partial_uncached["plans"]
+    assert partial_cached["diagnostics"] == partial_uncached["diagnostics"]
+    assert partial_cached["plans"][0]["amendment_divergence"] is None
+    assert len(partial_cached["diagnostics"]) == 2
+    assert tree_calls == ["plan-multi"]
+    assert spec_calls == ["spec-multi"]
+    assert len(check_calls) == 3
+
+    _write_yaml(
+        ws / ".work-bundle/orchestration/plan/active/plan-multi/phase-1/task-c.task.yaml",
+        _task_payload(
+            spec_id="spec-multi",
+            plan_id="plan-multi",
+            phase_id="phase-1",
+            task_id="task-c",
+            order=3,
+            target_files=["src/other.py"],
+            steps=["Mutated independent task-c."],
+        ),
+    )
+    partial_div_cached, tree_calls, spec_calls, check_calls = _run_spied(plan_id="plan-multi")
+    partial_div_uncached = _run_uncached(plan_id="plan-multi")
+    assert partial_div_cached["plans"] == partial_div_uncached["plans"]
+    assert partial_div_cached["diagnostics"] == partial_div_uncached["diagnostics"]
+    assert partial_div_cached["plans"][0]["amendment_divergence"] is True
+    assert len(partial_div_cached["diagnostics"]) == 2
+    assert tree_calls == ["plan-multi"]
+    assert spec_calls == ["spec-multi"]
+    assert len(check_calls) == 3

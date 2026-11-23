@@ -554,10 +554,16 @@ def _task_authority_identities(
     state: str | None = None,
     finalization: bool = False,
     accepted_results: list[dict[str, Any]] | None = None,
+    plan_tree: Mapping[str, Any] | None = None,
+    specification_record: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Project current authority and the exact supported historical projection."""
 
-    tree = load_canonical_plan_tree(root, plan_id, state=state, finalization=finalization)
+    tree = (
+        plan_tree
+        if plan_tree is not None
+        else load_canonical_plan_tree(root, plan_id, state=state, finalization=finalization)
+    )
     tasks = tree["tasks"]
     try:
         task = tasks[task_id]
@@ -599,7 +605,8 @@ def _task_authority_identities(
     anchors = {"workspace_root": root.expanduser().resolve()}
     catalog = load_catalog(CURRENT_PLAN_CATALOG)
     specification_id = str(tree["root"].get("source_spec_id") or "")
-    specification_record = _canonical_specification_record(root, specification_id)
+    if specification_record is None:
+        specification_record = _canonical_specification_record(root, specification_id)
 
     def write_paths(value: Mapping[str, object]) -> list[str]:
         files = value.get("files")
@@ -841,11 +848,14 @@ def canonical_task_authority_identity(root: Path, plan_id: str, task_id: str, *,
 
 def task_authority_identity_is_current(root: Path, plan_id: str, task_id: str, recorded: object, *,
     state: str | None = None, finalization: bool = False,
-    accepted_results: list[dict[str, Any]] | None = None) -> bool:
+    accepted_results: list[dict[str, Any]] | None = None,
+    plan_tree: Mapping[str, Any] | None = None,
+    specification_record: Mapping[str, Any] | None = None) -> bool:
     # A retained hash must match an exact projection of current governing input.
     # No historical payload is rewritten or guessed from prior task revisions.
     return recorded in _task_authority_identities(root, plan_id, task_id, state=state,
-        finalization=finalization, accepted_results=accepted_results)
+        finalization=finalization, accepted_results=accepted_results,
+        plan_tree=plan_tree, specification_record=specification_record)
 
 
 def canonical_task_data(root: Path, plan_id: str, task_id: str) -> dict[str, Any]:
