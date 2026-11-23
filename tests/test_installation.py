@@ -81,10 +81,16 @@ def test_default_install_from_source_archive_uses_only_python_and_is_idempotent(
         text=True,
     )
 
+    import yaml
+
     assert first.returncode == 0, first.stdout + first.stderr
     assert second.returncode == 0, second.stdout + second.stderr
     bootstrap_line = (home / ".work-bundle" / "bootstrap.yaml").read_text(encoding="utf-8").splitlines()[2]
     assert json.loads(bootstrap_line.split(":", 1)[1].strip()) == str(isolated_root)
+    projects_registry = yaml.safe_load((home / ".work-bundle" / "registry" / "projects.yaml").read_text(encoding="utf-8"))
+    assert projects_registry["registry_schema_version"] == 1
+    assert projects_registry["projects"] == []
+    assert projects_registry["device_bindings"] == {}
     assert (home / ".agents" / "skills" / "sample").resolve() == skill.parent.resolve()
     assert "created:" in first.stdout
     assert "skipped:" in second.stdout
