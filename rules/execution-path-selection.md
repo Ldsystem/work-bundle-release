@@ -3,6 +3,7 @@ id: execution-path-selection
 applies_when:
   - a user requests implementation, a fix, a refactor, or another substantive change in a WorkBundle workspace
   - a controller starts new implementation work or materially changes its scope, dependencies, or uncertainty
+  - an agent prepares to use a host-harness built-in plan mode or execution loop for changes in a WorkBundle workspace
 enforcement: must
 load: conditional
 requires:
@@ -13,23 +14,24 @@ requires:
 
 ## Purpose
 
-Use the smallest sufficient execution path without waiting for the user to request orchestration.
+Keep substantive decisions and modifications traceable in WorkBundle notes, artifacts, and orchestration records while selecting the smallest sufficient WorkBundle path.
 
 ## Must
 
-- Assess settledness, uncertainty, dependencies, ownership, validation, and coordination before new implementation; agents choose the path, never scripts.
-- Execute routine, clearly bounded work directly when its target and capable check are clear; no selection form, announcement, or orchestration artifact is needed.
-- Capture agendas or authored history only for authorized tracking intent; optional sprint grouping, availability, and history never precede or gate ready execution, while specification-local Open Questions retain scope authority.
-- Continue an existing accepted task or plan for ordinary implementation, repair, and verification iterations instead of creating a competing workflow.
-- Use one lightweight task plan for settled bounded work needing a plan, full specification/plan orchestration when scope settlement or dependency structure exceeds one bounded packet, and an adaptive outline when future stages cannot yet be planned reliably (choosing each stage's path independently).
-- State the selected path and brief reason in existing context when planning or settling material scope; honor explicit user path choices and report material conflicts before proposing another path.
-- Reassess only when scope, authority, uncertainty, or coordination changes materially; workers consume the controller's accepted packet rather than repeat path selection.
-- When governed WorkBundle tasks or plans require checkout isolation, use WorkBundle execution-workspace lifecycle commands instead of ad-hoc host-harness worktree flags (`--worktree` or unrecorded branch/share checkouts).
-- Apply `verification-evidence-before-claim` on every path (including direct work); a durable decision alone does not require full orchestration.
-- Complete user-authorized finalization on every path: scoped accepted commits, local integration into the declared nonprotected working branch, canonical archive/settlement and binding release, then eligible owned checkout/branch cleanup (using `orch-execute-plan` when an execution identity exists), without adding full artifacts or reviews merely for direct/lightweight cleanup.
+- Assess settledness, uncertainty, dependencies, ownership, validation, and durability before modifying a workspace; agents choose the path, never scripts.
+- Keep WorkBundle orchestration as the authority for general purpose, scope, decisions, and retained records; use host-harness built-in plan modes only for minor updates or concrete execution inside a selected WorkBundle path.
+- Restrict unrecorded direct execution strictly to minor, routine, clearly bounded edits or in-scope iterations inside an existing accepted task or plan.
+- Select one canonical lightweight `task-plan` for any settled bounded feature, refactor, cross-layer fix, or decision-bearing change; use full specification/plan orchestration when scope or dependencies exceed one packet, and an adaptive outline when future stages cannot yet be planned reliably.
+- State the selected WorkBundle path and brief reason when planning or settling scope; honor explicit user path choices and report material conflicts before proposing another path.
+- Reassess immediately if a minor direct edit or host-planned task expands in scope, ownership, uncertainty, or durability; workers consume the controller's accepted packet rather than repeat selection.
+- Respect WorkBundle Truth Basis evidence, run `verification-evidence-before-claim`, persist durable decisions and knowledge via `ks-*`, and record execution outcomes in the owning WorkBundle artifact even during minor updates or host-harness plan execution.
+- Use WorkBundle execution-workspace lifecycle commands for isolated checkouts instead of ad-hoc host-harness worktree flags (`--worktree` or unrecorded checkouts).
+- Capture agendas or sprint history only for authorized tracking intent; optional sprints never gate ready execution, while specification-local Open Questions retain scope authority.
+- Complete authorized finalization on every path: scoped commits, local integration into the nonprotected working branch, canonical archive/settlement, binding release, and eligible cleanup.
 
 ## Must Not
 
-- Default every change to full orchestration, classify by file count or elapsed time alone, add plans for routine iterations, or require implementation workflows for read-only questions or inspection.
-- Start changes with unresolved material scope or ownership conflicts, expand authority because a heavier path was chosen, or let reviewer advice control acceptance.
-- Manufacture retrospective plans, reviews, receipts, or orchestration records merely because work was direct; preserve durable conclusions through their knowledge owner instead.
+- Treat host-harness plan mode, chat summaries, or raw Git commits as substitutes for WorkBundle orchestration records, Truth Basis evidence, or durable knowledge persistence.
+- Default minor routine edits to full orchestration, classify by file count alone, add competing plans for in-scope iterations, or require orchestration for read-only questions.
+- Start changes with unresolved material scope or ownership conflicts, expand authority from a heavier path, or let reviewer advice control acceptance.
+- Manufacture retrospective plans, reviews, receipts, or orchestration records after unrecorded direct work; select the WorkBundle path before mutating and persist durable conclusions through `ks-*`.
