@@ -62,6 +62,40 @@ def test_model_scopes_cross_boundaries_loops_and_on_demand_detail(tmp_path, exam
     assert {node["id"] for node in subtree["nodes"] if not node.get("boundary")} == {"entity-intake", "entity-validator", "entity-router"}
 
 
+def test_model_roots_and_children_isolate_levels_with_rolled_up_edges(tmp_path, example, capsys):
+    hierarchical = {
+        "title": "Three-level workspace slice",
+        "summary": "Repository, capability and component tiers stay isolated at each zoom level.",
+        "nodes": [
+            {"id": "repo-a", "kind": "repository", "title": "Repo A", "summary": "Repo A", "repository_ids": ["orders"]},
+            {"id": "cap-a", "kind": "capability", "parent_id": "repo-a", "title": "Cap A", "summary": "Cap A", "repository_ids": ["orders"]},
+            {"id": "comp-a", "kind": "component", "parent_id": "cap-a", "title": "Comp A", "summary": "Comp A", "repository_ids": ["orders"]},
+            {"id": "repo-b", "kind": "repository", "title": "Repo B", "summary": "Repo B", "repository_ids": ["fulfillment"]},
+            {"id": "cap-b", "kind": "capability", "parent_id": "repo-b", "title": "Cap B", "summary": "Cap B", "repository_ids": ["fulfillment"]},
+            {"id": "comp-b", "kind": "component", "parent_id": "cap-b", "title": "Comp B", "summary": "Comp B", "repository_ids": ["fulfillment"]},
+        ],
+        "relations": [
+            {"id": "rel-ab-comp", "source_id": "comp-a", "target_id": "comp-b", "kind": "uses", "label": "Deep contract"},
+        ],
+    }
+    write_model(tmp_path, example, identity="model-levels", semantic=hierarchical)
+    capsys.readouterr()
+    reader = ProjectionReader()
+    roots = projection(reader, tmp_path, identity="model-levels")
+    assert {node["id"] for node in roots["nodes"]} == {"repo-a", "repo-b"}
+    assert len(roots["relations"]) == 1 and roots["relations"][0]["source_id"] == "repo-a" and roots["relations"][0]["target_id"] == "repo-b"
+    assert roots["relations"][0]["condition"] == "Rolled up from 1 nested link"
+    cap_level = projection(reader, tmp_path, identity="model-levels", operation="children", node_id="repo-a")
+    assert {node["id"] for node in cap_level["nodes"]} == {"cap-a", "cap-b"}
+    assert next(node for node in cap_level["nodes"] if node["id"] == "cap-b")["boundary"] is True
+    assert len(cap_level["relations"]) == 1 and cap_level["relations"][0]["target_id"] == "cap-b"
+    comp_level = projection(reader, tmp_path, identity="model-levels", operation="children", node_id="cap-a")
+    assert {node["id"] for node in comp_level["nodes"]} == {"comp-a", "comp-b"}
+    assert comp_level["relations"][0]["id"] == "rel-ab-comp"
+    neighbors = projection(reader, tmp_path, identity="model-levels", operation="neighbors", node_id="comp-a")
+    assert [edge["id"] for edge in neighbors["relations"]] == ["rel-ab-comp"]
+
+
 def test_paging_is_bound_to_source_and_scope_and_marks_both_pages_partial(tmp_path, example, capsys):
     write_model(tmp_path, example)
     capsys.readouterr()

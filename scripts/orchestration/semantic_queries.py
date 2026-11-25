@@ -63,15 +63,21 @@ def work_budget(connection, max_steps=None):
         connection.set_progress_handler(None, 0)
 
 
-def payload(connection, table, source, identity, max_bytes, field="payload"):
+def payload(connection, table, source, identity, max_bytes, field="payload", *, scope_parent=None):
     # CASE prevents transferring/decoding an oversized indivisible payload.
-    row = connection.execute(f"SELECT CASE WHEN length(CAST({field} AS BLOB))<=? THEN {field} END FROM {table} WHERE source_id=? AND id=?",
-                             (max_bytes, source, identity)).fetchone()
+    where = "source_id=? AND scope_parent=? AND id=?" if scope_parent is not None else "source_id=? AND id=?"
+    params = (max_bytes, source, scope_parent, identity) if scope_parent is not None else (max_bytes, source, identity)
+    row = connection.execute(f"SELECT CASE WHEN length(CAST({field} AS BLOB))<=? THEN {field} END FROM {table} WHERE {where}",
+                             params).fetchone()
     if row is None:
         return None
     if row[0] is None:
         _fail("Selected payload exceeds the byte budget", code="semantic.item-too-large")
     return json.loads(row[0])
+
+
+def _uses_level_relations(scope):
+    return scope["source_kind"] == "semantic-model" and scope["operation"] in {"roots", "children"}
 
 
 def selection(scope):
@@ -99,6 +105,12 @@ def node_rows(connection, source, scope, after, count):
 
 
 def edge_rows(connection, source, scope, after, count):
+    if _uses_level_relations(scope):
+        scope_parent = "" if scope["operation"] == "roots" else scope["node_id"]
+        return connection.execute(
+            "SELECT id FROM level_relations WHERE source_id=:source AND scope_parent=:scope_parent AND id>:after ORDER BY id LIMIT :count",
+            {"source": source, "scope_parent": scope_parent, "after": after, "count": count},
+        ).fetchall()
     params = {**parameters(scope, source), "after": after, "count": count}
     if scope["operation"] == "neighbors":
         sql = "SELECT relation_id AS id FROM node_relations WHERE source_id=:source AND node_id=:node AND relation_id>:after ORDER BY relation_id LIMIT :count"
@@ -171,10 +183,13 @@ def graph_page(connection, source, scope, result, bound, state):
         state = {"phase": "edges", "after": ""}
         result.pop("next_cursor", None)
     result["coverage"]["children"] = "unloaded" if scope["operation"] in {"detail", "neighbors"} else "complete"
+    use_level = _uses_level_relations(scope)
+    level_scope_parent = ("" if scope["operation"] == "roots" else scope["node_id"]) if use_level else None
     rows = edge_rows(connection, source, scope, state["after"], maximum["max_relations"] + 1)
     after = state["after"]
     for row in rows[:maximum["max_relations"]]:
-        relation = payload(connection, "relations", source, row["id"], maximum["max_bytes"])
+        relation = payload(connection, "level_relations" if use_level else "relations",
+                           source, row["id"], maximum["max_bytes"], scope_parent=level_scope_parent)
         ids = {node["id"] for node in result["nodes"]}
         missing = sorted({relation["source_id"], relation["target_id"]} - ids)
         if len(ids) + len(missing) > maximum["max_nodes"]:

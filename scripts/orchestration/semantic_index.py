@@ -6,15 +6,18 @@ context with indexed containment, endpoint incidence and repository membership.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import copy
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
-from typing import Any
+from typing import Any, Mapping
 
 from artifact_store import _fail
 from semantic_store import checked_path, digest, load_source, part_path, read_manifest, store_lock
 
-INDEX_VERSION = 5
+INDEX_VERSION = 6
+KIND_RANK = {"repository": 0, "capability": 1, "component": 2}
 SUMMARY_FIELDS = ("id", "title", "summary", "repository_ids", "kind", "parent_id", "entity_ref", "semantic_state")
 DDL = """
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -44,6 +47,9 @@ CREATE TABLE IF NOT EXISTS ancestor_relations(source_id TEXT NOT NULL,ancestor_i
  relation_id TEXT NOT NULL,PRIMARY KEY(source_id,ancestor_id,relation_id));
 CREATE TABLE IF NOT EXISTS node_relations(source_id TEXT NOT NULL,node_id TEXT NOT NULL,relation_id TEXT NOT NULL,
  PRIMARY KEY(source_id,node_id,relation_id));
+CREATE TABLE IF NOT EXISTS level_relations(source_id TEXT NOT NULL,scope_parent TEXT NOT NULL,id TEXT NOT NULL,
+ source_node TEXT NOT NULL,target_node TEXT NOT NULL,payload TEXT NOT NULL,
+ PRIMARY KEY(source_id,scope_parent,id));
 CREATE TABLE IF NOT EXISTS neighbors(source_id TEXT NOT NULL,node_id TEXT NOT NULL,neighbor_id TEXT NOT NULL,
  PRIMARY KEY(source_id,node_id,neighbor_id));
 CREATE TABLE IF NOT EXISTS task_link_scopes(spec_id TEXT NOT NULL,source_id TEXT NOT NULL,node_id TEXT NOT NULL,
@@ -123,6 +129,101 @@ def index_relation(connection, source_id, relation):
         connection.executemany("INSERT OR IGNORE INTO neighbors VALUES(?,?,?)", ((source_id, left, right), (source_id, right, left)))
 
 
+def _build_level_relations(data: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
+    """Precompute strict same-level edges for workspace model roots and children scopes."""
+    nodes = data.get("nodes", [])
+    parent_of = {node["id"]: node.get("parent_id") for node in nodes}
+    kind_of = {node["id"]: node["kind"] for node in nodes}
+    children_of: dict[str, list[str]] = {}
+    for node in nodes:
+        parent = node.get("parent_id")
+        if parent is not None:
+            children_of.setdefault(parent, []).append(node["id"])
+    chain: dict[str, list[str]] = {}
+    for node in nodes:
+        cur: str | None = node["id"]
+        path: list[str] = []
+        while cur is not None:
+            path.append(cur)
+            cur = parent_of.get(cur)
+        chain[node["id"]] = list(reversed(path))
+
+    def materialize(scope_parent: str, groups: dict[tuple[str, str], dict[str, list[dict]]]) -> list[tuple[str, str, str, str, str]]:
+        rows: list[tuple[str, str, str, str, str]] = []
+        for (src, dst), bucket in sorted(groups.items()):
+            direct = bucket["direct"]
+            nested = bucket["nested"]
+            nested_count = len(nested)
+            if direct:
+                for idx, raw_rel in enumerate(direct):
+                    rel = copy.deepcopy(raw_rel)
+                    if idx == 0 and nested_count > 0:
+                        suffix = f"+{nested_count} nested link" + ("" if nested_count == 1 else "s")
+                        rel["condition"] = f"{rel['condition']} · {suffix}" if rel.get("condition") else suffix
+                    rows.append((scope_parent, rel["id"], rel["source_id"], rel["target_id"], _json(rel)))
+            elif nested_count >= 1:
+                rid = "rollup-" + hashlib.sha256(f"{scope_parent}|{src}|{dst}".encode()).hexdigest()[:12]
+                if nested_count == 1:
+                    first = nested[0]
+                    kind = first["kind"]
+                    label = first.get("label") or kind
+                    cond = f"{first['condition']} · Rolled up from 1 nested link" if first.get("condition") else "Rolled up from 1 nested link"
+                else:
+                    counts: dict[str, int] = {}
+                    for item in nested:
+                        counts[item["kind"]] = counts.get(item["kind"], 0) + 1
+                    kind = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))[0][0]
+                    label = f"{nested_count} nested {kind} links"
+                    cond = f"Rolled up from {nested_count} nested links"
+                rel = {"id": rid, "source_id": src, "target_id": dst, "kind": kind, "label": label, "condition": cond}
+                rows.append((scope_parent, rid, src, dst, _json(rel)))
+        return rows
+
+    relations = data.get("relations", [])
+    result: list[tuple[str, str, str, str, str]] = []
+
+    root_groups: dict[tuple[str, str], dict[str, list[dict]]] = {}
+    for rel in relations:
+        u, v = rel["source_id"], rel["target_id"]
+        u_root, v_root = chain[u][0], chain[v][0]
+        if u_root == v_root and not (u == u_root and v == v_root):
+            continue
+        bucket = root_groups.setdefault((u_root, v_root), {"direct": [], "nested": []})
+        bucket["direct" if (u == u_root and v == v_root) else "nested"].append(rel)
+    result.extend(materialize("", root_groups))
+
+    for parent, kids in children_of.items():
+        child_set = set(kids)
+        target_rank = max(KIND_RANK.get(kind_of[child], 2) for child in child_set)
+
+        def direct_child(node_id: str) -> str | None:
+            for item in chain[node_id]:
+                if parent_of.get(item) == parent:
+                    return item
+            return None
+
+        def external_peer(node_id: str) -> str:
+            for item in reversed(chain[node_id]):
+                if KIND_RANK.get(kind_of[item], 2) <= target_rank:
+                    return item
+            return chain[node_id][0]
+
+        child_groups: dict[tuple[str, str], dict[str, list[dict]]] = {}
+        for rel in relations:
+            u, v = rel["source_id"], rel["target_id"]
+            du, dv = direct_child(u), direct_child(v)
+            if du is None and dv is None:
+                continue
+            u_p = du if du is not None else external_peer(u)
+            v_p = dv if dv is not None else external_peer(v)
+            if u_p == v_p and not (u == u_p and v == v_p):
+                continue
+            bucket = child_groups.setdefault((u_p, v_p), {"direct": [], "nested": []})
+            bucket["direct" if (u == u_p and v == v_p) else "nested"].append(rel)
+        result.extend(materialize(parent, child_groups))
+    return result
+
+
 def rebuild_model(connection: sqlite3.Connection, root: Path, identity: str) -> dict:
     initial = read_manifest(root, identity)
     if initial is None:
@@ -135,7 +236,7 @@ def rebuild_model(connection: sqlite3.Connection, root: Path, identity: str) -> 
         _fail("Canonical source changed during index build", code="semantic.source-changed")
     data, graph = source["data"], source["graph"]
     with connection:
-        for table in ("sources", "nodes", "node_details", "contexts", "relations", "repositories", "ancestors", "ancestor_relations", "node_relations", "neighbors"):
+        for table in ("sources", "nodes", "node_details", "contexts", "relations", "repositories", "ancestors", "ancestor_relations", "node_relations", "level_relations", "neighbors"):
             connection.execute(f"DELETE FROM {table} WHERE source_id=?", (identity,))
         for node in data["nodes"]:
             summary = {key: node[key] for key in SUMMARY_FIELDS if key in node}
@@ -159,6 +260,9 @@ def rebuild_model(connection: sqlite3.Connection, root: Path, identity: str) -> 
             connection.execute("""INSERT OR IGNORE INTO ancestor_relations
                 SELECT source_id,ancestor_id,? FROM ancestors WHERE source_id=? AND node_id IN (?,?)""",
                 (relation["id"], identity, relation["source_id"], relation["target_id"]))
+        for scope_parent, rid, src, dst, raw_payload in _build_level_relations(data):
+            connection.execute("INSERT INTO level_relations VALUES(?,?,?,?,?,?)",
+                               (identity, scope_parent, rid, src, dst, raw_payload))
         if "context" in data:
             connection.execute("INSERT INTO contexts VALUES(?,?,?)", (identity, "", _json(data["context"])))
         after = source_fingerprint(root, identity, source["manifest"])
@@ -259,7 +363,7 @@ def rebuild_specification(connection, root: Path, identity: str, path: Path) -> 
     with connection:
         for view in ("business", "implementation"):
             source_id = spec_source_id(identity, view)
-            for table in ("sources", "nodes", "node_details", "contexts", "relations", "repositories", "ancestors", "ancestor_relations", "node_relations", "neighbors"):
+            for table in ("sources", "nodes", "node_details", "contexts", "relations", "repositories", "ancestors", "ancestor_relations", "node_relations", "level_relations", "neighbors"):
                 connection.execute(f"DELETE FROM {table} WHERE source_id=?", (source_id,))
             if flow:
                 graph = graphs[view]

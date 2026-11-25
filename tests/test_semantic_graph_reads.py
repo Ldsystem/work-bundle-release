@@ -140,11 +140,16 @@ def test_large_collapsed_crossbranch_pages_have_hard_total_bounds_and_complete_u
     primary = [item["id"] for page in all_pages for item in page["nodes"] if not item.get("boundary")]
     relations = [item for page in all_pages for item in page["relations"]]
     assert primary == ["left", "right"]
-    assert len(relations) == len({item["id"] for item in relations}) == 5000
-    assert relations == model["relations"]
-    assert any(page["nodes"] and all(item.get("boundary") for item in page["nodes"]) for page in all_pages)
+    assert all(item["id"] in {"left", "right"} for page in all_pages for item in page["nodes"])
+    single = reader.read(tmp_path, "semantic-model", "model-scale", limit=10, max_nodes=256, max_relations=256)
+    assert [item["id"] for item in single["nodes"]] == ["left", "right"]
+    assert all(not item.get("boundary") for item in single["nodes"])
+    assert len(relations) == 1
+    assert relations[0]["source_id"] == "left" and relations[0]["target_id"] == "right"
+    assert relations[0]["kind"] == "uses" and "5000 nested uses links" in relations[0]["label"]
+    assert "5000 nested links" in relations[0]["condition"]
     assert all_pages[-1]["coverage"]["relations"] == "complete"
-    print("GRAPH_READ_OBSERVATION " + json.dumps({"shape": "10002 nodes / 5000 crossbranch edges", "first_page_ms": elapsed * 1000,
+    print("GRAPH_READ_OBSERVATION " + json.dumps({"shape": "10002 nodes / 5000 crossbranch edges (rolled up at roots)", "first_page_ms": elapsed * 1000,
         "first_page_peak_bytes": peak, "first_page_bytes": len(wire(first).encode()), "pages": len(all_pages)}))
 
 

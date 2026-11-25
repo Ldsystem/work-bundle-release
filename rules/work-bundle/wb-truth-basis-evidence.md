@@ -17,10 +17,10 @@ Maintain one evidence-led decision basis from the first substantive probe throug
 
 ## Must
 
-- Load this rule via applicable indexes before the first substantive source, repository, knowledge, or workflow probe or scope/design/repair decision (only minimal metadata/index bootstrap may precede loading).
-- Establish or consume one five-field Truth Basis (`purpose`, `as_is_evidence`, `decision_authority`, `expected_delta`, `conflict_status`). A fresh investigator may start with provisional `as_is_evidence` filled from bounded observations, resolving material conflicts before mutation.
+- Load this rule via applicable indexes before the first substantive source, repository, semantic-model, knowledge, or workflow probe or scope/design/repair decision (only minimal metadata/index bootstrap may precede loading).
+- Establish or consume one five-field Truth Basis (`purpose`, `as_is_evidence`, `decision_authority`, `expected_delta`, `conflict_status`). Treat the workspace typed semantic graph (`.work-bundle/semantic/`), source code, curated knowledge (`ks.py`), and orchestration records (`orch.py`) as peer evidence surfaces; reconcile the semantic graph when architecture changes.
 - Have controllers carry the resolved Truth Basis and task-local constraints in delegated task context. Workers consume that basis at entry, investigate only their delegated question, and return material conflicts to the controller without repeating controller knowledge retrieval or historical reconstruction.
-- Treat implementation, tests, documentation, and workspace state as evidence, not correctness authority; reconcile observations against user purpose and accepted decisions.
+- Treat implementation, tests, documentation, semantic graphs, and workspace state as evidence, not correctness authority; reconcile observations against user purpose and accepted decisions.
 - Trace only relations that can change ownership, accepted scope, contractual behavior, architectural boundaries, validation, or safety; escalate to targeted knowledge, orchestration lineage, or Git history only when current evidence is contradictory or insufficient.
 - Repair demonstrated defects at their first owning layer within authorized scope, and stop exploration once more evidence cannot change the accepted outcome or validation target.
 
