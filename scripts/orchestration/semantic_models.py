@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
 from artifact_store import (
@@ -38,6 +38,15 @@ def repository_labels(data: Mapping[str, Any]) -> set[str]:
             | {identity for node in data.get("nodes", []) for identity in node["repository_ids"]})
 
 
+def reject_proposed_nodes(nodes: Iterable[Mapping[str, Any]]) -> None:
+    """Refuse proposed node state on workspace semantic-model writes while leaving released read schemas intact."""
+    if any(isinstance(node, Mapping) and node.get("semantic_state") == "proposed" for node in nodes):
+        _fail(
+            "Workspace semantic models describe current authored architecture and cannot persist semantic_state=proposed; use specification business_flow for proposed target overlays",
+            code="semantic.scope",
+        )
+
+
 def validate_model(root: Path, data: Mapping[str, Any]) -> dict[str, Any]:
     validate_artifact(model_policy(), data, catalog_path=CATALOG)
     if data["workspace_id"] != workspace_identity(root):
@@ -64,6 +73,7 @@ def write_semantic_model(args) -> dict[str, Any]:
     data = {**semantic, "artifact_type": FAMILY, "schema_version": 1,
             "id": identity, "workspace_id": workspace_identity(root)}
     validate_model(root, data)
+    reject_proposed_nodes(data.get("nodes", []))
     try:
         previous = read_model_record(root, identity)
     except ArtifactError as error:

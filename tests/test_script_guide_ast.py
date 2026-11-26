@@ -287,6 +287,11 @@ def test_orchestration_reader_schemas_and_cross_file_ref_resolution():
 
     phase_ast = script_guide.build_level2("orch", "write-phase")
     assert {"phase-v1", "phase-v2", "phase-v3"} <= set(phase_ast["payload_contract"]["reader_compatible_schemas"])
+    assert phase_ast["payload_contract"]["schema_id"] == "phase-v3"
+    assert "delivery" not in phase_ast["payload_contract"]["caller_fields"]
+    assert "delivery" not in (phase_ast["minimal_example"].get("payload") or {})
+    rendered_phase = script_guide.render_compact(phase_ast)
+    assert "delivery:" not in rendered_phase
 
     # Cross-file $ref resolution in specification-v3 (specification-v2 + task-v3 + semantic-flow-v1)
     spec_ast = script_guide.build_level2("orch", "write-spec")

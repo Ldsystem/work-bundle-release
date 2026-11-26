@@ -163,3 +163,45 @@ def test_public_entrypoint_emits_jsonl_and_one_scoped_json(tmp_path, example, ca
         else:
             validate("semantic-projection-v2", data)
             assert data["selected_detail"]["id"] == "entity-validator"
+
+
+def test_workspace_semantic_model_rejects_proposed_on_write_and_amend_while_preserving_reads(tmp_path, example, capsys):
+    semantic = {key: value for key, value in example["model"].items() if key not in STRUCTURAL_FIELDS}
+    bad_semantic = copy.deepcopy(semantic)
+    bad_semantic["nodes"][0]["semantic_state"] = "proposed"
+    with pytest.raises(SystemExit) as error:
+        write_model(tmp_path, example, semantic=bad_semantic)
+    assert error.value.diagnostic["code"] == "semantic.scope"
+    assert not (tmp_path / ".work-bundle/semantic").exists()
+
+    write_model(tmp_path, example)
+    capsys.readouterr()
+    current = read_model_record(tmp_path, "model-ordering")
+    amend_file = tmp_path / "amend-proposed.yaml"
+    proposed_node = copy.deepcopy(current["data"]["nodes"][0])
+    proposed_node["semantic_state"] = "proposed"
+    amend_file.write_text(yaml.safe_dump({"nodes": [proposed_node]}))
+    with pytest.raises(SystemExit) as error:
+        invoke(tmp_path, "amend-semantic-model", "--id", "model-ordering", "--expected-digest", current["digest"], "--content-file", str(amend_file))
+    assert error.value.diagnostic["code"] == "semantic.scope"
+    assert read_model_record(tmp_path, "model-ordering")["digest"] == current["digest"]
+
+    # Pre-existing persisted historical models with semantic_state=proposed stay readable and repairable.
+    legacy = copy.deepcopy(example["model"])
+    legacy["id"] = "model-legacy-proposed"
+    legacy["nodes"][0]["semantic_state"] = "proposed"
+    legacy_path = model_path(tmp_path, "model-legacy-proposed")
+    legacy_path.write_bytes(serialize_artifact(model_policy(), legacy))
+    assert read_model_record(tmp_path, "model-legacy-proposed")["data"]["nodes"][0]["semantic_state"] == "proposed"
+    invoke(tmp_path, "migrate-semantic-model", "--id", "model-legacy-proposed", "--dry-run")
+    migration = json.loads(capsys.readouterr().out)
+    invoke(tmp_path, "migrate-semantic-model", "--id", "model-legacy-proposed", "--apply", "--expected-digest", migration["source_digest"])
+    capsys.readouterr()
+    migrated = read_model_record(tmp_path, "model-legacy-proposed")
+    repaired_node = copy.deepcopy(migrated["data"]["nodes"][0])
+    repaired_node["semantic_state"] = "authored-current"
+    repair_file = tmp_path / "amend-repair.yaml"
+    repair_file.write_text(yaml.safe_dump({"nodes": [repaired_node]}))
+    invoke(tmp_path, "amend-semantic-model", "--id", "model-legacy-proposed", "--expected-digest", migrated["digest"], "--content-file", str(repair_file))
+    capsys.readouterr()
+    assert read_model_record(tmp_path, "model-legacy-proposed")["data"]["nodes"][0]["semantic_state"] == "authored-current"

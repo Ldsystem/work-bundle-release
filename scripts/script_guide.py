@@ -81,6 +81,7 @@ class ContractBinding:
     structural_source: str | None = None
     preconditions: tuple[str, ...] = ()
     error_codes: tuple[str, ...] = ()
+    variant_index: int | None = None
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,7 @@ def _orch_family(
     structural_source: str | None = None,
     preconditions: tuple[str, ...] = (),
     error_codes: tuple[str, ...] = (),
+    variant_index: int | None = None,
 ) -> ContractBinding:
     return ContractBinding(
         kind="orchestration-catalog",
@@ -159,6 +161,7 @@ def _orch_family(
         structural_source=structural_source,
         preconditions=preconditions,
         error_codes=error_codes,
+        variant_index=variant_index,
     )
 
 
@@ -768,6 +771,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
             index_effect="updates_phase_index",
             structural_source="scaffolds:phase",
             preconditions=("--plan-id must reference an active root plan", "Must not supply script-owned structural fields"),
+            variant_index=0,
         ),
     ),
     CommandSpec(
@@ -962,7 +966,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
             write_effect="writes_canonical_semantic_model",
             index_effect="updates_semantic_model_index",
             structural_source="semantic_models",
-            preconditions=("Must not supply script-owned structural fields",),
+            preconditions=(
+                "Must not supply script-owned structural fields",
+                "Workspace semantic models describe current authored architecture; semantic_state=proposed is forbidden (use specification business_flow for proposed overlays)",
+            ),
         ),
     ),
     CommandSpec(
@@ -978,7 +985,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
             write_effect="amends_canonical_semantic_model",
             index_effect="updates_semantic_model_index",
             structural_source="semantic_models",
-            preconditions=("Requires --expected-digest matching current canonical bytes",),
+            preconditions=(
+                "Requires --expected-digest matching current canonical bytes",
+                "Workspace semantic models describe current authored architecture; semantic_state=proposed is forbidden (use specification business_flow for proposed overlays)",
+            ),
         ),
     ),
     CommandSpec(
@@ -1947,12 +1957,20 @@ class _SchemaCompiler:
 _COMPILER = _SchemaCompiler()
 
 
-def _extract_root_fields(compiled: Mapping[str, Any]) -> dict[str, Any]:
+def _extract_root_fields(
+    compiled: Mapping[str, Any],
+    *,
+    variant_index: int | None = None,
+) -> dict[str, Any]:
     """Extract caller_fields from a compiled root schema, selecting the current branch for top-level oneOf/anyOf."""
     if isinstance(compiled.get("fields"), dict) and compiled["fields"]:
         return dict(compiled["fields"])
     variants = compiled.get("variants")
     if isinstance(variants, list) and variants:
+        if variant_index is not None and 0 <= variant_index < len(variants) and isinstance(variants[variant_index], Mapping):
+            extracted = _extract_root_fields(variants[variant_index])
+            if extracted:
+                return extracted
         # Orchestration versioned schemas order [legacy, ..., current]; prefer the last variant with fields.
         for variant in reversed(variants):
             if isinstance(variant, Mapping):
@@ -2161,7 +2179,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
         compiled_root = _COMPILER.compile_node(
             schema_doc, schema_path, exclude_fields=frozenset(script_owned)
         )
-        caller_fields = _extract_root_fields(compiled_root)
+        caller_fields = _extract_root_fields(compiled_root, variant_index=binding.variant_index)
         reader_compat = _resolve_reader_compatible_schemas(str(binding.family))
         payload_contract = {
             "family": binding.family,
@@ -2192,7 +2210,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
         compiled_root = _COMPILER.compile_node(
             schema_doc, schema_path, exclude_fields=frozenset(script_owned)
         )
-        caller_fields = _extract_root_fields(compiled_root)
+        caller_fields = _extract_root_fields(compiled_root, variant_index=binding.variant_index)
         payload_contract = {
             "family": binding.family,
             "schema_id": binding.schema_id or schema_doc.get("$id"),
@@ -2282,7 +2300,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
         schema_path = INFRA_CONTRACT_DIR / fam_entry["schema"]
         schema_doc = _COMPILER.load_schema(schema_path)
         compiled_root = _COMPILER.compile_node(schema_doc, schema_path)
-        caller_fields = _extract_root_fields(compiled_root)
+        caller_fields = _extract_root_fields(compiled_root, variant_index=binding.variant_index)
         payload_contract = {
             "family": binding.family,
             "schema_id": schema_doc.get("$id") or binding.family,
@@ -2301,7 +2319,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
         schema_path = REPO_ROOT / binding.schema_relpath
         schema_doc = _COMPILER.load_schema(schema_path)
         compiled_root = _COMPILER.compile_node(schema_doc, schema_path)
-        caller_fields = _extract_root_fields(compiled_root)
+        caller_fields = _extract_root_fields(compiled_root, variant_index=binding.variant_index)
         payload_contract = {
             "family": binding.family,
             "schema_id": binding.schema_id or schema_doc.get("$id"),

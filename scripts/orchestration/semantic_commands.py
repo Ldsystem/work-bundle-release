@@ -7,7 +7,7 @@ from pathlib import Path
 
 from artifact_store import _fail, read_yaml_mapping
 from core import resolve_workspace_root
-from semantic_models import repository_labels, validate_model
+from semantic_models import reject_proposed_nodes, repository_labels, validate_model
 from artifact_presentation import validate_repository_labels
 from semantic_store import digest, encode, load_source, partition_model, publish, store_lock
 
@@ -46,6 +46,7 @@ def amend_model(root: Path, identity: str, amendment: dict, expected_digest: str
                 data[field] = list(original.values())
         data.update({key: value for key, value in amendment.items() if key in {"title", "summary", "basis", "context"}})
         validate_model(root, data)  # Complete references, I/O closure and containment.
+        reject_proposed_nodes(amendment.get("nodes", []))
         validate_repository_labels(root, repository_labels(data), retained=repository_labels(source["data"]))
         return publish(root, data, expected_digest=source["digest"], previous=source)
 
