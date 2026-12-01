@@ -51,7 +51,12 @@ def test_each_shell_is_consumed_by_its_actual_writer_after_explicit_authorship(
     if owner == "final-workflow-review":
         # This ordinary fixture predates the current writer. Author the v2
         # nullable stage fields explicitly without rewriting its v1 record.
-        document = {**document, "stage_outcome": None, "delivery": None}
+        document = {
+            **document,
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Test fixture"},
+            "stage_outcome": None,
+            "delivery": None,
+        }
     before = {item: item.read_bytes() for item in workspace.rglob("*") if item.is_file()}
     shell = scaffolds.build_scaffold(dispatcher.build_parser().parse_args(scaffold_argv))
     if explicit_status:

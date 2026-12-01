@@ -493,6 +493,7 @@ def test_review_accepted_result_and_final_review_form_compact_current_chain(
             "test_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "Focused pass."}],
             "unresolved_material_defects": [],
             "knowledge_disposition": {"action": "update", "reason": "Ready for owner follow-up."},
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Test fixture"},
             "knowledge_return": {"status": "pending", "reference": None},
             "repository_finalization": {
                 "repositories": [{
@@ -1218,6 +1219,7 @@ def test_final_review_writer_rejects_stale_plan_tree_identity_before_write(
     semantic = yaml.safe_load(stored.read_text(encoding="utf-8"))
     for field in review_runtime.CURRENT_STRUCTURAL_FIELDS:
         semantic.pop(field, None)
+    semantic.setdefault("semantic_model_disposition", {"disposition": "not-needed", "rationale": "Test fixture"})
     semantic["plan_identity"] = {"id": "plan-stage5", "sha256": "0" * 64}
     content = _write_yaml(tmp_path, "stale-final-review.yaml", semantic)
 
@@ -1772,6 +1774,7 @@ def _final_input_with_integrated_review(
     )["data"])
     for field in review_runtime.CURRENT_STRUCTURAL_FIELDS:
         final.pop(field, None)
+    final.setdefault("semantic_model_disposition", {"disposition": "not-needed", "rationale": "Test fixture"})
     if reference is not None:
         final["accepted_reviews"] = [*final["accepted_reviews"], reference]
     return _write_yaml(workspace / ".work-bundle", "integrated-final.yaml", final)
@@ -1838,6 +1841,7 @@ def test_final_convergence_preserves_historical_authority_with_current_integrate
     assert not Path(stored["path"]).with_name("accepted-new-acceptance.accepted-task-result.yaml").exists()
     for field in review_runtime.CURRENT_STRUCTURAL_FIELDS:
         final.pop(field, None)
+    final.setdefault("semantic_model_disposition", {"disposition": "not-needed", "rationale": "Test fixture"})
     content = _write_yaml(workspace / ".work-bundle", "current-final.yaml", final)
     review_runtime.cmd_write_final_workflow_review(_args(
         workspace, id="final-stage5", plan_id="plan-stage5", content_file=str(content),
@@ -2519,6 +2523,7 @@ def test_final_review_context_is_resolved_once_and_not_retained(workspace, monke
         identity="final-stage5", state="active", bindings={"plan": "plan-stage5"})["data"]
     semantic = {key: value for key, value in stored.items()
                 if key not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    semantic.setdefault("semantic_model_disposition", {"disposition": "not-needed", "rationale": "Test fixture"})
     payload = _write_yaml(workspace / ".work-bundle", "final-input.yaml", semantic)
     calls = []
     def resolve(args):
@@ -2977,6 +2982,7 @@ def test_stage5_and_standalone_finalization_require_qualified_plan_and_spec(
         identity="final-stage5", state="active", bindings={"plan": "plan-stage5"},
     )
     final_sem = {k: v for k, v in final_rec["data"].items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    final_sem.setdefault("semantic_model_disposition", {"disposition": "not-needed", "rationale": "Test fixture"})
     final_file = _write_yaml(workspace / ".work-bundle", "fin-valid.yaml", final_sem)
     review_runtime.write_final_workflow_review(_args(workspace, id="final-stage5", plan_id="plan-stage5", content_file=str(final_file)))
     assert calls == 1

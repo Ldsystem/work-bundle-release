@@ -147,6 +147,10 @@ def cmd_write_spec(args: argparse.Namespace) -> None:
         "last_updated": today, "purpose": args.purpose, "component": args.component,
         "version": args.version,
     }
+    if version == 2 and "semantic_model_disposition" not in data:
+        raise SystemExit(
+            "specification-v3 requires semantic_model_disposition (use disposition: not-needed when no workspace semantic model or architectural delta applies)"
+        )
     validate_artifact(_policy(), data, catalog_path=CATALOG_PATH)
     validate_specification(data)
     result = write_artifact(CATALOG_PATH, FAMILY, _anchors(args), data, state="active", body=body)

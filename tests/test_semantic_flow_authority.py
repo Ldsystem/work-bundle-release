@@ -28,6 +28,7 @@ CATALOG = CONTRACT / "artifact-family-catalog-v15.yaml"
 def flow_spec() -> dict:
     data = yaml.safe_load((CONTRACT / "semantic-flow-example.yaml").read_text())["specification"]
     data["repository_ids"] = []
+    data["semantic_model_disposition"] = {"disposition": "not-needed", "rationale": "Test fixture"}
     return data
 
 

@@ -66,7 +66,7 @@ def _semantic_shell(family: str) -> dict[str, Any]:
         "executor-result": "result_state summary changes validation_observations unresolved_product_blockers task_fit repository_observations codegraph_observations delegation knowledge_disposition",
         "implementation-review": "scope specification_id authority_identity target implementor_agent_id reviewer reviewed_obligations focused_observations verdict findings",
         "accepted-task-result": "product_identity executor_result implementation_review validation_outcomes unresolved_material_defects knowledge_disposition",
-        "final-workflow-review": "specification_id plan_identity candidate_identity coverage accepted_results accepted_reviews test_outcomes unresolved_material_defects knowledge_disposition knowledge_return repository_finalization verdict archive_ready reasons stage_outcome delivery",
+        "final-workflow-review": "specification_id plan_identity candidate_identity coverage accepted_results accepted_reviews test_outcomes unresolved_material_defects knowledge_disposition semantic_model_disposition knowledge_return repository_finalization verdict archive_ready reasons stage_outcome delivery",
     }
     semantic = {field: _placeholder(field) for field in fields[family].split()}
     if family == "implementation-review":
@@ -162,6 +162,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         if requested == "task-plan-v3":
             result.pop("semantic_body")
             result["semantic_format"] = "yaml"
+            result["optional_semantic_fields"] = [*result["optional_semantic_fields"], "semantic_model_disposition"]
             result["semantic_input"].update({field: _placeholder(field) for field in
                 ("goal", "truth_basis", "methodology", "scope", "steps", "essential_checks",
                  "stopping_conditions", "knowledge_disposition")})
@@ -308,7 +309,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     if requested == "specification-v3":
         semantic.update({field: _placeholder(field) for field in
             ("initial_user_purpose", "requirement_breakdown", "truth_basis", "scope", "obligations",
-             "business_flow", "implementation_flow", "knowledge_disposition")})
+             "business_flow", "implementation_flow", "knowledge_disposition", "semantic_model_disposition")})
     if family == "implementation-review":
         task_id = supplied.get("task_id")
         authority = (canonical_task_authority_identity(root, str(supplied["plan_id"]), str(task_id))
@@ -339,6 +340,8 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         result["semantic_body"] = "<agent-authored-" + family + "-body>"
     if family in {"specification", "root-plan", "phase", "task"}:
         result["optional_semantic_fields"] = ["repository_ids"]
+    elif family == "accepted-task-result":
+        result["optional_semantic_fields"] = ["semantic_model_disposition"]
     return result
 
 

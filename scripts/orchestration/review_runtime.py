@@ -613,10 +613,14 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
                     != {key: value for key, value in old["data"].items() if key not in {"date_created", "last_updated"}}):
                 raise SystemExit("Stage settlement reference is stale")
             return refresh_stage_reference(anchors["workspace_root"], association, old)
-        closure_fields = {"knowledge_return", "knowledge_disposition", "archive_ready", "reasons", "delivery", "repository_finalization"}
+        closure_fields = {"knowledge_return", "knowledge_disposition", "semantic_model_disposition", "archive_ready", "reasons", "delivery", "repository_finalization"}
         product_fields = set(old["data"]) - CURRENT_STRUCTURAL_FIELDS - closure_fields
         if any(data.get(field) != old["data"].get(field) for field in product_fields):
             raise SystemExit("Product amendment requires reopening the affected stage with closure null")
+        if "semantic_model_disposition" not in data and "semantic_model_disposition" in old["data"]:
+            raise SystemExit(
+                "final-workflow-review requires semantic_model_disposition (use disposition: not-needed when no workspace semantic model or architectural delta applies)"
+            )
         import hashlib
         predicted = {"data": document, "digest": hashlib.sha256(serialize_artifact(_policy("final-workflow-review"), document)).hexdigest()}
         preflight_stage_reference(anchors["workspace_root"], association, predicted)
@@ -629,6 +633,10 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
             _raise_finalization_partial([{"operation": "final-review-write", "identity": str(args.id)}],
                                         {"operation": "outline-settlement", "identity": association["outline"]["id"]}, error)
         return result
+    if "semantic_model_disposition" not in data:
+        raise SystemExit(
+            "final-workflow-review requires semantic_model_disposition (use disposition: not-needed when no workspace semantic model or architectural delta applies)"
+        )
     declared_ids = {
         str(reference.get("id")) for reference in declared_reviews
         if isinstance(reference, dict)

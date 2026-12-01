@@ -38,7 +38,10 @@ def test_public_cli_composes_new_spec_linked_light_and_independent_model(tmp_pat
     for family in ("specification-v3", "task-plan-v3"):
         shell = json.loads(cli(tmp_path, "scaffold", "--family", family))
         assert shell["semantic_format"] == "yaml" and "semantic_body" not in shell
-    spec = example["specification"]
+    spec = {
+        **example["specification"],
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Test fixture"},
+    }
     path = semantic_file(tmp_path / "spec-input.yaml", spec, specs.STRUCTURAL_INPUT_FIELDS)
     written = cli(tmp_path, "write-spec", "--id", spec["id"], "--title", spec["title"],
         "--purpose", spec["purpose"], "--component", spec["component"], "--content-file", path)

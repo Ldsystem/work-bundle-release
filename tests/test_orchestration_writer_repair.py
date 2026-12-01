@@ -51,6 +51,8 @@ def _case(workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fami
     semantic = {key: value for key, value in document.items() if key not in structural}
     if family == "accepted-task-result":
         semantic.pop("authority_identity", None)
+    elif family == "final-workflow-review":
+        semantic.setdefault("semantic_model_disposition", {"disposition": "not-needed", "rationale": "Test fixture"})
     content = tmp_path / "writer-repair-input.txt"
     content.write_bytes(artifact_store.serialize_markdown_mapping(semantic, body)
                         if family == "specification" else yaml.safe_dump(semantic).encode())

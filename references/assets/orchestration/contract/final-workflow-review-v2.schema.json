@@ -124,6 +124,9 @@
         "knowledge_disposition": {
           "$ref": "#/$defs/knowledge"
         },
+        "semantic_model_disposition": {
+          "$ref": "semantic-flow-v1.schema.json#/$defs/semanticModelDisposition"
+        },
         "knowledge_return": {
           "type": "object",
           "required": [
@@ -337,6 +340,9 @@
         },
         "knowledge_disposition": {
           "$ref": "#/$defs/knowledge"
+        },
+        "semantic_model_disposition": {
+          "$ref": "semantic-flow-v1.schema.json#/$defs/semanticModelDisposition"
         },
         "knowledge_return": {
           "type": "object",

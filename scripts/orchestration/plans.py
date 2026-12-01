@@ -1442,6 +1442,35 @@ def _validate_finalization_baselines(
             raise SystemExit(f"Finalization repository baseline is not exact and clean: {baseline.get('repository_id')}")
 
 
+def _pending_semantic_model_observation(anchors, data):
+    disposition = data.get("semantic_model_disposition")
+    if disposition is None and isinstance(data.get("specification_id"), str):
+        try:
+            from artifact_store import ArtifactError, artifact_locations, family_policy, load_catalog, read_artifact
+            from specs import CATALOG_PATH, FAMILY as SPEC_FAMILY
+            spec_id = str(data["specification_id"])
+            for item in artifact_locations(
+                family_policy(load_catalog(CATALOG_PATH), SPEC_FAMILY),
+                anchors, identity=spec_id, states=["active", "archived"],
+            ):
+                if item["path"].is_file():
+                    spec = read_artifact(CATALOG_PATH, SPEC_FAMILY, anchors, identity=spec_id, state=item["state"])
+                    disposition = spec["data"].get("semantic_model_disposition")
+                    break
+        except (ArtifactError, SystemExit, OSError):
+            disposition = None
+    if not isinstance(disposition, dict) or disposition.get("disposition") != "required":
+        return None
+    observation = {
+        "status": "pending",
+        "disposition": "required",
+        "message": "Semantic model reconciliation was marked required and not yet amended; reconcile via orch.py amend-semantic-model.",
+    }
+    if isinstance(disposition.get("model_id"), str) and disposition["model_id"]:
+        observation["model_id"] = disposition["model_id"]
+    return observation
+
+
 def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     """Integrate exact bound source, record canonical closure, and clean released owned resources."""
 
@@ -1485,6 +1514,9 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
         if pending:
             result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], pending,
                 f"final-workflow-review:{args.final_review_id}")
+        semantic_observation = _pending_semantic_model_observation(anchors, data)
+        if semantic_observation is not None:
+            result["semantic_model_observation"] = semantic_observation
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return
     if data.get("verdict") != "accept" or data.get("archive_ready") is not True:
@@ -1509,6 +1541,9 @@ def cmd_finalize_reviewed_plan(args: argparse.Namespace) -> None:
     if outcomes:
         result['execution_resources'] = _cleanup_plan_resources(anchors['workspace_root'], outcomes,
             f"final-workflow-review:{args.final_review_id}")
+    semantic_observation = _pending_semantic_model_observation(anchors, data)
+    if semantic_observation is not None:
+        result["semantic_model_observation"] = semantic_observation
     result["final_review_id"] = str(args.final_review_id)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 

@@ -112,6 +112,9 @@
     },
     "knowledge_disposition": {
       "$ref": "semantic-flow-v1.schema.json#/$defs/knowledgeDisposition"
+    },
+    "semantic_model_disposition": {
+      "$ref": "semantic-flow-v1.schema.json#/$defs/semanticModelDisposition"
     }
   },
   "additionalProperties": false

@@ -65,6 +65,7 @@ def _group(root: Path, *, version: int = 1) -> dict:
     for field in review_runtime.CURRENT_STRUCTURAL_FIELDS:
         semantic.pop(field, None)
     semantic.update(stage_outcome="accepted", archive_ready=False,
+                    semantic_model_disposition={"disposition": "not-needed", "rationale": "Test fixture"},
                     delivery={"reference": "src/current.py", "instructions": "Run the product",
                               "observable_result": "The first slice works", "limitations": []},
                     knowledge_return={"status": "pending", "reference": "owned follow-up"})
@@ -519,7 +520,11 @@ def test_current_final_v2_scaffold_round_trips_and_preserves_exact_v1_reads(work
     ]))
     assert "stage_binding" in shell["script_owned_fields"]
     authored = _semantic(old)
-    authored.update(stage_outcome=None, delivery=None)
+    authored.update(
+        semantic_model_disposition={"disposition": "not-needed", "rationale": "Test fixture"},
+        stage_outcome=None,
+        delivery=None,
+    )
     content = {key: authored[key] for key in shell["semantic_input"]}
     review_runtime.write_final_workflow_review(_args(workspace, id="final-current", plan_id="plan-stage5",
         content_file=str(_write_yaml(workspace / ".work-bundle", "scaffold-final.yaml", content))))
@@ -653,6 +658,7 @@ def _write_case_final(case: dict, *, final_id="final-repair", plan_id="plan-stag
         "coverage": {"planned": len(refs), "accepted": len(refs), "missing": []},
         "accepted_results": refs, "accepted_reviews": [], "test_outcomes": [], "unresolved_material_defects": [],
         "knowledge_disposition": {"action": "none", "reason": "No durable delta"},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Test fixture"},
         "knowledge_return": {"status": "not-needed", "reference": None},
         "repository_finalization": {"repositories": [{"repository_id": "repo-main", "root": str(path), "head": git(path, "rev-parse", "HEAD")} for path in [baseline_root, *additional_roots]]},
         "verdict": "accept", "archive_ready": archive_ready, "reasons": ["Controller accepted the observed slice"], "stage_outcome": "accepted",
@@ -1361,6 +1367,7 @@ def test_parallel_worktrees_commit_candidate_and_settled_bookkeeping_integrated_
     semantic = _semantic(old)
     semantic.update(
         stage_outcome="accepted", archive_ready=False,
+        semantic_model_disposition={"disposition": "not-needed", "rationale": "Test fixture"},
         delivery={"reference": "src/current.py", "instructions": "Run", "observable_result": "Pass", "limitations": []},
         knowledge_return={"status": "pending", "reference": "note"},
         repository_finalization={"repositories": [
@@ -1411,6 +1418,7 @@ def test_commit_mode_stage_preflight_rejects_unreviewed_dirty_files(workspace: P
     fin_sem = {k: v for k, v in fin_data.items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
     fin_sem.update(
         stage_outcome="accepted", archive_ready=False,
+        semantic_model_disposition={"disposition": "not-needed", "rationale": "Test fixture"},
         delivery={"reference": "src/current.py", "instructions": "Run", "observable_result": "Ok", "limitations": []},
         candidate_identity={"kind": cand["kind"], "sha256": cand["sha256"]},
         accepted_results=[{"id": acc_data["id"], "task_id": "task-stage5", "sha256": acc_out["digest"]}],

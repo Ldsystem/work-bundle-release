@@ -29,9 +29,9 @@ Choose form from settledness and coordination needs: lightweight planning (`dev-
 
 ## Independent Review, Convergence & Gate
 
-- **Convergence**: run `dev-semantic-convergence` across user-purpose coverage, authority/evidence support, obligation/open-question consistency, material impact traceability, surfaced-option dispositions, `knowledge_disposition`, `execution_workspace` policy, and outline stage coherence when grouped. Keep concise reasoning in authoring context, outside the closed YAML payload.
+- **Convergence**: run `dev-semantic-convergence` across user-purpose coverage, authority/evidence support, obligation/open-question consistency, material impact traceability, surfaced-option dispositions, `knowledge_disposition`, `semantic_model_disposition`, `execution_workspace` policy, and outline stage coherence when grouped. Keep concise reasoning in authoring context, outside the closed YAML payload.
 - **Independent semantic review**: for initial qualification, give a distinct reviewer the candidate, user purpose, accepted authority, and workspace evidence for advisory assessment; the controller owns qualification (`set-spec-status`), repair routing, and continuation. Material repairs need distinct advice on the complete affected authority closure (not textual delta only). Editorial/mechanical updates with unchanged semantics may reuse still-applicable advice with brief rationale; never rewrite old reviews or rebind stale freshness identities.
-- **Completion gate**: planning starts only after controller qualification to `verified`, converged semantics, resolved blocking questions, stable IDs, and explicit `knowledge_disposition` (`required` when establishing durable reusable decisions; spec authors never write durable knowledge directly).
+- **Completion gate**: planning starts only after controller qualification to `verified`, converged semantics, resolved blocking questions, stable IDs, and explicit `knowledge_disposition` + `semantic_model_disposition` (`required` when establishing durable reusable decisions or changing a modeled capability/component in `.work-bundle/semantic/`, `not-needed` otherwise; spec authors never write durable knowledge or `amend-semantic-model` proposed intent directly).
 
 ## Runtime Rules
 
