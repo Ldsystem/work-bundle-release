@@ -41,7 +41,15 @@ def _blocking_open_questions(spec_data: dict[str, Any]) -> int:
     count = 0
     for item in questions:
         if isinstance(item, dict):
-            resolved = item.get("resolved") is True or bool(item.get("resolution"))
+            status_val = item.get("status")
+            status = status_val.strip().lower() if isinstance(status_val, str) else ""
+            res_val = item.get("resolution")
+            has_resolution = bool(res_val.strip()) if isinstance(res_val, str) else bool(res_val)
+            resolved = (
+                item.get("resolved") is True
+                or has_resolution
+                or status in ("resolved", "answered", "closed")
+            )
             blocking = item.get("blocking", True) is not False
             if not resolved and blocking:
                 count += 1

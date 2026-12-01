@@ -152,6 +152,20 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved"]
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "resolution": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decision_id": {
+          "$ref": "#/$defs/id"
         }
       },
       "additionalProperties": false

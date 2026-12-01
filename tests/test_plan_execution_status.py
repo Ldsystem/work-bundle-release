@@ -1198,3 +1198,37 @@ def test_plan_execution_status_per_plan_authority_caching_clear_diverged_unavail
     assert tree_calls == ["plan-multi"]
     assert spec_calls == ["spec-multi"]
     assert len(check_calls) == 3
+
+
+def test_blocking_open_questions_treats_all_resolved_markers_as_non_blocking():
+    base = {
+        "uncertainty": "Confirm behavior",
+        "scope": "stage-1",
+        "source": "spec",
+        "blocking": True,
+        "required_resolution": "Confirm choice",
+        "advised_options": ["Option A"],
+    }
+    assert execution_status._blocking_open_questions({
+        "context": {
+            "questions": [
+                {"id": "OQ-1", **base, "status": "resolved"},
+                {"id": "OQ-2", **base, "status": "answered"},
+                {"id": "OQ-3", **base, "status": "closed"},
+                {"id": "OQ-4", **base, "resolved": True},
+                {"id": "OQ-5", **base, "resolution": "Settled in DEC-1"},
+                {"id": "OQ-6", **base, "blocking": False, "status": "open"},
+            ],
+        },
+    }) == 0
+    assert execution_status._blocking_open_questions({
+        "context": {
+            "questions": [
+                {"id": "OQ-7", **base, "status": "open"},
+                {"id": "OQ-8", **base, "status": "resolved", "resolved": True},
+            ],
+        },
+    }) == 1
+    assert execution_status._blocking_open_questions({
+        "context": {"questions": [{"id": "OQ-9", **base}]},
+    }) == 1

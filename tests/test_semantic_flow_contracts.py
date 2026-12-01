@@ -268,3 +268,22 @@ def test_native_invalid_graph_cases_are_shapes_not_a_fake_validator(example):
     spec = copy.deepcopy(example["specification"])
     spec["business_flow"]["nodes"][2]["inputs"][0]["from"] = cases["dangling-output"]["value"]
     validate("specification-v3", spec)
+
+
+def test_resolved_open_questions_retain_schema_validity(example):
+    spec = copy.deepcopy(example["specification"])
+    question = copy.deepcopy(spec["context"]["questions"][0])
+    question.update(
+        blocking=True,
+        status="resolved",
+        resolved=True,
+        resolution="Retained in canonical context after decision settlement.",
+        decision_id="DEC-1",
+    )
+    spec["context"]["questions"] = [question]
+    validate("specification-v3", spec)
+
+    invalid = copy.deepcopy(spec)
+    invalid["context"]["questions"][0]["status"] = "bogus"
+    with pytest.raises(jsonschema.ValidationError):
+        validate("specification-v3", invalid)

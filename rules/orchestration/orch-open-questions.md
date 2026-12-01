@@ -17,6 +17,7 @@ Expose unresolved scope decisions before dependent planning without making label
 ## Must
 
 - Keep Open Questions in the specification: record each material question's ID, source/scope, blocking impact, needed resolution and useful options, or an explicit none statement.
+- When an open question is resolved, retain it in `context.questions` with `status: resolved`, a concise `resolution` summary, and optional `decision_id` linking to the settled decision rather than deleting it.
 - Assess relevant knowledge, contrary evidence and active defect reports against actual user purpose and accepted scope. Include material findings as source context or questions; classification, polarity and registry status alone do not establish a blocker.
 - Block only work that depends on an unresolved decision affecting correctness, scope, interface, safety or capable qualification. Continue independent settled work; non-material uncertainty need not be resolved.
 - Before dependent planning, inspect the current specification and resolve its blocking questions through user direction or applicable accepted evidence/authority, then repair it in place. Ask the user only when that decision cannot be resolved within existing authority.
