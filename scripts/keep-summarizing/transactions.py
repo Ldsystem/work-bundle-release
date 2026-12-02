@@ -272,6 +272,7 @@ def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = Fa
         "old_status": old.get("status") if old else None, "status": record["status"],
         "digest": content_digest(rendered.encode("utf-8")),
         "canonical_status": "unchanged", "projection_status": "not-run", "dry_run": dry_run,
+        "knowledge_language": redacted_knowledge_language(root),
     }
     if dry_run:
         return result

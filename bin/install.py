@@ -375,8 +375,36 @@ def build_effect_plan(args: argparse.Namespace) -> EffectPlan:
                 paths = api.resolve_discovery_paths(config_root=config_root, toolkit_root=ROOT)
             except api.InfrastructureError as error:
                 raise InstallError(f"invalid perspective discovery configuration ({error.code})") from None
-            effects[2] = _file_effect(config_root / "bootstrap.yaml", _bootstrap_content(
-                _require_readable_file(template_root / "bootstrap.yaml", "bootstrap template"), discovery=paths), force=True)
+            rendered_bootstrap = _bootstrap_content(
+                _require_readable_file(template_root / "bootstrap.yaml", "bootstrap template"), discovery=paths
+            ).decode("utf-8")
+            try:
+                existing_bootstrap = api.parse_yaml_mapping(
+                    (config_root / "bootstrap.yaml").read_text(encoding="utf-8"),
+                    source=str(config_root / "bootstrap.yaml"),
+                )
+            except (api.InfrastructureError, OSError, UnicodeError) as error:
+                code = getattr(error, "code", "WB_INFRASTRUCTURE_READ_FAILED")
+                raise InstallError(f"invalid existing bootstrap configuration ({code})") from None
+            if "knowledge" in existing_bootstrap or "sprint" in existing_bootstrap:
+                import infrastructure as infra
+                import yaml
+                if "knowledge" in existing_bootstrap:
+                    rendered_bootstrap = infra.knowledge_policy_module().remove_top_level_block(
+                        rendered_bootstrap, "knowledge"
+                    )
+                    if rendered_bootstrap and not rendered_bootstrap.endswith("\n"):
+                        rendered_bootstrap += "\n"
+                    rendered_bootstrap += yaml.safe_dump(
+                        {"knowledge": existing_bootstrap["knowledge"]}, sort_keys=False
+                    )
+                if "sprint" in existing_bootstrap:
+                    if rendered_bootstrap and not rendered_bootstrap.endswith("\n"):
+                        rendered_bootstrap += "\n"
+                    rendered_bootstrap += yaml.safe_dump(
+                        {"sprint": existing_bootstrap["sprint"]}, sort_keys=False
+                    )
+            effects[2] = _file_effect(config_root / "bootstrap.yaml", rendered_bootstrap.encode("utf-8"), force=True)
     return EffectPlan(tuple(effects), tuple(notices))
 
 

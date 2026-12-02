@@ -16,7 +16,7 @@ Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_r
 
 ## Key Parameters
 
-`input_file`, `desired_parts`, `output_language`, `target_project`, `target_mode` (`plan-only` | `draft-notes` | `apply-updates`), `granularity` (`chapter` | `section` | `atomic-note`), `preserve_original_order`, `include_traceability`, and effective workspace catalog.
+`input_file`, `desired_parts`, `output_language` (defaults to resolved `ks.py language-policy` per `ks-persistence-and-scope`), `target_project`, `target_mode` (`plan-only` | `draft-notes` | `apply-updates`), `granularity` (`chapter` | `section` | `atomic-note`), `preserve_original_order`, `include_traceability`, and effective workspace catalog.
 
 ## Workflow
 

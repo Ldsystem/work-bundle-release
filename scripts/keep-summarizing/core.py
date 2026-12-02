@@ -536,3 +536,13 @@ def yaml_list_field(name: str, values: object) -> str:
     if not isinstance(values, list) or not values:
         return f"{name}: []"
     return f"{name}:\n" + "\n".join(f"  - {item}" for item in values)
+
+
+def effective_knowledge_language_policy(root: Path | None, *, config_root: str | Path | None = None) -> dict[str, object]:
+    workspace_root = _infrastructure.find_workspace_root(root) if root is not None else None
+    return _infrastructure.knowledge_policy_module().effective_policy(workspace_root, config_root=config_root)
+
+
+def redacted_knowledge_language(root: Path | None, *, config_root: str | Path | None = None) -> dict[str, object]:
+    policy = effective_knowledge_language_policy(root, config_root=config_root)
+    return _infrastructure.knowledge_policy_module().redacted_summary(policy)

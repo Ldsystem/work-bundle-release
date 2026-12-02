@@ -14,6 +14,12 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     # Standalone historical stores still supply their own configuration.
     if _infrastructure.find_workspace_root(root) is None and not (root / "project.yaml").exists():
         issues.append("missing project.yaml")
+    language_policy = effective_knowledge_language_policy(root)
+    if not language_policy["valid"]:
+        for diag in language_policy.get("diagnostics", []):
+            code = diag.get("code", "WB_KNOWLEDGE_SETTINGS_INVALID")
+            message = diag.get("message", "invalid knowledge language settings")
+            issues.append(f"invalid knowledge language settings ({code}): {message}")
     ids: dict[str, str] = {}
     for path in markdown_files(root):
         fm, _ = read_front_matter(path)

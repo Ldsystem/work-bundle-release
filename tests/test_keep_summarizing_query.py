@@ -251,13 +251,31 @@ def vector_trace_reason(trace: dict[str, object]) -> str:
 
 
 def test_neutral_candidate_discovery_spans_every_lifecycle_without_stage_gate(
-    knowledge_root: Path, capsys: pytest.CaptureFixture[str]
+    knowledge_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    isolated_home = tmp_path / "isolated-home"
+    isolated_home.mkdir()
+    monkeypatch.setenv("HOME", str(isolated_home))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: isolated_home))
     trace, candidates = run_query(knowledge_root, capsys)
 
     assert trace == {
         "policy_hint": None,
         "query_anchors": ["shared", "discovery", "fixture"],
+        "knowledge_language": {
+            "language": "en",
+            "source": "default",
+            "valid": True,
+            "index_compatibility": {
+                "status": "compatible",
+                "embedding_model": "BAAI/bge-small-en-v1.5",
+                "fts_tokenizer": "unicode61",
+                "warning": None,
+            },
+        },
         "sources": {"fts": "queried", "vector": "unavailable", "bfs": "not_configured"},
         "source_details": {"vector": {"reason": "missing vector index status"}},
     }

@@ -9,10 +9,13 @@ Command examples:
 The examples use the macOS/Linux `python3` launcher. On Windows, use `py -3.13` or a resolved `python` executable instead.
 
 ```bash
+python3 "$work_bundle_root/scripts/ks.py" language-policy --workspace-root <workspace-root>
 python3 "$work_bundle_root/scripts/ks.py" breakdown-design --project <slug> --workspace-root <workspace-root> --input <file> --parts <comma-separated-leaf-paths>
 python3 "$work_bundle_root/scripts/ks.py" index --project <slug> --workspace-root <workspace-root>
 python3 "$work_bundle_root/scripts/ks.py" query --project <slug> --workspace-root <workspace-root> --target implementation_plan --query "<query>" --include-background
 ```
+
+`language-policy` reads the effective knowledge language (`workspace > global > default en`) and FTS5/FastEmbed compatibility without mutating files; `wb.py set-knowledge-language --scope global|workspace (--language <tag> | --clear)` updates `~/.work-bundle/bootstrap.yaml` or `.work-bundle/project.yaml` per `references/assets/infrastructure/contract/knowledge-settings-v1.md`. `breakdown-design --language` defaults to the resolved effective knowledge language.
 
 Starting from a nested member resolves the containing `workspace_root`; durable knowledge remains under `<workspace-root>/.work-bundle/knowledge/` while source operations remain member-`project_root` scoped. The protected workspace credential store is excluded from retrieval and indexing.
 

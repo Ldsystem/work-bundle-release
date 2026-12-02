@@ -342,6 +342,20 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
+        "wb", "workspace-setup", "set-knowledge-language",
+        "Set global or workspace knowledge language policy (or clear workspace override)", "write",
+        _infra_family(
+            "knowledge-settings",
+            write_effect="updates_knowledge_settings",
+            index_effect="none",
+            error_codes=(
+                "WB_INFRASTRUCTURE_SCHEMA_INVALID",
+                "WB_KNOWLEDGE_SETTINGS_INVALID_SCOPE",
+                "WB_KNOWLEDGE_SETTINGS_CHANGED",
+            ),
+        ),
+    ),
+    CommandSpec(
         "wb", "workspace-setup", "register-project",
         "Upsert a workspace into the global project registry", "write",
         _infra_family(
@@ -1227,6 +1241,11 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "ks", "knowledge-retrieval", "resolve",
         "Resolve the active project slug and workspace anchor from selectors or cwd", "read",
         ContractBinding(kind="none", anchor="workspace_root", write_effect="read_only"),
+    ),
+    CommandSpec(
+        "ks", "knowledge-retrieval", "language-policy",
+        "Read effective knowledge language policy and index compatibility without mutating files", "read",
+        _infra_family("knowledge-settings", write_effect="read_only"),
     ),
 
     # ==================== ks: knowledge-mutation ====================

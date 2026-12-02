@@ -165,6 +165,7 @@ def test_catalog_has_separate_immutable_infrastructure_families() -> None:
         "perspective-discovery",
         "perspective-selection",
         "sprint-settings",
+        "knowledge-settings",
     }
     assert all(item["version"] == 1 for item in catalog["families"].values())
 
@@ -180,6 +181,19 @@ def test_invalid_optional_sprint_block_is_not_a_base_metadata_gate() -> None:
                  'sprint': metadata['sprint']}
     assert infrastructure.validate_infrastructure_document(
         bootstrap, family='bootstrap-config')['sprint'] == metadata['sprint']
+
+
+def test_invalid_optional_knowledge_block_is_not_a_base_metadata_gate() -> None:
+    infrastructure = load_infrastructure()
+    metadata = portable_metadata()
+    metadata['knowledge'] = {'schema_version': 99, 'language': 'INVALID'}
+    assert infrastructure.validate_infrastructure_document(
+        metadata, family='workspace-project-metadata')['knowledge']['schema_version'] == 99
+    bootstrap = {'bootstrap_version': 'v1', 'authority': 'canonical', 'work_bundle_root': '/toolkit',
+                 'project_registry': 'registry/projects.yaml', 'skill_registry': 'registry/skills.yaml',
+                 'knowledge': metadata['knowledge']}
+    assert infrastructure.validate_infrastructure_document(
+        bootstrap, family='bootstrap-config')['knowledge'] == metadata['knowledge']
 
 
 def test_branch_policy_extension_preserves_legacy_reads_and_unknown_metadata() -> None:

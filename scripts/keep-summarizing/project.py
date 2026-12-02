@@ -1,5 +1,5 @@
 from core import *
-from core import _anchor_context
+from core import _anchor_context, _infrastructure
 from indexes import cmd_index
 from registry import upsert_registry_project
 
@@ -40,3 +40,22 @@ def cmd_resolve(args: argparse.Namespace) -> None:
         context = _anchor_context(cwd=cwd)
     root = work_bundle_knowledge_root(context.workspace_root)
     print(read_project_slug(root, context.workspace_root.name))
+
+
+def cmd_language_policy(args: argparse.Namespace) -> None:
+    workspace_root: Path | None
+    if getattr(args, "knowledge_root", None):
+        workspace_root = _infrastructure.find_workspace_root(Path(args.knowledge_root).expanduser().resolve())
+    elif getattr(args, "workspace_root", None):
+        candidate = Path(args.workspace_root).expanduser().resolve()
+        workspace_root = _infrastructure.find_workspace_root(candidate) or candidate
+    elif getattr(args, "project_root", None):
+        workspace_root = _infrastructure.find_workspace_root(Path(args.project_root).expanduser().resolve())
+    else:
+        cwd = Path(getattr(args, "cwd", None) or os.getcwd()).expanduser().resolve()
+        workspace_root = _infrastructure.find_workspace_root(cwd)
+    policy = _infrastructure.knowledge_policy_module().effective_policy(
+        workspace_root,
+        config_root=getattr(args, "config_root", None),
+    )
+    print(json.dumps(policy, ensure_ascii=False))

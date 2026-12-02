@@ -36,3 +36,7 @@ families:
     version: 1
     representation: yaml
     schema: sprint-settings-v1.schema.json
+  knowledge-settings:
+    version: 1
+    representation: yaml
+    schema: knowledge-settings-v1.schema.json

@@ -1,4 +1,5 @@
 from core import *
+from core import _infrastructure
 from transactions import cmd_mutate_knowledge
 
 def cmd_write_note(args: argparse.Namespace) -> None:
@@ -65,11 +66,23 @@ def cmd_breakdown_design(args: argparse.Namespace) -> None:
         raise SystemExit("Supply explicit agent-selected leaves in --parts.")
     for part in parts:
         validate_leaf_perspective(part, root)
+    kp = _infrastructure.knowledge_policy_module()
+    language_policy = effective_knowledge_language_policy(root)
+    explicit_language = getattr(args, "language", None)
+    if explicit_language is not None:
+        if not kp.is_valid_language_tag(explicit_language):
+            raise SystemExit(
+                "Invalid --language value: must match canonical BCP-47 tag (e.g., en, en-US, zh-CN)."
+            )
+        target_language, language_source = explicit_language, "explicit"
+    else:
+        target_language, language_source = str(language_policy["language"]), str(language_policy["source"])
     text = Path(args.input).read_text(encoding="utf-8")
     points = source_points(text)
     if not points:
         raise SystemExit("No meaningful source points found.")
     print("Validated scaffold only. Agent semantic review is required before persistence.")
+    print(f"Target knowledge language: {target_language} (source: {language_source})")
     print("")
     print("| point_order | source_heading | suggested_leaf_perspective | suggested_note_title | target_path | source_excerpt |")
     print("| --- | --- | --- | --- | --- | --- |")

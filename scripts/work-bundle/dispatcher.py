@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from core import CLI_HELP_EPILOG, LEGACY_COMMAND_MIGRATIONS, WBArgumentParser, out
-from infrastructure import find_workspace_root, sprint_policy_module
+from infrastructure import find_workspace_root, knowledge_policy_module, sprint_policy_module
 from invocation_observation import NO_COMMAND, UNKNOWN_COMMAND, observation_active, report_command, report_failure, report_workspace
 import script_guide
 from doctor import cmd_doctor
@@ -83,11 +83,21 @@ def _set_sprint_enabled(args):
         return 1
 
 
+def _set_knowledge_language(args):
+    owner = knowledge_policy_module()
+    try:
+        return owner.cmd_set_knowledge_language(args)
+    except owner.InfrastructureError as exc:
+        out({'status': 'blocked', 'failure_code': exc.code, 'message': str(exc), 'details': exc.details})
+        return 1
+
+
 def command_routes():
     """The authoritative native route table, including aliases and retired routes."""
     routes = {
         'guide': lambda args: _cmd_guide(args, routes),
         'set-sprint-enabled': _set_sprint_enabled,
+        'set-knowledge-language': _set_knowledge_language,
         'perspective-list': lambda args: cmd_perspective_read('perspective-list', args),
         'perspective-query': lambda args: cmd_perspective_read('perspective-query', args),
         'perspective-write': cmd_perspective_write,

@@ -196,6 +196,7 @@ def cmd_query(args: argparse.Namespace) -> None:
         trace = {
             "policy_hint": policy_hint,
             "query_anchors": anchors,
+            "knowledge_language": redacted_knowledge_language(root),
             "sources": {
                 "fts": "queried",
                 "vector": vector_state,

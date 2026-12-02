@@ -13,7 +13,7 @@ from git_ops import cmd_git
 from indexes import cmd_index, cmd_index_open_questions
 from migration import cmd_relocate_perspectives
 from notes import cmd_breakdown_design, cmd_output, cmd_write_note
-from project import cmd_init, cmd_resolve
+from project import cmd_init, cmd_language_policy, cmd_resolve
 from query import cmd_query
 from questions import cmd_list_questions, cmd_match_questions
 from registry import cmd_list_projects, cmd_register_project, cmd_registry_doctor, cmd_unregister_project
@@ -52,6 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
     resolve = sub.add_parser("resolve")
     add_resolution_args(resolve)
     resolve.set_defaults(func=cmd_resolve)
+    language_policy = sub.add_parser("language-policy", help="Read effective knowledge language policy")
+    add_resolution_args(language_policy)
+    language_policy.add_argument("--config-root")
+    language_policy.set_defaults(func=cmd_language_policy)
     write_note = sub.add_parser("write-note")
     add_mutation_args(write_note)
     write_note.set_defaults(func=cmd_write_note)
@@ -102,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     breakdown.add_argument("--project", required=True, observation_safe=True)
     breakdown.add_argument("--input", required=True)
     breakdown.add_argument("--parts", help="Comma-separated agent-selected catalog leaves; required when the software scaffold is absent")
-    breakdown.add_argument("--language", default="same-as-source")
+    breakdown.add_argument("--language", default=None, help="Target BCP-47 knowledge language (defaults to effective workspace/global language)")
     add_resolution_args(breakdown)
     breakdown.set_defaults(func=cmd_breakdown_design)
     list_questions = sub.add_parser("list-questions")

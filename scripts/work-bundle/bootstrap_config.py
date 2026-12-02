@@ -4,7 +4,7 @@ import argparse
 import shutil
 from pathlib import Path
 
-from infrastructure import parse_yaml_mapping
+from infrastructure import knowledge_policy_module, parse_yaml_mapping
 
 from core import (
     WBArgumentParser,
@@ -124,13 +124,22 @@ def migrate_work_bundle_config(
 
     legacy = _is_legacy_bootstrap(existing) if existing else True
     canonical_text = _render_canonical_bootstrap(read(template_path), resolved_toolkit)
-    # This independent optional subdocument is portable, including explicit false
-    # and future versions; refreshing base bootstrap fields must not reset it.
+    # Independent optional subdocuments are portable, including custom values,
+    # explicit false, and future versions; refreshing base bootstrap fields must
+    # preserve them without duplicating keys defined in the template.
     if bootstrap_path.is_file():
         existing_document = parse_yaml_mapping(read(bootstrap_path), source=str(bootstrap_path))
-        if 'sprint' in existing_document:
+        if 'knowledge' in existing_document or 'sprint' in existing_document:
             import yaml
-            canonical_text += yaml.safe_dump({'sprint': existing_document['sprint']}, sort_keys=False)
+            if 'knowledge' in existing_document:
+                canonical_text = knowledge_policy_module().remove_top_level_block(canonical_text, 'knowledge')
+                if canonical_text and not canonical_text.endswith('\n'):
+                    canonical_text += '\n'
+                canonical_text += yaml.safe_dump({'knowledge': existing_document['knowledge']}, sort_keys=False)
+            if 'sprint' in existing_document:
+                if canonical_text and not canonical_text.endswith('\n'):
+                    canonical_text += '\n'
+                canonical_text += yaml.safe_dump({'sprint': existing_document['sprint']}, sort_keys=False)
     canonical_map = compact_yaml_map(canonical_text)
     needs_bootstrap_write = legacy or force or read(bootstrap_path) != canonical_text
 

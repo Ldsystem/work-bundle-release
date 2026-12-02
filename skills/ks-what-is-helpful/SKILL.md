@@ -20,7 +20,7 @@ Task goal (ask one clarifying question if vague), success criteria, and optional
 
 ## Retrieval Workflow
 
-1. **Clarify & anchor**: restate goal and success criteria. Form neutral query anchors from the requested artifact, feature, component, file, API, schema, workflow, or explicit name. Do not add lifecycle stage, perspective, status, polarity, or policy words unless those words are the subject being changed.
+1. **Clarify & anchor**: restate goal and success criteria. Form neutral query anchors in the resolved knowledge language (`ks.py language-policy` / `ks-retrieval-and-authority`, default `en`) from the requested artifact, feature, component, file, API, schema, workflow, or explicit name. Do not add lifecycle stage, perspective, status, polarity, or policy words unless those words are the subject being changed.
 2. **Mechanical candidate matching**: run `"$work_bundle_root/scripts/ks.py" query` (see `ks.py guide query`; rebuild `indexes/knowledge.sqlite` via `ks.py index` first if stale). Do not browse JSONL indexes as the exploration surface, and do not pre-exclude candidates by lifecycle stage, status, policy target, vector distance, or FTS rank.
 3. **Minimum necessary loading**: inspect script trace, `project.yaml`, and only material candidate bodies; apply context-pack, visibility, and sensitivity rules.
 4. **Classify and rank**: per `ks-retrieval-and-authority`, agents own relevance, authority, polarity, materiality, conflict, blocker status, and actionability. Treat script scores, `--target` (`policy_hint`), vector status, and trace fields as mechanics only. Flag domain rules trapped in implementation notes as extraction gaps; open questions remain watch context, not facts.

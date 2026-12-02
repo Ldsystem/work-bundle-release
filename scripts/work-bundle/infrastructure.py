@@ -128,6 +128,29 @@ def sprint_policy_module():
     return module
 
 
+def knowledge_policy_module():
+    """Load the knowledge language settings owner bound to this infrastructure instance."""
+    directory = Path(__file__).resolve().parent
+    name = __name__ + "_knowledge_policy"
+    existing = sys.modules.get(name)
+    if existing is not None:
+        if Path(str(getattr(existing, "__file__", ""))).resolve() != directory / "knowledge_policy.py":
+            raise ImportError("work_bundle_knowledge_policy module collision")
+        return existing
+    spec = importlib.util.spec_from_file_location(name, directory / "knowledge_policy.py")
+    if spec is None or spec.loader is None:
+        raise ImportError("knowledge policy loader unavailable")
+    module = importlib.util.module_from_spec(spec)
+    module._infrastructure = sys.modules[__name__]
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
 def atomic_publish(payloads: Mapping[Path, str], *, deletions=(), writer=None) -> list[str]:
     """Publish declared file effects with the existing bounded inverse on failure."""
     paths = [*payloads, *deletions]
@@ -350,7 +373,7 @@ def validate_infrastructure_document(
         validator.validate(data)
     except (jsonschema.SchemaError, jsonschema.ValidationError) as exc:
         path = "/".join(str(part) for part in getattr(exc, "absolute_path", ()))
-        if family.startswith("perspective-") or family == "sprint-settings":
+        if family.startswith("perspective-") or family in {"sprint-settings", "knowledge-settings"}:
             keyword = "schema" if isinstance(exc, jsonschema.SchemaError) else exc.validator
             raise InfrastructureError(
                 "WB_INFRASTRUCTURE_SCHEMA_INVALID",
