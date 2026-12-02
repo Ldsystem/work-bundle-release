@@ -80,6 +80,7 @@ CURRENT_COMMANDS = {
     "set-outline-status",
     "set-plan-status",
     "set-spec-status",
+    "set-task-progress",
     "settle-lightweight-stage",
     "sprint-policy",
     "state",

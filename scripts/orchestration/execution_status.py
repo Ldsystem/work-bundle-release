@@ -17,7 +17,7 @@ from core import _infrastructure as infra
 from core import resolve_workspace_root
 from execution_inventory import ReadContext, _text
 from invocation_observation import report_workspace
-from platform_runtime import contains_link_like_component
+from platform_runtime import atomic_replace_bytes, contains_link_like_component
 from review_identity import (
     _canonical_specification_record,
     load_canonical_plan_tree,
@@ -27,6 +27,165 @@ from review_identity import (
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+TASK_PROGRESS_FILENAME = "task-progress.json"
+TASK_PROGRESS_STATES = frozenset({"planned", "in_progress", "completed", "blocked"})
+TASK_PROGRESS_SOURCES = frozenset({"build-task-brief", "write-executor-result", "set-task-progress"})
+_UTC_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$")
+
+
+def _normalize_progress_state(value: str) -> str:
+    normalized = str(value or "").strip().lower().replace("-", "_")
+    if normalized not in TASK_PROGRESS_STATES:
+        raise ValueError(
+            "WB_TASK_PROGRESS_INVALID_STATE: expected one of planned, in-progress, completed, blocked"
+        )
+    return normalized
+
+
+def _clean_optional_text(value: Any, *, max_len: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.strip().split())
+    if not cleaned:
+        return None
+    return cleaned[:max_len]
+
+
+def _task_progress_path(root: Path, plan_id: str, task_id: str) -> Path:
+    return root / ".work-bundle/runtime/execution" / plan_id / task_id / TASK_PROGRESS_FILENAME
+
+
+def _workspace_id_for_root(root: Path) -> str:
+    ctx = ReadContext(root)
+    portable = infra.validate_infrastructure_document(
+        infra.parse_yaml_mapping(ctx.read(root / ".work-bundle/project.yaml", root).decode("utf-8"), source="project.yaml"),
+        family="workspace-project-metadata",
+        toolkit_root=ROOT,
+    )
+    return str(portable["workspace"]["id"])
+
+
+def record_task_progress(
+    workspace_root: Path,
+    *,
+    plan_id: str,
+    task_id: str,
+    state: str,
+    source: str = "set-task-progress",
+    owner: str | None = None,
+    note: str | None = None,
+    preserve_owner: bool = False,
+    workspace_id: str | None = None,
+) -> dict[str, Any]:
+    """Write one advisory runtime task-progress record without touching canonical task files."""
+    if not _nullable_id(plan_id):
+        raise ValueError("WB_TASK_PROGRESS_INVALID_PLAN_ID")
+    if not _nullable_id(task_id):
+        raise ValueError("WB_TASK_PROGRESS_INVALID_TASK_ID")
+    normalized_state = _normalize_progress_state(state)
+    if source not in TASK_PROGRESS_SOURCES:
+        raise ValueError("WB_TASK_PROGRESS_INVALID_SOURCE")
+    raw_root = Path(workspace_root).expanduser().absolute()
+    if raw_root.is_symlink() or (raw_root / ".work-bundle").is_symlink():
+        raise ValueError("WB_TASK_PROGRESS_WORKSPACE_INVALID")
+    root = raw_root.resolve()
+    wid = workspace_id or _workspace_id_for_root(root)
+    target = _task_progress_path(root, plan_id, task_id)
+    if contains_link_like_component(target, anchor=root):
+        raise ValueError("WB_TASK_PROGRESS_PATH_UNSAFE")
+
+    existing_owner: str | None = None
+    if preserve_owner and owner is None and target.is_file() and not target.is_symlink():
+        try:
+            existing = json.loads(target.read_bytes())
+            if (
+                isinstance(existing, dict)
+                and existing.get("workspace_id") == wid
+                and existing.get("plan_id") == plan_id
+                and existing.get("task_id") == task_id
+            ):
+                existing_owner = _clean_optional_text(existing.get("owner"), max_len=128)
+        except (OSError, ValueError, TypeError):
+            existing_owner = None
+
+    clean_owner = _clean_optional_text(owner, max_len=128) if owner is not None else existing_owner
+    clean_note = _clean_optional_text(note, max_len=240) if note is not None else None
+    updated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    payload: dict[str, Any] = {
+        "schema_version": 1,
+        "workspace_id": wid,
+        "plan_id": plan_id,
+        "task_id": task_id,
+        "state": normalized_state,
+        "source": source,
+        "updated_at": updated_at,
+    }
+    if clean_owner is not None:
+        payload["owner"] = clean_owner
+    if clean_note is not None:
+        payload["note"] = clean_note
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if contains_link_like_component(target, anchor=root):
+        raise ValueError("WB_TASK_PROGRESS_PATH_UNSAFE")
+    atomic_replace_bytes(target, (json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"))
+    return {
+        **payload,
+        "path": target.relative_to(root).as_posix(),
+    }
+
+
+def clear_task_progress(workspace_root: Path, *, plan_id: str, task_id: str) -> bool:
+    """Remove advisory runtime task-progress record when canonical terminal acceptance takes over."""
+    if not _nullable_id(plan_id) or not _nullable_id(task_id):
+        return False
+    raw_root = Path(workspace_root).expanduser().absolute()
+    if raw_root.is_symlink() or (raw_root / ".work-bundle").is_symlink():
+        return False
+    root = raw_root.resolve()
+    target = _task_progress_path(root, plan_id, task_id)
+    if not target.exists() or target.is_symlink() or contains_link_like_component(target, anchor=root):
+        return False
+    try:
+        target.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def best_effort_sync_task_progress(
+    workspace_root: Path,
+    *,
+    plan_id: str,
+    task_id: str,
+    state: str,
+    source: str,
+    owner: str | None = None,
+    note: str | None = None,
+    preserve_owner: bool = True,
+) -> None:
+    """Best-effort advisory progress update; never blocks or fails canonical orchestration writers."""
+    try:
+        record_task_progress(
+            workspace_root,
+            plan_id=plan_id,
+            task_id=task_id,
+            state=state,
+            source=source,
+            owner=owner,
+            note=note,
+            preserve_owner=preserve_owner,
+        )
+    except (OSError, ValueError, TypeError, infra.InfrastructureError):
+        return
+
+
+def best_effort_clear_task_progress(workspace_root: Path, *, plan_id: str, task_id: str) -> None:
+    """Best-effort cleanup of advisory runtime progress; never fails canonical writers."""
+    try:
+        clear_task_progress(workspace_root, plan_id=plan_id, task_id=task_id)
+    except OSError:
+        return
 
 
 def _nullable_id(value: Any) -> str | None:
@@ -229,6 +388,53 @@ def _read_plan_bindings(
     return out
 
 
+def _read_plan_task_progress(
+    ctx: ReadContext,
+    wid: str,
+    plan_id: str,
+    diagnostics: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    exec_dir = ctx.root / ".work-bundle/runtime/execution" / plan_id
+    if not exec_dir.exists() or contains_link_like_component(exec_dir, anchor=ctx.root):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for path in sorted(exec_dir.glob(f"*/{TASK_PROGRESS_FILENAME}")):
+        rel_path = path.relative_to(ctx.root).as_posix()
+        try:
+            data = json.loads(ctx.read(path, ctx.root))
+            if (
+                not isinstance(data, dict)
+                or data.get("schema_version") != 1
+                or data.get("workspace_id") != wid
+                or data.get("plan_id") != plan_id
+            ):
+                raise ValueError("invalid progress envelope")
+            task_id = _nullable_id(data.get("task_id"))
+            if not task_id or path != exec_dir / task_id / TASK_PROGRESS_FILENAME:
+                raise ValueError("progress path task mismatch")
+            state = data.get("state")
+            if state not in TASK_PROGRESS_STATES:
+                raise ValueError("invalid progress state")
+            updated_at = data.get("updated_at")
+            if not isinstance(updated_at, str) or not _UTC_ISO_RE.fullmatch(updated_at):
+                raise ValueError("invalid progress timestamp")
+            entry: dict[str, Any] = {
+                "task_id": task_id,
+                "state": state,
+                "updated_at": updated_at,
+            }
+            owner = _clean_optional_text(data.get("owner"), max_len=128)
+            if owner is not None:
+                entry["owner"] = owner
+            note = _clean_optional_text(data.get("note"), max_len=240)
+            if note is not None:
+                entry["note"] = note
+            out[task_id] = entry
+        except (OSError, ValueError, TypeError, KeyError):
+            diagnostics.append({"code": "WB_PLAN_STATUS_PROGRESS_INVALID", "plan_id": plan_id, "path": rel_path})
+    return out
+
+
 def collect_plan_execution_status(
     workspace_root: Path,
     *,
@@ -315,6 +521,8 @@ def collect_plan_execution_status(
         results = _scan_family(ctx, catalog, "executor-result", ("active", "reviewed", "archived"), diagnostics, plan_id=pid)
         reviews = _scan_family(ctx, catalog, "implementation-review", ("active", "archived"), diagnostics, plan_id=pid)
         bindings = _read_plan_bindings(ctx, wid, pid, provenance_bindings, diagnostics)
+        is_archived_plan = plan["state"] == "archived"
+        progress_by_task = {} if is_archived_plan else _read_plan_task_progress(ctx, wid, pid, diagnostics)
 
         bindings_by_task: dict[str, dict[str, Any]] = {}
         for b in bindings:
@@ -352,9 +560,9 @@ def collect_plan_execution_status(
         ordered_tasks = sorted(tasks, key=task_sort_key)
         task_ids = {t["id"] for t in ordered_tasks}
         counts = {"total": len(ordered_tasks), "planned": 0, "in_progress": 0, "completed": 0, "blocked": 0, "accepted": 0}
+        task_states: dict[str, dict[str, Any]] = {}
         first_by_bucket: dict[str, tuple[str | None, str]] = {}
 
-        is_archived_plan = plan["state"] == "archived"
         allowed_accepted_states = ("active", "archived") if is_archived_plan else ("active",)
         plan_accepted = [
             r for r in accepted
@@ -472,6 +680,7 @@ def collect_plan_execution_status(
 
             if acc is not None:
                 counts["accepted"] += 1
+                task_states[tid] = {"state": "accepted", "basis": "accepted-result"}
                 auth = acc["data"].get("authority_identity")
                 if isinstance(auth, dict) and isinstance(auth.get("sha256"), str) and auth.get("id") == tid:
                     if not authority_paths_safe or authority_load_failed:
@@ -519,19 +728,44 @@ def collect_plan_execution_status(
             res_state = str(res["data"].get("result_state") or "") if res else ""
             rev_verdict = str(rev["data"].get("verdict") or "") if rev else ""
             own_state = str(bind["ownership_state"]) if bind else ""
+            prog = progress_by_task.get(tid)
+            prog_state = str(prog["state"]) if prog else ""
             if res_state == "blocked" or rev_verdict in {"repair", "blocked"}:
-                counts["blocked"] += 1
-                first_by_bucket.setdefault("blocked", (ph_id, tid))
+                bucket = "blocked"
+                basis = "implementation-review" if rev_verdict in {"repair", "blocked"} else "executor-result"
             elif res_state in {"completed", "implemented"}:
-                counts["completed"] += 1
-                first_by_bucket.setdefault("completed", (ph_id, tid))
+                bucket = "completed"
+                basis = "executor-result"
+            elif prog_state in {"blocked", "completed", "in_progress"}:
+                bucket = prog_state
+                basis = "runtime-progress"
             elif own_state in {"active", "repair_owned", "rereview_owned", "releasable"} or res_state == "partial":
-                counts["in_progress"] += 1
-                first_by_bucket.setdefault("in_progress", (ph_id, tid))
+                bucket = "in_progress"
+                basis = (
+                    "execution-binding"
+                    if own_state in {"active", "repair_owned", "rereview_owned", "releasable"}
+                    else "executor-result"
+                )
             else:
-                counts["planned"] += 1
-                if plan_status == "verified":
-                    first_by_bucket.setdefault("planned", (ph_id, tid))
+                bucket = "planned"
+                basis = "declared"
+
+            counts[bucket] += 1
+            if bucket != "planned" or plan_status == "verified":
+                first_by_bucket.setdefault(bucket, (ph_id, tid))
+
+            state_entry: dict[str, Any] = {"state": bucket, "basis": basis}
+            if prog is not None:
+                state_entry["updated_at"] = prog["updated_at"]
+                if prog.get("owner"):
+                    state_entry["owner"] = prog["owner"]
+                if prog.get("note"):
+                    state_entry["note"] = prog["note"]
+            if "owner" not in state_entry and bind is not None:
+                bind_owner = _clean_optional_text(bind.get("current_owner"), max_len=128)
+                if bind_owner is not None:
+                    state_entry["owner"] = bind_owner
+            task_states[tid] = state_entry
 
         amendment_divergence: bool | None = (
             True if diverged else (None if (counts["accepted"] == 0 or authority_unavailable) else False)
@@ -586,6 +820,7 @@ def collect_plan_execution_status(
             "active_phase_id": active_phase_id,
             "active_task_id": active_task_id,
             "bindings": bindings,
+            "task_states": task_states,
             "amendment_divergence": amendment_divergence,
         })
 
@@ -606,6 +841,36 @@ def cmd_plan_execution_status(args: argparse.Namespace) -> None:
             root,
             plan_id=getattr(args, "plan_id", None),
             state_filter=getattr(args, "state", None),
+        )
+    except (ValueError, infra.InfrastructureError) as exc:
+        raise SystemExit(str(exc)) from None
+    report_workspace(root)
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+
+
+def cmd_set_task_progress(args: argparse.Namespace) -> None:
+    root = resolve_workspace_root(args)
+    plan_id = str(getattr(args, "plan_id", "") or "")
+    task_id = str(getattr(args, "task_id", "") or "")
+    if not _nullable_id(plan_id):
+        raise SystemExit("WB_TASK_PROGRESS_INVALID_PLAN_ID")
+    if not _nullable_id(task_id):
+        raise SystemExit("WB_TASK_PROGRESS_INVALID_TASK_ID")
+    tree = load_canonical_plan_tree(root, plan_id, state="active")
+    if task_id not in tree["tasks"]:
+        raise SystemExit(f"WB_TASK_PROGRESS_TASK_NOT_FOUND: active task '{task_id}' not found in plan '{plan_id}'")
+    owner = getattr(args, "owner", None)
+    note = getattr(args, "note", None)
+    try:
+        result = record_task_progress(
+            root,
+            plan_id=plan_id,
+            task_id=task_id,
+            state=str(args.state),
+            source="set-task-progress",
+            owner=owner,
+            note=note,
+            preserve_owner=(owner is None),
         )
     except (ValueError, infra.InfrastructureError) as exc:
         raise SystemExit(str(exc)) from None

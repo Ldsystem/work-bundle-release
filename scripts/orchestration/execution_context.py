@@ -2519,6 +2519,16 @@ def build_task_brief(args: argparse.Namespace) -> Path:
     _maybe_bind_execution_from_args(args, brief["task_brief"])
     target.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(target, ("\n".join(_dump_yaml(brief)) + "\n").encode("utf-8"))
+    from execution_status import best_effort_sync_task_progress
+    control_root = Path(str((brief["task_brief"].get("workspace") or {}).get("root") or resolve_workspace_root(args)))
+    best_effort_sync_task_progress(
+        control_root,
+        plan_id=str(brief["task_brief"]["plan_id"]),
+        task_id=str(brief["task_brief"]["task_id"]),
+        state="in_progress",
+        source="build-task-brief",
+        preserve_owner=True,
+    )
     return target
 
 

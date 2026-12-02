@@ -341,7 +341,10 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     data["authority_identity"] = canonical_task_authority_identity(
         root, str(args.plan_id), str(args.task_id)
     )
-    return _write(args, "accepted-task-result", data, _bindings("accepted-task-result", plan_id=str(args.plan_id), task_id=str(args.task_id)))
+    written = _write(args, "accepted-task-result", data, _bindings("accepted-task-result", plan_id=str(args.plan_id), task_id=str(args.task_id)))
+    from execution_status import best_effort_clear_task_progress
+    best_effort_clear_task_progress(root, plan_id=str(args.plan_id), task_id=str(args.task_id))
+    return written
 
 
 def list_accepted_task_results(args: argparse.Namespace) -> list[dict[str, Any]]:

@@ -170,6 +170,13 @@ def build_parser() -> argparse.ArgumentParser:
     plan_status.add_argument("--plan-id", observation_safe=True)
     plan_status.add_argument("--state", choices=("active", "archived"))
     plan_status.set_defaults(func=_lazy_command("execution_status", "cmd_plan_execution_status"))
+    task_progress = sub.add_parser("set-task-progress", parents=[parent], help="Record advisory runtime task progress (in-progress, completed, blocked, planned) without mutating canonical task files")
+    task_progress.add_argument("--plan-id", required=True, observation_safe=True)
+    task_progress.add_argument("--task-id", required=True, observation_safe=True)
+    task_progress.add_argument("--state", required=True, choices=("planned", "in-progress", "in_progress", "completed", "blocked"), observation_safe=True)
+    task_progress.add_argument("--owner")
+    task_progress.add_argument("--note")
+    task_progress.set_defaults(func=_lazy_command("execution_status", "cmd_set_task_progress"))
     sub.add_parser("sprint-policy", parents=[parent], help="Read effective optional sprint availability without opening history").set_defaults(
         func=_lazy_command("planning", "cmd_sprint_policy"))
     append_entry = sub.add_parser("append-sprint-entry", parents=[parent], help="Append one explicitly supplied sprint-history annotation")

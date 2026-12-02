@@ -142,7 +142,7 @@ def write_executor_result(args: argparse.Namespace) -> dict[str, Any]:
         "date_created": _creation_date(existing["data"] if existing else {}, today),
         "last_updated": today,
     }
-    return write_artifact(
+    written = write_artifact(
         CATALOG_PATH,
         FAMILY,
         _anchors(args),
@@ -150,6 +150,24 @@ def write_executor_result(args: argparse.Namespace) -> dict[str, Any]:
         state="active",
         bindings=_bindings(args),
     )
+    result_state = str(data.get("result_state") or "").strip().lower()
+    mapped_progress = {
+        "implemented": "completed",
+        "completed": "completed",
+        "partial": "in_progress",
+        "blocked": "blocked",
+    }.get(result_state)
+    if mapped_progress is not None:
+        from execution_status import best_effort_sync_task_progress
+        best_effort_sync_task_progress(
+            resolve_workspace_root(args),
+            plan_id=str(args.plan_id),
+            task_id=str(args.task_id),
+            state=mapped_progress,
+            source="write-executor-result",
+            preserve_owner=True,
+        )
+    return written
 
 
 def _index_rows(args: argparse.Namespace) -> list[dict[str, Any]]:

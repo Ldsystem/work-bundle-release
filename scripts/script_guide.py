@@ -903,6 +903,20 @@ COMMANDS: tuple[CommandSpec, ...] = (
         _orch_family("task", write_effect="read_only"),
     ),
     CommandSpec(
+        "orch", "execution-and-review", "set-task-progress",
+        "Record advisory runtime task progress (in-progress, completed, blocked, planned) without mutating canonical task files", "write",
+        ContractBinding(
+            kind="none",
+            anchor="workspace_root",
+            write_effect="updates_runtime_task_progress",
+            index_effect="none",
+            preconditions=(
+                "Requires active --plan-id, --task-id, and --state (planned|in-progress|completed|blocked)",
+                "Writes gitignored runtime task-progress.json only; advisory progress signal and never an acceptance gate",
+            ),
+        ),
+    ),
+    CommandSpec(
         "orch", "execution-and-review", "renew-task-execution-binding",
         "Renew controller-authorized task execution ownership binding", "lifecycle",
         _orch_family("task", write_effect="updates_task_execution_binding",

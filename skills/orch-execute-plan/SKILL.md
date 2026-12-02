@@ -7,7 +7,7 @@ description: Execute verified WorkBundle tasks within accepted scope and return 
 
 Consume the bound task, compiled Truth Basis, accepted dependencies, allocated rules, and applicable methodology. Workers do not retrieve durable knowledge or reconstruct controller history.
 
-Run `orch.py guide execution-and-review` (e.g., `build-task-brief`, `write-executor-result`, `finalize-reviewed-plan`), `wb.py guide execution-workspaces` (e.g., `prepare-codegraph`, `execution-workspace-prepare`, `execution-workspace-integrate`, `execution-workspace-mark-terminal`, `execution-workspace-cleanup-owned`), and `remote.py guide` (when executing remotely) for exact CLI flags and schema ASTs.
+Run `orch.py guide execution-and-review` (e.g., `build-task-brief`, `set-task-progress`, `write-executor-result`, `finalize-reviewed-plan`), `wb.py guide execution-workspaces` (e.g., `prepare-codegraph`, `execution-workspace-prepare`, `execution-workspace-integrate`, `execution-workspace-mark-terminal`, `execution-workspace-cleanup-owned`), and `remote.py guide` (when executing remotely) for exact CLI flags and schema ASTs.
 
 ## Match Admission to Actual Effects
 
@@ -17,7 +17,7 @@ Run `orch.py guide execution-and-review` (e.g., `build-task-brief`, `write-execu
 
 ## Task Execution
 
-1. Confirm task/repository bindings, baseline, authorized writes/effects, and essential checks from task validation/completion criteria.
+1. Confirm task/repository bindings, baseline, authorized writes/effects, and essential checks from task validation/completion criteria. `orch.py build-task-brief` and `write-executor-result` automatically sync advisory runtime task progress (`task-progress.json`); direct or parallel runs may also call `orch.py set-task-progress --plan-id <plan> --task-id <task> --state in-progress|completed|blocked [--owner <name>] [--note <summary>]` without mutating `.task.yaml` or gating acceptance.
 2. Follow `verification-evidence-before-claim` for check selection, failure handling, reuse, and stopping. When the compiled `task_brief` projects `remote_execution` context or `interfaces.external_targets` selects `remote.<repository_id>.<env>`, keep edits in the local checkout/execution worktree, run remote sync/validation via `scripts/remote.py` (`sync`, `exec`, `run-script`, `job-*`, `tunnel-*`), capture the observed `candidate_digest`, and run `scripts/remote.py finalize` before completion (stopping running jobs only with `--stop-jobs`). Fix in-scope fixtures in this task and rerun affected observations without creating an attempt-level plan. Report missing capable oracles to the controller rather than manufacturing RED or altering required validation.
 3. Return product/oracle defects, unsafe effects, and material scope changes to the controller; obtain a scope amendment before writing additional paths (unaffected accepted work remains valid).
 4. Freeze the commit or worktree with its path-sorted changed-path manifest and persist one factual `executor-result-v2` via `orch.py write-executor-result` (repair the same active identity; never hand-edit canonical files). Report facts only—no product verdicts, repair recommendations, final-audit conclusions, or knowledge-write authorization. If `index_effect: stale`, report it separately so the controller routes sibling repairs.

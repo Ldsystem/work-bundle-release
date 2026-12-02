@@ -1232,3 +1232,585 @@ def test_blocking_open_questions_treats_all_resolved_markers_as_non_blocking():
     assert execution_status._blocking_open_questions({
         "context": {"questions": [{"id": "OQ-9", **base}]},
     }) == 1
+
+
+def test_set_task_progress_updates_projection_without_mutating_canonical_task(tmp_path: Path):
+    ws, config = _setup_workspace(tmp_path, "wb-prog", "prog")
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-prog",
+        plan_id="plan-prog",
+        phase_id="phase-1",
+        tasks=[{"id": "task-1"}, {"id": "task-2"}],
+    )
+    task1_path = ws / ".work-bundle/orchestration/plan/active/plan-prog/phase-1/task-1.task.yaml"
+    original_task1_bytes = task1_path.read_bytes()
+
+    # Unknown task fails cleanly without writing runtime files
+    bad = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/orch.py"),
+            "set-task-progress",
+            "--workspace-root",
+            str(ws),
+            "--config-root",
+            str(config),
+            "--plan-id",
+            "plan-prog",
+            "--task-id",
+            "task-missing",
+            "--state",
+            "in-progress",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
+    assert "WB_TASK_PROGRESS_TASK_NOT_FOUND" in bad.stderr
+    assert not (ws / ".work-bundle/runtime/execution/plan-prog/task-missing/task-progress.json").exists()
+
+    # Mark task-1 in-progress with owner + note
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/orch.py"),
+            "set-task-progress",
+            "--workspace-root",
+            str(ws),
+            "--config-root",
+            str(config),
+            "--plan-id",
+            "plan-prog",
+            "--task-id",
+            "task-1",
+            "--state",
+            "in-progress",
+            "--owner",
+            "worker-a",
+            "--note",
+            "Implementing transport",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["state"] == "in_progress"
+    assert out["source"] == "set-task-progress"
+    assert out["owner"] == "worker-a"
+    assert out["note"] == "Implementing transport"
+    assert task1_path.read_bytes() == original_task1_bytes
+
+    status1 = execution_status.collect_plan_execution_status(ws, plan_id="plan-prog")
+    _validate(status1)
+    assert status1["diagnostics"] == []
+    p1 = status1["plans"][0]
+    assert p1["lifecycle_stage"] == "executing"
+    assert p1["stage_counts"] == {"total": 2, "planned": 1, "in_progress": 1, "completed": 0, "blocked": 0, "accepted": 0}
+    assert p1["active_task_id"] == "task-1"
+    assert p1["task_states"]["task-1"]["state"] == "in_progress"
+    assert p1["task_states"]["task-1"]["basis"] == "runtime-progress"
+    assert p1["task_states"]["task-1"]["owner"] == "worker-a"
+    assert p1["task_states"]["task-1"]["note"] == "Implementing transport"
+    assert p1["task_states"]["task-2"] == {"state": "planned", "basis": "declared"}
+
+    # Repeated read yields deterministic task_states (no observed_at churn)
+    status1_repeat = execution_status.collect_plan_execution_status(ws, plan_id="plan-prog")
+    assert status1_repeat["plans"] == status1["plans"]
+
+    # Transition task-1 to completed without re-passing --owner preserves owner
+    proc2 = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/orch.py"),
+            "set-task-progress",
+            "--workspace-root",
+            str(ws),
+            "--config-root",
+            str(config),
+            "--plan-id",
+            "plan-prog",
+            "--task-id",
+            "task-1",
+            "--state",
+            "completed",
+            "--note",
+            "Ready for review",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc2.returncode == 0, proc2.stderr
+    out2 = json.loads(proc2.stdout)
+    assert out2["state"] == "completed"
+    assert out2["owner"] == "worker-a"
+
+    # Mark task-2 blocked -> plan enters blocked stage and active_task_id points to task-2
+    proc3 = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/orch.py"),
+            "set-task-progress",
+            "--workspace-root",
+            str(ws),
+            "--config-root",
+            str(config),
+            "--plan-id",
+            "plan-prog",
+            "--task-id",
+            "task-2",
+            "--state",
+            "blocked",
+            "--owner",
+            "worker-b",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc3.returncode == 0, proc3.stderr
+    status2 = execution_status.collect_plan_execution_status(ws, plan_id="plan-prog")
+    _validate(status2)
+    p2 = status2["plans"][0]
+    assert p2["lifecycle_stage"] == "blocked"
+    assert p2["active_task_id"] == "task-2"
+    assert p2["stage_counts"] == {"total": 2, "planned": 0, "in_progress": 0, "completed": 1, "blocked": 1, "accepted": 0}
+
+    # Reset task-2 back to planned with explicit empty --owner clears owner
+    proc4 = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/orch.py"),
+            "set-task-progress",
+            "--workspace-root",
+            str(ws),
+            "--config-root",
+            str(config),
+            "--plan-id",
+            "plan-prog",
+            "--task-id",
+            "task-2",
+            "--state",
+            "planned",
+            "--owner",
+            "",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc4.returncode == 0, proc4.stderr
+    status3 = execution_status.collect_plan_execution_status(ws, plan_id="plan-prog")
+    _validate(status3)
+    p3 = status3["plans"][0]
+    assert p3["lifecycle_stage"] == "executing"
+    assert p3["stage_counts"] == {"total": 2, "planned": 1, "in_progress": 0, "completed": 1, "blocked": 0, "accepted": 0}
+    assert p3["task_states"]["task-2"]["state"] == "planned"
+    assert p3["task_states"]["task-2"]["basis"] == "declared"
+    assert "owner" not in p3["task_states"]["task-2"]
+
+
+def test_task_progress_precedence_and_corrupt_or_archived_handling(tmp_path: Path):
+    ws, _config = _setup_workspace(tmp_path, "wb-prec", "prec")
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-prec",
+        plan_id="plan-prec",
+        phase_id="phase-1",
+        tasks=[{"id": "task-a"}, {"id": "task-b"}, {"id": "task-c"}, {"id": "task-d"}],
+    )
+
+    # task-a: accepted canonical artifact beats runtime progress
+    execution_status.record_task_progress(ws, plan_id="plan-prec", task_id="task-a", state="blocked", owner="stale")
+    _write_accepted_task_result(
+        ws,
+        accepted_id="accepted-a",
+        plan_id="plan-prec",
+        task_id="task-a",
+        authority_identity=review_identity.canonical_task_authority_identity(ws, "plan-prec", "task-a"),
+    )
+
+    # task-b: canonical implementation-review repair beats runtime completed
+    execution_status.record_task_progress(ws, plan_id="plan-prec", task_id="task-b", state="completed", owner="dev-b")
+    _write_yaml(
+        ws / ".work-bundle/orchestration/review/implementation/active/plan-prec/review-b.implementation-review.yaml",
+        {
+            "artifact_type": "implementation-review",
+            "schema_version": 3,
+            "id": "review-b",
+            "plan_id": "plan-prec",
+            "task_id": "task-b",
+            "scope": "task",
+            "verdict": "repair",
+            "date_created": "2026-11-21",
+            "last_updated": "2026-11-21",
+        },
+    )
+
+    # task-c: runtime completed beats generic active execution-binding
+    binding_c = ws / ".work-bundle/runtime/execution/plan-prec/task-c/execution-binding.json"
+    binding_c.parent.mkdir(parents=True, exist_ok=True)
+    binding_c.write_text(json.dumps({
+        "workspace_id": "wb-prec",
+        "plan_id": "plan-prec",
+        "task_id": "task-c",
+        "execution_id": "exec-c",
+        "repository_id": "repo-a",
+        "execution_path": str(tmp_path / "wt-c"),
+        "ownership": _ownership("plan-prec", "task-c"),
+    }), encoding="utf-8")
+    execution_status.record_task_progress(ws, plan_id="plan-prec", task_id="task-c", state="completed", owner="dev-c")
+
+    # task-d: corrupt task-progress.json emits diagnostic and falls back cleanly to planned
+    corrupt = ws / ".work-bundle/runtime/execution/plan-prec/task-d/task-progress.json"
+    corrupt.parent.mkdir(parents=True, exist_ok=True)
+    corrupt.write_text("{broken json", encoding="utf-8")
+
+    # Archived plan ignores runtime task-progress.json
+    _write_yaml(ws / ".work-bundle/orchestration/plan/archived/plan-old.plan.yaml", {
+        "artifact_type": "root-plan",
+        "schema_version": 1,
+        "id": "plan-old",
+        "source_spec_id": "spec-prec",
+        "status": "verified",
+        "phase_index": [{"id": "phase-old", "order": 1}],
+    })
+    _write_yaml(ws / ".work-bundle/orchestration/plan/archived/plan-old/phase-old.phase.yaml", {
+        "artifact_type": "phase",
+        "schema_version": 1,
+        "id": "phase-old",
+        "plan_id": "plan-old",
+        "order": 1,
+        "task_index": [{"id": "task-old", "order": 1}],
+    })
+    _write_yaml(ws / ".work-bundle/orchestration/plan/archived/plan-old/phase-old/task-old.task.yaml", {
+        "artifact_type": "task",
+        "schema_version": 5,
+        "id": "task-old",
+        "plan_id": "plan-old",
+        "phase_id": "phase-old",
+        "order": 1,
+        "status": "planned",
+    })
+    execution_status.record_task_progress(ws, plan_id="plan-old", task_id="task-old", state="in_progress")
+
+    data = execution_status.collect_plan_execution_status(ws)
+    _validate(data)
+    active = next(p for p in data["plans"] if p["plan_id"] == "plan-prec")
+    archived = next(p for p in data["plans"] if p["plan_id"] == "plan-old")
+
+    assert active["task_states"]["task-a"] == {"state": "accepted", "basis": "accepted-result"}
+    assert active["task_states"]["task-b"]["state"] == "blocked"
+    assert active["task_states"]["task-b"]["basis"] == "implementation-review"
+    assert active["task_states"]["task-c"]["state"] == "completed"
+    assert active["task_states"]["task-c"]["basis"] == "runtime-progress"
+    assert active["task_states"]["task-c"]["owner"] == "dev-c"
+    assert active["task_states"]["task-d"] == {"state": "planned", "basis": "declared"}
+    assert active["stage_counts"] == {"total": 4, "planned": 1, "in_progress": 0, "completed": 1, "blocked": 1, "accepted": 1}
+    assert any(d["code"] == "WB_PLAN_STATUS_PROGRESS_INVALID" for d in data["diagnostics"])
+
+    assert archived["lifecycle_stage"] == "archived"
+    assert archived["task_states"]["task-old"] == {"state": "planned", "basis": "declared"}
+
+
+def test_build_task_brief_and_result_writers_sync_runtime_progress(tmp_path: Path):
+    import argparse
+    import execution_context
+    import handoffs
+    import review_runtime
+
+    ws, config = _setup_workspace(tmp_path, "wb-hooks", "hooks")
+    (ws / "repo-a").mkdir(parents=True, exist_ok=True)
+    (ws / "repo-a/README.md").write_text("# Demo\n", encoding="utf-8")
+
+    # Canonical spec-v3, plan-v1, phase-v1, task-v4 fixture for real writer hooks
+    _write_yaml(
+        ws / ".work-bundle/orchestration/spec/active/spec-hooks.spec.yaml",
+        {
+            "artifact_type": "specification",
+            "schema_version": 2,
+            "id": "spec-hooks",
+            "title": "Hooks Spec",
+            "project": "hooks",
+            "initial_user_purpose": "Verify runtime progress hooks",
+            "purpose": "Verify runtime progress hooks",
+            "component": "repo-a",
+            "repository_ids": ["repo-a"],
+            "version": "1",
+            "status": "verified",
+            "date_created": "2026-12-02",
+            "last_updated": "2026-12-02",
+            "truth_basis": {
+                "purpose": "Verify runtime progress sync hooks.",
+                "as_is_evidence": ["Direct fixture evidence."],
+                "decision_authority": ["none-relevant"],
+                "expected_delta": ["Track runtime task progress."],
+                "conflict_status": "clear",
+            },
+            "obligations": [
+                {"id": "REQ-1", "kind": "requirement", "text": "Track runtime task progress."}
+            ],
+            "requirement_breakdown": ["Track runtime task progress."],
+            "business_flow": {
+                "source_basis": {
+                    "kind": "authored",
+                    "availability": "available",
+                    "repository_ids": ["repo-a"],
+                    "summary": "Fixture",
+                },
+                "nodes": [
+                    {
+                        "id": "bf-1",
+                        "kind": "behavior",
+                        "title": "Runtime progress",
+                        "summary": "Track runtime task progress.",
+                        "repository_ids": ["repo-a"],
+                        "obligation_ids": ["REQ-1"],
+                    }
+                ],
+                "relations": [],
+                "observations": [],
+                "gaps": [],
+            },
+            "implementation_flow": {
+                "nodes": [
+                    {
+                        "id": "if-1",
+                        "kind": "component",
+                        "title": "Hooks impl",
+                        "summary": "Hooks impl",
+                        "repository_ids": ["repo-a"],
+                        "business_target_ids": ["bf-1"],
+                        "obligation_ids": ["REQ-1"],
+                    }
+                ],
+                "relations": [],
+            },
+            "scope": {"read": ["repo-a/"], "write": ["repo-a/"], "forbidden": [], "non_goals": [], "effects": []},
+            "context": {"decisions": [], "questions": [], "knowledge": []},
+            "knowledge_disposition": {"disposition": "not-needed", "rationale": "Test fixture"},
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Test fixture"},
+            "execution_workspace": {"isolation": "required", "profile": "default", "cleanup": "after_integration"},
+            "source_knowledge": [],
+            "related_handoffs": [],
+            "tags": ["hooks"],
+        },
+    )
+    _write_yaml(
+        ws / ".work-bundle/orchestration/plan/active/plan-hooks.plan.yaml",
+        {
+            "artifact_type": "root-plan",
+            "schema_version": 1,
+            "id": "plan-hooks",
+            "goal": "Hooks fixture plan",
+            "purpose": "Verify runtime progress sync hooks.",
+            "component": "repo-a",
+            "version": "1.0",
+            "source_spec_id": "spec-hooks",
+            "status": "verified",
+            "date_created": "2026-12-02",
+            "last_updated": "2026-12-02",
+            "authority": {"decision_authority": ["none-relevant"]},
+            "strategy": {"summary": "Single-task hook fixture"},
+            "dependency_graph": {"edges": []},
+            "risks": [],
+            "source_coverage": [
+                {
+                    "source_id": "REQ-1",
+                    "obligation_kind": "requirement",
+                    "phase_ids": ["phase-1"],
+                    "task_ids": ["task-1"],
+                    "validation_ids": ["VAL-1"],
+                }
+            ],
+            "validation_strategy": [{"id": "VAL-1", "kind": "inspection"}],
+            "phase_index": [{"id": "phase-1", "order": 1}],
+            "completion_criteria": ["Hooks verified."],
+            "knowledge_base_update": {"action": "none"},
+            "semantic_loop": {"result": "converged"},
+            "execution_workspace": {"isolation": "required", "profile": "default", "cleanup": "after_integration"},
+        },
+    )
+    _write_yaml(
+        ws / ".work-bundle/orchestration/plan/active/plan-hooks/phase-1.phase.yaml",
+        {
+            "artifact_type": "phase",
+            "schema_version": 1,
+            "id": "phase-1",
+            "plan_id": "plan-hooks",
+            "name": "Phase 1",
+            "status": "planned",
+            "order": 1,
+            "date_created": "2026-12-02",
+            "last_updated": "2026-12-02",
+            "depends_on": [],
+            "source_ids": ["REQ-1"],
+            "barriers": [],
+            "task_index": [{"id": "task-1", "order": 1}],
+            "validation": [{"id": "VAL-1", "kind": "inspection"}],
+            "completion_criteria": ["Task done."],
+            "allocated_rules": [],
+            "allocated_skills": [],
+        },
+    )
+    task_path = ws / ".work-bundle/orchestration/plan/active/plan-hooks/phase-1/task-1.task.yaml"
+    _write_yaml(
+        task_path,
+        {
+            "artifact_type": "task",
+            "schema_version": 4,
+            "id": "task-1",
+            "plan_id": "plan-hooks",
+            "phase_id": "phase-1",
+            "name": "Hooks fixture task",
+            "status": "planned",
+            "order": 1,
+            "task_type": "implementation",
+            "date_created": "2026-12-02",
+            "last_updated": "2026-12-02",
+            "repository_ids": ["repo-a"],
+            "depends_on": [],
+            "source_ids": ["REQ-1"],
+            "source_node_ids": ["bf-1", "if-1"],
+            "source_obligations": [{"source_id": "REQ-1", "semantic": "Track runtime task progress."}],
+            "truth_basis": {
+                "purpose": "Track runtime task progress.",
+                "as_is_evidence": ["Fixture"],
+                "decision_authority": ["none-relevant"],
+                "expected_delta": ["Runtime progress synced"],
+                "conflict_status": "clear",
+            },
+            "source_files": ["repo-a/README.md"],
+            "target_files": ["repo-a/README.md"],
+            "target_symbols": ["README"],
+            "interfaces": {"consumes": [], "produces": ["REQ-1"], "external_targets": []},
+            "steps": ["Execute check."],
+            "validation": [
+                {
+                    "id": "VAL-1",
+                    "kind": "inspection",
+                    "mechanism": "Inspect README.md",
+                    "capability_reason": "Prose inspection",
+                    "expected": "matches",
+                    "invariant_ids": ["INV-1"],
+                    "proves": ["REQ-1"],
+                }
+            ],
+            "evidence_capability": {
+                "result": "mapped",
+                "reason": "Direct oracle",
+                "invariants": [
+                    {
+                        "id": "INV-1",
+                        "invariant": "Progress sync invariant",
+                        "boundary": "integration",
+                        "oracle": "VAL-1",
+                        "evidence_ids": ["VAL-1"],
+                        "source_ids": ["REQ-1"],
+                        "task_id": "task-1",
+                        "capability_reason": "Direct oracle",
+                        "freshness": "current_task_batch",
+                        "closure_result": "pending",
+                    }
+                ],
+            },
+            "completion_criteria": ["Check passes."],
+            "methodology": {"primary": "direct", "required_skills": []},
+            "executor_profile": {"capability": "judgment", "context_mode": "compiled-brief", "review_capability": "judgment"},
+            "acceptance_review": {"required": False},
+            "allocated_rules": [],
+            "allocated_skills": [],
+            "handoff_contract": "executor-result-v2",
+        },
+    )
+
+    # 1. build_task_brief automatically records in_progress without worktree binding flags
+    brief_path = execution_context.build_task_brief(
+        argparse.Namespace(
+            workspace_root=str(ws),
+            config_root=str(config),
+            task=str(task_path),
+            _resolved_root=str(ws),
+        )
+    )
+    assert brief_path.is_file()
+    progress_file = ws / ".work-bundle/runtime/execution/plan-hooks/task-1/task-progress.json"
+    assert progress_file.is_file()
+    prog_doc = json.loads(progress_file.read_text(encoding="utf-8"))
+    assert prog_doc["state"] == "in_progress"
+    assert prog_doc["source"] == "build-task-brief"
+
+    st_running = execution_status.collect_plan_execution_status(ws, plan_id="plan-hooks")
+    _validate(st_running)
+    assert st_running["plans"][0]["lifecycle_stage"] == "executing"
+    assert st_running["plans"][0]["stage_counts"]["in_progress"] == 1
+    assert st_running["plans"][0]["task_states"]["task-1"]["state"] == "in_progress"
+
+    # 2. write_executor_result automatically syncs task-progress.json -> completed
+    result_input = tmp_path / "result-1.yaml"
+    _write_yaml(
+        result_input,
+        {
+            "result_state": "implemented",
+            "summary": "Implemented hooks",
+            "changes": [{"path": "repo-a/README.md", "summary": "Updated demo"}],
+            "validation_observations": [
+                {"id": "VAL-1", "result": "passed", "summary": "Passed"},
+            ],
+            "unresolved_product_blockers": [],
+            "task_fit": {"status": "complete", "summary": "Matches task scope"},
+            "repository_observations": {},
+            "codegraph_observations": {},
+            "delegation": {},
+            "knowledge_disposition": {"action": "none", "reason": "No durable note change"},
+        },
+    )
+    written_res = handoffs.write_executor_result(
+        argparse.Namespace(
+            workspace_root=str(ws),
+            config_root=str(config),
+            id="result-1",
+            plan_id="plan-hooks",
+            task_id="task-1",
+            phase_id="phase-1",
+            content_file=str(result_input),
+            _resolved_root=str(ws),
+        )
+    )
+    prog_done = json.loads(progress_file.read_text(encoding="utf-8"))
+    assert prog_done["state"] == "completed"
+    assert prog_done["source"] == "write-executor-result"
+
+    # 3. write_accepted_task_result automatically clears advisory task-progress.json
+    accepted_input = tmp_path / "accepted-1.yaml"
+    _write_yaml(
+        accepted_input,
+        {
+            "product_identity": {"kind": "worktree", "sha256": "a" * 64},
+            "executor_result": {"id": "result-1", "sha256": written_res["digest"]},
+            "implementation_review": None,
+            "validation_outcomes": [{"id": "VAL-1", "result": "passed", "summary": "Passed"}],
+            "unresolved_material_defects": [],
+            "knowledge_disposition": {"action": "none", "reason": "Test fixture"},
+        },
+    )
+    review_runtime.write_accepted_task_result(
+        argparse.Namespace(
+            workspace_root=str(ws),
+            config_root=str(config),
+            id="accepted-1",
+            plan_id="plan-hooks",
+            task_id="task-1",
+            content_file=str(accepted_input),
+            _resolved_root=str(ws),
+        )
+    )
+    assert not progress_file.exists()
+    st_acc = execution_status.collect_plan_execution_status(ws, plan_id="plan-hooks")
+    _validate(st_acc)
+    assert st_acc["plans"][0]["lifecycle_stage"] == "accepted"
+    assert st_acc["plans"][0]["task_states"]["task-1"] == {"state": "accepted", "basis": "accepted-result"}
