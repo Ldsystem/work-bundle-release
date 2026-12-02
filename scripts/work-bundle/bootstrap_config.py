@@ -4,7 +4,7 @@ import argparse
 import shutil
 from pathlib import Path
 
-from infrastructure import knowledge_policy_module, parse_yaml_mapping
+from infrastructure import knowledge_policy_module, parse_yaml_mapping, resolve_config_root
 
 from core import (
     WBArgumentParser,
@@ -102,10 +102,11 @@ def _render_canonical_bootstrap(template_text: str, toolkit_root: Path) -> str:
 def migrate_work_bundle_config(
     *,
     toolkit_root: Path | None = None,
+    config_root: Path | None = None,
     force: bool = False,
     dry_run: bool = False,
 ) -> dict[str, object]:
-    config_root = work_bundle_config_root()
+    config_root = work_bundle_config_root() if config_root is None else resolve_config_root(config_root)
     bootstrap_path = config_root / GLOBAL_BOOTSTRAP_FILE_NAME
     existing = compact_yaml_map(read(bootstrap_path)) if bootstrap_path.is_file() else {}
     resolved_toolkit = _resolve_toolkit_root(existing, config_root, toolkit_root)
@@ -215,12 +216,15 @@ def migrate_work_bundle_config(
 def cmd_migrate_work_bundle_config(args: list[str]) -> int:
     parser = WBArgumentParser(prog='wb.py migrate-work-bundle-config')
     parser.add_argument('--toolkit-root', help='Explicit work-bundle toolkit installation root.')
+    parser.add_argument('--config-root', help='Explicit work-bundle config root override (defaults to $WB_CONFIG_ROOT or ~/.work-bundle).')
     parser.add_argument('--force', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     parsed = parser.parse_args(args)
     toolkit_root = Path(parsed.toolkit_root).expanduser().resolve() if parsed.toolkit_root else None
+    explicit_config_root = resolve_config_root(parsed.config_root) if parsed.config_root else None
     result = migrate_work_bundle_config(
         toolkit_root=toolkit_root,
+        config_root=explicit_config_root,
         force=parsed.force,
         dry_run=parsed.dry_run,
     )

@@ -32,13 +32,17 @@ ORCH_CATALOG_PATH = ORCH_CONTRACT_DIR / "artifact-family-catalog-v15.yaml"
 INFRA_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "infrastructure" / "contract"
 INFRA_CATALOG_PATH = INFRA_CONTRACT_DIR / "infrastructure-schema-catalog-v2.yaml"
 KS_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "keep-summarizing" / "contract"
+REMOTE_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "remote" / "contract"
 WB_ASSETS_DIR = REPO_ROOT / "references" / "assets" / "work-bundle"
 
 SURFACE_SCRIPTS: dict[str, str] = {
     "wb": "wb.py",
     "orch": "orch.py",
     "ks": "ks.py",
+    "remote": "remote.py",
 }
+
+SURFACES: tuple[str, ...] = tuple(SURFACE_SCRIPTS.keys())
 
 WORKSPACE_RESOLUTION_FLAG_NAMES = frozenset({
     "--workspace-root",
@@ -51,6 +55,7 @@ WORKSPACE_RESOLUTION_FLAG_NAMES = frozenset({
     "--workspace-id",
     "--execution-id",
     "--repository-id",
+    "--repo",
 })
 
 WORKSPACE_RESOLUTION_POSITIONAL_NAMES = frozenset({
@@ -136,6 +141,12 @@ CATEGORIES: tuple[CategorySpec, ...] = (
     CategorySpec("ks", "knowledge-mutation", "Create/update/transition notes, migrate references, and relocate perspectives"),
     CategorySpec("ks", "knowledge-maintenance", "Browse CLI guide, initialize stores, rebuild indexes, run doctor, and run scoped git"),
     CategorySpec("ks", "knowledge-registry", "Register, unregister, list, and diagnose knowledge projects in the global registry"),
+    # remote
+    CategorySpec("remote", "machines", "Register, inspect, probe, and remove reusable SSH machines"),
+    CategorySpec("remote", "repositories", "Mark portable repository remote_execution environments and manage device-local bindings"),
+    CategorySpec("remote", "execution", "Sync local checkouts/worktrees unilaterally and run remote commands or scripts"),
+    CategorySpec("remote", "jobs-and-tunnels", "Manage detached remote jobs and Windows-portable SSH local port-forwarding tunnels"),
+    CategorySpec("remote", "lifecycle", "Clean mirrors, diagnose readiness, finalize resources, prune tombstones, migrate bindings, and inspect redacted status"),
 )
 
 
@@ -185,8 +196,30 @@ def _infra_family(
     )
 
 
+def _remote_schema(
+    family: str,
+    schema_name: str,
+    *,
+    write_effect: str,
+    anchor: str = "work_bundle_config_root",
+    preconditions: tuple[str, ...] = (),
+    error_codes: tuple[str, ...] = (),
+) -> ContractBinding:
+    return ContractBinding(
+        kind="work-bundle-schema",
+        family=family,
+        schema_id=f"https://work-bundle.dev/schemas/remote/{schema_name}",
+        schema_relpath=f"references/assets/remote/contract/{schema_name}.schema.json",
+        anchor=anchor,
+        write_effect=write_effect,
+        index_effect="none",
+        preconditions=preconditions,
+        error_codes=error_codes,
+    )
+
+
 # ---------------------------------------------------------------------------
-# Unified Declarative Command Registry (100% of canonical commands across wb, orch, ks)
+# Unified Declarative Command Registry (100% of canonical commands across wb, orch, ks, remote)
 # ---------------------------------------------------------------------------
 
 COMMANDS: tuple[CommandSpec, ...] = (
@@ -1375,6 +1408,287 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "Diagnose global project registry health and binding consistency", "diagnostic",
         _infra_family("project-registry", anchor="work_bundle_config_root", write_effect="read_only"),
     ),
+
+    # ==================== remote: machines ====================
+    CommandSpec(
+        "remote", "machines", "machine-add",
+        "Register or update a reusable SSH machine definition in machines.yaml", "write",
+        _remote_schema(
+            "remote-machines",
+            "machines-v1",
+            write_effect="writes_remote_machines_registry",
+            error_codes=("INVALID_MACHINE_SPEC", "INVALID_SSH_ALIAS", "MACHINE_EXISTS"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "machines", "machine-list",
+        "List registered SSH machines from device-local machines.yaml", "read",
+        _remote_schema("remote-machines", "machines-v1", write_effect="read_only"),
+    ),
+    CommandSpec(
+        "remote", "machines", "machine-show",
+        "Inspect one registered SSH machine entry and cached probe metadata", "read",
+        _remote_schema(
+            "remote-machines",
+            "machines-v1",
+            write_effect="read_only",
+            error_codes=("MACHINE_NOT_FOUND",),
+        ),
+    ),
+    CommandSpec(
+        "remote", "machines", "machine-probe",
+        "Probe remote machine OS/tool capabilities over SSH and cache in machines.yaml", "diagnostic",
+        _remote_schema(
+            "remote-machines",
+            "machines-v1",
+            write_effect="updates_machine_probe_cache",
+            error_codes=("MACHINE_NOT_FOUND", "SSH_KEYCHAIN_LOAD_FAILED", "SSH_EXEC_FAILED"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "machines", "machine-remove",
+        "Remove a registered SSH machine from device-local machines.yaml", "lifecycle",
+        _remote_schema(
+            "remote-machines",
+            "machines-v1",
+            write_effect="removes_remote_machine",
+            error_codes=("MACHINE_NOT_FOUND",),
+        ),
+    ),
+
+    # ==================== remote: repositories ====================
+    CommandSpec(
+        "remote", "repositories", "repo-mark",
+        "Mark or update portable source_repositories[].remote_execution in .work-bundle/project.yaml", "write",
+        _infra_family(
+            "repository-remote-execution",
+            anchor="workspace_root",
+            write_effect="updates_workspace_repository_remote_execution_marker",
+            preconditions=(
+                "Portable only: zero hostnames, IP addresses, SSH aliases, or device-local paths",
+                "Environment keys must match ^[a-z0-9][a-z0-9_-]*$ and default_environment must be declared",
+            ),
+            error_codes=("INVALID_REMOTE_EXECUTION_MARKER", "REPOSITORY_NOT_FOUND", "WORKSPACE_NOT_FOUND"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "repositories", "repo-unmark",
+        "Remove one environment or the full remote_execution marker from .work-bundle/project.yaml", "lifecycle",
+        _infra_family(
+            "repository-remote-execution",
+            anchor="workspace_root",
+            write_effect="removes_workspace_repository_remote_execution_marker",
+            error_codes=("ENVIRONMENT_NOT_FOUND", "REPOSITORY_NOT_FOUND", "WORKSPACE_NOT_FOUND"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "repositories", "repo-bind",
+        "Bind (workspace_id, repository_id, env) to a registered machine in device-local bindings.yaml", "write",
+        _remote_schema(
+            "remote-bindings",
+            "bindings-v1",
+            write_effect="writes_remote_repository_binding",
+            error_codes=("MACHINE_NOT_FOUND", "OS_MISMATCH", "ENVIRONMENT_REQUIRED", "WORKSPACE_NOT_FOUND"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "repositories", "repo-unbind",
+        "Remove one environment binding or all device-local bindings for a repository", "lifecycle",
+        _remote_schema(
+            "remote-bindings",
+            "bindings-v1",
+            write_effect="removes_remote_repository_binding",
+            error_codes=("WORKSPACE_NOT_FOUND",),
+        ),
+    ),
+    CommandSpec(
+        "remote", "repositories", "repo-list",
+        "List workspace repositories with portable remote_execution markers and local bindings", "read",
+        _remote_schema("remote-bindings", "bindings-v1", write_effect="read_only"),
+    ),
+    CommandSpec(
+        "remote", "repositories", "repo-show",
+        "Resolve and display the effective local checkout/worktree and remote mirror target", "read",
+        _remote_schema(
+            "remote-bindings",
+            "bindings-v1",
+            write_effect="read_only",
+            error_codes=("BINDING_NOT_FOUND", "MACHINE_NOT_FOUND", "OS_MISMATCH"),
+        ),
+    ),
+
+    # ==================== remote: execution ====================
+    CommandSpec(
+        "remote", "execution", "sync",
+        "Unilaterally sync a canonical member checkout or isolated execution worktree to its remote mirror", "write",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="syncs_remote_mirror_and_records_ledger",
+            error_codes=("BINDING_NOT_FOUND", "MIRROR_DRIFT_DETECTED", "SSH_EXEC_FAILED"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "execution", "exec",
+        "Evaluate 3-factor dangerous-command ACL, sync unilaterally, and run a command remotely or locally", "write",
+        _remote_schema(
+            "remote-acl",
+            "acl-v1",
+            anchor="workspace_root",
+            write_effect="executes_remote_command_and_tracks_connection",
+            error_codes=("ACL_DENIED", "CWD_OUTSIDE_CHECKOUT", "EMPTY_COMMAND", "SSH_EXEC_FAILED"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "execution", "run-script",
+        "Run a synced in-repo script or pre-recorded staged external script on the resolved remote target", "write",
+        _remote_schema(
+            "remote-acl",
+            "acl-v1",
+            anchor="workspace_root",
+            write_effect="stages_and_executes_remote_script_with_ledger_tracking",
+            error_codes=("ACL_DENIED", "SCRIPT_NOT_FOUND", "CWD_OUTSIDE_CHECKOUT", "SSH_EXEC_FAILED"),
+        ),
+    ),
+
+    # ==================== remote: jobs-and-tunnels ====================
+    CommandSpec(
+        "remote", "jobs-and-tunnels", "job-start",
+        "Start an attributed detached remote job after pre-sync ACL evaluation and record it in the ledger", "lifecycle",
+        _remote_schema(
+            "remote-acl",
+            "acl-v1",
+            anchor="workspace_root",
+            write_effect="starts_detached_remote_job_and_records_ledger",
+            error_codes=("ACL_DENIED", "INVALID_COMMAND", "SSH_EXEC_FAILED"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "jobs-and-tunnels", "job-list",
+        "List tracked detached remote jobs from the device-local resource ledger", "read",
+        _remote_schema("remote-resource-ledger", "resource-ledger-v1", write_effect="read_only"),
+    ),
+    CommandSpec(
+        "remote", "jobs-and-tunnels", "job-status",
+        "Observe truthful remote detached job liveness (reports unknown when host is unreachable)", "read",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="updates_observed_job_status",
+            error_codes=("JOB_NOT_FOUND",),
+        ),
+    ),
+    CommandSpec(
+        "remote", "jobs-and-tunnels", "job-logs",
+        "Fetch trailing log lines and observed log_bytes for a tracked detached remote job", "read",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="updates_observed_job_log_bytes",
+            error_codes=("JOB_NOT_FOUND",),
+        ),
+    ),
+    CommandSpec(
+        "remote", "jobs-and-tunnels", "job-stop",
+        "Stop a tracked detached remote job after verifying PID and process start time", "lifecycle",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="stops_remote_job_and_updates_ledger",
+            error_codes=("JOB_NOT_FOUND",),
+        ),
+    ),
+    CommandSpec(
+        "remote", "jobs-and-tunnels", "tunnel-open",
+        "Open a Windows-portable SSH local port-forwarding tunnel and record it in the ledger", "lifecycle",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="opens_ssh_tunnel_and_records_ledger",
+            error_codes=("MACHINE_NOT_FOUND", "TUNNEL_OPEN_FAILED"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "jobs-and-tunnels", "tunnel-list",
+        "List tracked SSH port-forwarding tunnels from the device-local ledger", "read",
+        _remote_schema("remote-resource-ledger", "resource-ledger-v1", write_effect="read_only"),
+    ),
+    CommandSpec(
+        "remote", "jobs-and-tunnels", "tunnel-close",
+        "Terminate a tracked SSH port-forwarding tunnel and update the ledger", "lifecycle",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="closes_ssh_tunnel_and_updates_ledger",
+            error_codes=("TUNNEL_NOT_FOUND",),
+        ),
+    ),
+
+    # ==================== remote: lifecycle ====================
+    CommandSpec(
+        "remote", "lifecycle", "mirror-clean",
+        "Clean a tracked or resolved remote mirror with offline pending-cleanup tombstone fallback", "lifecycle",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="cleans_remote_mirror_or_records_tombstone",
+            error_codes=("MIRROR_NOT_FOUND", "MIRROR_CLEAN_FAILED"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "lifecycle", "doctor",
+        "Diagnose SSH tools, schemas, bindings, ControlMaster sockets, pending cleanups, and readiness", "diagnostic",
+        ContractBinding(
+            kind="none",
+            anchor="work_bundle_config_root",
+            write_effect="read_only",
+            error_codes=("SSH_BINARY_MISSING", "MACHINE_NOT_FOUND"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "lifecycle", "finalize",
+        "Finalize tracked temp files, finished jobs, tunnels, execution mirrors, and ControlMaster sockets", "lifecycle",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="finalizes_remote_resources_and_queues_offline_tombstones",
+            preconditions=("Requires at least one scope selector (--workspace-id, --repo, --execution-id, --machine, or --all)",),
+            error_codes=("FINALIZE_SCOPE_REQUIRED",),
+        ),
+    ),
+    CommandSpec(
+        "remote", "lifecycle", "prune",
+        "Sweep offline pending-cleanup tombstones once hosts are reachable and reconcile stale sockets/tunnels", "lifecycle",
+        _remote_schema(
+            "remote-resource-ledger",
+            "resource-ledger-v1",
+            write_effect="sweeps_pending_cleanup_tombstones_and_updates_ledger",
+        ),
+    ),
+    CommandSpec(
+        "remote", "lifecycle", "migrate-bindings",
+        "Upgrade legacy workspace_root-keyed bindings.yaml entries to canonical (workspace_id, repository_id, env)", "lifecycle",
+        _remote_schema(
+            "remote-bindings",
+            "bindings-v1",
+            write_effect="migrates_legacy_remote_bindings",
+        ),
+    ),
+    CommandSpec(
+        "remote", "lifecycle", "status",
+        "Emit strictly read-only, offline, closed-allowlist redacted remote-status-v1 JSON (zero SSH, zero writes)", "read",
+        _remote_schema(
+            "remote-status",
+            "remote-status-v1",
+            write_effect="read_only",
+            error_codes=("INVALID_SCOPE", "WORKSPACE_ID_REQUIRED"),
+        ),
+    ),
+    CommandSpec(
+        "remote", "lifecycle", "guide",
+        "Browse categorized remote CLI commands and deterministic contract/schema ASTs", "read",
+        ContractBinding(kind="none", anchor="toolkit_root", write_effect="read_only"),
+    ),
 )
 
 
@@ -1520,6 +1834,7 @@ _SURFACE_DIRS: dict[str, Path] = {
     "wb": SCRIPTS_ROOT / "work-bundle",
     "orch": SCRIPTS_ROOT / "orchestration",
     "ks": SCRIPTS_ROOT / "keep-summarizing",
+    "remote": SCRIPTS_ROOT / "remote",
 }
 
 _ALL_SURFACE_DIR_RESOLVED = tuple(p.resolve() for p in _SURFACE_DIRS.values())
@@ -1581,7 +1896,16 @@ def _load_module_file(module_name: str, path: Path):
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load module {path}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    prior = sys.modules.get(module_name)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        if prior is None:
+            sys.modules.pop(module_name, None)
+        else:
+            sys.modules[module_name] = prior
+        raise
     return module
 
 
@@ -1687,7 +2011,7 @@ def _get_live_subparser(
     if spec is not None and spec.no_parser:
         return None
 
-    if surface in ("orch", "ks"):
+    if surface in ("orch", "ks", "remote"):
         root_parser = active_parser
         if root_parser is None:
             with _isolated_surface(surface) as surface_dir:
@@ -2381,7 +2705,7 @@ def build_level0(surface: str) -> dict[str, Any]:
 
 
 def build_level0_all() -> dict[str, Any]:
-    surfaces = [build_level0(s) for s in ("wb", "orch", "ks")]
+    surfaces = [build_level0(s) for s in SURFACES]
     return {
         "level": 0,
         "scope": "all",
@@ -2404,7 +2728,7 @@ def build_level1(
     # Load surface dispatcher once if needed for introspecting required inputs
     loaded_parser = active_parser
     loaded_routes = active_routes
-    if surface in ("orch", "ks") and loaded_parser is None:
+    if surface in ("orch", "ks", "remote") and loaded_parser is None:
         with _isolated_surface(surface) as surface_dir:
             disp = _load_module_file(f"_script_guide_{surface}_dispatcher", surface_dir / "dispatcher.py")
             loaded_parser = disp.build_parser()
@@ -2526,7 +2850,7 @@ def render_help_epilog(surface: str) -> str:
     lines.append("")
     lines.append(f"Run '{script} guide <category|command>' for categorized usage and contract AST.")
     if surface == "wb":
-        lines.append("Run 'wb.py guide --all' to list categories across wb.py, orch.py, and ks.py.")
+        lines.append("Run 'wb.py guide --all' to list categories across wb.py, orch.py, ks.py, and remote.py.")
     return "\n".join(lines)
 
 
@@ -2714,7 +3038,7 @@ def add_guide_arguments(parser: argparse.ArgumentParser, surface: str) -> None:
             "--all",
             action="store_true",
             dest="all_surfaces",
-            help="List Level 0 categories across wb.py, orch.py, and ks.py.",
+            help="List Level 0 categories across wb.py, orch.py, ks.py, and remote.py.",
         )
 
 

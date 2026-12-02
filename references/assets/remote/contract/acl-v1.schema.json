@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://work-bundle.dev/schemas/remote/acl-v1",
+  "title": "WorkBundle SSH Remote ACL Decision v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "allowed",
+    "code",
+    "reason",
+    "target_machine",
+    "remote_pwd",
+    "resolved_target_path",
+    "unwrapped_commands"
+  ],
+  "properties": {
+    "allowed": {
+      "type": "boolean"
+    },
+    "code": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_machine": {
+      "type": "string",
+      "minLength": 1
+    },
+    "remote_pwd": {
+      "type": "string",
+      "minLength": 1
+    },
+    "resolved_target_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "unwrapped_commands": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

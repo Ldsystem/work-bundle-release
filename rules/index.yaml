@@ -50,6 +50,15 @@ rules:
     enforcement: must
     load: conditional
     requires: []
+  - id: macos-ssh-public-key-keychain-authentication
+    path: macos-ssh-public-key-keychain-authentication.md
+    applies_when:
+      - an agent uses SSH public-key authentication on macOS
+      - an agent uses Git over SSH on macOS and the remote requires public-key authentication
+      - an SSH or Git operation on macOS fails because no public-key identity is available to the SSH agent
+    enforcement: must
+    load: conditional
+    requires: []
   - id: orch-artifact-authoring
     path: orchestration/orch-artifact-authoring.md
     applies_when:
@@ -148,6 +157,15 @@ rules:
     enforcement: must
     load: conditional
     requires: []
+  - id: ssh-remote-development
+    path: ssh-remote-development.md
+    applies_when:
+      - an agent executes commands, builds, tests, or local scripts on a remote Linux or Windows host over SSH
+      - an agent configures or resolves repository remote_execution markers, SSH machine registries, bindings, pre-commit sync mirrors, detached remote jobs, SSH tunnels, or remote resource finalization
+      - a user asks to run project workflows remotely across macOS, Linux/amd64, or Windows OpenSSH
+    enforcement: must
+    load: conditional
+    requires: []
   - id: verification-evidence-before-claim
     path: verification-evidence-before-claim.md
     applies_when:
@@ -170,7 +188,7 @@ rules:
     path: work-bundle/wb-project-context-preflight.md
     applies_when:
       - a user starts WorkBundle-guided work, source inspection, planning, repair, refactor, or review in a project repository
-      - a task resolves workspace structure, member repositories, metadata-v4 topology, device bindings, branch/commit baselines, or CodeGraph support
+      - a task resolves workspace structure, member repositories, metadata-v4 topology, device bindings, remote_execution markers, branch/commit baselines, or CodeGraph support
       - a user creates a metadata-v4 workspace, adds a member, runs historical metadata migration or legacy single conversion, or names the retired single-to-multi producer
       - an agent sends cross-task mutation instructions or imports/merges changes from another task
     enforcement: must
@@ -188,7 +206,7 @@ rules:
   - id: wb-script-runtime
     path: work-bundle/wb-script-runtime.md
     applies_when:
-      - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py, or scripts/ks.py
+      - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py, scripts/ks.py, or scripts/remote.py
       - a WorkBundle command reports missing Python dependencies, package hydration, or an embedding-model download
       - an agent selects Python environments or dependency/model cache paths for WorkBundle commands
     enforcement: must

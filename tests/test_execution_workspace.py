@@ -1077,3 +1077,17 @@ def test_mark_terminal_retires_existing_registrations_safely(tmp_path: Path, mon
     res3 = mark_terminal(runtime, "wb-ext-1", "ext-missing", "repo-ext", lifecycle_status="retired", evidence="removed")
     assert res3["execution_workspace_state"]["lifecycle_status"] == "retired"
 
+
+def test_cleanup_owned_skips_remote_finalization_without_creating_remote_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "isolated-config"
+    cfg.mkdir()
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(cfg))
+    _, runtime, prepared = prepare_fixture(tmp_path)
+    mark_terminal(runtime, "workspace-1", "exec-1", "repo-1", lifecycle_status="discarded", evidence="done")
+    cleaned = cleanup_owned(runtime, "workspace-1", "exec-1", "repo-1")
+    assert cleaned["status"] == "cleaned"
+    assert cleaned["remote_finalization"]["status"] == "skipped"
+    assert not (cfg / "ssh-remote").exists()
+

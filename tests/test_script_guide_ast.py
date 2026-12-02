@@ -43,6 +43,13 @@ EXPECTED_CATEGORIES = {
         "knowledge-maintenance",
         "knowledge-registry",
     ),
+    "remote": (
+        "machines",
+        "repositories",
+        "execution",
+        "jobs-and-tunnels",
+        "lifecycle",
+    ),
 }
 
 FORBIDDEN_SEMANTIC_VERDICT_KEYS = frozenset({
@@ -116,7 +123,7 @@ def test_registry_invariants_and_exact_category_slugs():
         assert actual_slugs == expected_slugs
 
 
-@pytest.mark.parametrize("surface", ["wb", "orch", "ks"])
+@pytest.mark.parametrize("surface", ["wb", "orch", "ks", "remote"])
 def test_100_percent_live_route_parity_and_disjoint_categories(surface: str):
     live_routes = _live_command_names(surface)
     canonical = set(script_guide.canonical_command_names(surface))
@@ -142,7 +149,7 @@ def test_level0_all_and_per_surface_reachability():
     all_data = script_guide.build_level0_all()
     assert all_data["level"] == 0
     assert all_data["scope"] == "all"
-    assert [s["surface"] for s in all_data["surfaces"]] == ["wb", "orch", "ks"]
+    assert [s["surface"] for s in all_data["surfaces"]] == ["wb", "orch", "ks", "remote"]
 
     total = 0
     for surf_entry in all_data["surfaces"]:
@@ -169,7 +176,7 @@ def test_level0_all_and_per_surface_reachability():
     assert all_data["total_canonical_commands"] == total
 
 
-@pytest.mark.parametrize("surface", ["wb", "orch", "ks"])
+@pytest.mark.parametrize("surface", ["wb", "orch", "ks", "remote"])
 def test_level2_compiles_every_canonical_command_bounded_and_pure_mechanics(surface: str):
     required_keys = {
         "level", "status", "surface", "script", "category", "command",
@@ -349,15 +356,29 @@ def test_ks_note_contract_and_request_envelope_ast_and_valid_example(command: st
 def test_infrastructure_catalog_and_work_bundle_schemas():
     infra_catalog = yaml.safe_load((ROOT / "references/assets/infrastructure/contract/infrastructure-schema-catalog-v2.yaml").read_text(encoding="utf-8"))
     covered_infra_families: set[str] = set()
-    for surface in ("wb", "orch", "ks"):
+    for surface in ("wb", "orch", "ks", "remote"):
         for cmd in script_guide.commands_for_surface(surface):
             if cmd.contract.kind == "infrastructure-catalog" and cmd.contract.family:
                 covered_infra_families.add(cmd.contract.family)
                 ast = script_guide.build_level2(surface, cmd.command)
                 assert ast["payload_contract"]["family"] == cmd.contract.family
                 assert ast["payload_contract"]["caller_fields"]
-    # All 9 families in infrastructure-schema-catalog-v2.yaml are bound and compiled!
+    # All 11 families in infrastructure-schema-catalog-v2.yaml are bound and compiled!
     assert covered_infra_families == set(infra_catalog["families"].keys())
+
+    # repository-remote-execution bound on remote.py repo-mark
+    repo_mark_ast = script_guide.build_level2("remote", "repo-mark")
+    assert repo_mark_ast["payload_contract"]["family"] == "repository-remote-execution"
+    assert {"schema_version", "mode", "default_environment", "environments"} <= set(
+        repo_mark_ast["payload_contract"]["caller_fields"].keys()
+    )
+
+    # remote-status-v1 bound on remote.py status
+    status_ast = script_guide.build_level2("remote", "status")
+    assert status_ast["payload_contract"]["family"] == "remote-status"
+    assert {"schema_version", "scope", "data_freshness", "summary", "machines"} <= set(
+        status_ast["payload_contract"]["caller_fields"].keys()
+    )
 
     # deferred-remote-v1.schema.json
     defer_ast = script_guide.build_level2("wb", "defer-workspace-member")
@@ -374,7 +395,7 @@ def test_infrastructure_catalog_and_work_bundle_schemas():
 # 4. Live CLI Guide, Top-Level --help, and Pre-Strict Error Diagnostics (REQ-005, AC-004, VAL-003)
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("script_name,surface", [("wb.py", "wb"), ("orch.py", "orch"), ("ks.py", "ks")])
+@pytest.mark.parametrize("script_name,surface", [("wb.py", "wb"), ("orch.py", "orch"), ("ks.py", "ks"), ("remote.py", "remote")])
 def test_top_level_help_includes_level0_categories_and_guide_pointer(tmp_path: Path, script_name: str, surface: str):
     res, rows = run_cli(tmp_path, script_name, ["--help"])
     assert res.returncode == 0, res.stderr
@@ -389,7 +410,7 @@ def test_live_cli_guide_commands_compact_and_json(tmp_path: Path):
     res_all, _ = run_cli(tmp_path, "wb.py", ["guide", "--all", "--format", "json"])
     assert res_all.returncode == 0, res_all.stderr
     data_all = json.loads(res_all.stdout)
-    assert data_all["scope"] == "all" and len(data_all["surfaces"]) == 3
+    assert data_all["scope"] == "all" and len(data_all["surfaces"]) == 4
 
     # orch.py guide write-spec --format json
     res_spec, _ = run_cli(tmp_path, "orch.py", ["guide", "write-spec", "--format", "json"])
@@ -401,6 +422,12 @@ def test_live_cli_guide_commands_compact_and_json(tmp_path: Path):
     res_note, _ = run_cli(tmp_path, "ks.py", ["guide", "write-note", "--format", "compact"])
     assert res_note.returncode == 0, res_note.stderr
     assert "note-contract-v2" in res_note.stdout and "expected_digest" in res_note.stdout
+
+    # remote.py guide repo-mark --format json
+    res_remote, _ = run_cli(tmp_path, "remote.py", ["guide", "repo-mark", "--format", "json"])
+    assert res_remote.returncode == 0, res_remote.stderr
+    remote_ast = json.loads(res_remote.stdout)
+    assert remote_ast["command"] == "repo-mark" and remote_ast["payload_contract"]["family"] == "repository-remote-execution"
 
     # wb.py guide init-project (retired migration pointer)
     res_ret, _ = run_cli(tmp_path, "wb.py", ["guide", "init-project", "--format", "json"])
@@ -422,11 +449,14 @@ def test_live_cli_guide_commands_compact_and_json(tmp_path: Path):
         ("orch.py", ["write-specs"], "CLI_UNKNOWN_COMMAND", "Did you mean 'write-spec'", "orch.py guide write-spec"),
         ("wb.py", ["init-workspac"], "CLI_UNKNOWN_COMMAND", "Did you mean 'init-workspace'", "wb.py guide init-workspace"),
         ("wb.py", ["bogus-secret-canary"], "CLI_UNKNOWN_COMMAND", "wb.py guide", "wb.py guide"),
+        ("remote.py", ["repo-marks"], "CLI_UNKNOWN_COMMAND", "Did you mean 'repo-mark'", "remote.py guide repo-mark"),
         ("orch.py", ["write-spec"], "CLI_ARGUMENT_ERROR", "orch.py guide write-spec", "--content-file"),
         ("ks.py", ["write-note", "--unknown-secret-canary"], "CLI_ARGUMENT_ERROR", "ks.py guide write-note", "ks.py guide write-note"),
         ("wb.py", ["doctor", "--unknown-secret-canary"], "CLI_ARGUMENT_ERROR", "wb.py guide doctor", "wb.py guide doctor"),
+        ("remote.py", ["repo-bind", "--unknown-secret-canary"], "CLI_ARGUMENT_ERROR", "remote.py guide repo-bind", "remote.py guide repo-bind"),
         ("wb.py", ["guide", "nonexistent-secret-canary"], "CLI_GUIDE_UNKNOWN_TARGET", "wb.py guide", "wb.py guide"),
         ("orch.py", ["guide", "write-specs"], "CLI_GUIDE_UNKNOWN_TARGET", "Did you mean 'write-spec'", "orch.py guide write-spec"),
+        ("remote.py", ["guide", "nonexistent-secret-canary"], "CLI_GUIDE_UNKNOWN_TARGET", "remote.py guide", "remote.py guide"),
     ],
 )
 def test_prestrict_cli_error_diagnostics_and_zero_canary_leakage(

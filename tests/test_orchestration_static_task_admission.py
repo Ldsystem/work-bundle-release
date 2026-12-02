@@ -427,3 +427,43 @@ def test_task_process_validation_binds_declared_repository(
                    bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
     with pytest.raises(SystemExit, match="process references an unknown repository"):
         execution_context.static_plan_task_admission(workspace, plan)
+
+
+def test_static_admission_validates_portable_remote_targets_without_local_bindings(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan, _phase, path = _create_tree(workspace, tmp_path)
+    _bind_v4_members(workspace, monkeypatch, ["repo-main"])
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(tmp_path / "unbound-config"))
+
+    metadata_path = workspace / ".work-bundle/project.yaml"
+    meta = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+    meta["source_repositories"][0]["remote_execution"] = {
+        "schema_version": 1,
+        "mode": "required",
+        "default_environment": "linux-amd64",
+        "environments": {"linux-amd64": {"os_family": "linux"}},
+    }
+    metadata_path.write_text(yaml.safe_dump(meta), encoding="utf-8")
+
+    task = yaml.safe_load(path.read_text(encoding="utf-8"))
+    task.update(source_files=["repo-main/scripts/read.py"], target_files=["repo-main/scripts/write.py"])
+    task["validation"][0]["process"]["repository_id"] = "repo-main"
+    task["interfaces"]["external_targets"] = [
+        {"target_id": "remote.repo-main.linux-amd64", "permitted_actions": ["run"], "purpose": "Run Linux check"}
+    ]
+    write_artifact(CATALOG, "task", {"workspace_root": workspace}, task, state="active",
+                   bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
+
+    admitted = execution_context.static_plan_task_admission(workspace, plan)
+    assert len(admitted) == 1
+    assert admitted[0]["interfaces"]["external_targets"][0]["target_id"] == "remote.repo-main.linux-amd64"
+    assert "remote_execution" not in admitted[0]
+
+    task["interfaces"]["external_targets"] = [
+        {"target_id": "remote.repo-main.nonexistent", "permitted_actions": ["run"], "purpose": "Bad env"}
+    ]
+    write_artifact(CATALOG, "task", {"workspace_root": workspace}, task, state="active",
+                   bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
+    with pytest.raises(SystemExit, match="static-admission-blocked.*undeclared environment"):
+        execution_context.static_plan_task_admission(workspace, plan)

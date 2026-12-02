@@ -208,3 +208,20 @@ def test_install_supports_explicit_skills_root_in_copy_mode(tmp_path: Path) -> N
     forced = run_install(home, "--force", "--skills-root", str(antigravity_skills), "--skill-mode", "copy")
     assert forced.returncode == 0, forced.stdout + forced.stderr
     assert copied.read_text(encoding="utf-8") == (REPO_ROOT / "skills" / first_skill / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_install_discovers_and_installs_builtin_ssh_remote_dev_skill(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    skills_root = tmp_path / "installed-skills"
+
+    installed = run_install(home, "--skills-root", str(skills_root), "--skill-mode", "copy")
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    copied = skills_root / "ssh-remote-dev" / "SKILL.md"
+    assert copied.is_file() and not (skills_root / "ssh-remote-dev").is_symlink()
+    assert copied.read_text(encoding="utf-8") == (REPO_ROOT / "skills" / "ssh-remote-dev" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+
+    template_agents = (REPO_ROOT / "references" / "assets" / "template" / "AGENTS.md").read_text(encoding="utf-8")
+    assert "`remote.py`" in template_agents

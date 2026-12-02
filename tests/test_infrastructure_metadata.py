@@ -159,6 +159,7 @@ def test_catalog_has_separate_immutable_infrastructure_families() -> None:
         "bootstrap-config",
         "workspace-project-metadata",
         "repository-branch-policy",
+        "repository-remote-execution",
         "project-registry",
         "perspective-catalog",
         "perspective-registry",
@@ -571,3 +572,80 @@ def test_atomic_write_preserves_old_bytes_when_replace_fails(tmp_path: Path, mon
         infrastructure.atomic_write_text(target, "after\n")
     assert failure.value.code == "WB_INFRASTRUCTURE_ATOMIC_WRITE_FAILED"
     assert target.read_bytes() == b"before\n"
+
+
+def test_remote_execution_extension_validates_redacts_and_uses_selected_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    infrastructure = load_infrastructure()
+    metadata = portable_metadata()
+    marker = {
+        "schema_version": 1,
+        "mode": "required",
+        "default_environment": "linux-amd64",
+        "environments": {
+            "linux-amd64": {
+                "os_family": "linux",
+                "arch": "amd64",
+                "purpose": "Linux integration builds",
+                "preferred_sync": "auto",
+                "sync_excludes": ["build/"],
+            }
+        },
+    }
+    metadata["source_repositories"][0]["remote_execution"] = marker
+    validated = infrastructure.validate_infrastructure_document(
+        metadata, family="workspace-project-metadata", toolkit_root=REPO_ROOT
+    )
+    assert validated == metadata
+
+    # Unknown host/alias key is rejected AND redacted without echoing the offending value
+    canary = "private-ssh-host-canary.internal"
+    bad_extra = portable_metadata()
+    bad_extra["source_repositories"][0]["remote_execution"] = {**marker, "hostname": canary}
+    with pytest.raises(infrastructure.InfrastructureError) as invalid:
+        infrastructure.validate_infrastructure_document(
+            bad_extra, family="workspace-project-metadata", toolkit_root=REPO_ROOT
+        )
+    assert invalid.value.code == "WB_INFRASTRUCTURE_SCHEMA_INVALID"
+    assert invalid.value.details["family"] == "repository-remote-execution"
+    assert canary not in str(invalid.value)
+    assert canary not in json.dumps(invalid.value.details)
+
+    # default_environment must exist in environments
+    bad_default = portable_metadata()
+    bad_default["source_repositories"][0]["remote_execution"] = {
+        **marker,
+        "default_environment": "win-x64",
+    }
+    with pytest.raises(infrastructure.InfrastructureError) as missing_default:
+        infrastructure.validate_infrastructure_document(
+            bad_default, family="workspace-project-metadata", toolkit_root=REPO_ROOT
+        )
+    assert missing_default.value.code == "WB_INFRASTRUCTURE_SCHEMA_INVALID"
+    assert missing_default.value.details["family"] == "repository-remote-execution"
+
+    # Selected toolkit_root catalog controls validation
+    contract = tmp_path / infrastructure.CATALOG_RELATIVE_PATH.parent
+    shutil.copytree(REPO_ROOT / infrastructure.CATALOG_RELATIVE_PATH.parent, contract)
+    schema_path = contract / "repository-remote-execution-v1.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    schema["properties"]["mode"] = {"const": "preferred"}
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    with pytest.raises(infrastructure.InfrastructureError) as selected_err:
+        infrastructure.validate_infrastructure_document(
+            metadata, family="workspace-project-metadata", toolkit_root=tmp_path
+        )
+    assert selected_err.value.code == "WB_INFRASTRUCTURE_SCHEMA_INVALID"
+    assert selected_err.value.details["family"] == "repository-remote-execution"
+
+    # resolve_config_root aligns explicit > $WB_CONFIG_ROOT > ~/.work-bundle
+    home_dir = tmp_path / "home"
+    env_cfg = tmp_path / "env-cfg"
+    monkeypatch.setenv("HOME", str(home_dir))
+    monkeypatch.setenv("USERPROFILE", str(home_dir))
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(env_cfg))
+    assert infrastructure.resolve_config_root() == env_cfg.resolve()
+    assert infrastructure.resolve_config_root(tmp_path / "explicit") == (tmp_path / "explicit").resolve()
+    monkeypatch.delenv("WB_CONFIG_ROOT", raising=False)
+    assert infrastructure.resolve_config_root() == (home_dir / ".work-bundle").resolve()

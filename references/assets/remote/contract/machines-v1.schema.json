@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://work-bundle.dev/schemas/remote/machines-v1",
+  "title": "WorkBundle SSH Remote Machine Registry v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "machines"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "machines": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ssh_alias",
+          "os_family",
+          "arch",
+          "default_shell",
+          "default_mirror_root"
+        ],
+        "properties": {
+          "machine_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+          },
+          "ssh_alias": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\s-]+[^\\s]*$"
+          },
+          "os_family": {
+            "enum": [
+              "linux",
+              "windows"
+            ]
+          },
+          "arch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default_shell": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default_mirror_root": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "probe": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

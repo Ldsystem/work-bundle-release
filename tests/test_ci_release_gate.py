@@ -47,7 +47,17 @@ def test_native_profile_runs_integration_modules_once_and_full_discovers_new_tes
     )
     modules = result["modules"]
     assert "tests/test_new_policy.py" not in modules
-    for name in ("platform_runtime", "control_plane_v4", "workspace_credentials", "keep_summarizing_query"):
+    for name in (
+        "platform_runtime",
+        "control_plane_v4",
+        "workspace_credentials",
+        "keep_summarizing_query",
+        "remote_acl",
+        "remote_cli_lifecycle",
+        "remote_core_integration",
+        "remote_registry_transport",
+        "remote_sync_jobs_tunnels",
+    ):
         assert f"tests/test_{name}.py" in modules
     assert len(commands) == len(set(modules)) + 1
     assert tests / "test_new_policy.py" in namespace["_selected_test_files"](tmp_path, "full")
@@ -347,3 +357,13 @@ def test_release_gate_parallel_workers_preserve_atomic_events_and_sorted_failure
         begin_idx = events.index(f"WB_CI_FAILURE_BEGIN {mod}")
         assert events[begin_idx + 1] == f"detail-{mod}"
         assert events[begin_idx + 2] == f"WB_CI_FAILURE_END {mod}"
+
+
+def test_workflow_includes_remote_cli_smoke_steps() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["deterministic"]["steps"]
+    posix_smoke = next(step for step in steps if step.get("name") == "Exercise POSIX remote CLI smoke")
+    win_runtime = next(step for step in steps if step.get("name") == "Exercise Windows public runtime")
+    assert posix_smoke["if"] == "runner.os != 'Windows'"
+    assert "scripts/remote.py" in posix_smoke["run"] and "status --json" in posix_smoke["run"]
+    assert "scripts/remote.py" in win_runtime["run"] and "status --json" in win_runtime["run"]

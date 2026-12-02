@@ -44,6 +44,7 @@ from infrastructure import (
     load_workspace_metadata,
     load_project_registry,
     publish_repository_head_observation,
+    resolve_config_root,
 )
 from branch_policy import BranchPolicyError, require_nonprotected_working_branch, resolve_branch_policy, working_branch_candidate
 from invocation_observation import report_workspace
@@ -2728,6 +2729,204 @@ def cmd_attach_workspace(args: list[str]) -> int:
     return code
 
 
+def _load_remote_module(name: str):
+    """Lazily load a module from scripts/remote/ without colliding across script families."""
+    remote_dir = Path(__file__).resolve().parents[1] / "remote"
+    models_path = remote_dir / "models.py"
+    existing_models = sys.modules.get("wb_remote_models")
+    if (
+        existing_models is None
+        or Path(str(getattr(existing_models, "__file__", ""))).resolve() != models_path.resolve()
+    ):
+        spec = importlib.util.spec_from_file_location("wb_remote_models", models_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Unable to load remote models module: {models_path}")
+        models_mod = importlib.util.module_from_spec(spec)
+        sys.modules["wb_remote_models"] = models_mod
+        spec.loader.exec_module(models_mod)
+    else:
+        models_mod = existing_models
+    if name == "models":
+        return models_mod
+    return models_mod.load_remote_module(name)
+
+
+def _inspect_remote_execution_readiness(
+    workspace_id: str,
+    repositories: list[dict[str, object]],
+) -> tuple[dict[str, object], list[str]]:
+    """Inspect portable remote_execution markers and local bindings strictly offline/read-only."""
+    marked_repos = [
+        repo
+        for repo in repositories
+        if isinstance(repo, dict) and isinstance(repo.get("remote_execution"), dict)
+    ]
+    if not marked_repos:
+        return (
+            {
+                "repositories": [],
+                "summary": {
+                    "marked_repository_count": 0,
+                    "required_environment_count": 0,
+                    "unbound_required_count": 0,
+                },
+            },
+            [],
+        )
+
+    cfg = resolve_config_root()
+    state_dir = cfg / "ssh-remote"
+    machines: dict[str, object] = {}
+    ws_bindings: dict[str, object] = {}
+    legacy_bindings = False
+    remote_state_error: str | None = None
+
+    if state_dir.is_dir():
+        try:
+            models = _load_remote_module("models")
+            remote_registry = _load_remote_module("registry")
+            try:
+                machines = remote_registry.load_machines(cfg)
+            except models.SshRemoteError as exc:
+                remote_state_error = exc.code
+            try:
+                bindings_doc = remote_registry.load_bindings_doc(cfg, allow_legacy=True)
+                legacy_bindings = bool(remote_registry.is_legacy_bindings_doc(bindings_doc))
+                if not legacy_bindings and workspace_id:
+                    ws_entry = (bindings_doc.get("workspaces") or {}).get(workspace_id) or {}
+                    ws_bindings = ws_entry.get("repositories") or {}
+            except models.SshRemoteError as exc:
+                remote_state_error = remote_state_error or exc.code
+        except Exception as exc:
+            remote_state_error = getattr(exc, "code", type(exc).__name__)
+
+    repo_summaries: list[dict[str, object]] = []
+    readiness_failures: list[str] = []
+    required_env_count = 0
+    unbound_required_count = 0
+
+    for repo in marked_repos:
+        repository_id = str(repo.get("id") or "")
+        marker = repo["remote_execution"]
+        assert isinstance(marker, dict)
+        mode = str(marker.get("mode") or "")
+        default_env = str(marker.get("default_environment") or "")
+        raw_envs = marker.get("environments") if isinstance(marker.get("environments"), dict) else {}
+        repo_bound_envs = (
+            (ws_bindings.get(repository_id) or {}).get("environments") or {}
+            if isinstance(ws_bindings, dict)
+            else {}
+        )
+        env_summaries: dict[str, dict[str, object]] = {}
+        for env_name, env_spec in sorted(raw_envs.items()):
+            if not isinstance(env_spec, dict):
+                continue
+            declared_os = str(env_spec.get("os_family") or "")
+            bound_entry = repo_bound_envs.get(env_name) if isinstance(repo_bound_envs, dict) else None
+            bound_mid = str(bound_entry["machine_id"]) if isinstance(bound_entry, dict) and bound_entry.get("machine_id") else None
+            machine_spec = machines.get(bound_mid) if bound_mid else None
+            machine_registered = machine_spec is not None
+            machine_os = getattr(machine_spec, "os_family", None) if machine_spec is not None else None
+            os_mismatch = bool(machine_registered and declared_os and machine_os != declared_os)
+            if not bound_mid:
+                binding_status = "unbound"
+            elif not machine_registered:
+                binding_status = "machine-missing"
+            elif os_mismatch:
+                binding_status = "os-mismatch"
+            else:
+                binding_status = "bound"
+
+            env_summary: dict[str, object] = {
+                "os_family": declared_os,
+                "is_default": env_name == default_env,
+                "bound": binding_status == "bound",
+                "machine_id": bound_mid,
+                "machine_registered": machine_registered,
+                "machine_os_family": machine_os,
+                "os_mismatch": os_mismatch,
+                "binding_status": binding_status,
+            }
+            for opt_key in ("arch", "purpose", "preferred_sync"):
+                if opt_key in env_spec:
+                    env_summary[opt_key] = env_spec[opt_key]
+            env_summaries[env_name] = env_summary
+
+            if mode == "required":
+                required_env_count += 1
+                if binding_status == "unbound":
+                    unbound_required_count += 1
+                    readiness_failures.append(f"WB_REMOTE_ENVIRONMENT_UNBOUND:{repository_id}:{env_name}")
+                elif binding_status == "machine-missing":
+                    unbound_required_count += 1
+                    readiness_failures.append(f"WB_REMOTE_MACHINE_NOT_REGISTERED:{repository_id}:{env_name}")
+                elif binding_status == "os-mismatch":
+                    unbound_required_count += 1
+                    readiness_failures.append(f"WB_REMOTE_ENVIRONMENT_OS_MISMATCH:{repository_id}:{env_name}")
+
+        repo_summaries.append(
+            {
+                "repository_id": repository_id,
+                "mode": mode,
+                "default_environment": default_env,
+                "environments": env_summaries,
+            }
+        )
+
+    summary: dict[str, object] = {
+        "marked_repository_count": len(repo_summaries),
+        "required_environment_count": required_env_count,
+        "unbound_required_count": unbound_required_count,
+    }
+    if legacy_bindings:
+        summary["legacy_bindings_detected"] = True
+    if remote_state_error:
+        summary["remote_state_error"] = remote_state_error
+    return {"repositories": repo_summaries, "summary": summary}, readiness_failures
+
+
+def _cleanup_remote_workspace_local_state(
+    workspace_id: str,
+    *,
+    keep_bindings: bool = False,
+) -> dict[str, object]:
+    """Offline-safe local SSH remote cleanup invoked during wb.py detach-workspace."""
+    cfg = resolve_config_root()
+    state_dir = cfg / "ssh-remote"
+    if not workspace_id or not state_dir.is_dir():
+        return {
+            "status": "skipped",
+            "workspace_id": workspace_id,
+            "keep_remote_bindings": keep_bindings,
+            "removed_bindings": False,
+            "removed_sync_states": [],
+            "closed_tunnels": [],
+        }
+    try:
+        models = _load_remote_module("models")
+        remote_lifecycle = _load_remote_module("lifecycle")
+        result = remote_lifecycle.cleanup_workspace_local_state(
+            workspace_id,
+            keep_bindings=keep_bindings,
+            config_root=cfg,
+        )
+        return {
+            "status": "cleaned",
+            "keep_remote_bindings": keep_bindings,
+            **result,
+        }
+    except Exception as exc:
+        return {
+            "status": "warning",
+            "error_code": getattr(exc, "code", type(exc).__name__),
+            "workspace_id": workspace_id,
+            "keep_remote_bindings": keep_bindings,
+            "removed_bindings": False,
+            "removed_sync_states": [],
+            "closed_tunnels": [],
+        }
+
+
 def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspace") -> int:
     parser = WBArgumentParser(prog="wb.py doctor-workspace")
     parser.add_argument("workspace_root")
@@ -2794,12 +2993,24 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
     repositories = binding.get("repositories") if isinstance(binding, dict) else {}
     local_repositories = repositories if isinstance(repositories, dict) else {}
     missing_required: list[str] = []
+    remote_execution_report: dict[str, object] = {
+        "repositories": [],
+        "summary": {
+            "marked_repository_count": 0,
+            "required_environment_count": 0,
+            "unbound_required_count": 0,
+        },
+    }
     if not portable_failures:
+        v4_repos = _v4_repositories(text)
+        remote_execution_report, remote_readiness_failures = _inspect_remote_execution_readiness(
+            workspace_id, v4_repos
+        )
         configured_control_remote = validated_remote(_control_plane_remote(text)) if _control_plane_remote(text) else ""
         actual_control_remote = _git_remote(workspace_root / ".work-bundle")
         if configured_control_remote and configured_control_remote != actual_control_remote:
             local_failures.append("WB_CONTROL_PLANE_ORIGIN_CONFLICT")
-        for repo in _v4_repositories(text):
+        for repo in v4_repos:
             repository_id = str(repo.get("id") or "")
             local = local_repositories.get(repository_id)
             if str(repo.get("materialization_state") or "") in {"deferred", "failed"}:
@@ -2871,6 +3082,9 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
                 for issue in readiness_issues:
                     if issue not in missing_required:
                         missing_required.append(issue)
+        for issue in remote_readiness_failures:
+            if issue not in missing_required:
+                missing_required.append(issue)
     status = "passed" if not portable_failures and not local_failures else "issues-found"
     out(
         {
@@ -2883,6 +3097,7 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
                 "status": "not-ready" if missing_required else "passed",
                 "execution_readiness_failures": missing_required,
             },
+            "remote_execution": remote_execution_report,
             "repair": parsed.repair,
             "agents_sync": agents_sync,
             "changed_files": sorted(set(changed_files)),
@@ -2896,21 +3111,35 @@ def cmd_detach_workspace(args: list[str]) -> int:
     parser = WBArgumentParser(prog="wb.py detach-workspace")
     parser.add_argument("workspace_root")
     parser.add_argument("--apply", action="store_true", required=True)
+    parser.add_argument(
+        "--keep-remote-bindings",
+        action="store_true",
+        help="Preserve device-local SSH remote bindings for this workspace.",
+    )
     parsed = parser.parse_args(args)
     workspace_root = Path(parsed.workspace_root).expanduser().resolve()
     workspace_id = _workspace_id(read(workspace_root / ".work-bundle/project.yaml"))
     bindings = _registry_bindings()
     removed = bindings.pop(workspace_id, None) is not None
     registry = _write_bindings(bindings)
+    remote_cleanup = _cleanup_remote_workspace_local_state(
+        workspace_id,
+        keep_bindings=bool(parsed.keep_remote_bindings),
+    )
+    changed_files: list[str] = [str(registry)] if removed else []
+    if remote_cleanup.get("removed_bindings"):
+        changed_files.append(str(resolve_config_root() / "ssh-remote" / "bindings.yaml"))
     out(
         {
             "command": "detach-workspace",
             "status": "passed",
             "workspace_id": workspace_id,
             "binding_removed": removed,
-            "changed_files": [str(registry)] if removed else [],
+            "changed_files": sorted(set(changed_files)),
             "portable_control_plane_preserved": True,
             "source_checkouts_preserved": True,
+            "keep_remote_bindings": bool(parsed.keep_remote_bindings),
+            "remote_cleanup": remote_cleanup,
         }
     )
     return 0

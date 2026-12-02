@@ -8,9 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -356,6 +358,55 @@ def _require_unique_strings(values: Sequence[Mapping[str, Any]], key: str, *, fa
             seen.add(value)
 
 
+_IPV4_CANDIDATE_RE = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\d)(?!\.\d)")
+_IPV6_BRACKET_RE = re.compile(r"\[[0-9a-fA-F:]+\]")
+_USER_AT_HOST_RE = re.compile(r"[A-Za-z0-9._-]+@[A-Za-z0-9._-]+")
+_SSH_URI_RE = re.compile(r"(?i)\bssh://")
+
+
+def _contains_forbidden_portable_target(text: str) -> bool:
+    if _SSH_URI_RE.search(text) or _USER_AT_HOST_RE.search(text):
+        return True
+    for match in _IPV4_CANDIDATE_RE.finditer(text):
+        try:
+            ipaddress.IPv4Address(match.group(0))
+            return True
+        except ValueError:
+            continue
+    for match in _IPV6_BRACKET_RE.finditer(text):
+        try:
+            ipaddress.IPv6Address(match.group(0)[1:-1])
+            return True
+        except ValueError:
+            continue
+    for token in re.split(r"[\s,;\"']+", text):
+        if ":" in token:
+            try:
+                ipaddress.IPv6Address(token)
+                return True
+            except ValueError:
+                pass
+    return False
+
+
+def _validate_portable_remote_execution_strings(
+    node: Any, path_parts: tuple[str, ...], *, family: str
+) -> None:
+    if isinstance(node, Mapping):
+        for key, value in node.items():
+            _validate_portable_remote_execution_strings(value, (*path_parts, str(key)), family=family)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            _validate_portable_remote_execution_strings(item, (*path_parts, str(index)), family=family)
+    elif isinstance(node, str) and _contains_forbidden_portable_target(node):
+        path = "/".join(path_parts)
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_SCHEMA_INVALID",
+            f"{family} failed structural validation{f' at {path}' if path else ''} (portable).",
+            details={"family": family, "path": path, "keyword": "portable"},
+        )
+
+
 def validate_infrastructure_document(
     data: Mapping[str, Any], *, family: str, toolkit_root: str | Path | None = None
 ) -> dict[str, Any]:
@@ -373,7 +424,11 @@ def validate_infrastructure_document(
         validator.validate(data)
     except (jsonschema.SchemaError, jsonschema.ValidationError) as exc:
         path = "/".join(str(part) for part in getattr(exc, "absolute_path", ()))
-        if family.startswith("perspective-") or family in {"sprint-settings", "knowledge-settings"}:
+        if family.startswith("perspective-") or family in {
+            "sprint-settings",
+            "knowledge-settings",
+            "repository-remote-execution",
+        }:
             keyword = "schema" if isinstance(exc, jsonschema.SchemaError) else exc.validator
             raise InfrastructureError(
                 "WB_INFRASTRUCTURE_SCHEMA_INVALID",
@@ -385,7 +440,17 @@ def validate_infrastructure_document(
             f"{family} failed structural validation{f' at {path}' if path else ''}: {exc.message}",
             details={"family": family, "path": path},
         ) from exc
-    if family == "workspace-project-metadata":
+    if family == "repository-remote-execution":
+        environments = data.get("environments")
+        default_environment = data.get("default_environment")
+        if not isinstance(environments, Mapping) or default_environment not in environments:
+            raise InfrastructureError(
+                "WB_INFRASTRUCTURE_SCHEMA_INVALID",
+                f"{family} failed structural validation at default_environment (default_environment).",
+                details={"family": family, "path": "default_environment", "keyword": "default_environment"},
+            )
+        _validate_portable_remote_execution_strings(data, (), family=family)
+    elif family == "workspace-project-metadata":
         if "perspective_catalog" in data:
             selection = validate_infrastructure_document(
                 data["perspective_catalog"], family="perspective-selection", toolkit_root=toolkit_root
@@ -413,6 +478,12 @@ def validate_infrastructure_document(
                         validate_infrastructure_document(
                             policy, family="repository-branch-policy", toolkit_root=toolkit_root
                         )
+                if "remote_execution" in repository:
+                    validate_infrastructure_document(
+                        repository["remote_execution"],
+                        family="repository-remote-execution",
+                        toolkit_root=toolkit_root,
+                    )
                 binding = repository.get("workspace_binding", {})
                 binding_type = binding.get("type") if isinstance(binding, Mapping) else None
                 if binding_type == "root":
@@ -570,7 +641,12 @@ def sync_workspace_agents(workspace_root: Path, template: str, *, dry_run: bool 
 
 
 def resolve_config_root(config_root: str | Path | None = None) -> Path:
-    return Path(config_root).expanduser().resolve() if config_root else (Path.home() / ".work-bundle").resolve()
+    if config_root is not None and str(config_root).strip():
+        return Path(config_root).expanduser().resolve()
+    env_root = os.environ.get("WB_CONFIG_ROOT", "").strip()
+    if env_root:
+        return Path(env_root).expanduser().resolve()
+    return (Path.home() / ".work-bundle").resolve()
 
 
 def load_bootstrap(

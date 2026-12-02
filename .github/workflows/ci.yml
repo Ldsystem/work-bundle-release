@@ -95,6 +95,17 @@ jobs:
         run: |
           python "$env:WB_CI_SOURCE_ROOT/scripts/wb.py" --help
           python "$env:WB_CI_SOURCE_ROOT/scripts/orch.py" --help
+          python "$env:WB_CI_SOURCE_ROOT/scripts/remote.py" --help
+          python "$env:WB_CI_SOURCE_ROOT/scripts/remote.py" status --json
+
+      - name: Exercise POSIX remote CLI smoke
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          smoke_cfg="$(mktemp -d)"
+          trap 'rm -rf "$smoke_cfg"' EXIT
+          WORK_BUNDLE_INVOCATION_LOG=0 WB_CONFIG_ROOT="$smoke_cfg" uv run --python 3.13 --script "$WB_CI_SOURCE_ROOT/scripts/remote.py" --help
+          WORK_BUNDLE_INVOCATION_LOG=0 WB_CONFIG_ROOT="$smoke_cfg" uv run --python 3.13 --script "$WB_CI_SOURCE_ROOT/scripts/remote.py" status --json
 
       - name: Run canonical release gate (POSIX)
         if: runner.os != 'Windows'

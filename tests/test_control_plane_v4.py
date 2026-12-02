@@ -63,6 +63,7 @@ def run_wb(config_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["HOME"] = str(config_root.parent)
     env["USERPROFILE"] = str(config_root.parent)
+    env.pop("WB_CONFIG_ROOT", None)
     return subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts/wb.py"), *args],
         cwd=REPO_ROOT,
@@ -77,6 +78,7 @@ def run_orch(config_root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env["HOME"] = str(config_root.parent)
     env["USERPROFILE"] = str(config_root.parent)
+    env.pop("WB_CONFIG_ROOT", None)
     return subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts/orch.py"), *args],
         cwd=REPO_ROOT,
@@ -3853,3 +3855,55 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual((config / "registry/projects.yaml").read_bytes(), registry_before)
         self.assertEqual(exclude.read_bytes(), exclude_before)
         self.assertTrue((workspace / "execution-flow/README.md").is_file())
+
+    def test_control_plane_rewrites_preserve_remote_execution_marker(self) -> None:
+        config, workspace, _, _ = init_one_member_v4(self.tmp_path)
+        metadata_path = workspace / ".work-bundle/project.yaml"
+        doc = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+        marker = {
+            "schema_version": 1,
+            "mode": "preferred",
+            "default_environment": "linux-amd64",
+            "environments": {"linux-amd64": {"os_family": "linux", "arch": "amd64"}},
+        }
+        doc["source_repositories"][0]["remote_execution"] = marker
+        metadata_path.write_text(yaml.safe_dump(doc, sort_keys=True), encoding="utf-8")
+
+        member_remote, _, _ = make_remote(self.tmp_path / "member-preserve", "execution-flow")
+        self._apply_first_member(config, workspace, member_remote)
+        after_add = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+        source_main = next(r for r in after_add["source_repositories"] if r["id"] == "source-main")
+        self.assertEqual(source_main.get("remote_execution"), marker)
+
+        policy_dry = run_wb(
+            config,
+            "set-repository-branch-policy",
+            str(workspace),
+            "--repository-id",
+            "source-main",
+            "--working-branch",
+            "dev",
+            "--release-branch",
+            "main",
+            "--dry-run",
+        )
+        self.assertEqual(policy_dry.returncode, 0, policy_dry.stdout + policy_dry.stderr)
+        proposal_id = json.loads(policy_dry.stdout)["proposal_id"]
+        policy_apply = run_wb(
+            config,
+            "set-repository-branch-policy",
+            str(workspace),
+            "--repository-id",
+            "source-main",
+            "--working-branch",
+            "dev",
+            "--release-branch",
+            "main",
+            "--accepted-proposal-id",
+            proposal_id,
+            "--apply",
+        )
+        self.assertEqual(policy_apply.returncode, 0, policy_apply.stdout + policy_apply.stderr)
+        after_policy = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
+        source_main_after = next(r for r in after_policy["source_repositories"] if r["id"] == "source-main")
+        self.assertEqual(source_main_after.get("remote_execution"), marker)

@@ -293,8 +293,14 @@ class ObservedArgumentParser(argparse.ArgumentParser):
         return result, remainder
 
 def _database_path() -> Path:
-    configured = os.environ.get(CONFIG_ROOT_ENV)
-    root = Path(configured).expanduser() if configured else Path.home() / ".work-bundle"
+    configured = os.environ.get(CONFIG_ROOT_ENV, "").strip()
+    if configured:
+        expanded = Path(configured).expanduser()
+        if str(expanded).startswith("~"):
+            raise RuntimeError("unexpandable config root")
+        root = expanded.resolve()
+    else:
+        root = (Path.home() / ".work-bundle").resolve()
     return root / "usage" / "invocations.sqlite3"
 
 def _protect(path: Path, mode: int) -> None:

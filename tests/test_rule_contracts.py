@@ -590,3 +590,77 @@ def test_validate_rules_requires_core_headings_and_allows_optional_validation_on
         assert invalid.returncode == 1
         failures = json.loads(invalid.stdout)["failures"]
         assert f"broken-rule.md:missing_section:{required_heading}" in failures, failures
+
+
+def test_ssh_core_rules_are_cross_cutting_standalone_and_self_contained(tmp_path: Path) -> None:
+    import yaml
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
+    try:
+        import instruction_audit
+        import rules as rules_module
+
+        assert rules_module.allowed_scopes() == {"work-bundle", "keep-summarizing", "orchestration"}
+        index = yaml.safe_load((REPO_ROOT / "rules" / "index.yaml").read_text(encoding="utf-8"))
+        by_id = {entry["id"]: entry for entry in index["rules"]}
+
+        assert by_id["ssh-remote-development"]["path"] == "ssh-remote-development.md"
+        assert by_id["ssh-remote-development"]["enforcement"] == "must"
+        assert by_id["ssh-remote-development"]["load"] == "conditional"
+        assert by_id["macos-ssh-public-key-keychain-authentication"]["path"] == (
+            "macos-ssh-public-key-keychain-authentication.md"
+        )
+        assert by_id["macos-ssh-public-key-keychain-authentication"]["requires"] == []
+        assert "ssh-remote-development" not in (
+            REPO_ROOT / "rules" / "macos-ssh-public-key-keychain-authentication.md"
+        ).read_text(encoding="utf-8")
+
+        forbidden_tokens = (
+            "operation-prerequisites-and-recovery",
+            "restriction-value",
+            "personal-agent-practices",
+            "company-windows-ubuntu-vm",
+            "work-bundle-gui",
+        )
+        checked_paths = (
+            "rules/ssh-remote-development.md",
+            "rules/macos-ssh-public-key-keychain-authentication.md",
+            "rules/work-bundle/wb-script-runtime.md",
+            "rules/work-bundle/wb-project-context-preflight.md",
+            "skills/ssh-remote-dev/SKILL.md",
+            "skills/orch-create-implementation-plan/SKILL.md",
+            "skills/orch-execute-plan/SKILL.md",
+            "skills/orch-create-handoff/SKILL.md",
+            "skills/dev-test-driven-development/SKILL.md",
+        )
+        for rel in checked_paths:
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            for token in forbidden_tokens:
+                assert token not in text, f"{rel} must not reference {token}"
+
+        assert "remote.py" in (REPO_ROOT / "rules/work-bundle/wb-script-runtime.md").read_text(encoding="utf-8")
+        assert "remote_execution" in (
+            REPO_ROOT / "rules/work-bundle/wb-project-context-preflight.md"
+        ).read_text(encoding="utf-8")
+
+        report = instruction_audit.audit_instructions(REPO_ROOT)
+        assert report["broken_references"] == [], report["broken_references"]
+        exceeded = {item["path"] for item in report["soft_threshold_files"]}
+        for rel in checked_paths:
+            assert rel not in exceeded, f"{rel} exceeded soft word budget: {report['soft_threshold_files']}"
+    finally:
+        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
+            sys.path.pop(0)
+
+    entry = tmp_path / "ssh_remote_builtin.yaml"
+    entry.write_text(
+        "type: external\n"
+        f"source: {REPO_ROOT / 'skills/ssh-remote-dev/SKILL.md'}\n"
+        "mode: native\npriority: optional\nused_by: [devops-engineer]\n"
+        "stages: [implementation]\nallowed_outputs: [result]\n"
+        "validation: [bounded]\nfallback: manual\n",
+        encoding="utf-8",
+    )
+    validated = run_wb("validate-registry-entry", str(entry))
+    assert validated.returncode == 1
+    assert "built-in-work-bundle-skill-forbidden" in validated.stdout

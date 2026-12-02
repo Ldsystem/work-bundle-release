@@ -24,7 +24,7 @@ def load_wrapper(name: str):
     return module
 
 
-@pytest.mark.parametrize("name", ["orch", "wb"])
+@pytest.mark.parametrize("name", ["orch", "wb", "remote"])
 def test_public_wrapper_declares_same_pinned_runtime(name: str) -> None:
     text = (REPO_ROOT / f"scripts/{name}.py").read_text(encoding="utf-8")
     assert '# requires-python = ">=3.13"' in text
@@ -49,7 +49,7 @@ def test_keep_summarizing_wrapper_declares_shared_infrastructure_dependencies() 
     assert ("jsonschema", "jsonschema") in wrapper.RUNTIME_DEPENDENCIES
 
 
-@pytest.mark.parametrize("name", ["orch", "wb"])
+@pytest.mark.parametrize("name", ["orch", "wb", "remote"])
 def test_missing_uv_is_typed_and_actionable(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     wrapper = load_wrapper(name)
     monkeypatch.setattr(wrapper, "_missing_runtime_dependencies", lambda: ["yaml", "jsonschema"])
@@ -61,7 +61,7 @@ def test_missing_uv_is_typed_and_actionable(name: str, monkeypatch: pytest.Monke
     assert "install uv" in failure
 
 
-@pytest.mark.parametrize("name", ["orch", "wb"])
+@pytest.mark.parametrize("name", ["orch", "wb", "remote"])
 def test_recursion_guard_returns_typed_failure(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     wrapper = load_wrapper(name)
     monkeypatch.setattr(wrapper, "_missing_runtime_dependencies", lambda: ["yaml"])
@@ -73,7 +73,7 @@ def test_recursion_guard_returns_typed_failure(name: str, monkeypatch: pytest.Mo
     assert failure is not None and "uv could not hydrate" in failure
 
 
-@pytest.mark.parametrize("name", ["orch", "wb"])
+@pytest.mark.parametrize("name", ["orch", "wb", "remote"])
 def test_uv_reexec_uses_current_wrapper_and_preserves_arguments(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     wrapper = load_wrapper(name)
     monkeypatch.setattr(wrapper, "_missing_runtime_dependencies", lambda: ["yaml"])
@@ -116,6 +116,7 @@ def test_v3_mutating_public_commands_are_typed_refusals(
     environment = os.environ.copy()
     environment["HOME"] = str(tmp_path)
     environment["USERPROFILE"] = str(tmp_path)
+    environment.pop("WB_CONFIG_ROOT", None)
     completed = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts/wb.py"), command],
         cwd=REPO_ROOT,
@@ -140,3 +141,4 @@ def test_windows_archive_job_exercises_public_runtime() -> None:
     command = public_runtime["run"]
     assert "scripts/wb.py" in command and "--help" in command
     assert "scripts/orch.py" in command
+    assert "scripts/remote.py" in command and "status --json" in command

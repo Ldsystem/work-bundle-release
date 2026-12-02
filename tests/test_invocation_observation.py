@@ -361,7 +361,7 @@ def test_started_row_when_finish_fails_is_lower_bound_evidence(enabled, monkeypa
     assert rows(enabled)[0]["exit_code"] is None
 
 
-@pytest.mark.parametrize("filename,surface", [("wb.py", "wb"), ("ks.py", "ks"), ("orch.py", "orch")])
+@pytest.mark.parametrize("filename,surface", [("wb.py", "wb"), ("ks.py", "ks"), ("orch.py", "orch"), ("remote.py", "remote")])
 def test_wrappers_observe_only_after_runtime_readiness(enabled, monkeypatch, filename, surface):
     module = load_module(surface + "_invocation_wrapper_test", SCRIPTS / filename)
     calls = []
@@ -398,3 +398,12 @@ def test_native_option_selection_distinguishes_absence_and_help(enabled, argv, c
 def argparse_class():
     import argparse
     return argparse.ArgumentParser
+
+
+def test_whitespace_wb_config_root_falls_back_to_home_config(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("WB_CONFIG_ROOT", "   ")
+    monkeypatch.setenv("WORK_BUNDLE_INVOCATION_LOG", "1")
+    assert observation.invoke_observed("remote", dispatch) == 0
+    assert (tmp_path / ".work-bundle/usage/invocations.sqlite3").is_file()

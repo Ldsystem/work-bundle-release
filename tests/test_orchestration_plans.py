@@ -962,6 +962,7 @@ def test_public_entrypoint_writes_and_lists_canonical_plan_tree(tmp_path: Path) 
     )
     plan_input = _write_yaml(tmp_path / "plan.yaml", _plan_semantics())
     env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home)}
+    env.pop("WB_CONFIG_ROOT", None)
     entry = str(REPO_ROOT / "scripts/orch.py")
     create_spec = subprocess.run(
         [
@@ -1041,3 +1042,80 @@ def test_plan_listing_resolves_workspace_once_per_call(workspace, tmp_path, monk
     assert len(calls) == 1
     assert plans.index_plans(_args(workspace)) == first
     assert len(calls) == 2  # No context retained across operations.
+
+
+def test_write_task_validates_portable_remote_targets_without_local_bindings(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _plan, _phase, task_path = _create_tree(workspace, tmp_path)
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(tmp_path / "empty-config"))
+    (workspace / "work-bundle-main").mkdir(exist_ok=True)
+    metadata = {
+        "metadata_version": 4,
+        "authority": "canonical",
+        "workspace": {"id": "wb-planremote", "slug": "planremote", "mode": "multi-repository"},
+        "control_plane": {"schema_version": 1, "repository": {"remote": ""}, "sync_policy": {"mode": "manual"}},
+        "source_repositories": [
+            {
+                "id": "work-bundle-main",
+                "role": "source",
+                "remote": {"canonical": "https://example.invalid/wb.git", "aliases": []},
+                "default_branch": "main",
+                "workspace_binding": {"type": "member", "name": "work-bundle-main"},
+                "materialization": {"required": True},
+                "operation_policy": "inherit",
+                "remote_execution": {
+                    "schema_version": 1,
+                    "mode": "required",
+                    "default_environment": "linux-amd64",
+                    "environments": {"linux-amd64": {"os_family": "linux"}},
+                },
+            }
+        ],
+    }
+    (workspace / ".work-bundle/project.yaml").write_text(yaml.safe_dump(metadata), encoding="utf-8")
+
+    # Valid declared remote.<repo>.<env> succeeds on an unbound host during write-task + amend-task
+    valid = _task_semantics()
+    valid["source_files"] = ["work-bundle-main/scripts/a.py"]
+    valid["target_files"] = ["work-bundle-main/scripts/a.py"]
+    valid["interfaces"]["external_targets"] = [
+        {"target_id": "remote.work-bundle-main.linux-amd64", "permitted_actions": ["run"], "purpose": "Run Linux pytest"}
+    ]
+    valid_file = _write_yaml(tmp_path / "valid-remote-task.yaml", valid)
+    plans.cmd_write_task(
+        _args(
+            workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
+            task_id="task-stage4", title="Stage 4 task", content_file=str(valid_file), status="planned",
+        )
+    )
+    stored = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    assert stored["interfaces"]["external_targets"][0]["target_id"] == "remote.work-bundle-main.linux-amd64"
+    plans.cmd_amend_task(
+        _args(
+            workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
+            task_id="task-stage4", title="Stage 4 task", content_file=str(valid_file), status="planned",
+        )
+    )
+
+    # Undeclared env fails during amend-task (via compile_task_candidate) before mutating canonical task
+    before = task_path.read_bytes()
+    invalid = _task_semantics()
+    invalid["source_files"] = ["work-bundle-main/scripts/a.py"]
+    invalid["target_files"] = ["work-bundle-main/scripts/a.py"]
+    invalid["interfaces"]["external_targets"] = [
+        {"target_id": "remote.work-bundle-main.unknown-env", "permitted_actions": ["run"], "purpose": "Invalid env"}
+    ]
+    invalid_file = _write_yaml(tmp_path / "invalid-remote-task.yaml", invalid)
+    with pytest.raises(SystemExit, match="undeclared environment 'unknown-env'"):
+        plans.cmd_amend_task(
+            _args(
+                workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
+                task_id="task-stage4", title="Stage 4 task", content_file=str(invalid_file), status="planned",
+            )
+        )
+    assert task_path.read_bytes() == before
+
+    # Valid plan qualifies to verified on an unbound host via static_plan_task_admission
+    plans.cmd_set_plan_status(_args(workspace, id="plan-stage4", status="verified"))
+    assert yaml.safe_load(_plan.read_text(encoding="utf-8"))["status"] == "verified"

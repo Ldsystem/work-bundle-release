@@ -1,0 +1,512 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://work-bundle.dev/schemas/remote/remote-status-v1",
+  "title": "WorkBundle Read-Only Redacted Remote Status v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "scope",
+    "workspace_id",
+    "state_present",
+    "data_freshness",
+    "observed_at",
+    "summary",
+    "machines",
+    "bindings",
+    "repositories",
+    "mirrors",
+    "temp_files",
+    "jobs",
+    "tunnels",
+    "connections",
+    "pending_cleanups"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "workspace"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scope": {
+            "const": "global"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "workspace_id": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "scope": {
+      "enum": [
+        "global",
+        "workspace"
+      ]
+    },
+    "workspace_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^wb-[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "state_present": {
+      "type": "boolean"
+    },
+    "data_freshness": {
+      "const": "last_recorded_local_state"
+    },
+    "observed_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "machine_count",
+        "binding_count",
+        "active_mirror_count",
+        "execution_mirror_count",
+        "total_mirror_bytes",
+        "total_mirror_files",
+        "active_temp_file_count",
+        "total_temp_bytes",
+        "running_job_count",
+        "total_job_count",
+        "total_job_log_bytes",
+        "active_tunnel_count",
+        "active_connection_count",
+        "pending_cleanup_count"
+      ],
+      "properties": {
+        "machine_count": { "type": "integer", "minimum": 0 },
+        "binding_count": { "type": "integer", "minimum": 0 },
+        "active_mirror_count": { "type": "integer", "minimum": 0 },
+        "execution_mirror_count": { "type": "integer", "minimum": 0 },
+        "total_mirror_bytes": { "type": "integer", "minimum": 0 },
+        "total_mirror_files": { "type": "integer", "minimum": 0 },
+        "active_temp_file_count": { "type": "integer", "minimum": 0 },
+        "total_temp_bytes": { "type": "integer", "minimum": 0 },
+        "running_job_count": { "type": "integer", "minimum": 0 },
+        "total_job_count": { "type": "integer", "minimum": 0 },
+        "total_job_log_bytes": { "type": "integer", "minimum": 0 },
+        "active_tunnel_count": { "type": "integer", "minimum": 0 },
+        "active_connection_count": { "type": "integer", "minimum": 0 },
+        "pending_cleanup_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "machines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "machine_id",
+          "ssh_alias",
+          "os_family",
+          "arch",
+          "default_shell",
+          "description",
+          "probed",
+          "probed_at",
+          "capabilities",
+          "active_job_count",
+          "active_tunnel_count",
+          "active_connection_count",
+          "pending_cleanup_count"
+        ],
+        "properties": {
+          "machine_id": { "type": "string", "minLength": 1 },
+          "ssh_alias": { "type": "string", "minLength": 1 },
+          "os_family": { "enum": ["linux", "windows"] },
+          "arch": { "type": "string", "minLength": 1 },
+          "default_shell": { "type": "string", "minLength": 1 },
+          "description": { "type": "string" },
+          "probed": { "type": "boolean" },
+          "probed_at": { "type": ["string", "null"] },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "has_tar",
+              "has_rsync",
+              "has_git",
+              "has_python3",
+              "has_pwsh",
+              "has_powershell"
+            ],
+            "properties": {
+              "has_tar": { "type": ["boolean", "null"] },
+              "has_rsync": { "type": ["boolean", "null"] },
+              "has_git": { "type": ["boolean", "null"] },
+              "has_python3": { "type": ["boolean", "null"] },
+              "has_pwsh": { "type": ["boolean", "null"] },
+              "has_powershell": { "type": ["boolean", "null"] }
+            }
+          },
+          "active_job_count": { "type": "integer", "minimum": 0 },
+          "active_tunnel_count": { "type": "integer", "minimum": 0 },
+          "active_connection_count": { "type": "integer", "minimum": 0 },
+          "pending_cleanup_count": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspace_id",
+          "repository_id",
+          "environment",
+          "machine_id",
+          "mirror_slug",
+          "preferred_sync",
+          "updated_at"
+        ],
+        "properties": {
+          "workspace_id": { "type": "string", "pattern": "^wb-[A-Za-z0-9][A-Za-z0-9._-]*$" },
+          "repository_id": { "type": "string", "minLength": 1 },
+          "environment": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+          "machine_id": { "type": "string", "minLength": 1 },
+          "mirror_slug": {
+            "type": "string",
+            "pattern": "^(?!/|\\\\|~|[A-Za-z]:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$"
+          },
+          "preferred_sync": { "enum": ["auto", "tar", "rsync"] },
+          "updated_at": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspace_id",
+          "repository_id",
+          "environments",
+          "mirror_slug",
+          "file_count",
+          "total_bytes",
+          "temp_bytes",
+          "log_bytes",
+          "last_synced_at",
+          "candidate_digest",
+          "active_execution_mirrors",
+          "running_jobs",
+          "active_tunnels",
+          "pending_cleanup_count"
+        ],
+        "properties": {
+          "workspace_id": { "type": "string", "pattern": "^wb-[A-Za-z0-9][A-Za-z0-9._-]*$" },
+          "repository_id": { "type": "string", "minLength": 1 },
+          "environments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "environment",
+                "machine_id",
+                "mirror_slug",
+                "preferred_sync"
+              ],
+              "properties": {
+                "environment": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+                "machine_id": { "type": ["string", "null"] },
+                "mirror_slug": {
+                  "type": ["string", "null"],
+                  "pattern": "^(?!/|\\\\|~|[A-Za-z]:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$"
+                },
+                "preferred_sync": { "enum": ["auto", "tar", "rsync", null] }
+              }
+            }
+          },
+          "mirror_slug": {
+            "type": ["string", "null"],
+            "pattern": "^(?!/|\\\\|~|[A-Za-z]:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$"
+          },
+          "file_count": { "type": "integer", "minimum": 0 },
+          "total_bytes": { "type": "integer", "minimum": 0 },
+          "temp_bytes": { "type": "integer", "minimum": 0 },
+          "log_bytes": { "type": "integer", "minimum": 0 },
+          "last_synced_at": { "type": ["string", "null"] },
+          "candidate_digest": { "type": ["string", "null"] },
+          "active_execution_mirrors": { "type": "integer", "minimum": 0 },
+          "running_jobs": { "type": "integer", "minimum": 0 },
+          "active_tunnels": { "type": "integer", "minimum": 0 },
+          "pending_cleanup_count": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "mirrors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mirror_id",
+          "workspace_id",
+          "repository_id",
+          "environment",
+          "execution_id",
+          "machine_id",
+          "mirror_slug",
+          "is_execution_mirror",
+          "transport_used",
+          "candidate_digest",
+          "file_count",
+          "total_bytes",
+          "state",
+          "last_synced_at",
+          "updated_at"
+        ],
+        "properties": {
+          "mirror_id": { "type": "string", "minLength": 1 },
+          "workspace_id": { "type": ["string", "null"] },
+          "repository_id": { "type": ["string", "null"] },
+          "environment": { "type": ["string", "null"] },
+          "execution_id": { "type": ["string", "null"] },
+          "machine_id": { "type": "string", "minLength": 1 },
+          "mirror_slug": {
+            "type": "string",
+            "pattern": "^(?!/|\\\\|~|[A-Za-z]:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$"
+          },
+          "is_execution_mirror": { "type": "boolean" },
+          "transport_used": { "enum": ["tar", "rsync", "local", null] },
+          "candidate_digest": { "type": ["string", "null"] },
+          "file_count": { "type": "integer", "minimum": 0 },
+          "total_bytes": { "type": "integer", "minimum": 0 },
+          "state": { "enum": ["active", "cleaned", "pending-cleanup"] },
+          "last_synced_at": { "type": ["string", "null"] },
+          "updated_at": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "temp_files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "temp_id",
+          "workspace_id",
+          "repository_id",
+          "environment",
+          "execution_id",
+          "machine_id",
+          "kind",
+          "state_rel_path",
+          "basename",
+          "size_bytes",
+          "state",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "temp_id": { "type": "string", "minLength": 1 },
+          "workspace_id": { "type": ["string", "null"] },
+          "repository_id": { "type": ["string", "null"] },
+          "environment": { "type": ["string", "null"] },
+          "execution_id": { "type": ["string", "null"] },
+          "machine_id": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["staged-script", "staging-artifact", "job-artifact", "other"] },
+          "state_rel_path": {
+            "type": "string",
+            "pattern": "^(?!/|\\\\|~|[A-Za-z]:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$"
+          },
+          "basename": {
+            "type": "string",
+            "pattern": "^[^/\\\\]+$"
+          },
+          "size_bytes": { "type": "integer", "minimum": 0 },
+          "state": { "enum": ["staged", "cleaned", "pending-cleanup"] },
+          "created_at": { "type": "string", "minLength": 1 },
+          "updated_at": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "workspace_id",
+          "repository_id",
+          "environment",
+          "execution_id",
+          "machine_id",
+          "os_family",
+          "state",
+          "pid",
+          "exit_code",
+          "log_bytes",
+          "created_at",
+          "updated_at",
+          "checked_at",
+          "stopped_at"
+        ],
+        "properties": {
+          "job_id": { "type": "string", "minLength": 1 },
+          "workspace_id": { "type": ["string", "null"] },
+          "repository_id": { "type": ["string", "null"] },
+          "environment": { "type": ["string", "null"] },
+          "execution_id": { "type": ["string", "null"] },
+          "machine_id": { "type": "string", "minLength": 1 },
+          "os_family": { "enum": ["linux", "windows"] },
+          "state": { "enum": ["running", "completed", "failed", "stopped", "unknown", "cleaned", "pending-cleanup"] },
+          "pid": { "type": "integer", "minimum": 0 },
+          "exit_code": { "type": ["integer", "null"] },
+          "log_bytes": { "type": "integer", "minimum": 0 },
+          "created_at": { "type": "string", "minLength": 1 },
+          "updated_at": { "type": "string", "minLength": 1 },
+          "checked_at": { "type": ["string", "null"] },
+          "stopped_at": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "tunnels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tunnel_id",
+          "workspace_id",
+          "repository_id",
+          "environment",
+          "execution_id",
+          "machine_id",
+          "bind_address",
+          "local_port",
+          "remote_host",
+          "remote_port",
+          "local_pid",
+          "state",
+          "opened_at",
+          "updated_at",
+          "closed_at"
+        ],
+        "properties": {
+          "tunnel_id": { "type": "string", "minLength": 1 },
+          "workspace_id": { "type": ["string", "null"] },
+          "repository_id": { "type": ["string", "null"] },
+          "environment": { "type": ["string", "null"] },
+          "execution_id": { "type": ["string", "null"] },
+          "machine_id": { "type": "string", "minLength": 1 },
+          "bind_address": { "type": "string", "minLength": 1 },
+          "local_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "remote_host": { "type": "string", "minLength": 1 },
+          "remote_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "local_pid": { "type": "integer", "minimum": 0 },
+          "state": { "enum": ["active", "exited", "closed"] },
+          "opened_at": { "type": "string", "minLength": 1 },
+          "updated_at": { "type": "string", "minLength": 1 },
+          "closed_at": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "connections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conn_id",
+          "workspace_id",
+          "repository_id",
+          "environment",
+          "execution_id",
+          "machine_id",
+          "ssh_alias",
+          "state",
+          "created_at",
+          "last_used_at",
+          "updated_at"
+        ],
+        "properties": {
+          "conn_id": { "type": "string", "pattern": "^cm-[a-f0-9]{16}$" },
+          "workspace_id": { "type": ["string", "null"] },
+          "repository_id": { "type": ["string", "null"] },
+          "environment": { "type": ["string", "null"] },
+          "execution_id": { "type": ["string", "null"] },
+          "machine_id": { "type": "string", "minLength": 1 },
+          "ssh_alias": { "type": "string", "minLength": 1 },
+          "state": { "enum": ["active", "closed", "stale", "unsupported"] },
+          "created_at": { "type": "string", "minLength": 1 },
+          "last_used_at": { "type": "string", "minLength": 1 },
+          "updated_at": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "pending_cleanups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tombstone_id",
+          "resource_kind",
+          "resource_id",
+          "workspace_id",
+          "repository_id",
+          "environment",
+          "execution_id",
+          "machine_id",
+          "state_rel_path",
+          "attempts",
+          "state",
+          "created_at",
+          "last_attempt_at"
+        ],
+        "properties": {
+          "tombstone_id": { "type": "string", "minLength": 1 },
+          "resource_kind": { "enum": ["mirror", "temp_file", "job_dir"] },
+          "resource_id": { "type": "string", "minLength": 1 },
+          "workspace_id": { "type": ["string", "null"] },
+          "repository_id": { "type": ["string", "null"] },
+          "environment": { "type": ["string", "null"] },
+          "execution_id": { "type": ["string", "null"] },
+          "machine_id": { "type": "string", "minLength": 1 },
+          "state_rel_path": {
+            "type": ["string", "null"],
+            "pattern": "^(?!/|\\\\|~|[A-Za-z]:)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$)).+$"
+          },
+          "attempts": { "type": "integer", "minimum": 0 },
+          "state": { "enum": ["pending", "swept"] },
+          "created_at": { "type": "string", "minLength": 1 },
+          "last_attempt_at": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

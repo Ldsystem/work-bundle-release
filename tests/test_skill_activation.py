@@ -368,3 +368,70 @@ def test_source_destination_overlap_is_rejected_in_enable_and_disable() -> None:
             assert result.returncode == 1, f"Expected overlap rejection for {mode} {subcommand}"
             assert "overlapping toolkit skill source" in result.stderr
             assert (SKILL_ROOT / name / "SKILL.md").is_file()
+
+
+def test_builtin_ssh_remote_dev_skill_is_discovered_validated_and_activatable(tmp_path: Path) -> None:
+    listed = run_skill(tmp_path, "list")
+    assert listed.returncode == 0, listed.stderr
+    assert "ssh-remote-dev" in json.loads(listed.stdout)["skills"]
+
+    validated = run_skill(tmp_path, "validate", "--name", "ssh-remote-dev")
+    assert validated.returncode == 0, validated.stderr
+    payload = json.loads(validated.stdout)
+    assert payload["ok"] is True
+    assert payload["issues"] == []
+
+    skill_text = (SKILL_ROOT / "ssh-remote-dev" / "SKILL.md").read_text(encoding="utf-8")
+    assert "scripts/remote.py guide" in skill_text
+    assert "references/assets/remote/contract/contracts.md" in skill_text
+    for forbidden in (
+        "operation-prerequisites-and-recovery",
+        "restriction-value",
+        "personal-agent-practices",
+        "work-bundle-gui",
+        "remote-targets.yaml",
+    ):
+        assert forbidden not in skill_text
+
+    skills_root = tmp_path / "client" / "skills"
+    enabled = subprocess.run(
+        [
+            sys.executable,
+            str(SKILL_COMMAND),
+            "--skills-root",
+            str(skills_root),
+            "--mode",
+            "copy",
+            "enable",
+            "--name",
+            "ssh-remote-dev",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert enabled.returncode == 0, enabled.stderr
+    copied = skills_root / "ssh-remote-dev" / "SKILL.md"
+    assert copied.is_file()
+    assert copied.read_text(encoding="utf-8") == skill_text
+
+    disabled = subprocess.run(
+        [
+            sys.executable,
+            str(SKILL_COMMAND),
+            "--skills-root",
+            str(skills_root),
+            "--mode",
+            "copy",
+            "disable",
+            "--name",
+            "ssh-remote-dev",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert disabled.returncode == 0, disabled.stderr
+    assert not (skills_root / "ssh-remote-dev").exists()

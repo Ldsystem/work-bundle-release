@@ -484,3 +484,35 @@ def test_selected_repository_mapping_preserves_optional_branch_policy(tmp_path, 
     entry = preflight_module._metadata_repository_entries(workspace)[0]
     assert entry['branch_policy'] == {'schema_version': 1, 'release_branch': 'publish', 'protected_patterns': ['frozen/*']}
     assert entry['default_branch'] == 'working'
+
+
+def test_selected_repository_mapping_preserves_optional_remote_execution(tmp_path, monkeypatch):
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    repo = repository(workspace, 'repo-main')
+    write_workspace_metadata_v4(workspace)
+    metadata = workspace / '.work-bundle/project.yaml'
+    doc = yaml.safe_load(metadata.read_text(encoding='utf-8'))
+    marker = {
+        'schema_version': 1,
+        'mode': 'required',
+        'default_environment': 'linux-amd64',
+        'environments': {
+            'linux-amd64': {'os_family': 'linux', 'arch': 'amd64', 'purpose': 'Linux tests'},
+        },
+    }
+    doc['source_repositories'][0]['remote_execution'] = marker
+    metadata.write_text(yaml.safe_dump(doc, sort_keys=True), encoding='utf-8')
+    registry = tmp_path / 'registry.yaml'
+    write_v4_registry(registry, workspace, repo, observed_head=git(repo, 'rev-parse', 'HEAD'))
+    use_registry(monkeypatch, registry)
+
+    entry = preflight_module._metadata_repository_entries(workspace)[0]
+    assert entry['remote_execution'] == marker
+    entry['remote_execution']['environments']['linux-amd64']['purpose'] = 'mutated'
+    fresh = preflight_module._metadata_repository_entries(workspace)[0]
+    assert fresh['remote_execution']['environments']['linux-amd64']['purpose'] == 'Linux tests'
+
+    preflight = repository_preflight(resolve_target_repositories(workspace))
+    assert preflight['repository_preflight']['status'] == 'passed'
+    assert preflight['repository_preflight']['repositories'][0]['metadata']['remote_execution'] == marker

@@ -16,6 +16,10 @@ families:
     version: 1
     representation: yaml
     schema: repository-branch-policy-v1.schema.json
+  repository-remote-execution:
+    version: 1
+    representation: yaml
+    schema: repository-remote-execution-v1.schema.json
   perspective-catalog:
     version: 1
     representation: yaml

@@ -1294,11 +1294,107 @@ def _cleanup_integrated(runtime_root: Path, workspace_id: str, execution_id: str
             'completed_operations': effects}
 
 
+def _load_remote_module(name: str):
+    """Lazily load a module from scripts/remote/ without colliding across script families."""
+    remote_dir = Path(__file__).resolve().parents[1] / "remote"
+    models_path = remote_dir / "models.py"
+    existing_models = sys.modules.get("wb_remote_models")
+    if (
+        existing_models is None
+        or Path(str(getattr(existing_models, "__file__", ""))).resolve() != models_path.resolve()
+    ):
+        spec = importlib.util.spec_from_file_location("wb_remote_models", models_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Unable to load remote models module: {models_path}")
+        models_mod = importlib.util.module_from_spec(spec)
+        sys.modules["wb_remote_models"] = models_mod
+        spec.loader.exec_module(models_mod)
+    else:
+        models_mod = existing_models
+    if name == "models":
+        return models_mod
+    return models_mod.load_remote_module(name)
+
+
+def _has_matching_remote_resources(
+    ledger: dict[str, object],
+    *,
+    workspace_id: str,
+    execution_id: str,
+    repository_id: str,
+) -> bool:
+    def _matches(entry: object) -> bool:
+        return (
+            isinstance(entry, dict)
+            and entry.get("workspace_id") == workspace_id
+            and entry.get("execution_id") == execution_id
+            and entry.get("repository_id") == repository_id
+        )
+
+    for coll_name, active_check in (
+        ("mirrors", lambda e: e.get("state") == "active"),
+        ("temp_files", lambda e: e.get("state") == "staged"),
+        ("jobs", lambda e: e.get("state") not in ("cleaned", "pending-cleanup")),
+        ("tunnels", lambda e: e.get("state") == "active"),
+        ("connections", lambda e: e.get("state") == "active"),
+    ):
+        coll = ledger.get(coll_name)
+        if not isinstance(coll, dict):
+            continue
+        for entry in coll.values():
+            if _matches(entry) and active_check(entry):
+                return True
+    return False
+
+
+def _finalize_remote_execution_resources(
+    workspace_id: str,
+    execution_id: str,
+    repository_id: str,
+    *,
+    config_root: Path | None = None,
+    runner=None,
+) -> dict[str, object]:
+    """Best-effort remote resource finalization with offline tombstone queue (never fails local cleanup)."""
+    cfg = work_bundle_config_root() if config_root is None else Path(config_root).expanduser().resolve()
+    ledger_file = cfg / "ssh-remote" / "resource-ledger.json"
+    if not ledger_file.is_file():
+        return {"status": "skipped", "reason": "no_remote_state"}
+    try:
+        remote_registry = _load_remote_module("registry")
+        ledger = remote_registry.load_ledger(cfg)
+        if not _has_matching_remote_resources(
+            ledger,
+            workspace_id=workspace_id,
+            execution_id=execution_id,
+            repository_id=repository_id,
+        ):
+            return {"status": "skipped", "reason": "no_matching_remote_resources"}
+        remote_lifecycle = _load_remote_module("lifecycle")
+        return remote_lifecycle.finalize_resources(
+            config_root=cfg,
+            workspace_id=workspace_id,
+            repository_id=repository_id,
+            execution_id=execution_id,
+            stop_jobs=False,
+            clean_mirrors=False,
+            runner=runner,
+        )
+    except Exception as exc:
+        return {
+            "status": "degraded",
+            "error_code": getattr(exc, "code", type(exc).__name__),
+        }
+
+
 def cleanup_owned(
     runtime_root: Path,
     workspace_id: str,
     execution_id: str,
     repository_id: str,
+    *,
+    config_root: Path | None = None,
+    remote_runner=None,
 ) -> dict[str, object]:
     if runtime_root.expanduser().is_symlink():
         raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
@@ -1337,21 +1433,33 @@ def cleanup_owned(
             raise ExecutionWorkspaceError("WB_EXECUTION_BRANCH_NOT_INTEGRATED")
         if _git("-C", str(command_root), "rev-parse", "--verify", identity["branch_ref"], check=False):
             raise ExecutionWorkspaceError("WB_EXECUTION_WORKTREE_STILL_REGISTERED")
-        return {
+        result: dict[str, object] = {
             "status": "already-cleaned",
             "path": str(expected_target),
             "state_path": str(record),
             "branch_removed": str(state["branch"]),
             "completed_operations": [],
         }
+        result["remote_finalization"] = _finalize_remote_execution_resources(
+            workspace_id, execution_id, repository_id, config_root=config_root, runner=remote_runner
+        )
+        return result
     if isinstance(state.get("working_integration"), dict):
-        return _cleanup_integrated(runtime_root, workspace_id, execution_id, repository_id, record, state, identity)
+        result = _cleanup_integrated(runtime_root, workspace_id, execution_id, repository_id, record, state, identity)
+        result["remote_finalization"] = _finalize_remote_execution_resources(
+            workspace_id, execution_id, repository_id, config_root=config_root, runner=remote_runner
+        )
+        return result
     cached = state.get("completion_binding_ownership")
     completion_ownership = next((item for item in owners if isinstance(cached, dict) and item["binding_id"] == cached.get("binding_id")), owners[0] if len(owners) == 1 else None)
     if missing:
         record.unlink()
         _remove_empty_runtime_parents(record, runtime_root)
-        return {"status": "cleaned", "path": str(expected_target), "state_path": str(record), "removed": "runtime-state-only"}
+        result = {"status": "cleaned", "path": str(expected_target), "state_path": str(record), "removed": "runtime-state-only"}
+        result["remote_finalization"] = _finalize_remote_execution_resources(
+            workspace_id, execution_id, repository_id, config_root=config_root, runner=remote_runner
+        )
+        return result
     dirty = _git("-C", str(expected_target), "status", "--porcelain=v1", "--untracked-files=all")
     if dirty:
         raise ExecutionWorkspaceError(
@@ -1369,6 +1477,9 @@ def cleanup_owned(
               "branch_retained": state['branch'], "branch_retained_reason": "native-working-integration-proof-missing"}
     if isinstance(completion_ownership, dict):
         result["completion_binding_ownership"] = completion_ownership
+    result["remote_finalization"] = _finalize_remote_execution_resources(
+        workspace_id, execution_id, repository_id, config_root=config_root, runner=remote_runner
+    )
     return result
 
 

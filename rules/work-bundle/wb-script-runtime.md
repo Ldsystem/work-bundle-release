@@ -1,7 +1,7 @@
 ---
 id: wb-script-runtime
 applies_when:
-  - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py, or scripts/ks.py
+  - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py, scripts/ks.py, or scripts/remote.py
   - a WorkBundle command reports missing Python dependencies, package hydration, or an embedding-model download
   - an agent selects Python environments or dependency/model cache paths for WorkBundle commands
 enforcement: must
@@ -17,7 +17,7 @@ Reuse the toolkit's declared Python runtime and persistent dependency/model cach
 
 ## Must
 
-- Resolve `work_bundle_root` through bootstrap and invoke the public entry script (`scripts/wb.py`, `scripts/orch.py`, `scripts/ks.py`) by absolute path, passing the intended workspace explicitly where supported and keeping cwd when it has command meaning.
+- Resolve `work_bundle_root` through bootstrap and invoke the public entry script (`scripts/wb.py`, `scripts/orch.py`, `scripts/ks.py`, `scripts/remote.py`) by absolute path, passing the intended workspace explicitly where supported and keeping cwd when it has command meaning.
 - Prefer `uv run --python 3.13 --script <absolute-entry-script> <arguments>` for the declared runtime. Existing `python3` examples are compatibility calls whose wrappers re-execute through `uv` when required, not instructions to install packages into system Python or a workspace.
 - Use an authorized persistent shared uv cache: check `uv cache dir` and effective `UV_CACHE_DIR` when choosing the runtime or diagnosing hydration, reusing that choice while unchanged. Pass `uv --cache-dir <approved-cache> run ...` where permitted; otherwise report the isolation limit and use the allowed environment.
 - Before model-using knowledge commands, set or reuse an approved persistent `FASTEMBED_CACHE_PATH` (preferably `~/.work-bundle/cache/fastembed`), respecting an existing deliberate persistent setting so FastEmbed does not fall back to a temporary directory. Reuse completed caches rather than restarting downloads.

@@ -7,6 +7,10 @@ description: Implement a behavior change through a useful regression that can in
 
 Choose this method for a named behavior with an independently capable regression oracle, not merely because executable files changed. Prefer an existing useful regression. Configuration, generated/prose work, and behavior-preserving refactors may use direct checks or characterization instead.
 
+## Environment Selection
+
+For repositories declaring `remote_execution` (`mode: required | preferred`), run RED/GREEN cycles on the environment(s) selected by the task plan (`interfaces.external_targets` `remote.<repository_id>.<env>`, or local-only when platform-agnostic unit checks suffice) rather than running every test on every declared host. When testing remotely, keep all edits in the local checkout, run regressions through `scripts/remote.py` (`exec` / `run-script`), record the verified `candidate_digest`, and run `scripts/remote.py finalize` before completion.
+
 ## Cycle
 
 1. **GROUND** — reconcile accepted purpose, current evidence, authority, expected delta, and scope.

@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://work-bundle.dev/schemas/remote/bindings-v1",
+  "title": "WorkBundle Device-Local Repository Remote Bindings v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "workspaces"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "workspaces": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^wb-[A-Za-z0-9][A-Za-z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repositories"
+        ],
+        "properties": {
+          "repositories": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "environments"
+              ],
+              "properties": {
+                "environments": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "machine_id",
+                      "remote_mirror_root"
+                    ],
+                    "properties": {
+                      "machine_id": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
+                      },
+                      "remote_mirror_root": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "preferred_sync": {
+                        "enum": [
+                          "auto",
+                          "tar",
+                          "rsync"
+                        ]
+                      },
+                      "sync_excludes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "updated_at": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
