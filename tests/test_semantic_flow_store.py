@@ -19,7 +19,7 @@ from artifact_store import (
 )
 
 CONTRACT = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract"
-CATALOG = CONTRACT / "artifact-family-catalog-v15.yaml"
+CATALOG = CONTRACT / "artifact-family-catalog-v16.yaml"
 
 
 def example_payload(family: str, *, legacy: bool = False) -> dict:

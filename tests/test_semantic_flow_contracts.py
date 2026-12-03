@@ -54,10 +54,10 @@ def test_new_schemas_are_well_formed(name):
 
 
 def test_catalog_selects_new_forms_and_preserves_historical_variants():
-    catalog = yaml.safe_load((CONTRACT / "artifact-family-catalog-v15.yaml").read_text())
+    catalog = yaml.safe_load((CONTRACT / "artifact-family-catalog-v16.yaml").read_text())
     validate("artifact-family-catalog-v2", catalog)
     families = {family["name"]: family for family in catalog["families"]}
-    for name, suffix in (("specification", "spec"), ("task-plan", "task-plan")):
+    for name, suffix in (("specification", "spec"), ("task-plan", "task-plan"), ("outline-specification", "outline")):
         policy = families[name]
         assert policy["representation"] == "yaml"
         assert policy["locator"]["template"].endswith(f".{suffix}.yaml")

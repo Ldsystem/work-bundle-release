@@ -25,7 +25,7 @@ from review_identity import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 TASK_PROGRESS_FILENAME = "task-progress.json"
 TASK_PROGRESS_STATES = frozenset({"planned", "in_progress", "completed", "blocked"})

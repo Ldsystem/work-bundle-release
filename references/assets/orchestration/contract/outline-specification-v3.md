@@ -1,0 +1,12 @@
+# Outline Specification v3
+
+Promotes [Outline specification v2](outline-specification-v2.md) to pure semantic YAML (`.work-bundle/orchestration/outline/{state}/{id}.outline.yaml`, `schema_version: 3`) under `artifact-family-catalog-v16.yaml` while retaining `outline-specification-v2` (`.outline.md`, `schema_version: 1 | 2`) under `read_variants` with full read, update, settlement, and archive compatibility. Outlines remain coarse grouping records over ordinary stage specifications—never cross-stage task DAGs or future execution authority.
+
+Run `orch.py guide write-outline`, `orch.py guide settle-lightweight-stage`, or `orch.py guide specifications-and-outlines` for exact CLI flags and the live `outline-specification-v3` schema AST.
+
+## Typed Architecture Sections & Compatibility
+
+- **Format-aware authoring**: `write-outline` discovers existing active variants across `.outline.yaml` and `.outline.md`. Pure YAML `--content-file` defaults to `schema_version: 3` (`.outline.yaml`); Markdown front-matter defaults to `existing.schema_version` or `1` (`.outline.md`, or explicit `--schema-version 1 | 2`). Format/version mismatches, downgrades, and silent same-ID `.outline.yaml`/`.outline.md` collisions refuse before mutation.
+- **Optional typed architecture fields**: v3 adds optional `repository_ids`, `business_flow_outline` (`FLOW-*` ordered paths with `kind`, `steps`, and `stage_ids`), `modules` (`MOD-*` single-responsibility fences with `responsibility`, `owns`, `excludes`, and optional `repository_id`), `contracts` (`CTR-*` cross-stage/module contracts with `kind`, `owner_stage_id`, optional consumer stages/modules, `statement`, and optional `source_ids`), root and stage `allocated_rules`/`allocated_skills`, stage `produces_contract_ids`/`consumes_contract_ids`, and concise optional `notes`.
+- **Structural checks**: Writers enforce unique `FLOW-*`/`MOD-*`/`CTR-*` IDs, valid stage/module/contract/source references, non-contradiction between `contracts[].owner_stage_id` and `stages[].produces_contract_ids`, and workspace `source_repositories` validation for newly declared `repository_ids` and `modules[].repository_id`.
+- **Mixed stage settlement & archival**: Full stages keep ordinary review/settlement; lightweight stages settle inline via `settle-lightweight-stage` for both `schema_version` `2` and `3`. `finalize-outline` archives exact grouped descendants across both YAML and Markdown outlines while keeping the derived outline index projection unchanged.

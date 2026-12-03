@@ -6,7 +6,7 @@ from typing import Any, Mapping
 
 
 FIELDS = ("repository_ids", "related_artifacts", "products")
-FAMILIES = frozenset({"specification", "root-plan", "phase", "task", "task-plan"})
+FAMILIES = frozenset({"outline-specification", "specification", "root-plan", "phase", "task", "task-plan"})
 
 
 def retain_fields(existing: Mapping[str, Any] | None, supplied: Mapping[str, Any]) -> dict[str, Any]:

@@ -268,7 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("id", "title", "purpose", "content-file"):
         write_outline.add_argument("--" + flag, required=True, observation_safe=flag == "id")
     write_outline.add_argument("--status", default="draft")
-    write_outline.add_argument("--schema-version", type=int, choices=[1, 2], observation_safe=True)
+    write_outline.add_argument("--schema-version", type=int, choices=[1, 2, 3], observation_safe=True)
     write_outline.set_defaults(func=cmd_write_outline)
     list_outlines = sub.add_parser("list-outlines", parents=[parent])
     list_outlines.add_argument("--status")

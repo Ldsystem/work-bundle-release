@@ -31,8 +31,14 @@ def create_artifact(refs, workspace, family="specification", plan="plan-one", *,
                             "source_ids": ["OUT-001"], "disposition": "proposed", "specification_id": None,
                             "closure": None, "reason": None}], "completion": {"state": "open", "summary": None}}
         bindings = {}
-        if outline_version == 2:
+        if outline_version in {2, 3}:
             data["stages"][0]["execution_path"] = None
+        if outline_version == 3:
+            data["contracts"] = [{
+                "id": "CTR-001", "kind": "schema", "owner_stage_id": "stage-one",
+                "statement": "Pure-YAML outline reference contract", "source_ids": ["OUT-001"],
+            }]
+            data["stages"][0]["produces_contract_ids"] = ["CTR-001"]
     elif family == "task-plan":
         data = {"artifact_type": family, "schema_version": 1, "id": "task-plan-one", "project": "fixture",
                 "title": "Retained light plan", "source_spec_id": source_spec_id, "status": "stopped",
@@ -57,7 +63,7 @@ def create_artifact(refs, workspace, family="specification", plan="plan-one", *,
                 "acceptance_review": {"required": True}, "allocated_rules": [], "allocated_skills": [], "handoff_contract": "executor-result-v2"}
         bindings = {"plan": plan, "phase": "phase-one"}
     code = "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from artifact_store import write_artifact;print(json.dumps(write_artifact(Path(sys.argv[2]),sys.argv[3],{'workspace_root':Path(sys.argv[4])},json.loads(sys.argv[5]),state='active',bindings=json.loads(sys.argv[6]),body='Reference fixture',rebuild=False)))"
-    if family == "task":
+    if family == "task" or (family == "outline-specification" and outline_version == 3):
         code = code.replace("body='Reference fixture'", "body=None")
     observed = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/orchestration"), str(refs.CATALOG_PATH), family,
                                str(workspace), json.dumps(data), json.dumps(bindings)], check=True, capture_output=True, text=True)
@@ -117,6 +123,36 @@ def test_public_ks_outline_reference_without_import_path_injection(modules, tmp_
     observed = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
     assert observed.returncode == 2 and json.loads(observed.stdout)["error"] == "KS_REFERENCE_MISSING"
     assert snapshot(tmp_path) == before
+
+
+def test_ks_outline_v3_yaml_reference_resolution_and_invalid_detection(modules, tmp_path):
+    refs = modules["references"]
+    assert refs.CATALOG_PATH.name == "artifact-family-catalog-v16.yaml"
+    workspace = tmp_path / "workspace-v3"
+    knowledge = workspace / ".work-bundle/knowledge"
+    artifact = create_artifact(refs, workspace, "outline-specification", outline_version=3)
+    assert artifact["path"].endswith(".outline.yaml")
+    reference = {"type": "outline-specification", "id": "outline-one", "relation": "confirms"}
+    resolved = refs.resolve_reference(knowledge, reference)
+    assert resolved["status"] == "resolved"
+    assert resolved["resolved"]["path"] == artifact["path"]
+
+    request = note_request()
+    request["record"]["evidence"] = [reference]
+    content = tmp_path / "request-v3.yaml"
+    content.write_text(yaml.safe_dump(request), encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    argv = [sys.executable, str(REPO / "scripts/ks.py"), "mutate-knowledge", "--project", "fixture",
+            "--knowledge-root", str(knowledge), "--request-file", str(content), "--dry-run"]
+    observed = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert observed.returncode == 0, observed.stdout + observed.stderr
+
+    # Corrupt a v3 contract stage reference -> ks.py must detect invalid target via outlines._structure
+    path = Path(artifact["path"])
+    path.write_text(path.read_text(encoding="utf-8").replace("owner_stage_id: stage-one", "owner_stage_id: stage-missing"), encoding="utf-8")
+    assert refs.resolve_reference(knowledge, reference)["status"] == "invalid"
+    observed = subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert observed.returncode == 2 and json.loads(observed.stdout)["error"] == "KS_REFERENCE_TARGET"
 
 
 def archive_native(refs, workspace, family, identity, bindings):

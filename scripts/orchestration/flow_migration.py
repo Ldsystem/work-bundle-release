@@ -18,7 +18,7 @@ from core import now_date, resolve_workspace_root
 from flow_specs import read_source, source_records, validate_light, validate_specification
 from planning import located
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 
 
 def _digest(path: Path) -> str:

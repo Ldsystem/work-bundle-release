@@ -28,7 +28,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_ROOT = Path(__file__).resolve().parent
 ORCH_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "orchestration" / "contract"
-ORCH_CATALOG_PATH = ORCH_CONTRACT_DIR / "artifact-family-catalog-v15.yaml"
+ORCH_CATALOG_PATH = ORCH_CONTRACT_DIR / "artifact-family-catalog-v16.yaml"
 INFRA_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "infrastructure" / "contract"
 INFRA_CATALOG_PATH = INFRA_CONTRACT_DIR / "infrastructure-schema-catalog-v2.yaml"
 KS_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "keep-summarizing" / "contract"
@@ -737,7 +737,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "specifications-and-outlines", "write-outline",
-        "Write or update an outline specification (outline-specification-v2)", "write",
+        "Write or update an outline specification (outline-specification-v3)", "write",
         _orch_family(
             "outline-specification",
             write_effect="writes_canonical_outline",
@@ -2514,8 +2514,8 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
                 }
         return {
             "family": "scaffold",
-            "schema_id": "artifact-family-catalog-v15",
-            "schema_path": "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml",
+            "schema_id": "artifact-family-catalog-v16",
+            "schema_path": "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml",
             "anchor": "workspace_root",
             "request_envelope": None,
             "supported_families": family_map,

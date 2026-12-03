@@ -21,6 +21,7 @@ SUPPORTED_FAMILIES = {
     "sprint-v1": ("sprint", "write-sprint"),
     "outline-specification-v1": ("outline-specification", "write-outline"),
     "outline-specification-v2": ("outline-specification", "write-outline"),
+    "outline-specification-v3": ("outline-specification", "write-outline"),
     "specification-v1": ("specification", "write-spec"),
     "specification-v3": ("specification", "write-spec"),
     "plan-v1": ("root-plan", "write-plan"),
@@ -34,12 +35,13 @@ SUPPORTED_FAMILIES = {
     "accepted-task-result-v3": ("accepted-task-result", "write-accepted-task-result"),
     "final-workflow-review-v2": ("final-workflow-review", "write-final-workflow-review"),
 }
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 
 
 def reader_schemas(requested: str) -> set[str]:
     """Explicit compatible readers for unchanged semantic-input commands."""
     return {
+        "outline-specification-v2": {"outline-specification-v2", "outline-specification-v3"},
         "phase-v1": {"phase-v1", "phase-v2", "phase-v3"},
         "task-v3": {"task-v3", "task-v4", "task-v5"},
         "specification-v1": {"specification-v1", "specification-v2", "specification-v3"},
@@ -334,11 +336,21 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     result = {"artifact_family": requested, "writer_command": command,
               "invocation_inputs": invocation, "semantic_input": semantic,
               "resolved_context": context, "script_owned_fields": sorted(_structural_fields(family))}
-    if requested in {"specification-v3", "task-v5"}:
+    if requested in {"outline-specification-v3", "specification-v3", "task-v5"}:
         result["semantic_format"] = "yaml"
-    if family in {"specification", "outline-specification"} and requested != "specification-v3":
+    if family in {"specification", "outline-specification"} and requested not in {"specification-v3", "outline-specification-v3"}:
         result["semantic_body"] = "<agent-authored-" + family + "-body>"
-    if family in {"specification", "root-plan", "phase", "task"}:
+    if requested == "outline-specification-v3":
+        result["optional_semantic_fields"] = [
+            "repository_ids",
+            "business_flow_outline",
+            "modules",
+            "contracts",
+            "allocated_rules",
+            "allocated_skills",
+            "notes",
+        ]
+    elif family in {"specification", "root-plan", "phase", "task"}:
         result["optional_semantic_fields"] = ["repository_ids"]
     elif family == "accepted-task-result":
         result["optional_semantic_fields"] = ["semantic_model_disposition"]

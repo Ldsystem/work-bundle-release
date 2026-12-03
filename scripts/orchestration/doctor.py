@@ -10,7 +10,7 @@ from artifact_store import family_policy, load_catalog
 
 CATALOG = (
     Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+    / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 )
 STAGE5_FAMILIES = (
     "executor-result",
@@ -125,7 +125,7 @@ def cmd_doctor(_args: argparse.Namespace) -> None:
         if semantic_model["representation"] != "yaml" or semantic_model["lifecycle"]["authority"] != "current":
             issues.append("semantic-model family policy is not yaml/current owned")
         outline = family_policy(catalog, "outline-specification")
-        if outline["representation"] != "markdown-front-matter" or outline["lifecycle"]["authority"] != "location":
+        if outline["representation"] != "yaml" or outline["lifecycle"]["authority"] != "location":
             issues.append("outline family policy is not schema/location owned")
         from scaffolds import SUPPORTED_FAMILIES, reader_schemas
         for schema, (family, _command) in SUPPORTED_FAMILIES.items():

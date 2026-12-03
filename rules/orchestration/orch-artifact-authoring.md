@@ -17,7 +17,7 @@ Keep orchestration artifacts canonical, executable, and proportionate while scri
 
 ## Must
 
-- Load only the family's contract via catalog v15 (`orch.py guide <command>` and `references/assets/orchestration/contract/semantic-flow-v1.md`). Author new specs and lightweight plans in semantic YAML via `write-*` writers (outlines stay Markdown; Markdown spec/light input stays compatibility input without forced conversion; full plans, phases, tasks, results, and reviews stay schema-owned YAML).
+- Load only the family's contract via catalog v16 (`orch.py guide <command>` and `references/assets/orchestration/contract/semantic-flow-v1.md`). Author new specs, outlines (`outline-specification-v3`), and lightweight plans in semantic YAML via `write-*` writers (Markdown spec/outline/light input stays compatibility input without forced conversion; full plans, phases, tasks, results, and reviews stay schema-owned YAML).
 - Pass semantic input to `write-*` or amendment commands (scaffolds are editable inputs, not canonical copies). Repair active artifacts in place via their owning writer, preserving identity and history; use lifecycle owners for archived metadata.
 - Consume `write_effect` and `index_effect` separately: a stale projection or malformed sibling never undoes an applied target, authorizes direct YAML edits, or decides acceptance; repair siblings via their writer or rebuild route.
 - Give full tasks their five-field Truth Basis, exact files/symbols, validation, completion criteria, and `source_node_ids` (linked light steps may carry them; derive reverse maps without spec backlinks). Resolve decision authority from spec `source_knowledge` aliases (distinct from source IDs) or explicitly none-relevant, carrying constraints into packets.

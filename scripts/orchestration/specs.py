@@ -13,7 +13,7 @@ from artifact_store import (
 )
 from flow_specs import read_source, semantic_input, validate_specification
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 FAMILY = "specification"
 QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 QUALIFICATION_TRANSITIONS = {

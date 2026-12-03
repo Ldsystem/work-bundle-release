@@ -1,13 +1,13 @@
 # Semantic Flows v1
 
-Defines agent-authored semantic modeling and native structural mechanics under `artifact-family-catalog-v15.yaml` (`semantic-model-v2` / historical `v1`, `specification-v3`, `task-plan-v3`, `task-v5`). Released schemas and historical records remain byte-preserved.
+Defines agent-authored semantic modeling and native structural mechanics under `artifact-family-catalog-v16.yaml` (`semantic-model-v2` / historical `v1`, `outline-specification-v3`, `specification-v3`, `task-plan-v3`, `task-v5`). Released schemas and historical records remain byte-preserved.
 
 Run `orch.py guide semantic-flows` (or `orch.py guide <command>` for `write-semantic-model`, `amend-semantic-model`, `migrate-semantic-model`, `index-semantic-model`, `list-semantic-models`, `read-semantic-model`, `read-spec-flow`, `convert-flow-artifacts`) for exact CLI flags, defaults, numeric bounds, diagnostic codes, and compiled schema ASTs.
 
 ## Families & Variant Rules
 
 - `semantic-flow-v1.schema.json` owns reusable node, relation, context, I/O, observation, and gap definitions; `semantic-projection-v2.schema.json` owns bounded read responses.
-- Catalog 15 declares historical Markdown readers in `read_variants`. Readers scan all supported variants before selecting a record; the same family/identity/namespace at two format or lifecycle locations is ambiguous and refuses (never silently prefers YAML or active). No implicit conversion occurs on read.
+- Catalog 16 declares historical Markdown readers in `read_variants` (`outline-specification-v2`, `specification-v2`, `task-plan-v2`). Readers scan all supported variants before selecting a record; the same family/identity/namespace at two format or lifecycle locations is ambiguous and refuses (never silently prefers YAML or active). No implicit conversion occurs on read.
 
 ## Identities & Graph Semantics
 

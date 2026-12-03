@@ -14,15 +14,17 @@ from pathlib import Path
 import sys
 from typing import Any, Mapping
 
+from artifact_presentation import retain_fields, validate_repository_labels
 from artifact_store import (
     ArtifactError, _fail, _scan_candidates, artifact_locations, canonical_artifact_path, family_policy,
-    load_catalog, parse_markdown_artifact, read_artifact, read_markdown_artifact,
-    read_yaml_mapping, rebuild_index, transition_artifact, validate_artifact, write_artifact,
+    load_catalog, parse_markdown_artifact, parse_yaml_mapping, read_artifact, read_markdown_artifact,
+    read_yaml_mapping, rebuild_index, select_artifact_policy, transition_artifact, validate_artifact,
+    write_artifact,
 )
 from core import now_date, rel, resolve_workspace_root
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 FAMILY = "outline-specification"
 STRUCTURAL_INPUT_FIELDS = {
     "artifact_type", "schema_version", "id", "title", "purpose", "status",
@@ -65,6 +67,47 @@ def _structure(data: Mapping[str, Any]) -> None:
         stage["disposition"] in {"proposed", "selected"} for stage in data["stages"]
     ):
         _fail("Closed outline has unsettled stages", code="outline.unsettled")
+    flows: set[str] = set()
+    for flow in data.get("business_flow_outline", []):
+        flow_id = flow["id"]
+        if flow_id in flows:
+            _fail("Duplicate outline business flow ID", code="outline.flow-duplicate")
+        flows.add(flow_id)
+        if not set(flow["stage_ids"]).issubset(stages):
+            _fail("Unknown outline stage ID in business flow outline", code="outline.stage-missing")
+    modules: set[str] = set()
+    for module in data.get("modules", []):
+        module_id = module["id"]
+        if module_id in modules:
+            _fail("Duplicate outline module ID", code="outline.module-duplicate")
+        modules.add(module_id)
+    contracts: dict[str, Mapping[str, Any]] = {}
+    for contract in data.get("contracts", []):
+        contract_id = contract["id"]
+        if contract_id in contracts:
+            _fail("Duplicate outline contract ID", code="outline.contract-duplicate")
+        contracts[contract_id] = contract
+        if contract["owner_stage_id"] not in stages:
+            _fail("Unknown outline owner stage ID in contract", code="outline.stage-missing")
+        if not set(contract.get("consumer_stage_ids", [])).issubset(stages):
+            _fail("Unknown outline consumer stage ID in contract", code="outline.stage-missing")
+        producer_module_id = contract.get("producer_module_id")
+        if producer_module_id is not None and producer_module_id not in modules:
+            _fail("Unknown outline producer module ID in contract", code="outline.module-missing")
+        if not set(contract.get("consumer_module_ids", [])).issubset(modules):
+            _fail("Unknown outline consumer module ID in contract", code="outline.module-missing")
+        if not set(contract.get("source_ids", [])).issubset(sources):
+            _fail("Unknown outline source ID in contract", code="outline.source-missing")
+    for stage in data["stages"]:
+        for contract_id in stage.get("produces_contract_ids", []):
+            if contract_id not in contracts:
+                _fail("Unknown produced outline contract ID", code="outline.contract-missing")
+            if contracts[contract_id]["owner_stage_id"] != stage["id"]:
+                _fail("Produced contract owner stage contradicts contract owner_stage_id",
+                      code="outline.contract-owner-mismatch")
+        for contract_id in stage.get("consumes_contract_ids", []):
+            if contract_id not in contracts:
+                _fail("Unknown consumed outline contract ID", code="outline.contract-missing")
 
 
 def _matching_stages(data: Any, specification_id: str) -> list[dict[str, Any]]:
@@ -179,7 +222,26 @@ def validate_outline_write(anchors: Mapping[str, Path], data: Mapping[str, Any],
     """Prewrite obligations of the shared owner, including direct store callers."""
     root = Path(anchors["workspace_root"])
     _structure(data)
-    target = canonical_artifact_path(_policy(), anchors, identity=data["id"], state="active")
+    selected = select_artifact_policy(_policy(), data, catalog_path=CATALOG_PATH)
+    target = canonical_artifact_path(selected, anchors, identity=data["id"], state="active")
+    supplied_module_repos = {
+        module["repository_id"]
+        for module in data.get("modules", [])
+        if isinstance(module, Mapping) and isinstance(module.get("repository_id"), str)
+    }
+    if supplied_module_repos:
+        previous: Mapping[str, Any] = {}
+        if target.is_file():
+            try:
+                previous = read_artifact(CATALOG_PATH, FAMILY, anchors, identity=data["id"], state="active")["data"]
+            except (ArtifactError, FileNotFoundError):
+                pass
+        retained_module_repos = {
+            module["repository_id"]
+            for module in previous.get("modules", [])
+            if isinstance(module, Mapping) and isinstance(module.get("repository_id"), str)
+        }
+        validate_repository_labels(root, supplied_module_repos, retained=retained_module_repos)
     for stage in data["stages"]:
         spec_id = stage["specification_id"]
         if spec_id is None:
@@ -327,6 +389,10 @@ def cmd_index_outlines(args: argparse.Namespace) -> None:
                       "unresolved": graph["unresolved"]}, sort_keys=True))
 
 
+def _is_markdown_front_matter(text: str) -> bool:
+    return text.startswith("---\n") and "\n---\n" in text[4:]
+
+
 def cmd_write_outline(args: argparse.Namespace) -> None:
     root = resolve_workspace_root(args)
     authority = resolve_working_workspace(root)
@@ -334,15 +400,32 @@ def cmd_write_outline(args: argparse.Namespace) -> None:
         require_orchestration_admission(authority, operation="ordinary_new", flow_id=args.id)
     if args.status not in QUALIFICATION_TRANSITIONS:
         _fail("Invalid outline qualification status")
-    semantic, body = parse_markdown_artifact(Path(args.content_file).read_text(encoding="utf-8"))
+    content_path = Path(args.content_file)
+    raw_text = content_path.read_text(encoding="utf-8")
+    if _is_markdown_front_matter(raw_text):
+        input_format = "markdown-front-matter"
+        semantic, body = parse_markdown_artifact(raw_text, source=str(content_path))
+    else:
+        input_format = "yaml"
+        semantic = parse_yaml_mapping(raw_text, source=str(content_path))
+        body = ""
     if STRUCTURAL_INPUT_FIELDS.intersection(semantic):
         _fail("Outline semantic input contains structural field override")
     anchors = {"workspace_root": root}
-    path = canonical_artifact_path(_policy(), anchors, identity=args.id, state="active")
+    active_locations = [
+        item for item in artifact_locations(_policy(), anchors, identity=args.id, states=["active"])
+        if item["path"].exists()
+    ]
+    if len(active_locations) > 1:
+        _fail(f"Outline canonical identity collision: {args.id}", code="identity.duplicate")
     existing = None
-    if path.is_file():
+    existing_location = active_locations[0] if active_locations else None
+    if existing_location is not None:
         try:
-            existing = read_markdown_artifact(path)[0]
+            if existing_location["policy"]["representation"] == "yaml":
+                existing = read_yaml_mapping(existing_location["path"])
+            else:
+                existing = read_markdown_artifact(existing_location["path"])[0]
         except ArtifactError:
             existing = {}
     if existing is not None and args.status != "draft":
@@ -350,12 +433,22 @@ def cmd_write_outline(args: argparse.Namespace) -> None:
     if existing is not None and existing.get("status") == "superseded":
         _fail("Superseded outline content cannot be changed")
     version = getattr(args, "schema_version", None)
-    if version is None:
-        version = (existing or {}).get("schema_version", 1)
-    if version not in {1, 2}:
-        _fail("Unsupported outline schema version", code="outline.schema-version")
-    if existing is not None and existing.get("schema_version") == 2 and version == 1:
+    if input_format == "yaml":
+        if version is None:
+            version = 3
+        if version != 3:
+            _fail("Pure YAML outline input requires schema_version 3", code="outline.schema-version")
+    else:
+        if version is None:
+            existing_ver = (existing or {}).get("schema_version")
+            version = existing_ver if existing_ver in {1, 2} else 1
+        if version not in {1, 2}:
+            _fail("Markdown front-matter outline input requires schema_version 1 or 2", code="outline.schema-version")
+    existing_version = (existing or {}).get("schema_version")
+    if isinstance(existing_version, int) and version < existing_version:
         _fail("Outline version cannot be downgraded", code="outline.schema-version")
+    if existing_location is not None and existing_location["policy"]["representation"] != input_format:
+        _fail("Outline representation conflicts with existing active outline", code="target.identity-conflict")
     if existing is not None and existing.get("schema_version") == 1 and version == 2:
         stages = {row["id"]: row for row in semantic.get("stages", [])}
         for old in existing.get("stages", []):
@@ -366,10 +459,14 @@ def cmd_write_outline(args: argparse.Namespace) -> None:
                 _fail("Outline upgrade must preserve accepted full associations", code="outline.upgrade-association")
     from specs import _creation_date
     today = now_date()
-    data = {**semantic, "artifact_type": FAMILY, "schema_version": version, "id": args.id,
+    merged_semantic = retain_fields(existing, semantic) if version == 3 else semantic
+    data = {**merged_semantic, "artifact_type": FAMILY, "schema_version": version, "id": args.id,
             "title": args.title, "purpose": args.purpose, "status": args.status,
             "date_created": _creation_date(existing or {}, today), "last_updated": today}
-    result = write_artifact(CATALOG_PATH, FAMILY, anchors, data, state="active", body=body)
+    result = write_artifact(
+        CATALOG_PATH, FAMILY, anchors, data, state="active",
+        body=None if input_format == "yaml" else body,
+    )
     if result["index_effect"] == "stale":
         print(json.dumps(result, sort_keys=True), file=sys.stderr)
     print(rel(Path(result["path"]), args))
@@ -425,7 +522,7 @@ def cmd_settle_lightweight_stage(args: argparse.Namespace) -> None:
     record = read_outline(args, args.outline_id)
     data = copy.deepcopy(record["data"])
     stage = next((row for row in data["stages"] if row["id"] == args.stage_id), None)
-    if stage is None or data["schema_version"] != 2 or execution_path(data, stage) != "lightweight":
+    if stage is None or data["schema_version"] not in {2, 3} or execution_path(data, stage) != "lightweight":
         _fail("Settlement requires an exact lightweight stage", code="outline.execution-path")
     semantic = read_yaml_mapping(Path(args.content_file))
     if set(semantic) - {"outcome", "reason", "closure"} or not {"outcome", "closure"}.issubset(semantic):

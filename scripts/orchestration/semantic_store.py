@@ -20,7 +20,7 @@ from artifact_store import (
 from platform_runtime import blocking_file_lock, contains_link_like_component
 
 CONTRACT = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract"
-CATALOG = CONTRACT / "artifact-family-catalog-v15.yaml"
+CATALOG = CONTRACT / "artifact-family-catalog-v16.yaml"
 PART_BYTES = 262144
 PART_ITEMS = 128
 

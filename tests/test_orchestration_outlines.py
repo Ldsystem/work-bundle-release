@@ -635,3 +635,412 @@ def test_preflight_stage_bindings_accepts_execution_scoped_and_recovers_split_br
             tmp_path, "plan-s1", task_ids={"task-a", "task-b"}, accepted_ids={"task-a", "task-b"},
         )
     assert raised.value.diagnostics == [{"code": "outline.release-ownership"}]
+
+
+def _init_portable_workspace_metadata(tmp_path_factory: pytest.TempPathFactory, repo_ids: tuple[str, ...] = ("core-repo", "gui-repo")) -> Path:
+    root = tmp_path_factory.mktemp("ws-v3")
+    (root / ".work-bundle/orchestration").mkdir(parents=True, exist_ok=True)
+    metadata = root / ".work-bundle/project.yaml"
+    metadata.write_text(yaml.safe_dump({
+        "metadata_version": 4,
+        "authority": "canonical",
+        "workspace": {"id": "wb-outline-v3-fixture", "slug": "demo", "mode": "multi-repository"},
+        "control_plane": {"schema_version": 1, "repository": {"remote": ""}, "sync_policy": {"mode": "manual"}},
+        "source_repositories": [
+            {
+                "id": repo_id,
+                "role": "source",
+                "locator": {"type": "manual", "value": f"fixture-{repo_id}"},
+                "default_branch": "main",
+                "workspace_binding": {"type": "member", "name": repo_id},
+                "materialization": {"required": True},
+                "operation_policy": "inherit",
+            }
+            for repo_id in repo_ids
+        ],
+    }), encoding="utf-8")
+    return root
+
+
+def _outline_v3_semantic(**overrides) -> dict:
+    semantic = {
+        "project": "test",
+        "repository_ids": ["core-repo"],
+        "source_knowledge": [{"path": "notes/arch.md", "constraint": "Keep outlines coarse"}],
+        "outcomes": [{"id": "OUT-001", "statement": "Typed pure-YAML outline roadmap"}],
+        "boundaries": [{"id": "CON-001", "statement": "Preserve v1/v2 markdown outlines"}],
+        "business_flow_outline": [
+            {
+                "id": "FLOW-001",
+                "title": "Primary authoring flow",
+                "kind": "primary",
+                "steps": ["Author v3 outline", "Settle lightweight stage"],
+                "stage_ids": ["stage-first", "stage-second"],
+                "summary": "Core end-to-end outline progression",
+            }
+        ],
+        "modules": [
+            {
+                "id": "MOD-store",
+                "title": "Outline Store",
+                "responsibility": "Validate and persist canonical outlines",
+                "owns": ["outline-specification-v3 schema", "outlines.py writer"],
+                "excludes": ["cross-stage task scheduling"],
+                "repository_id": "core-repo",
+            },
+            {
+                "id": "MOD-gui",
+                "title": "Outline GUI",
+                "responsibility": "Display typed outline sections read-only",
+                "owns": ["outline view rendering"],
+                "excludes": ["canonical file writes"],
+                "repository_id": "gui-repo",
+            },
+        ],
+        "contracts": [
+            {
+                "id": "CTR-001",
+                "kind": "schema",
+                "owner_stage_id": "stage-first",
+                "consumer_stage_ids": ["stage-second"],
+                "producer_module_id": "MOD-store",
+                "consumer_module_ids": ["MOD-gui"],
+                "statement": "Pure-YAML outline-specification-v3 persists under .outline.yaml",
+                "source_ids": ["OUT-001", "CON-001"],
+            }
+        ],
+        "allocated_rules": ["wb-truth-basis-evidence", "bottom-up-composition-and-closure"],
+        "allocated_skills": ["orch-design-architecture"],
+        "stages": [
+            {
+                "id": "stage-first",
+                "title": "Core Store",
+                "intended_outcome": "Deliver pure-YAML outline v3 store",
+                "source_ids": ["OUT-001", "CON-001"],
+                "disposition": "selected",
+                "specification_id": "spec-light",
+                "closure": None,
+                "reason": None,
+                "execution_path": "lightweight",
+                "produces_contract_ids": ["CTR-001"],
+                "allocated_rules": ["wb-script-runtime"],
+                "allocated_skills": ["dev-test-driven-development"],
+            },
+            {
+                "id": "stage-second",
+                "title": "GUI Display",
+                "intended_outcome": "Render typed outline v3 architecture sections",
+                "source_ids": ["OUT-001"],
+                "disposition": "proposed",
+                "specification_id": None,
+                "closure": None,
+                "reason": None,
+                "execution_path": None,
+                "consumes_contract_ids": ["CTR-001"],
+                "allocated_rules": ["verification-evidence-before-claim"],
+            },
+        ],
+        "completion": {"state": "open", "summary": None},
+        "notes": "Coarse multi-stage outline without cross-stage task DAG.",
+    }
+    semantic.update(overrides)
+    return semantic
+
+
+def test_catalog_v16_preserves_v15_policies_and_adds_outline_v3_with_v2_read_variant():
+    v15 = store.load_catalog(ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml")
+    v16 = store.load_catalog(ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml")
+    assert v16["catalog_id"] == "artifact-family-catalog-v16"
+    assert outlines.CATALOG_PATH.name == "artifact-family-catalog-v16.yaml"
+    for policy in v15["families"]:
+        name = policy["name"]
+        if name in {"artifact-family-catalog", "outline-specification"}:
+            continue
+        assert store.family_policy(v16, name) == policy
+    outline_v15 = store.family_policy(v15, "outline-specification")
+    outline_v16 = store.family_policy(v16, "outline-specification")
+    assert outline_v16["schema"] == {"id": "outline-specification-v3", "path": "outline-specification-v3.schema.json"}
+    assert outline_v16["representation"] == "yaml"
+    assert outline_v16["locator"]["template"] == ".work-bundle/orchestration/outline/{state}/{id}.outline.yaml"
+    assert outline_v16["index"] == outline_v15["index"]
+    variant, = outline_v16["read_variants"]
+    assert variant["schema"] == {"id": "outline-specification-v2", "path": "outline-specification-v2.schema.json"}
+    assert variant["representation"] == "markdown-front-matter"
+    assert variant["locator"]["template"] == ".work-bundle/orchestration/outline/{state}/{id}.outline.md"
+
+
+def test_outline_v3_pure_yaml_round_trip_typed_architecture_and_settlement(tmp_path_factory, monkeypatch, capsys):
+    workspace = _init_portable_workspace_metadata(tmp_path_factory)
+    _lightweight_spec(workspace)
+    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda args: workspace)
+    monkeypatch.setattr(outlines, "resolve_working_workspace", lambda root: None)
+    monkeypatch.setattr(outlines, "rel", lambda path, args: Path(path).relative_to(workspace).as_posix())
+
+    content = workspace / "outline-v3.yaml"
+    content.write_text(yaml.safe_dump(_outline_v3_semantic(), sort_keys=False), encoding="utf-8")
+    parser = dispatcher.build_parser()
+    args = parser.parse_args([
+        "write-outline", "--id", "outline-program", "--title", "Program V3",
+        "--purpose", "Validate v3 YAML outline", "--content-file", str(content),
+    ])
+    outlines.cmd_write_outline(args)
+    written_rel = capsys.readouterr().out.strip()
+    assert written_rel == ".work-bundle/orchestration/outline/active/outline-program.outline.yaml"
+    yaml_path = workspace / written_rel
+    assert yaml_path.is_file()
+    assert not list(workspace.rglob("*.outline.md"))
+
+    record = outlines.read_outline(argparse.Namespace(id="outline-program"))
+    assert record["schema"] == "outline-specification-v3"
+    assert record["representation"] == "yaml"
+    assert record["data"]["schema_version"] == 3
+    assert record["data"]["contracts"][0]["id"] == "CTR-001"
+
+    # Qualify v3 outline
+    outlines.cmd_set_outline_status(argparse.Namespace(id="outline-program", status="verified"))
+    capsys.readouterr()
+    assert outlines.read_outline(argparse.Namespace(id="outline-program"))["data"]["status"] == "verified"
+
+    # Settle lightweight stage on schema_version 3 and verify idempotent retry
+    _settle_lightweight(workspace, monkeypatch, stage_id="stage-first")
+    settled = json.loads(capsys.readouterr().out)
+    assert settled["status"] == "settled-retained"
+    assert settled["write_effect"] == "applied"
+    before_retry = yaml_path.read_bytes()
+    _settle_lightweight(workspace, monkeypatch, stage_id="stage-first")
+    retried = json.loads(capsys.readouterr().out)
+    assert retried["write_effect"] == "unchanged"
+    assert yaml_path.read_bytes() == before_retry
+
+    # Omit stage-second, mark outline completed, and archive via finalize-outline
+    updated = outlines.read_outline(argparse.Namespace(id="outline-program"))["data"]
+    updated["stages"][1].update(disposition="omitted", reason="Deferred")
+    updated["completion"] = {"state": "completed", "summary": "Stage 1 delivered"}
+    semantic_close = {k: v for k, v in updated.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
+    content.write_text(yaml.safe_dump(semantic_close, sort_keys=False), encoding="utf-8")
+    outlines.cmd_write_outline(args)
+    capsys.readouterr()
+    outlines.cmd_finalize_outline(argparse.Namespace(id="outline-program"))
+    finalized = json.loads(capsys.readouterr().out)
+    assert finalized["status"] == "archived"
+    assert not yaml_path.exists()
+    assert (workspace / ".work-bundle/orchestration/outline/archived/outline-program.outline.yaml").is_file()
+
+
+@pytest.mark.parametrize("damage,expected_code", [
+    ("flow-duplicate", "outline.flow-duplicate"),
+    ("flow-stage-missing", "outline.stage-missing"),
+    ("module-duplicate", "outline.module-duplicate"),
+    ("contract-duplicate", "outline.contract-duplicate"),
+    ("contract-owner-stage-missing", "outline.stage-missing"),
+    ("contract-consumer-stage-missing", "outline.stage-missing"),
+    ("contract-producer-module-missing", "outline.module-missing"),
+    ("contract-consumer-module-missing", "outline.module-missing"),
+    ("contract-source-missing", "outline.source-missing"),
+    ("stage-produces-missing", "outline.contract-missing"),
+    ("stage-consumes-missing", "outline.contract-missing"),
+    ("stage-owner-contradiction", "outline.contract-owner-mismatch"),
+    ("root-repo-unknown", "presentation.repository"),
+    ("module-repo-unknown", "presentation.repository"),
+    ("stage-dag-forbidden", "schema.additionalProperties"),
+])
+def test_outline_v3_referential_integrity_and_repository_validation_reject_before_write(
+    tmp_path_factory, monkeypatch, damage, expected_code,
+):
+    workspace = _init_portable_workspace_metadata(tmp_path_factory)
+    _lightweight_spec(workspace)
+    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda args: workspace)
+    monkeypatch.setattr(outlines, "resolve_working_workspace", lambda root: None)
+    semantic = _outline_v3_semantic()
+    if damage == "flow-duplicate":
+        semantic["business_flow_outline"].append(copy.deepcopy(semantic["business_flow_outline"][0]))
+    elif damage == "flow-stage-missing":
+        semantic["business_flow_outline"][0]["stage_ids"] = ["stage-ghost"]
+    elif damage == "module-duplicate":
+        semantic["modules"].append(copy.deepcopy(semantic["modules"][0]))
+    elif damage == "contract-duplicate":
+        semantic["contracts"].append(copy.deepcopy(semantic["contracts"][0]))
+    elif damage == "contract-owner-stage-missing":
+        semantic["contracts"][0]["owner_stage_id"] = "stage-ghost"
+    elif damage == "contract-consumer-stage-missing":
+        semantic["contracts"][0]["consumer_stage_ids"] = ["stage-ghost"]
+    elif damage == "contract-producer-module-missing":
+        semantic["contracts"][0]["producer_module_id"] = "MOD-ghost"
+    elif damage == "contract-consumer-module-missing":
+        semantic["contracts"][0]["consumer_module_ids"] = ["MOD-ghost"]
+    elif damage == "contract-source-missing":
+        semantic["contracts"][0]["source_ids"] = ["OUT-999"]
+    elif damage == "stage-produces-missing":
+        semantic["stages"][0]["produces_contract_ids"] = ["CTR-999"]
+    elif damage == "stage-consumes-missing":
+        semantic["stages"][1]["consumes_contract_ids"] = ["CTR-999"]
+    elif damage == "stage-owner-contradiction":
+        semantic["stages"][1]["produces_contract_ids"] = ["CTR-001"]
+    elif damage == "root-repo-unknown":
+        semantic["repository_ids"] = ["unknown-repo"]
+    elif damage == "module-repo-unknown":
+        semantic["modules"][0]["repository_id"] = "unknown-repo"
+    elif damage == "stage-dag-forbidden":
+        semantic["stages"][1]["depends_on"] = ["stage-first"]
+
+    content = workspace / "bad-v3.yaml"
+    content.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
+    args = dispatcher.build_parser().parse_args([
+        "write-outline", "--id", "outline-bad", "--title", "Bad V3",
+        "--purpose", "Should fail", "--content-file", str(content),
+    ])
+    with pytest.raises(store.ArtifactError) as raised:
+        outlines.cmd_write_outline(args)
+    assert raised.value.diagnostic is not None
+    assert raised.value.diagnostic["code"] == expected_code
+    assert not list(workspace.rglob("*.outline.yaml"))
+    assert not list(workspace.rglob("*.outline.md"))
+
+
+def test_outline_v1_v2_markdown_compat_update_status_settle_archive_without_false_duplicate(
+    workspace, monkeypatch, capsys,
+):
+    _lightweight_spec(workspace)
+    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda args: workspace)
+    monkeypatch.setattr(outlines, "resolve_working_workspace", lambda root: None)
+    monkeypatch.setattr(outlines, "rel", lambda path, args: Path(path).relative_to(workspace).as_posix())
+    parser = dispatcher.build_parser()
+
+    v2_data = outline(schema_version=2, status="draft")
+    v2_data["stages"][0].update(specification_id="spec-light", disposition="selected", execution_path="lightweight")
+    v2_semantic = {k: v for k, v in v2_data.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
+    md_file = workspace / "outline-v2.md"
+    md_file.write_bytes(store.serialize_markdown_mapping(v2_semantic, "# Legacy V2\n"))
+
+    # Create v2 .outline.md
+    args_create = parser.parse_args([
+        "write-outline", "--id", "outline-program", "--title", "Program V2",
+        "--purpose", "Legacy compat", "--schema-version", "2", "--content-file", str(md_file),
+    ])
+    outlines.cmd_write_outline(args_create)
+    created_rel = capsys.readouterr().out.strip()
+    assert created_rel == ".work-bundle/orchestration/outline/active/outline-program.outline.md"
+
+    # Update v2 .outline.md omitting --schema-version: must preserve v2 & NOT hit outline.association-duplicate
+    args_update = parser.parse_args([
+        "write-outline", "--id", "outline-program", "--title", "Program V2 Updated",
+        "--purpose", "Legacy compat updated", "--content-file", str(md_file),
+    ])
+    outlines.cmd_write_outline(args_update)
+    capsys.readouterr()
+    assert outlines.read_outline(argparse.Namespace(id="outline-program"))["data"]["schema_version"] == 2
+
+    # Qualify v2 .outline.md without false duplicate association
+    outlines.cmd_set_outline_status(argparse.Namespace(id="outline-program", status="verified"))
+    capsys.readouterr()
+
+    # Settle lightweight stage on v2 .outline.md
+    _settle_lightweight(workspace, monkeypatch, stage_id="stage-first")
+    settled = json.loads(capsys.readouterr().out)
+    assert settled["status"] == "settled-retained"
+
+    # Close and archive v2 .outline.md
+    closed = outlines.read_outline(argparse.Namespace(id="outline-program"))["data"]
+    closed["completion"] = {"state": "completed", "summary": "Legacy done"}
+    closed_semantic = {k: v for k, v in closed.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
+    md_file.write_bytes(store.serialize_markdown_mapping(closed_semantic, "# Legacy V2\n"))
+    outlines.cmd_write_outline(args_update)
+    capsys.readouterr()
+    outlines.cmd_finalize_outline(argparse.Namespace(id="outline-program"))
+    archived = json.loads(capsys.readouterr().out)
+    assert archived["status"] == "archived"
+    assert (workspace / ".work-bundle/orchestration/outline/archived/outline-program.outline.md").is_file()
+
+
+def test_write_outline_format_aware_dispatch_mismatch_downgrade_and_same_id_collision(
+    tmp_path_factory, monkeypatch, capsys,
+):
+    workspace = _init_portable_workspace_metadata(tmp_path_factory)
+    _lightweight_spec(workspace)
+    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda args: workspace)
+    monkeypatch.setattr(outlines, "resolve_working_workspace", lambda root: None)
+    monkeypatch.setattr(outlines, "rel", lambda path, args: Path(path).relative_to(workspace).as_posix())
+    parser = dispatcher.build_parser()
+
+    yaml_semantic = _outline_v3_semantic()
+    yaml_semantic["stages"][0]["specification_id"] = None
+    yaml_semantic["stages"][0]["disposition"] = "proposed"
+    yaml_semantic["stages"][0]["execution_path"] = None
+    yaml_file = workspace / "input.yaml"
+    yaml_file.write_text(yaml.safe_dump(yaml_semantic, sort_keys=False), encoding="utf-8")
+
+    md_v1_data = outline(schema_version=1)
+    md_v1_data["stages"][0]["specification_id"] = None
+    md_v1_semantic = {k: v for k, v in md_v1_data.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
+    md_v1_file = workspace / "input-v1.md"
+    md_v1_file.write_bytes(store.serialize_markdown_mapping(md_v1_semantic, "# Legacy\n"))
+
+    md_v2_data = outline(schema_version=2)
+    md_v2_data["stages"][0].update(specification_id=None, execution_path=None)
+    md_v2_semantic = {k: v for k, v in md_v2_data.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
+    md_v2_file = workspace / "input-v2.md"
+    md_v2_file.write_bytes(store.serialize_markdown_mapping(md_v2_semantic, "# Legacy V2\n"))
+
+    # Format/version mismatches refuse before mutation
+    for bad_argv in (
+        ["write-outline", "--id", "outline-mismatch", "--title", "T", "--purpose", "P", "--schema-version", "1", "--content-file", str(yaml_file)],
+        ["write-outline", "--id", "outline-mismatch", "--title", "T", "--purpose", "P", "--schema-version", "2", "--content-file", str(yaml_file)],
+        ["write-outline", "--id", "outline-mismatch", "--title", "T", "--purpose", "P", "--schema-version", "3", "--content-file", str(md_v2_file)],
+    ):
+        with pytest.raises(SystemExit):
+            outlines.cmd_write_outline(parser.parse_args(bad_argv))
+    assert not list(workspace.rglob("*.outline.*"))
+
+    # Create v2 .outline.md; refuse downgrade to v1 AND refuse silent same-ID YAML collision
+    outlines.cmd_write_outline(parser.parse_args([
+        "write-outline", "--id", "outline-md", "--title", "MD", "--purpose", "P",
+        "--schema-version", "2", "--content-file", str(md_v2_file),
+    ]))
+    capsys.readouterr()
+    md_path = workspace / ".work-bundle/orchestration/outline/active/outline-md.outline.md"
+    md_before = md_path.read_bytes()
+    with pytest.raises(SystemExit, match="downgraded"):
+        outlines.cmd_write_outline(parser.parse_args([
+            "write-outline", "--id", "outline-md", "--title", "MD", "--purpose", "P",
+            "--schema-version", "1", "--content-file", str(md_v1_file),
+        ]))
+    with pytest.raises(SystemExit):
+        outlines.cmd_write_outline(parser.parse_args([
+            "write-outline", "--id", "outline-md", "--title", "YAML", "--purpose", "P",
+            "--content-file", str(yaml_file),
+        ]))
+    assert md_path.read_bytes() == md_before
+    assert not (workspace / ".work-bundle/orchestration/outline/active/outline-md.outline.yaml").exists()
+
+    # Create v3 .outline.yaml with explicit --schema-version 3; refuse same-ID Markdown collision
+    outlines.cmd_write_outline(parser.parse_args([
+        "write-outline", "--id", "outline-yaml", "--title", "YAML", "--purpose", "P",
+        "--schema-version", "3", "--content-file", str(yaml_file),
+    ]))
+    capsys.readouterr()
+    yaml_path = workspace / ".work-bundle/orchestration/outline/active/outline-yaml.outline.yaml"
+    yaml_before = yaml_path.read_bytes()
+    with pytest.raises(SystemExit):
+        outlines.cmd_write_outline(parser.parse_args([
+            "write-outline", "--id", "outline-yaml", "--title", "MD", "--purpose", "P",
+            "--schema-version", "2", "--content-file", str(md_v2_file),
+        ]))
+    assert yaml_path.read_bytes() == yaml_before
+    assert not (workspace / ".work-bundle/orchestration/outline/active/outline-yaml.outline.md").exists()
+
+
+def test_outline_v3_scaffold_emits_yaml_without_body(workspace, monkeypatch):
+    monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda args: workspace)
+    parser = dispatcher.build_parser()
+    shell = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification-v3"]))
+    assert shell["artifact_family"] == "outline-specification-v3"
+    assert shell["writer_command"] == "write-outline"
+    assert shell["semantic_format"] == "yaml"
+    assert "semantic_body" not in shell
+    assert "business_flow_outline" in shell["optional_semantic_fields"]
+    assert "modules" in shell["optional_semantic_fields"]
+    assert "contracts" in shell["optional_semantic_fields"]
+    assert scaffolds.reader_schemas("outline-specification-v2") == {
+        "outline-specification-v2",
+        "outline-specification-v3",
+    }

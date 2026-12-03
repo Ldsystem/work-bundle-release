@@ -21,7 +21,7 @@ from artifact_presentation import retain_fields
 from flow_specs import read_source, semantic_input, validate_light
 
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 FAMILY = "task-plan"
 STATUSES = ("draft", "active", "completed", "stopped", "superseded")
 TERMINAL_STATUSES = frozenset({"completed", "stopped", "superseded"})

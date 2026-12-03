@@ -22,7 +22,7 @@ from flow_specs import (flow_nodes, read_source, source_records,
 from review_identity import canonical_task_authority_identity, canonical_yaml_plan_value
 
 CONTRACT = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract"
-CATALOG = CONTRACT / "artifact-family-catalog-v15.yaml"
+CATALOG = CONTRACT / "artifact-family-catalog-v16.yaml"
 
 
 def flow_spec() -> dict:

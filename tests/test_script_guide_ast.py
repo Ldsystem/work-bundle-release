@@ -265,7 +265,7 @@ def test_level2_alias_and_retired_resolution():
         ("write-implementation-review", "implementation-review-v3", {"scope", "target", "verdict", "findings"}, {"artifact_type", "id", "plan_id"}),
         ("write-accepted-task-result", "accepted-task-result-v3", {"product_identity", "executor_result", "implementation_review", "validation_outcomes"}, {"artifact_type", "id", "plan_id", "task_id", "authority_identity"}),
         ("write-final-workflow-review", "final-workflow-review-v2", {"specification_id", "plan_identity", "verdict", "archive_ready"}, {"artifact_type", "id", "plan_id", "stage_binding"}),
-        ("write-outline", "outline-specification-v2", {"project", "outcomes", "boundaries", "stages", "completion"}, {"artifact_type", "id", "title"}),
+        ("write-outline", "outline-specification-v3", {"project", "outcomes", "boundaries", "stages", "completion", "business_flow_outline", "modules", "contracts"}, {"artifact_type", "id", "title"}),
         ("write-agenda", "agenda-v1", {"title", "kind", "status", "description"}, {"artifact_type", "id", "workspace_id"}),
         ("write-sprint", "sprint-v1", {"title", "goal", "status", "members"}, {"artifact_type", "id", "workspace_id"}),
         ("write-semantic-model", "semantic-model-v2", {"title", "summary", "partitions", "relations_present"}, {"artifact_type", "schema_version", "id", "workspace_id"}),
@@ -301,6 +301,8 @@ def test_orchestration_reader_schemas_and_cross_file_ref_resolution():
     assert "delivery:" not in rendered_phase
 
     # Cross-file $ref resolution in specification-v3 (specification-v2 + task-v3 + semantic-flow-v1)
+    outline_ast = script_guide.build_level2("orch", "write-outline")
+    assert {"outline-specification-v2", "outline-specification-v3"} <= set(outline_ast["payload_contract"]["reader_compatible_schemas"])
     spec_ast = script_guide.build_level2("orch", "write-spec")
     cf = spec_ast["payload_contract"]["caller_fields"]
     assert "fields" in cf["truth_basis"]

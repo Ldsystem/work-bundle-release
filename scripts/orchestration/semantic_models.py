@@ -16,7 +16,7 @@ from core import _infrastructure, now_date, resolve_workspace_root
 from flow_specs import validate_graph
 from planning import located
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml"
+CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 FAMILY = "semantic-model"
 STRUCTURAL_FIELDS = frozenset({"artifact_type", "schema_version", "id", "workspace_id"})
 
