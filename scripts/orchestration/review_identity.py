@@ -38,6 +38,47 @@ CURRENT_PLAN_CATALOG = (
     Path(__file__).resolve().parents[2]
     / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 )
+CANONICAL_CONTRACT_INTERFACE_FIELDS = ("consumes", "produces")
+_CONTRACT_URI_SCHEMES = frozenset({
+    "http", "https", "ssh", "ftp", "ftps", "file", "ws", "wss",
+    "mailto", "urn", "data", "tel", "git", "s3", "gs", "tcp", "udp", "unix",
+})
+_CONTRACT_ID_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_:-])(?:API|IFACE|CON|CTR)-[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?![A-Za-z0-9_-])"
+)
+_NODE_OUTPUT_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9._/@:\\-])([A-Za-z][A-Za-z0-9._-]*):([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?![A-Za-z0-9_/:@\\-])"
+)
+
+
+def extract_interface_contract_tokens(value: Any) -> set[str]:
+    """Extract guarded canonical contract tokens strictly from one string entry."""
+    if not isinstance(value, str) or not value:
+        return set()
+    tokens: set[str] = set(_CONTRACT_ID_TOKEN_RE.findall(value))
+    for match in _NODE_OUTPUT_TOKEN_RE.finditer(value):
+        left, right = match.group(1), match.group(2)
+        if left.endswith(".") or left.lower() in _CONTRACT_URI_SCHEMES or right.isdigit():
+            continue
+        tokens.add(f"{left}:{right}")
+    return tokens
+
+
+def interface_contract_tokens(interfaces: Mapping[str, Any] | None) -> set[str]:
+    """Extract canonical contract tokens strictly from string entries in consumes/produces."""
+    if not isinstance(interfaces, Mapping):
+        return set()
+    tokens: set[str] = set()
+    for field in CANONICAL_CONTRACT_INTERFACE_FIELDS:
+        values = interfaces.get(field)
+        if not isinstance(values, list):
+            continue
+        for item in values:
+            if isinstance(item, str):
+                tokens.update(extract_interface_contract_tokens(item))
+    return tokens
+
+
 CANONICAL_YAML_CONTROL_FIELDS = frozenset(
     {
         "status", "date_created", "last_updated", "updated_at", "review_id",
@@ -556,8 +597,8 @@ def _task_authority_identities(
     accepted_results: list[dict[str, Any]] | None = None,
     plan_tree: Mapping[str, Any] | None = None,
     specification_record: Mapping[str, Any] | None = None,
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Project current authority and the exact supported historical projection."""
+) -> tuple[dict[str, str], ...]:
+    """Project current authority and exact supported historical projections."""
 
     tree = (
         plan_tree
@@ -634,6 +675,9 @@ def _task_authority_identities(
         if isinstance(values, list)
         for value in values
     }
+    closure_contract_tokens: set[str] = set()
+    for current_id in closure_seed_ids:
+        closure_contract_tokens.update(interface_contract_tokens(tasks[current_id].get("interfaces")))
     # Successor implementation allocation consumes this task; it is not
     # authority over this task. Shared interface declarations still apply.
     successors = {task_id}
@@ -647,6 +691,8 @@ def _task_authority_identities(
         successors = expanded
     shared_records: list[dict[str, object]] = []
     historical_shared_records: list[dict[str, object]] = []
+    exact_shared_records: list[dict[str, object]] = []
+    exact_historical_shared_records: list[dict[str, object]] = []
     for peer_id, peer in sorted(tasks.items()):
         if peer_id in closure_seed_ids:
             continue
@@ -657,18 +703,39 @@ def _task_authority_identities(
             if any(overlaps(path, owned) for owned in closure_paths)
         ]
         shared_paths = [] if peer_id in successors else connected_paths
-        shared_interfaces = {
+        exact_shared_interfaces = {
             key: [value for value in values if str(value) in closure_interface_values]
             for key, values in peer_interfaces.items()
             if isinstance(values, list)
             and any(str(value) in closure_interface_values for value in values)
         }
+        shared_interfaces = {}
+        for key, values in peer_interfaces.items():
+            if not isinstance(values, list):
+                continue
+            matched = [
+                value for value in values
+                if str(value) in closure_interface_values
+                or (
+                    key in CANONICAL_CONTRACT_INTERFACE_FIELDS
+                    and isinstance(value, str)
+                    and bool(extract_interface_contract_tokens(value) & closure_contract_tokens)
+                )
+            ]
+            if matched:
+                shared_interfaces[key] = matched
         if connected_paths or shared_interfaces:
             historical_shared_records.append({"id": peer_id, "write_paths": connected_paths,
                                               "interfaces": shared_interfaces})
         if shared_paths or shared_interfaces:
             shared_records.append({"id": peer_id, "write_paths": shared_paths,
                                    "interfaces": shared_interfaces})
+        if connected_paths or exact_shared_interfaces:
+            exact_historical_shared_records.append({"id": peer_id, "write_paths": connected_paths,
+                                                    "interfaces": exact_shared_interfaces})
+        if shared_paths or exact_shared_interfaces:
+            exact_shared_records.append({"id": peer_id, "write_paths": shared_paths,
+                                         "interfaces": exact_shared_interfaces})
 
     accepted_policy = family_policy(catalog, "accepted-task-result")
     accepted_dependencies: list[dict[str, object]] = []
@@ -827,18 +894,24 @@ def _task_authority_identities(
             "value": canonical_yaml_plan_value(task),
         }
     )
-    payload = {
-        "projection_schema": CANONICAL_TASK_AUTHORITY_PROJECTION_SCHEMA,
-        "members": members,
-        "accepted_dependencies": accepted_dependencies,
-        "shared_authority_records": shared_records,
-    }
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    current = {"id": task_id, "sha256": hashlib.sha256(encoded).hexdigest()}
-    payload['shared_authority_records'] = historical_shared_records
-    historical = {"id": task_id, "sha256": hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
-    return current, historical
+    def _encode_authority(records: list[dict[str, object]]) -> dict[str, str]:
+        payload = {
+            "projection_schema": CANONICAL_TASK_AUTHORITY_PROJECTION_SCHEMA,
+            "members": members,
+            "accepted_dependencies": accepted_dependencies,
+            "shared_authority_records": records,
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        return {"id": task_id, "sha256": hashlib.sha256(encoded).hexdigest()}
+
+    current = _encode_authority(shared_records)
+    historical = _encode_authority(historical_shared_records)
+    identities: list[dict[str, str]] = [current, historical]
+    for prior_records in (exact_shared_records, exact_historical_shared_records):
+        candidate_id = _encode_authority(prior_records)
+        if candidate_id not in identities:
+            identities.append(candidate_id)
+    return tuple(identities)
 
 
 def canonical_task_authority_identity(root: Path, plan_id: str, task_id: str, *,

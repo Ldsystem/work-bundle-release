@@ -176,6 +176,8 @@ def test_task_scaffold_admission_brief_identity_and_forward_links(workspace, tmp
     admitted = execution_context.static_plan_task_admission(workspace, plan_path)
     assert admitted[0]["source_node_ids"] == task["source_node_ids"]
     assert admitted[0]["source_flow_context"][0]["selected_node_ids"] == task["source_node_ids"]
+    assert isinstance(admitted[0]["source_flow_context"][0]["upstream_contracts"], list)
+    assert isinstance(admitted[0]["source_flow_context"][0]["relations"], list)
     shell = scaffolds.build_scaffold(build_parser().parse_args([
         "scaffold", "--family", "task-v5", "--plan-id", "plan-stage4", "--phase-id", "phase-stage4",
         "--source-id", "REQ-001A", "--source-node-id", "action-contract"]))

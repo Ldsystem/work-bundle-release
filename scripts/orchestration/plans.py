@@ -37,6 +37,7 @@ from completion_provenance import (
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from review_identity import (
     canonical_plan_tree_identity,
+    interface_contract_tokens,
     require_qualified_plan_and_spec,
     source_obligation_records,
 )
@@ -453,6 +454,7 @@ def _mechanically_affected_tasks(
         if isinstance(values, list)
         for value in values
     }
+    contract_tokens = interface_contract_tokens(candidate_interfaces)
     for task_id, task in tasks.items():
         interfaces = task.get("interfaces") if isinstance(task.get("interfaces"), dict) else {}
         peer_tokens = {
@@ -461,8 +463,13 @@ def _mechanically_affected_tasks(
             if isinstance(values, list)
             for value in values
         }
+        peer_contracts = interface_contract_tokens(interfaces)
         peer_sources = set(map(str, task.get("source_ids", [])))
-        if tokens.intersection(peer_tokens) or candidate_sources.intersection(peer_sources):
+        if (
+            tokens.intersection(peer_tokens)
+            or contract_tokens.intersection(peer_contracts)
+            or candidate_sources.intersection(peer_sources)
+        ):
             affected.add(task_id)
     return sorted(affected)
 

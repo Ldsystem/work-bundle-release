@@ -1629,7 +1629,7 @@ def _task_context(
             PLAN_CATALOG, "task", {"workspace_root": root}, identity=task_id,
             state=state, bindings={"plan": plan_id, "phase": phase_id},
         )
-    read_artifact(
+    phase_record = read_artifact(
         PLAN_CATALOG, "phase", {"workspace_root": root}, identity=phase_id,
         state=state, bindings={"plan": plan_id},
     )
@@ -1644,7 +1644,7 @@ def _task_context(
             )
         if is_flow_spec(source_data) or "source_node_ids" in task_data:
             validate_source_links({"data": source_data, "body": _body}, task_data, require_nodes=True)
-    return root, task_path, task_data, records, source_paths
+    return root, task_path, task_data, phase_record["data"], records, source_paths
 
 
 def _contains_resolved_source_record(value: Any, record: str) -> bool:
@@ -2361,12 +2361,81 @@ def _apply_local_remote_execution_preflight(
     }
 
 
+def _parse_allocated_rule(item: Any, source_label: str) -> tuple[str, str | None]:
+    if isinstance(item, str):
+        rule_id = item.strip()
+        if not rule_id:
+            raise SystemExit(f"Invalid allocated_rules entry in {source_label}")
+        return rule_id, None
+    if isinstance(item, Mapping):
+        raw_id = item.get("id") if "id" in item else item.get("name")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            raise SystemExit(f"Invalid allocated_rules entry in {source_label}")
+        rule_id = raw_id.strip()
+        raw_req = item.get("requirement") or item.get("applies_when") or item.get("enforcement")
+        req = raw_req.strip() if isinstance(raw_req, str) and raw_req.strip() else None
+        return rule_id, req
+    raise SystemExit(f"Invalid allocated_rules entry in {source_label}")
+
+
+def _merge_allocated_rules(
+    phase: Mapping[str, Any], task: Mapping[str, Any], task_path: Path,
+) -> list[dict[str, str]]:
+    merged: dict[str, dict[str, str]] = {}
+    phase_label = f"phase {phase.get('id', task_path)}"
+    for entries, label in (
+        (_as_list(phase.get("allocated_rules")), phase_label),
+        (_as_list(task.get("allocated_rules")), str(task_path)),
+    ):
+        for item in entries:
+            rule_id, explicit_req = _parse_allocated_rule(item, label)
+            if rule_id in merged:
+                if explicit_req is not None:
+                    merged[rule_id]["requirement"] = explicit_req
+            else:
+                merged[rule_id] = {
+                    "id": rule_id,
+                    "requirement": explicit_req or "Apply this allocated rule.",
+                }
+    return list(merged.values())
+
+
+def _normalize_skill_name(item: Any) -> str | None:
+    if isinstance(item, str):
+        value = item.strip()
+        return value or None
+    if isinstance(item, Mapping):
+        raw = item.get("name") if item.get("name") is not None else item.get("id")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
+def _merge_allocated_skills(
+    phase: Mapping[str, Any], task: Mapping[str, Any], methodology: Mapping[str, Any],
+) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for collection in (
+        _as_list(methodology.get("skills")),
+        _as_list(methodology.get("required_skills")),
+        _as_list(phase.get("allocated_skills")),
+        _as_list(task.get("allocated_skills")),
+    ):
+        for item in collection:
+            name = _normalize_skill_name(item)
+            if name and name not in seen:
+                seen.add(name)
+                merged.append(name)
+    return merged
+
+
 def _compile_task_brief(
     args: argparse.Namespace,
     *,
     task_override: dict[str, Any] | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    root, task_path, task, records, source_paths = _task_context(
+    root, task_path, task, phase, records, source_paths = _task_context(
         args, task_override=task_override
     )
     task_id = _artifact_id(task, "id", task_path)
@@ -2394,18 +2463,8 @@ def _compile_task_brief(
     )
 
     methodology = task.get("methodology") if isinstance(task.get("methodology"), dict) else {}
-    allocated_skills = [item for item in _as_list(task.get("allocated_skills")) if isinstance(item, dict)]
-    skill_names = (
-        _as_list(methodology.get("skills"))
-        or _as_list(methodology.get("required_skills"))
-        or [item.get("name") for item in allocated_skills if item.get("name")]
-    )
-    rules = []
-    for item in _as_list(task.get("allocated_rules")):
-        if not isinstance(item, dict) or not item.get("id"):
-            raise SystemExit(f"Invalid allocated_rules entry in {task_path}")
-        requirement = item.get("requirement") or item.get("applies_when") or item.get("enforcement")
-        rules.append({"id": item["id"], "requirement": requirement or "Apply this allocated rule."})
+    skill_names = _merge_allocated_skills(phase, task, methodology)
+    rules = _merge_allocated_rules(phase, task, task_path)
 
     interfaces = dict(task["interfaces"])
     _validate_portable_remote_external_targets(root, _as_list(interfaces.get("external_targets")))

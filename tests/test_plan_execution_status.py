@@ -627,7 +627,7 @@ def test_plan_execution_status_canonical_authority_divergence_and_unavailable_di
         ],
     )
     accepted_rel = ".work-bundle/orchestration/result/accepted/active/plan-auth/task-a/accepted-a.accepted-task-result.yaml"
-    current_id, historical_id = review_identity._task_authority_identities(ws, "plan-auth", "task-a")
+    current_id, historical_id, *_ = review_identity._task_authority_identities(ws, "plan-auth", "task-a")
     assert current_id != historical_id
 
     _write_accepted_task_result(
@@ -943,10 +943,10 @@ def test_review_identity_cached_tree_and_spec_match_uncached(tmp_path: Path, mon
     monkeypatch.setattr(review_identity, "_canonical_specification_record", _forbid)
 
     for tid in ("task-a", "task-b", "task-c"):
-        current_id, historical_id = uncached_identities[tid]
+        current_id, historical_id, *_ = uncached_identities[tid]
         assert review_identity._task_authority_identities(
             ws, "plan-cache", tid, plan_tree=tree, specification_record=spec_record,
-        ) == (current_id, historical_id)
+        ) == uncached_identities[tid]
         assert review_identity.task_authority_identity_is_current(
             ws, "plan-cache", tid, current_id, plan_tree=tree, specification_record=spec_record,
         ) is True

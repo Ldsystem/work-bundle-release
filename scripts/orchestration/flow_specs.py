@@ -231,13 +231,66 @@ def selected_context(data: Mapping[str, Any], node_ids: Iterable[str]) -> dict[s
     """Carry selected descriptive context; allocated text stays in task authority."""
     nodes = _unique(flow_nodes(data), "specification node")
     selected = list(node_ids)
+    selected_set = set(selected)
     _resolve(selected, nodes, "selected context nodes")
     context = []
+    upstream_contracts: list[dict[str, Any]] = []
+    seen_upstream: set[tuple[str, str]] = set()
     for identity in selected:
         node = copy.deepcopy(dict(nodes[identity]))
         definitions = node.pop("obligations", [])
         if definitions:
             node["obligation_ids"] = list(dict.fromkeys([*node.get("obligation_ids", []), *(item["id"] for item in definitions)]))
         context.append(node)
-    return {"specification_id": data["id"], "role": "context", "selected_node_ids": selected,
-            "source_basis": copy.deepcopy(data["business_flow"]["source_basis"]), "nodes": context}
+        for inp in node.get("inputs", []):
+            if not isinstance(inp, Mapping):
+                continue
+            source_ref = inp.get("from")
+            if not isinstance(source_ref, Mapping):
+                continue
+            producer_id = source_ref.get("node_id")
+            output_id = source_ref.get("output_id")
+            if (
+                not isinstance(producer_id, str)
+                or not isinstance(output_id, str)
+                or producer_id in selected_set
+                or producer_id not in nodes
+            ):
+                continue
+            key = (producer_id, output_id)
+            if key in seen_upstream:
+                continue
+            producer = nodes[producer_id]
+            output = next(
+                (
+                    item for item in producer.get("outputs", [])
+                    if isinstance(item, Mapping) and item.get("id") == output_id
+                ),
+                None,
+            )
+            if output is None:
+                continue
+            seen_upstream.add(key)
+            upstream_contracts.append({
+                "node_id": producer_id,
+                "node_title": str(producer.get("title") or producer_id),
+                "output_id": output_id,
+                "description": str(output.get("description") or ""),
+                "obligation_ids": list(dict.fromkeys(str(oid) for oid in output.get("obligation_ids", []))),
+            })
+    relations: list[dict[str, Any]] = []
+    for view in ("business_flow", "implementation_flow"):
+        for relation in data.get(view, {}).get("relations", []):
+            if not isinstance(relation, Mapping):
+                continue
+            if relation.get("source_id") in selected_set or relation.get("target_id") in selected_set:
+                relations.append(copy.deepcopy(dict(relation)))
+    return {
+        "specification_id": data["id"],
+        "role": "context",
+        "selected_node_ids": selected,
+        "source_basis": copy.deepcopy(data["business_flow"]["source_basis"]),
+        "nodes": context,
+        "upstream_contracts": upstream_contracts,
+        "relations": relations,
+    }
