@@ -435,3 +435,75 @@ def test_builtin_ssh_remote_dev_skill_is_discovered_validated_and_activatable(tm
     )
     assert disabled.returncode == 0, disabled.stderr
     assert not (skills_root / "ssh-remote-dev").exists()
+
+
+def test_orch_design_architecture_skill_listed_validated_and_copy_installed(tmp_path: Path) -> None:
+    listed = run_skill(tmp_path, "list")
+    assert listed.returncode == 0, listed.stderr
+    assert "orch-design-architecture" in json.loads(listed.stdout)["skills"]
+
+    validated = run_skill(tmp_path, "validate", "--name", "orch-design-architecture")
+    assert validated.returncode == 0, validated.stderr
+    payload = json.loads(validated.stdout)
+    assert payload["ok"] is True
+    assert payload["issues"] == []
+
+    skill_text = (SKILL_ROOT / "orch-design-architecture" / "SKILL.md").read_text(encoding="utf-8")
+    guide_text = (
+        SKILL_ROOT / "orch-design-architecture" / "references" / "outline-and-contract-guide.md"
+    ).read_text(encoding="utf-8")
+    assert len(skill_text.split()) <= 600
+    assert "orch.py guide" in skill_text
+    assert "outline-specification-v3.md" in skill_text
+    for forbidden in (
+        "personal-agent-practices",
+        "pstack-",
+        "human-oriented-expression",
+        "architect-branch-composition",
+    ):
+        assert forbidden not in skill_text
+        assert forbidden not in guide_text
+
+    skills_root = tmp_path / "client" / "skills"
+    enabled = subprocess.run(
+        [
+            sys.executable,
+            str(SKILL_COMMAND),
+            "--skills-root",
+            str(skills_root),
+            "--mode",
+            "copy",
+            "enable",
+            "--name",
+            "orch-design-architecture",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert enabled.returncode == 0, enabled.stderr
+    copied_skill = skills_root / "orch-design-architecture" / "SKILL.md"
+    copied_guide = skills_root / "orch-design-architecture" / "references" / "outline-and-contract-guide.md"
+    assert copied_skill.is_file() and copied_skill.read_text(encoding="utf-8") == skill_text
+    assert copied_guide.is_file() and copied_guide.read_text(encoding="utf-8") == guide_text
+
+    disabled = subprocess.run(
+        [
+            sys.executable,
+            str(SKILL_COMMAND),
+            "--skills-root",
+            str(skills_root),
+            "--mode",
+            "copy",
+            "disable",
+            "--name",
+            "orch-design-architecture",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert disabled.returncode == 0, disabled.stderr
+    assert not (skills_root / "orch-design-architecture").exists()

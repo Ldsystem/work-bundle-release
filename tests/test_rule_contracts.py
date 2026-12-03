@@ -664,3 +664,79 @@ def test_ssh_core_rules_are_cross_cutting_standalone_and_self_contained(tmp_path
     validated = run_wb("validate-registry-entry", str(entry))
     assert validated.returncode == 1
     assert "built-in-work-bundle-skill-forbidden" in validated.stdout
+
+
+def test_architecture_core_rules_and_optin_skill_contracts(tmp_path: Path) -> None:
+    import yaml
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
+    try:
+        import instruction_audit
+
+        index = yaml.safe_load((REPO_ROOT / "rules" / "index.yaml").read_text(encoding="utf-8"))
+        by_id = {entry["id"]: entry for entry in index["rules"]}
+
+        for rule_id in ("pattern-first-composition", "bottom-up-composition-and-closure"):
+            assert rule_id in by_id
+            entry = by_id[rule_id]
+            assert entry["path"] == f"{rule_id}.md"
+            assert entry["load"] == "conditional"
+            assert entry["enforcement"] == "must"
+            assert entry["requires"] == []
+            triggers_text = " ".join(entry["applies_when"]).lower()
+            assert "standalone" in triggers_text and "lightweight" in triggers_text
+            assert "orch-design-architecture" not in triggers_text
+
+            rule_text = (REPO_ROOT / "rules" / f"{rule_id}.md").read_text(encoding="utf-8")
+            assert len(rule_text.split()) <= 300, f"{rule_id}.md exceeded 300W: {len(rule_text.split())}"
+
+        skill_path = REPO_ROOT / "skills" / "orch-design-architecture" / "SKILL.md"
+        guide_path = REPO_ROOT / "skills" / "orch-design-architecture" / "references" / "outline-and-contract-guide.md"
+        assert skill_path.is_file() and guide_path.is_file()
+        skill_text = skill_path.read_text(encoding="utf-8")
+        assert len(skill_text.split()) <= 600, f"orch-design-architecture SKILL.md exceeded 600W: {len(skill_text.split())}"
+
+        forbidden_tokens = (
+            "personal-agent-practices",
+            "pstack-",
+            "human-oriented-expression",
+            "architect-branch-composition",
+            "branch-isolated",
+            "inter-branch",
+            "whole-scene",
+            "vertex budget",
+            "scene zone",
+            "contact/clearance",
+        )
+        checked_paths = (
+            "rules/pattern-first-composition.md",
+            "rules/bottom-up-composition-and-closure.md",
+            "skills/orch-design-architecture/SKILL.md",
+            "skills/orch-design-architecture/references/outline-and-contract-guide.md",
+        )
+        for rel in checked_paths:
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8").lower()
+            for token in forbidden_tokens:
+                assert token not in text, f"{rel} must not contain {token}"
+
+        report = instruction_audit.audit_instructions(REPO_ROOT)
+        assert report["broken_references"] == [], report["broken_references"]
+        exceeded = {item["path"] for item in report["soft_threshold_files"]}
+        for rel in checked_paths[:3]:
+            assert rel not in exceeded, f"{rel} exceeded soft word budget: {report['soft_threshold_files']}"
+    finally:
+        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
+            sys.path.pop(0)
+
+    entry = tmp_path / "orch_design_arch_builtin.yaml"
+    entry.write_text(
+        "type: external\n"
+        f"source: {REPO_ROOT / 'skills/orch-design-architecture/SKILL.md'}\n"
+        "mode: native\npriority: optional\nused_by: [architect]\n"
+        "stages: [specification]\nallowed_outputs: [outline]\n"
+        "validation: [bounded]\nfallback: manual\n",
+        encoding="utf-8",
+    )
+    validated = run_wb("validate-registry-entry", str(entry))
+    assert validated.returncode == 1
+    assert "built-in-work-bundle-skill-forbidden" in validated.stdout

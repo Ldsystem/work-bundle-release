@@ -42,7 +42,7 @@ WorkBundle does not require a full orchestration plan for every change. A bounde
 
 - **Workspace awareness:** Supports a single repository or a workspace with multiple source repositories, so an agent can work in the right checkout without confusing project files with toolkit files.
 - **Durable knowledge:** `ks-*` skills help retrieve and maintain project decisions worth carrying across tasks, without treating current code as proof that it is correct.
-- **Right-sized workflows:** `dev-*` skills support focused changes; `orch-*` skills support specifications, dependent tasks, handoffs, and independent reviews for larger efforts.
+- **Right-sized workflows:** `dev-*` skills support focused changes; `orch-*` skills support specifications, dependent tasks, handoffs, and independent reviews for larger efforts (including opt-in `orch-design-architecture` for flow-first, contract-anchored multi-stage architecture).
 - **SSH remote execution:** `scripts/remote.py` and the built-in `ssh-remote-dev` skill let agents mark repositories with portable remote environment metadata, bind them locally to Linux or Windows OpenSSH machines, sync local checkouts unilaterally, run guarded commands, scripts, detached jobs, and port-forwarding tunnels, and finalize tracked remote resources without altering local repository registration.
 - **Agent-owned judgment:** Tools check necessary structure before writing and report mechanical facts. A reviewer advises; the agent leading the task decides what to repair and whether to accept it.
 

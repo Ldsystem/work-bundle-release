@@ -225,3 +225,21 @@ def test_install_discovers_and_installs_builtin_ssh_remote_dev_skill(tmp_path: P
 
     template_agents = (REPO_ROOT / "references" / "assets" / "template" / "AGENTS.md").read_text(encoding="utf-8")
     assert "`remote.py`" in template_agents
+
+
+def test_install_discovers_and_installs_builtin_orch_design_architecture_skill(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    skills_root = tmp_path / "installed-skills"
+
+    installed = run_install(home, "--skills-root", str(skills_root), "--skill-mode", "copy")
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    copied_skill = skills_root / "orch-design-architecture" / "SKILL.md"
+    copied_guide = skills_root / "orch-design-architecture" / "references" / "outline-and-contract-guide.md"
+    assert copied_skill.is_file() and not (skills_root / "orch-design-architecture").is_symlink()
+    assert copied_skill.read_text(encoding="utf-8") == (
+        REPO_ROOT / "skills" / "orch-design-architecture" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert copied_guide.is_file() and copied_guide.read_text(encoding="utf-8") == (
+        REPO_ROOT / "skills" / "orch-design-architecture" / "references" / "outline-and-contract-guide.md"
+    ).read_text(encoding="utf-8")

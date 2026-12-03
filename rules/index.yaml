@@ -18,6 +18,15 @@ rules:
     enforcement: must
     load: conditional
     requires: []
+  - id: bottom-up-composition-and-closure
+    path: bottom-up-composition-and-closure.md
+    applies_when:
+      - an agent implements, integrates, or refactors code across modules, components, or contracts in orchestrated, lightweight, or standalone work
+      - an agent executes an orchestration phase, task, or lightweight task plan against carried contracts and boundaries
+      - an agent verifies multi-component integration or prepares to claim completion on multi-part work
+    enforcement: must
+    load: conditional
+    requires: []
   - id: execution-path-selection
     path: execution-path-selection.md
     applies_when:
@@ -117,6 +126,15 @@ rules:
       - the controller assesses implementation review advice for task acceptance, repair, or dependency continuation
       - a completed or blocked implementation plan receives final workflow audit, finalization, or archive assessment
       - a grouped stage is settled or amended, or its outline is completed, stopped, or archived
+    enforcement: must
+    load: conditional
+    requires: []
+  - id: pattern-first-composition
+    path: pattern-first-composition.md
+    applies_when:
+      - an agent drafts or refines an outline roadmap, specification, implementation plan, or task decomposition
+      - an agent designs capabilities, shapes module boundaries or shared contracts, or refactors structure in orchestrated, lightweight, or standalone work
+      - a user requests architecture design, system decomposition, or contract reconciliation before editing source files
     enforcement: must
     load: conditional
     requires: []
