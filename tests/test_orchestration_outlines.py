@@ -843,6 +843,7 @@ def test_outline_v3_pure_yaml_round_trip_typed_architecture_and_settlement(tmp_p
     ("root-repo-unknown", "presentation.repository"),
     ("module-repo-unknown", "presentation.repository"),
     ("stage-dag-forbidden", "schema.additionalProperties"),
+    ("question-duplicate", "outline.question-duplicate"),
 ])
 def test_outline_v3_referential_integrity_and_repository_validation_reject_before_write(
     tmp_path_factory, monkeypatch, damage, expected_code,
@@ -882,6 +883,26 @@ def test_outline_v3_referential_integrity_and_repository_validation_reject_befor
         semantic["modules"][0]["repository_id"] = "unknown-repo"
     elif damage == "stage-dag-forbidden":
         semantic["stages"][1]["depends_on"] = ["stage-first"]
+    elif damage == "question-duplicate":
+        q = {
+            "id": "OUT-OQ-1",
+            "uncertainty": "Should stages split into two repos?",
+            "scope": "outline",
+            "source": "architecture review",
+            "blocking": True,
+            "required_resolution": "Choose single or split repo charter.",
+            "advised_options": [
+                {
+                    "id": "A",
+                    "label": "Single repo charter",
+                    "tendency": "fundamental",
+                    "summary": "Keep unified patterns in one repo.",
+                    "recommended": True,
+                }
+            ],
+            "status": "open",
+        }
+        semantic["open_questions"] = [q, copy.deepcopy(q)]
 
     content = workspace / "bad-v3.yaml"
     content.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
@@ -1040,7 +1061,73 @@ def test_outline_v3_scaffold_emits_yaml_without_body(workspace, monkeypatch):
     assert "business_flow_outline" in shell["optional_semantic_fields"]
     assert "modules" in shell["optional_semantic_fields"]
     assert "contracts" in shell["optional_semantic_fields"]
+    assert "open_questions" in shell["optional_semantic_fields"]
     assert scaffolds.reader_schemas("outline-specification-v2") == {
         "outline-specification-v2",
         "outline-specification-v3",
     }
+
+
+def test_outline_v3_open_questions_round_trip_with_typed_option_tendencies(tmp_path_factory, monkeypatch, capsys):
+    workspace = _init_portable_workspace_metadata(tmp_path_factory)
+    _lightweight_spec(workspace)
+    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda args: workspace)
+    monkeypatch.setattr(outlines, "resolve_working_workspace", lambda root: None)
+    monkeypatch.setattr(outlines, "rel", lambda path, args: Path(path).relative_to(workspace).as_posix())
+
+    semantic = _outline_v3_semantic(
+        open_questions=[
+            {
+                "id": "OUT-OQ-1",
+                "uncertainty": "Should the outline stay in one repository?",
+                "scope": "stage-first, stage-second",
+                "source": "architecture review",
+                "blocking": True,
+                "required_resolution": "Confirm repository ownership before qualifying.",
+                "status": "open",
+                "advised_options": [
+                    {
+                        "id": "A",
+                        "label": "Single repository",
+                        "tendency": "fundamental",
+                        "summary": "Unify both stages in one repository.",
+                        "tradeoffs": "Broader entry documentation.",
+                        "recommended": True,
+                    },
+                    {
+                        "id": "B",
+                        "label": "Defer stage two",
+                        "tendency": "conservative-deferral",
+                        "summary": "Postpone second stage to a separate repository.",
+                        "tradeoffs": "Splits shared contracts across repos.",
+                    },
+                ],
+            },
+            {
+                "id": "OUT-OQ-2",
+                "uncertainty": "Preserve backward compatibility for legacy markdown outlines?",
+                "scope": "outline",
+                "source": "existing policy",
+                "blocking": False,
+                "required_resolution": "Record compatibility boundary.",
+                "status": "resolved",
+                "resolution": "Retained under read_variants.",
+                "advised_options": ["Keep read_variants intact"],
+            },
+        ]
+    )
+    content = workspace / "outline-v3-questions.yaml"
+    content.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
+    parser = dispatcher.build_parser()
+    args = parser.parse_args([
+        "write-outline", "--id", "outline-program-oq", "--title", "Program V3 OQ",
+        "--purpose", "Validate v3 open_questions", "--content-file", str(content),
+    ])
+    outlines.cmd_write_outline(args)
+    capsys.readouterr()
+
+    record = outlines.read_outline(argparse.Namespace(id="outline-program-oq"))
+    questions = record["data"]["open_questions"]
+    assert [q["id"] for q in questions] == ["OUT-OQ-1", "OUT-OQ-2"]
+    assert questions[0]["advised_options"][0]["tendency"] == "fundamental"
+    assert questions[1]["status"] == "resolved"

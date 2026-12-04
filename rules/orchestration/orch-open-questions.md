@@ -16,8 +16,8 @@ Expose unresolved scope decisions before dependent planning without making label
 
 ## Must
 
-- Keep Open Questions in the specification: record each material question's ID, source/scope, blocking impact, needed resolution and useful options, or an explicit none statement.
-- For surfaced options in `context.questions[].advised_options`, use closed typed objects (`label`, `tendency`, `summary`, optional `id`, `tradeoffs`, `recommended`; see `orch.py guide write-spec`) and classify `tendency` (legacy string options stay valid):
+- Keep Open Questions in the specification (`context.questions`) or outline specification (`open_questions` on `outline-specification-v3`): record each material question's ID, source/scope, blocking impact, needed resolution and useful options, or an explicit none statement.
+- For surfaced options in `context.questions[].advised_options` and outline `open_questions[].advised_options`, use closed typed objects (`label`, `tendency`, `summary`, optional `id`, `tradeoffs`, `recommended`; see `orch.py guide write-spec` / `orch.py guide write-outline`) and classify `tendency` (legacy string options stay valid):
   - `fundamental`: permanently resolves the root cause or contract with no deferred workaround.
   - `incremental-compromise`: bounds immediate risk or scope while leaving explicit follow-up debt.
   - `transitional-compromise`: introduces a temporary bridge or adapter to retire after migration.

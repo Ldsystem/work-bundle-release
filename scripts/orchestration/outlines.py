@@ -108,6 +108,12 @@ def _structure(data: Mapping[str, Any]) -> None:
         for contract_id in stage.get("consumes_contract_ids", []):
             if contract_id not in contracts:
                 _fail("Unknown consumed outline contract ID", code="outline.contract-missing")
+    questions: set[str] = set()
+    for question in data.get("open_questions", []):
+        question_id = question["id"]
+        if question_id in questions:
+            _fail("Duplicate outline open question ID", code="outline.question-duplicate")
+        questions.add(question_id)
 
 
 def _matching_stages(data: Any, specification_id: str) -> list[dict[str, Any]]:

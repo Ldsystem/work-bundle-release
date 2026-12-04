@@ -113,6 +113,12 @@
     "allocated_skills": {
       "$ref": "#/$defs/identifierList"
     },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "$ref": "semantic-flow-v1.schema.json#/$defs/question"
+      }
+    },
     "stages": {
       "type": "array",
       "minItems": 1,

@@ -348,6 +348,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
             "contracts",
             "allocated_rules",
             "allocated_skills",
+            "open_questions",
             "notes",
         ]
     elif family in {"specification", "root-plan", "phase", "task"}:
