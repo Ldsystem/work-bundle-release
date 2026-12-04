@@ -111,6 +111,45 @@
         }
       ]
     },
+    "advisedOption": {
+      "type": "object",
+      "required": [
+        "label",
+        "tendency",
+        "summary"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tendency": {
+          "type": "string",
+          "enum": [
+            "fundamental",
+            "incremental-compromise",
+            "transitional-compromise",
+            "conservative-deferral",
+            "convenience-tradeoff"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tradeoffs": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recommended": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "question": {
       "type": "object",
       "required": [
@@ -149,8 +188,15 @@
         "advised_options": {
           "type": "array",
           "items": {
-            "type": "string",
-            "minLength": 1
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "$ref": "#/$defs/advisedOption"
+              }
+            ]
           }
         },
         "status": {

@@ -313,6 +313,65 @@ def test_orchestration_reader_schemas_and_cross_file_ref_resolution():
     assert "fields" in cf["knowledge_disposition"]
 
 
+def test_write_spec_ast_emits_untruncated_advised_options_tendency_within_cap(tmp_path: Path):
+    spec_ast = script_guide.build_level2("orch", "write-spec")
+    serialized = json.dumps(spec_ast, ensure_ascii=False).encode("utf-8")
+    assert len(serialized) < 128 * 1024, f"write-spec AST exceeded 128 KiB: {len(serialized)} bytes"
+
+    advised = (
+        spec_ast["payload_contract"]["caller_fields"]["context"]["fields"]["questions"]["items"]["fields"][
+            "advised_options"
+        ]
+    )
+    items = advised["items"]
+    assert items.get("combinator") == "oneOf"
+    variants = items["variants"]
+    assert len(variants) == 2
+
+    str_variant = next(v for v in variants if v.get("type") == "string")
+    assert str_variant.get("min_length") == 1
+
+    obj_variant = next(v for v in variants if v.get("type") == "object")
+    assert not obj_variant.get("truncated"), f"advised_options object variant was truncated: {obj_variant}"
+    assert obj_variant.get("additional_properties") is False
+    fields = obj_variant["fields"]
+    assert set(fields.keys()) == {"id", "label", "tendency", "summary", "tradeoffs", "recommended"}
+    for req_field in ("label", "tendency", "summary"):
+        assert fields[req_field]["required"] is True
+        assert not fields[req_field].get("truncated")
+    for opt_field in ("id", "tradeoffs", "recommended"):
+        assert fields[opt_field]["required"] is False
+        assert not fields[opt_field].get("truncated")
+
+    assert fields["tendency"]["enum"] == [
+        "fundamental",
+        "incremental-compromise",
+        "transitional-compromise",
+        "conservative-deferral",
+        "convenience-tradeoff",
+    ]
+
+    # Cycle safety remains intact through transparent combinator/array wrappers.
+    cyclic_schema = tmp_path / "cyclic.schema.json"
+    cyclic_schema.write_text(
+        json.dumps(
+            {
+                "$defs": {
+                    "node": {
+                        "type": "array",
+                        "items": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/node"}]},
+                    }
+                },
+                "$ref": "#/$defs/node",
+            }
+        ),
+        encoding="utf-8",
+    )
+    compiler = script_guide._SchemaCompiler()
+    compiled = compiler.compile_node(compiler.load_schema(cyclic_schema), cyclic_schema)
+    assert compiled["items"]["variants"][1] == {"ref_cycle": "#/$defs/node"}
+
+
 def test_standalone_orchestration_request_schemas():
     # watchpoint-migration-request-v1
     wp = script_guide.build_level2("orch", "migrate-watchpoints")

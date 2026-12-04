@@ -18,7 +18,7 @@ Enforce these indexed rules without duplicating their policy:
 
 ## Four-Step Sequence
 
-1. **As-Is Evidence Audit**: Inspect target repositories, existing contracts, and accepted workspace decisions as factual evidence rather than authority. Record a whole-scope inventory of requested outcomes and note any justified structural refactors with explicit blast radius, migration cost, and tradeoffs.
+1. **As-Is Evidence Audit**: Inspect target repositories, existing contracts, and accepted workspace decisions as factual evidence rather than authority. Record a whole-scope inventory of requested outcomes and note any justified structural refactors with explicit blast radius, migration cost, and tradeoffs. Classify each surfaced option's tendency in specification open questions per `orch-open-questions` (`rules/orchestration/orch-open-questions.md`) and `orch.py guide write-spec`.
 2. **Logical Business-Flow Outlining First**: Map ordered primary, alternative, failure, and concurrency paths before splitting code or tasks.
    - Multi-stage roadmaps: author pure-YAML `outline-specification-v3` (`.outline.yaml`) via `orch.py write-outline`, capturing `outcomes` (`OUT-*`), `boundaries` (`CON-*`), and ordered `business_flow_outline` (`FLOW-*` linked to `stage_ids`).
    - Concrete stages: project the active stage's paths into `specification-v3` `business_flow` nodes, relations, and expected outputs.

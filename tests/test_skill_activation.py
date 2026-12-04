@@ -455,11 +455,15 @@ def test_orch_design_architecture_skill_listed_validated_and_copy_installed(tmp_
     assert len(skill_text.split()) <= 600
     assert "orch.py guide" in skill_text
     assert "outline-specification-v3.md" in skill_text
+    assert "orch-open-questions" in skill_text
+    assert "tendency" in skill_text
     for forbidden in (
         "personal-agent-practices",
         "pstack-",
         "human-oriented-expression",
         "architect-branch-composition",
+        "transitional-compromise",
+        "convenience-tradeoff",
     ):
         assert forbidden not in skill_text
         assert forbidden not in guide_text
@@ -507,3 +511,22 @@ def test_orch_design_architecture_skill_listed_validated_and_copy_installed(tmp_
     )
     assert disabled.returncode == 0, disabled.stderr
     assert not (skills_root / "orch-design-architecture").exists()
+
+
+def test_orch_create_specification_option_tendency_pointer_and_budget(tmp_path: Path) -> None:
+    validated = run_skill(tmp_path, "validate", "--name", "orch-create-specification")
+    assert validated.returncode == 0, validated.stderr
+    payload = json.loads(validated.stdout)
+    assert payload["ok"] is True
+    assert payload["issues"] == []
+
+    skill_text = (SKILL_ROOT / "orch-create-specification" / "SKILL.md").read_text(encoding="utf-8")
+    assert len(skill_text.split()) <= 900
+    assert "orch-open-questions" in skill_text
+    assert "tendency" in skill_text
+    assert "orch.py guide write-spec" in skill_text
+    for forbidden in (
+        "transitional-compromise",
+        "convenience-tradeoff",
+    ):
+        assert forbidden not in skill_text

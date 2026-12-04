@@ -107,7 +107,13 @@ specification:
         source: Bounded source probe
         blocking: false
         required_resolution: Investigate when payment behavior is in scope.
-        advised_options: [Leave payment integration outside this slice]
+        advised_options:
+          - id: opt-defer-payment
+            label: Leave payment integration outside this slice
+            tendency: conservative-deferral
+            summary: Keeps payment retries unchanged until payment behavior is explicitly scoped.
+            tradeoffs: Payment retry consistency stays uninvestigated until a dedicated slice covers it.
+            recommended: true
   business_flow:
     source_basis:
       kind: semantic-model

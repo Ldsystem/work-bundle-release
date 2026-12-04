@@ -287,3 +287,66 @@ def test_resolved_open_questions_retain_schema_validity(example):
     invalid["context"]["questions"][0]["status"] = "bogus"
     with pytest.raises(jsonschema.ValidationError):
         validate("specification-v3", invalid)
+
+
+def test_advised_options_accepts_legacy_strings_and_typed_tendency_objects(example):
+    tendencies = (
+        "fundamental",
+        "incremental-compromise",
+        "transitional-compromise",
+        "conservative-deferral",
+        "convenience-tradeoff",
+    )
+
+    # Legacy plain string[] remains valid.
+    legacy_spec = copy.deepcopy(example["specification"])
+    legacy_spec["context"]["questions"][0]["advised_options"] = [
+        "Keep payment retries out of scope for this slice",
+    ]
+    validate("specification-v3", legacy_spec)
+
+    # Typed option objects across all 5 tendency enum values (minimal, full, and mixed with legacy string).
+    typed_options = [
+        {
+            "id": f"opt-{idx}",
+            "label": f"Option {idx}",
+            "tendency": tendency,
+            "summary": f"Resolves scope via {tendency}.",
+            "tradeoffs": f"Remaining debt for {tendency}.",
+            "recommended": idx == 0,
+        }
+        for idx, tendency in enumerate(tendencies)
+    ]
+    minimal_option = {
+        "label": "Minimal typed option",
+        "tendency": "fundamental",
+        "summary": "Resolves root cause directly.",
+    }
+    typed_spec = copy.deepcopy(example["specification"])
+    typed_spec["context"]["questions"][0]["advised_options"] = [
+        *typed_options,
+        minimal_option,
+        "Legacy string option alongside typed options",
+    ]
+    validate("specification-v3", typed_spec)
+
+
+@pytest.mark.parametrize(
+    "bad_option",
+    [
+        "",
+        {"tendency": "fundamental", "summary": "Missing label"},
+        {"label": "Missing tendency", "summary": "No tendency field"},
+        {"label": "Missing summary", "tendency": "fundamental"},
+        {"label": "Unknown tendency", "tendency": "quick-hack", "summary": "Invalid enum"},
+        {"label": "Extra field", "tendency": "fundamental", "summary": "Closed object", "extra": True},
+        {"label": "Bad recommended", "tendency": "fundamental", "summary": "Must be bool", "recommended": "yes"},
+        {"id": "", "label": "Empty id", "tendency": "fundamental", "summary": "Invalid id"},
+        {"label": "Empty tradeoffs", "tendency": "fundamental", "summary": "Valid summary", "tradeoffs": ""},
+    ],
+)
+def test_advised_options_rejects_malformed_entries(example, bad_option):
+    spec = copy.deepcopy(example["specification"])
+    spec["context"]["questions"][0]["advised_options"] = [bad_option]
+    with pytest.raises(jsonschema.ValidationError):
+        validate("specification-v3", spec)

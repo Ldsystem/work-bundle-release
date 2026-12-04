@@ -740,3 +740,62 @@ def test_architecture_core_rules_and_optin_skill_contracts(tmp_path: Path) -> No
     validated = run_wb("validate-registry-entry", str(entry))
     assert validated.returncode == 1
     assert "built-in-work-bundle-skill-forbidden" in validated.stdout
+
+
+def test_orch_open_questions_option_tendency_authority_and_word_budgets() -> None:
+    import yaml
+
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
+    try:
+        import instruction_audit
+
+        index = yaml.safe_load((REPO_ROOT / "rules" / "index.yaml").read_text(encoding="utf-8"))
+        by_id = {entry["id"]: entry for entry in index["rules"]}
+        assert "orch-open-questions" in by_id
+        assert by_id["orch-open-questions"]["path"] == "orchestration/orch-open-questions.md"
+
+        rule_path = REPO_ROOT / "rules" / "orchestration" / "orch-open-questions.md"
+        spec_skill_path = REPO_ROOT / "skills" / "orch-create-specification" / "SKILL.md"
+        arch_skill_path = REPO_ROOT / "skills" / "orch-design-architecture" / "SKILL.md"
+
+        rule_text = rule_path.read_text(encoding="utf-8")
+        spec_skill_text = spec_skill_path.read_text(encoding="utf-8")
+        arch_skill_text = arch_skill_path.read_text(encoding="utf-8")
+
+        assert len(rule_text.split()) <= 450, f"orch-open-questions.md exceeded 450W: {len(rule_text.split())}"
+        assert len(spec_skill_text.split()) <= 900, f"orch-create-specification SKILL.md exceeded 900W: {len(spec_skill_text.split())}"
+        assert len(arch_skill_text.split()) <= 600, f"orch-design-architecture SKILL.md exceeded 600W: {len(arch_skill_text.split())}"
+
+        tendencies = (
+            "fundamental",
+            "incremental-compromise",
+            "transitional-compromise",
+            "conservative-deferral",
+            "convenience-tradeoff",
+        )
+        for tendency in tendencies:
+            assert tendency in rule_text, f"Canonical tendency {tendency!r} missing from orch-open-questions.md"
+        assert "orch.py guide write-spec" in rule_text
+
+        for skill_label, skill_text in (
+            ("orch-create-specification", spec_skill_text),
+            ("orch-design-architecture", arch_skill_text),
+        ):
+            assert "orch-open-questions" in skill_text, f"{skill_label} must point to orch-open-questions"
+            assert "tendency" in skill_text, f"{skill_label} must point to option tendency classification"
+            assert "orch.py guide write-spec" in skill_text, f"{skill_label} must point to orch.py guide write-spec"
+            for dup_token in ("transitional-compromise", "convenience-tradeoff"):
+                assert dup_token not in skill_text, f"{skill_label} must not duplicate tendency enum table ({dup_token})"
+
+        report = instruction_audit.audit_instructions(REPO_ROOT)
+        assert report["broken_references"] == [], report["broken_references"]
+        exceeded = {item["path"] for item in report["soft_threshold_files"]}
+        for rel in (
+            "rules/orchestration/orch-open-questions.md",
+            "skills/orch-create-specification/SKILL.md",
+            "skills/orch-design-architecture/SKILL.md",
+        ):
+            assert rel not in exceeded, f"{rel} exceeded instruction-audit soft word budget: {report['soft_threshold_files']}"
+    finally:
+        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
+            sys.path.pop(0)

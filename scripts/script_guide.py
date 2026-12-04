@@ -2139,7 +2139,11 @@ class _SchemaCompiler:
         resolved, cur_path, cur_seen, cycle_ref = self._deref_shallow(node, base_path, seen)
         if cycle_ref is not None:
             return {"ref_cycle": cycle_ref}
-        if depth > MAX_AST_DEPTH:
+        is_scalar_leaf = (
+            not any(k in resolved for k in ("properties", "items", "oneOf", "anyOf", "allOf"))
+            and not isinstance(resolved.get("additionalProperties"), dict)
+        )
+        if depth > MAX_AST_DEPTH and not is_scalar_leaf:
             summary_type = resolved.get("type", "object" if "properties" in resolved else "any")
             return {"type": summary_type, "truncated": True}
 
@@ -2199,7 +2203,7 @@ class _SchemaCompiler:
                     return inner
                 variants = [
                     self.compile_node(
-                        b, cur_path, depth=depth + 1, seen=cur_seen,
+                        b, cur_path, depth=depth, seen=cur_seen,
                         exclude_fields=exclude_fields if "properties" not in merged else frozenset(),
                     )
                     for b, _, _ in non_null
