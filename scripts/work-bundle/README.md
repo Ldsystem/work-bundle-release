@@ -55,8 +55,7 @@ flag can select a cache, but cannot grant filesystem or sandbox permission: use
 the client's supported approval/access mechanism, or report the isolation limit.
 Do not clear a client override or evade isolation merely to avoid a download.
 
-No per-workspace `.venv`, `pip install`, copied environment or guessed cache
-interpreter is needed. `uv run --no-sync` is not a reuse shortcut for scripts
+Creating any virtualenv (`python -m venv`, `uv venv`, `.venv`, per-workspace, per-task, or standalone venvs) for WorkBundle scripts is prohibited; do not run `pip install`, copy environments, wrap canonical scripts in redundant `uv run --with ...` invocations, or call a guessed cache interpreter. Every workspace shares the same persistent `uv` cache and cached `--script` environments for the canonical installed scripts. `uv run --no-sync` is not a reuse shortcut for scripts
 with inline dependencies, and their environments are not the surrounding
 project's active environment. Different toolkit copies/worktrees, script metadata
 or Python versions may legitimately use distinct environments within a shared
