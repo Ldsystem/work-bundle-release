@@ -12,6 +12,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 import yaml
+from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -545,5 +546,143 @@ def test_prestrict_cli_error_diagnostics_and_zero_canary_leakage(
     assert isinstance(diag["message"], str) and expected_diag_sub in diag["message"]
 
     # Zero canary persistence anywhere in SQLite usage files
+    for path in (tmp_path / "home" / ".work-bundle" / "usage").iterdir():
+        assert b"canary" not in path.read_bytes()
+
+
+def test_all_payload_accepting_minimal_examples_validate_against_json_schemas():
+    """Every payload-accepting command's synthesized minimal_example['payload'] MUST validate cleanly."""
+    resources = []
+    for sp in (ROOT / "references" / "assets").rglob("*.schema.json"):
+        doc = json.loads(sp.read_text(encoding="utf-8"))
+        res = Resource.from_contents(doc)
+        resources.append((sp.resolve().as_uri(), res))
+        if isinstance(doc.get("$id"), str):
+            resources.append((doc["$id"], res))
+        resources.append((sp.name, res))
+    registry = Registry().with_resources(resources)
+    compiler = script_guide._SchemaCompiler()
+
+    checked = 0
+    failures: list[str] = []
+    for surf in script_guide.SURFACES:
+        for spec in script_guide.commands_for_surface(surf):
+            ast = script_guide.build_level2(surf, spec.command)
+            pc = ast.get("payload_contract")
+            ex = (ast.get("minimal_example") or {}).get("payload")
+            if not pc or not pc.get("accepts_payload_file"):
+                assert ex is None, f"{surf}.{spec.command} does not accept a payload file but emitted minimal_example['payload']"
+                continue
+            assert isinstance(ex, dict), f"{surf}.{spec.command} accepts a payload file but emitted no minimal_example['payload']"
+            checked += 1
+            if not pc.get("schema_path"):
+                continue
+            schema_path = (ROOT / pc["schema_path"]).resolve()
+            schema_doc = json.loads(schema_path.read_text(encoding="utf-8"))
+            doc_with_base = {**schema_doc, "$id": schema_path.as_uri()}
+            if spec.contract.kind == "ks-mutation":
+                full_doc = dict(ex["record"])
+            else:
+                full_compiled = compiler.compile_node(schema_doc, schema_path)
+                full_fields = script_guide._extract_root_fields(full_compiled, variant_index=spec.contract.variant_index)
+                script_owned = set(pc.get("script_owned_fields") or [])
+                injected = {
+                    k: script_guide.synthesize_example_from_ast(f_ast)
+                    for k, f_ast in full_fields.items()
+                    if k in script_owned and f_ast.get("required")
+                }
+                if pc["schema_id"] in ("implementation-review-v3", "accepted-task-result-v3"):
+                    injected["schema_version"] = 3
+                if pc["schema_id"] == "task-plan-v3":
+                    injected["source_spec_id"] = None
+                full_doc = {**injected, **ex}
+            validator = jsonschema.Draft202012Validator(doc_with_base, registry=registry)
+            for err in validator.iter_errors(full_doc):
+                path = "/".join(str(p) for p in err.absolute_path) or "/"
+                failures.append(f"{surf}.{spec.command} [{pc['schema_id']}] {path} [{err.validator}]: {err.message}")
+    assert checked >= 20
+    assert failures == [], "\n".join(failures)
+
+
+def test_read_and_index_commands_label_referenced_schema_not_caller_fields():
+    for surface, command in (
+        ("orch", "index-specs"),
+        ("orch", "index-plans"),
+        ("orch", "settle-lightweight-stage"),
+        ("orch", "read-spec-flow"),
+        ("orch", "read-semantic-model"),
+        ("remote", "status"),
+    ):
+        ast = script_guide.build_level2(surface, command)
+        pc = ast.get("payload_contract")
+        if pc is not None:
+            assert pc["accepts_payload_file"] is False
+        assert "payload" not in ast["minimal_example"]
+        compact = script_guide.render_compact(ast)
+        assert "Caller Fields:" not in compact
+        if pc is not None:
+            assert "Referenced Schema:" in compact
+
+
+def test_compact_renderer_preserves_full_choices_cardinality_variants_and_read_spec_flow_cli():
+    scaffold_compact = script_guide.render_compact(script_guide.build_level2("orch", "scaffold"))
+    for family in ("agenda-v1", "plan-v2", "phase-v3", "task-v5", "final-workflow-review-v2"):
+        assert family in scaffold_compact
+
+    spec_compact = script_guide.render_compact(script_guide.build_level2("orch", "write-spec"))
+    assert "minItems=1" in spec_compact
+    assert "array[" in spec_compact
+    assert "[oneOf #1]:" in spec_compact
+    assert "tendency" in spec_compact
+
+    rsf_ast = script_guide.build_level2("orch", "read-spec-flow")
+    assert "--view business" in rsf_ast["minimal_example"]["cli"]
+    assert rsf_ast["payload_contract"]["preconditions"]
+
+
+def test_guide_ergonomics_multi_target_all_workspace_flags_and_cross_surface_hints(tmp_path: Path):
+    # Multi-target guide works in both compact and json modes
+    res_multi, _ = run_cli(tmp_path, "orch.py", ["guide", "write-phase", "write-task"])
+    assert res_multi.returncode == 0, res_multi.stderr
+    assert "orch.py write-phase" in res_multi.stdout and "orch.py write-task" in res_multi.stdout
+    res_multi_json, _ = run_cli(tmp_path, "orch.py", ["guide", "write-phase", "write-task", "--format", "json"])
+    assert res_multi_json.returncode == 0, res_multi_json.stderr
+    multi_data = json.loads(res_multi_json.stdout)
+    assert multi_data["level"] == "multi"
+    assert [item["command"] for item in multi_data["items"]] == ["write-phase", "write-task"]
+
+    # --all works across all four surfaces
+    for script_name in ("wb.py", "orch.py", "ks.py", "remote.py"):
+        res_all, _ = run_cli(tmp_path, script_name, ["guide", "--all", "--format", "json"])
+        assert res_all.returncode == 0, res_all.stderr
+        assert json.loads(res_all.stdout)["scope"] == "all"
+
+    # Workspace selector flags are accepted harmlessly on guide
+    for script_name, target in (
+        ("orch.py", "write-spec"),
+        ("ks.py", "query"),
+        ("wb.py", "doctor"),
+        ("remote.py", "status"),
+    ):
+        res_ws, _ = run_cli(tmp_path, script_name, ["guide", target, "--workspace-root", str(tmp_path)])
+        assert res_ws.returncode == 0, res_ws.stderr
+        assert target in res_ws.stdout
+
+    # Cross-surface and synonym hints work without canary leakage or 'guide guide'
+    for script_name, argv, expected_hint in (
+        ("wb.py", ["guide", "write-spec"], "orch.py guide write-spec"),
+        ("ks.py", ["guide", "perspective-query"], "wb.py guide perspective-query"),
+        ("ks.py", ["guide", "perspectives"], "wb.py guide perspectives"),
+        ("ks.py", ["search"], "ks.py guide query"),
+        ("orch.py", ["guide", "write-final-review"], "orch.py guide write-final-workflow-review"),
+        ("orch.py", ["guide", "--unknown-secret-canary"], "orch.py guide"),
+    ):
+        res, rows = run_cli(tmp_path, script_name, argv)
+        assert res.returncode == 2
+        assert expected_hint in res.stderr
+        assert "guide guide" not in res.stderr
+        diag = json.loads(rows[-1]["failure_diagnostic_json"])
+        assert expected_hint in diag["message"]
+        assert "guide guide" not in diag["message"]
     for path in (tmp_path / "home" / ".work-bundle" / "usage").iterdir():
         assert b"canary" not in path.read_bytes()

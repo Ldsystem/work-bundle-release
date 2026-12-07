@@ -267,3 +267,67 @@ def test_disabled_and_broken_store_preserve_single_native_dispatch(tmp_path):
     enabled, rows = run_ks(tmp_path, argv, program=program)
     assert (enabled.returncode, enabled.stdout, enabled.stderr) == (disabled.returncode, disabled.stdout, disabled.stderr)
     assert rows == []
+
+
+@pytest.mark.parametrize("selector", ["workspace-root", "project-root", "cwd", "process-cwd"])
+def test_optional_project_infers_workspace_slug_once(tmp_path, selector):
+    workspace, member, deep = workspace_fixture(tmp_path)
+    program = """
+original = core._infrastructure.resolve_workspace_context
+calls = []
+def resolve(**selectors):
+    calls.append(selectors)
+    return original(**selectors)
+core._infrastructure.resolve_workspace_context = resolve
+def handler(args):
+    slug, root = core.resolve_project_and_dir(args)
+    print(f'{slug}|{root}')
+    assert len(calls) == 1
+dispatcher.cmd_query = handler
+"""
+    argv = ["query", "--query", "inferred-canary"]
+    if selector == "workspace-root":
+        argv += ["--workspace-root", str(workspace)]
+    elif selector == "project-root":
+        argv += ["--project-root", str(member)]
+    elif selector == "cwd":
+        argv += ["--cwd", str(deep)]
+    result, rows = run_ks(tmp_path, argv, program=program, cwd=deep if selector == "process-cwd" else tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"demo|{workspace / '.work-bundle/knowledge'}"
+    assert rows[0]["workspace_root"] == str(workspace)
+    assert_private(tmp_path, "inferred-canary")
+
+
+def test_ks_mutation_and_perspective_failures_record_safe_closed_codes(tmp_path):
+    workspace, _, _ = workspace_fixture(tmp_path)
+    knowledge = workspace / ".work-bundle/knowledge"
+    knowledge.mkdir(parents=True)
+    bad_req = tmp_path / "bad-request.yaml"
+    bad_req.write_text(yaml.safe_dump({"effect": "bogus-secret-canary", "kind": "note"}))
+    result, rows = run_ks(
+        tmp_path,
+        ["write-note", "--workspace-root", str(workspace), "--request-file", str(bad_req)],
+    )
+    assert result.returncode == 2
+    assert json.loads(rows[0]["failure_diagnostic_json"]) == {
+        "version": 1, "code": "KS_INVALID_REQUEST", "message": None,
+    }
+    assert_private(tmp_path, "bogus-secret-canary")
+
+    # PerspectiveCatalogError raised by dispatcher also records its closed WB_PERSPECTIVE_* code safely
+    persp_program = """
+def fail_perspective(_args):
+    raise dispatcher.PerspectiveCatalogError('WB_PERSPECTIVE_INVALID_LEAF', 'bad-secret-canary-leaf')
+dispatcher.cmd_write_note = fail_perspective
+"""
+    result2, rows2 = run_ks(
+        tmp_path,
+        ["write-note", "--workspace-root", str(workspace), "--request-file", str(bad_req)],
+        program=persp_program,
+    )
+    assert result2.returncode == 2
+    assert json.loads(rows2[-1]["failure_diagnostic_json"]) == {
+        "version": 1, "code": "WB_PERSPECTIVE_INVALID_LEAF", "message": None,
+    }
+    assert_private(tmp_path, "bad-secret-canary-leaf")

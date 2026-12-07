@@ -6,7 +6,7 @@ from pathlib import Path
 
 from core import RETRIEVAL_POLICY_HINTS, PerspectiveCatalogError, _infrastructure
 import json
-from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
+from invocation_observation import ObservedArgumentParser, observation_active, report_failure, report_workspace
 import script_guide
 from doctor import cmd_doctor
 from git_ops import cmd_git
@@ -30,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     guide = sub.add_parser("guide", help="Browse categorized knowledge CLI commands and contract ASTs")
     script_guide.add_guide_arguments(guide, "ks")
-    guide.set_defaults(func=lambda a, p=parser: script_guide.run_guide("ks", a.target, fmt=a.format, active_parser=p))
+    guide.set_defaults(func=lambda a, p=parser: script_guide.run_guide("ks", a.target, fmt=a.format, all_surfaces=bool(getattr(a, "all_surfaces", False)), active_parser=p))
 
     def add_resolution_args(command: argparse.ArgumentParser) -> None:
         command.add_argument("--workspace-root")
@@ -39,7 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--cwd")
 
     def add_mutation_args(command: argparse.ArgumentParser) -> None:
-        command.add_argument("--project", required=True, observation_safe=True)
+        command.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
         command.add_argument("--request-file", required=True, help="YAML/JSON declared one-record effect")
         command.add_argument("--dry-run", action="store_true")
         add_resolution_args(command)
@@ -63,60 +63,60 @@ def build_parser() -> argparse.ArgumentParser:
     add_mutation_args(mutate)
     mutate.set_defaults(func=cmd_mutate_knowledge)
     migrate_refs = sub.add_parser("migrate-references", help="Convert references in one explicitly selected note")
-    migrate_refs.add_argument("--project", required=True, observation_safe=True)
+    migrate_refs.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     migrate_refs.add_argument("--note", required=True, help="Canonical knowledge-relative note path")
     migrate_refs.add_argument("--expected-digest", required=True)
     migrate_refs.add_argument("--dry-run", action="store_true")
     add_resolution_args(migrate_refs)
     migrate_refs.set_defaults(func=cmd_migrate_references)
     index = sub.add_parser("index")
-    index.add_argument("--project", required=True, observation_safe=True)
+    index.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     add_resolution_args(index)
     index.set_defaults(func=cmd_index)
     query = sub.add_parser("query")
-    query.add_argument("--project", required=True, observation_safe=True)
+    query.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     query.add_argument("--target", choices=sorted(RETRIEVAL_POLICY_HINTS))
     query.add_argument("--query", required=True)
     query.add_argument("--mode", default="neutral")
-    query.add_argument("--limit", type=int, default=20)
+    query.add_argument("--limit", type=int, default=20, help="Maximum candidate records to return")
     query.add_argument("--include-background", action="store_true")
     add_resolution_args(query)
     query.set_defaults(func=cmd_query)
     index_oq = sub.add_parser("index-open-questions")
-    index_oq.add_argument("--project", required=True, observation_safe=True)
+    index_oq.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     add_resolution_args(index_oq)
     index_oq.set_defaults(func=cmd_index_open_questions)
     git = sub.add_parser("git")
-    git.add_argument("--project", required=True, observation_safe=True)
+    git.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     add_resolution_args(git)
     git.add_argument("git_args", nargs=argparse.REMAINDER)
     git.set_defaults(func=cmd_git)
     doctor = sub.add_parser("doctor")
-    doctor.add_argument("--project", required=True, observation_safe=True)
+    doctor.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     add_resolution_args(doctor)
     doctor.set_defaults(func=cmd_doctor)
     output = sub.add_parser("output")
-    output.add_argument("--project", required=True, observation_safe=True)
+    output.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     output.add_argument("--title", required=True)
     output.add_argument("--content-file", required=True)
     output.add_argument("--output-file")
     add_resolution_args(output)
     output.set_defaults(func=cmd_output)
     breakdown = sub.add_parser("breakdown-design")
-    breakdown.add_argument("--project", required=True, observation_safe=True)
+    breakdown.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     breakdown.add_argument("--input", required=True)
     breakdown.add_argument("--parts", help="Comma-separated agent-selected catalog leaves; required when the software scaffold is absent")
     breakdown.add_argument("--language", default=None, help="Target BCP-47 knowledge language (defaults to effective workspace/global language)")
     add_resolution_args(breakdown)
     breakdown.set_defaults(func=cmd_breakdown_design)
     list_questions = sub.add_parser("list-questions")
-    list_questions.add_argument("--project", required=True, observation_safe=True)
+    list_questions.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     list_questions.add_argument("--status")
     list_questions.add_argument("--perspective")
     add_resolution_args(list_questions)
     list_questions.set_defaults(func=cmd_list_questions)
     match_questions = sub.add_parser("match-questions")
-    match_questions.add_argument("--project", required=True, observation_safe=True)
+    match_questions.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     match_questions.add_argument("--text-file")
     match_questions.add_argument("--text")
     match_questions.add_argument("--include-resolved", action="store_true")
@@ -156,6 +156,8 @@ def main() -> int:
     try:
         rc = args.func(args)
     except PerspectiveCatalogError as exc:
+        if isinstance(exc.code, str) and exc.code:
+            report_failure(code=exc.code, code_safe=True)
         print(json.dumps({"code": exc.code, "error": str(exc), "details": exc.details}, ensure_ascii=False))
         return 2
     return rc if isinstance(rc, int) else 0

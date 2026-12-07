@@ -309,6 +309,14 @@ def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = Fa
     return result
 
 
+_SAFE_KS_CODE_RE = re.compile(r"^(?:KS|WB)_[A-Z0-9_]{1,60}$")
+
+
+def _report_safe_ks_code(code: object) -> None:
+    if isinstance(code, str) and _SAFE_KS_CODE_RE.fullmatch(code):
+        report_failure(code=code, code_safe=True)
+
+
 def cmd_mutate_knowledge(args: argparse.Namespace, *, kind: str | None = None, effects: set[str] | None = None) -> None:
     try:
         request = yaml.load(Path(args.request_file).read_text(encoding="utf-8"), Loader=KnowledgeLoader)
@@ -316,13 +324,17 @@ def cmd_mutate_knowledge(args: argparse.Namespace, *, kind: str | None = None, e
         require(kind is None or request.get("kind") == kind, "KS_INVALID_REQUEST", "command does not own this record kind")
         require(effects is None or (isinstance(request.get("effect"), str) and request["effect"] in effects),
                 "KS_INVALID_REQUEST", "command does not own this effect")
-        result = mutate_record(project_dir(args.project, args), args.project, request, dry_run=args.dry_run)
+        slug, root = resolve_project_and_dir(args)
+        result = mutate_record(root, slug, request, dry_run=args.dry_run)
     except (KnowledgeError, PerspectiveCatalogError, yaml.YAMLError, ValueError, OSError) as exc:
-        print(json.dumps({"code": getattr(exc, "code", "KS_INVALID_REQUEST"), "error": str(exc), "canonical_status": "unchanged",
+        code = getattr(exc, "code", "KS_INVALID_REQUEST")
+        _report_safe_ks_code(code)
+        print(json.dumps({"code": code, "error": str(exc), "canonical_status": "unchanged",
                           **({"details": exc.details} if isinstance(exc, PerspectiveCatalogError) else {})}, ensure_ascii=False))
         raise SystemExit(2) from exc
     print(json.dumps(result, ensure_ascii=False))
     if result["projection_status"] == "stale":
+        _report_safe_ks_code(result.get("code", "KS_PROJECTION_STALE"))
         raise SystemExit(1)
 
 
@@ -364,12 +376,19 @@ def migrate_note_references(root: Path, project: str, relative: str, expected_di
 
 def cmd_migrate_references(args: argparse.Namespace) -> None:
     try:
-        result = migrate_note_references(project_dir(args.project, args), args.project, args.note,
+        slug, root = resolve_project_and_dir(args)
+        result = migrate_note_references(root, slug, args.note,
                                         args.expected_digest, dry_run=args.dry_run)
     except (KnowledgeError, PerspectiveCatalogError, yaml.YAMLError, ValueError, OSError) as exc:
-        print(json.dumps({"code": getattr(exc, "code", "KS_INVALID_REQUEST"), "error": str(exc), "canonical_status": "unchanged",
+        code = getattr(exc, "code", "KS_INVALID_REQUEST")
+        _report_safe_ks_code(code)
+        print(json.dumps({"code": code, "error": str(exc), "canonical_status": "unchanged",
                           **({"details": exc.details} if isinstance(exc, PerspectiveCatalogError) else {})}))
         raise SystemExit(2) from exc
     print(json.dumps(result, ensure_ascii=False))
-    if result.get("unresolved_count") or result["projection_status"] == "stale":
+    if result.get("unresolved_count"):
+        _report_safe_ks_code("KS_REFERENCE_UNRESOLVED")
+        raise SystemExit(1)
+    if result["projection_status"] == "stale":
+        _report_safe_ks_code(result.get("code", "KS_PROJECTION_STALE"))
         raise SystemExit(1)

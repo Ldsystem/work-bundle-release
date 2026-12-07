@@ -786,8 +786,8 @@ def cmd_register_project_command(args: list[str]) -> int:
     return 0
 
 
-def cmd_show_project(args: list[str]) -> int:
-    parser = WBArgumentParser(prog="wb.py show-project")
+def cmd_show_project(args: list[str], *, command_name: str = "show-project") -> int:
+    parser = WBArgumentParser(prog=f"wb.py {command_name}")
     roots = parser.add_mutually_exclusive_group()
     roots.add_argument("--project-root")
     roots.add_argument("--workspace-root")
@@ -800,14 +800,14 @@ def cmd_show_project(args: list[str]) -> int:
             cwd=selected_root,
         )
     except InfrastructureError as exc:
-        out({'command': 'show-project', 'status': 'issues-found', 'failure_code': exc.code, 'changed_files': []})
+        out({'command': command_name, 'status': 'issues-found', 'failure_code': exc.code, 'changed_files': []})
         return 1
     workspace_root = context.workspace_root
     version = _yaml_scalar(read(workspace_root / ".work-bundle/project.yaml"), "metadata_version")
     if version == "4":
         from control_plane import cmd_doctor_workspace
-        return cmd_doctor_workspace([str(workspace_root)], command_name="show-project")
-    out({'command': 'show-project', 'status': 'issues-found', 'failure_code': 'WB_METADATA_MIGRATION_REQUIRED', 'metadata_version': version, 'changed_files': []})
+        return cmd_doctor_workspace([str(workspace_root)], command_name=command_name)
+    out({'command': command_name, 'status': 'issues-found', 'failure_code': 'WB_METADATA_MIGRATION_REQUIRED', 'metadata_version': version, 'changed_files': []})
     return 1
 
 
@@ -915,5 +915,9 @@ def cmd_project(args: list[str], apply: bool = False, inspect_only: bool = False
     if apply:
         return cmd_init_project(args)
     if inspect_only:
-        return cmd_show_project(["--project-root", args[0]] if args else [])
+        if args and not args[0].startswith("-"):
+            forwarded = ["--project-root", args[0], *args[1:]]
+        else:
+            forwarded = list(args)
+        return cmd_show_project(forwarded, command_name="inspect-project-initialization")
     return cmd_validate_project(args)

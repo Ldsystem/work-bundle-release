@@ -362,3 +362,61 @@ def test_publish_reports_native_accepted_target_before_later_product_failure(tmp
     assert enabled.returncode == (0 if case == 'accepted' else 1), enabled.stdout + enabled.stderr
     assert len(rows) == 1 and rows[0]['command'] == 'publish-control-plane'
     assert rows[0]['workspace_root'] == (str(workspace) if case in {'accepted', 'remote-missing'} else None)
+
+
+def test_doctor_and_render_doctor_report_delegate_v4_workspace_and_accept_selector_flags(tmp_path):
+    workspace, member = control_plane_context(tmp_path)
+    for argv in (
+        ['doctor', str(workspace)],
+        ['doctor', '--workspace-root', str(workspace)],
+        ['doctor', '--project-root', str(member)],
+    ):
+        result, rows = run_wb(tmp_path, argv)
+        assert result.returncode == 0, result.stdout + result.stderr
+        payload = json.loads(result.stdout)
+        assert payload['status'] == 'passed'
+        assert rows[-1]['workspace_root'] == str(workspace)
+
+    report, _ = run_wb(tmp_path, ['render-doctor-report', '--workspace-root', str(workspace)])
+    assert report.returncode == 0, report.stdout + report.stderr
+    assert '# Doctor Report' in report.stdout and 'passed' in report.stdout
+
+
+def test_validate_rules_and_create_rules_accept_workspace_root(tmp_path):
+    workspace, _ = control_plane_context(tmp_path)
+    rules_dir = workspace / '.work-bundle/rules'
+    rules_dir.mkdir(parents=True)
+    res_create, _ = run_wb(tmp_path, ['create-rules', '--scope', 'project', '--workspace-root', str(workspace)])
+    assert res_create.returncode == 0, res_create.stdout + res_create.stderr
+    res_val, _ = run_wb(tmp_path, ['validate-rules', '--scope', 'project', '--workspace-root', str(workspace)])
+    assert res_val.returncode == 0, res_val.stdout + res_val.stderr
+    res_conflict, _ = run_wb(
+        tmp_path,
+        ['validate-rules', '--scope', 'project', '--workspace-root', str(workspace), '--project-root', str(tmp_path)],
+    )
+    assert res_conflict.returncode == 1
+    assert 'workspace_root_and_project_root_conflict' in json.loads(res_conflict.stdout)['failures']
+
+
+def test_execution_workspace_status_missing_records_approved_failure_code(tmp_path):
+    argv = ['execution-workspace-status', '--runtime-root', str(tmp_path / 'external-runtime'),
+            '--workspace-id', 'external-workspace', '--execution-id', 'missing-execution', '--repository-id', 'source']
+    result, rows = run_wb(tmp_path, argv)
+    assert result.returncode == 1
+    assert json.loads(rows[0]['failure_diagnostic_json']) == {
+        'version': 1, 'code': 'WB_EXECUTION_PROVENANCE_MISSING', 'message': None,
+    }
+
+
+def test_inspect_project_initialization_and_metadata_profile_cli_ergonomics(tmp_path):
+    workspace, _ = control_plane_context(tmp_path)
+    res_init, _ = run_wb(tmp_path, ['inspect-project-initialization', '--project-root', str(workspace)])
+    assert res_init.returncode == 0, res_init.stdout + res_init.stderr
+    init_payload = json.loads(res_init.stdout)
+    assert init_payload['command'] == 'inspect-project-initialization'
+    assert str(workspace.resolve()) in res_init.stdout
+
+    res_prof, rows_prof = run_wb(tmp_path, ['validate-project-metadata-profile', '--unknown-secret-canary'])
+    assert res_prof.returncode == 2
+    assert 'wb.py validate-project-metadata-profile' in res_prof.stderr
+    assert 'wb.py guide validate-project-metadata-profile' in json.loads(rows_prof[-1]['failure_diagnostic_json'])['message']

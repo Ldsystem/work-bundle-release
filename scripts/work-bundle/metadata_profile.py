@@ -39,7 +39,7 @@ warnings: []
 
 def cmd_domain_profile(args: list[str], merge: bool = False, validate: bool = False) -> int:
     if validate:
-        parser = WBArgumentParser(prog='wb.py validate-domain-profile')
+        parser = WBArgumentParser(prog='wb.py validate-project-metadata-profile')
         parser.add_argument('profile')
         parsed = parser.parse_args(args)
         text = read(Path(parsed.profile))
@@ -48,7 +48,7 @@ def cmd_domain_profile(args: list[str], merge: bool = False, validate: bool = Fa
             failures.append('prose_heavy')
         out({'path': parsed.profile, 'status': 'passed' if not failures else 'issues-found', 'failures': failures, 'line_count': len(text.splitlines())})
         return 0 if not failures else 1
-    parser = WBArgumentParser(prog='wb.py merge-domain-profile' if merge else 'wb.py generate-domain-profile')
+    parser = WBArgumentParser(prog='wb.py merge-project-metadata-profile' if merge else 'wb.py generate-project-metadata-profile')
     if merge:
         parser.add_argument('--current')
         parser.add_argument('--incoming', required=True)

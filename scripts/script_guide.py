@@ -20,7 +20,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import yaml
 
@@ -64,7 +64,53 @@ WORKSPACE_RESOLUTION_POSITIONAL_NAMES = frozenset({
 })
 
 MAX_AST_DEPTH = 5
-MAX_EXAMPLE_DEPTH = 4
+MAX_EXAMPLE_DEPTH = 6
+
+PAYLOAD_FILE_FLAGS = frozenset({
+    "--content-file",
+    "--request-file",
+    "--input-file",
+    "--payload-file",
+})
+
+# Closed deterministic synonym map for high-frequency agent mistakes that difflib misses.
+# Keys are matched strictly against closed constants; raw caller tokens are never echoed.
+_COMMON_TARGET_HINTS: dict[tuple[str, str], tuple[str, str]] = {
+    # (requested_surface, raw_token) -> (target_surface, canonical_target)
+    ("ks", "search"): ("ks", "query"),
+    ("ks", "find"): ("ks", "query"),
+    ("ks", "list"): ("ks", "list-projects"),
+    ("ks", "list-notes"): ("ks", "query"),
+    ("ks", "notes"): ("ks", "query"),
+    ("ks", "reindex"): ("ks", "index"),
+    ("ks", "perspectives"): ("wb", "perspectives"),
+    ("ks", "perspective-list"): ("wb", "perspective-list"),
+    ("ks", "perspective-query"): ("wb", "perspective-query"),
+    ("wb", "execution-workspace-list"): ("wb", "execution-workspace-status"),
+    ("wb", "list-workspaces"): ("wb", "show-project"),
+    ("wb", "status"): ("wb", "doctor-workspace"),
+    ("wb", "rules"): ("wb", "rules-and-audit"),
+    ("orch", "write-final-review"): ("orch", "write-final-workflow-review"),
+    ("orch", "write-result"): ("orch", "write-executor-result"),
+    ("orch", "write-review"): ("orch", "write-implementation-review"),
+    ("orch", "write-accepted"): ("orch", "write-accepted-task-result"),
+    ("orch", "read-model"): ("orch", "read-semantic-model"),
+    ("orch", "semantic-flow"): ("orch", "semantic-flows"),
+    ("orch", "specs"): ("orch", "specifications-and-outlines"),
+    ("orch", "plans"): ("orch", "plans-and-tasks"),
+    ("orch", "planning"): ("orch", "planning-and-sprints"),
+    ("orch", "execution"): ("orch", "execution-and-review"),
+    ("remote", "list-machines"): ("remote", "machine-list"),
+    ("remote", "add-machine"): ("remote", "machine-add"),
+    ("remote", "show-machine"): ("remote", "machine-show"),
+    ("remote", "probe-machine"): ("remote", "machine-probe"),
+    ("remote", "list-tunnels"): ("remote", "tunnel-list"),
+    ("remote", "open-tunnel"): ("remote", "tunnel-open"),
+    ("remote", "close-tunnel"): ("remote", "tunnel-close"),
+    ("remote", "list-jobs"): ("remote", "job-list"),
+    ("remote", "start-job"): ("remote", "job-start"),
+    ("remote", "stop-job"): ("remote", "job-stop"),
+}
 
 
 @dataclass(frozen=True)
@@ -534,12 +580,29 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "wb", "rules-and-audit", "create-rules",
         "Create or migrate indexed runtime rule files in toolkit, global, or project scope", "write",
-        ContractBinding(kind="none", anchor="selected_rule_store", write_effect="writes_rule_files_and_index", index_effect="updates_rule_index"),
+        ContractBinding(
+            kind="none",
+            anchor="selected_rule_store",
+            write_effect="writes_rule_files_and_index",
+            index_effect="updates_rule_index",
+            preconditions=(
+                "Pass positional <rules_root> OR --scope <toolkit|global|project> (never both)",
+                "For --scope project, pass --workspace-root or --project-root pointing to the workspace container",
+            ),
+        ),
     ),
     CommandSpec(
         "wb", "rules-and-audit", "validate-rules",
         "Validate rule indexes, front matter, required sections, and dependency closure", "diagnostic",
-        ContractBinding(kind="none", anchor="selected_rule_store", write_effect="read_only"),
+        ContractBinding(
+            kind="none",
+            anchor="selected_rule_store",
+            write_effect="read_only",
+            preconditions=(
+                "Pass positional <rules_root> OR --scope <toolkit|global|project> (never both)",
+                "For --scope project, pass --workspace-root or --project-root pointing to the workspace container",
+            ),
+        ),
     ),
     CommandSpec(
         "wb", "rules-and-audit", "rule-packet",
@@ -658,13 +721,18 @@ COMMANDS: tuple[CommandSpec, ...] = (
     # ==================== wb: diagnostics-and-events ====================
     CommandSpec(
         "wb", "diagnostics-and-events", "guide",
-        "Browse categorized CLI commands and deterministic contract/schema ASTs (supports --all)", "read",
+        "Browse categorized CLI commands and deterministic contract/schema ASTs (supports --all and multiple targets)", "read",
         ContractBinding(kind="none", anchor="toolkit_root", write_effect="read_only"),
     ),
     CommandSpec(
         "wb", "diagnostics-and-events", "doctor",
-        "Run project workspace structural health diagnostics", "diagnostic",
-        ContractBinding(kind="none", anchor="project_root", write_effect="read_only"),
+        "Run workspace structural health diagnostics (delegates v4 workspaces to doctor-workspace)", "diagnostic",
+        ContractBinding(
+            kind="none",
+            anchor="workspace_root",
+            write_effect="read_only",
+            preconditions=("Pass positional <project_root> OR --workspace-root / --project-root",),
+        ),
     ),
     CommandSpec(
         "wb", "diagnostics-and-events", "render-doctor-report",
@@ -769,7 +837,15 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "orch", "specifications-and-outlines", "settle-lightweight-stage",
         "Record a settled lightweight stage outcome in its outline row", "lifecycle",
-        _orch_family("outline-specification", write_effect="updates_outline_stage_outcome", index_effect="updates_outline_index"),
+        _orch_family(
+            "outline-specification",
+            write_effect="updates_outline_stage_outcome",
+            index_effect="updates_outline_index",
+            preconditions=(
+                "--content-file accepts ONLY {outcome: accepted|stopped, reason: null|<string>, closure: {summary, delivery, validation_outcomes, knowledge_disposition}}",
+                "When outcome=accepted, reason must be null; when outcome=stopped, reason must be a non-empty string",
+            ),
+        ),
     ),
     CommandSpec(
         "orch", "specifications-and-outlines", "finalize-outline",
@@ -892,7 +968,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
             anchor="workspace_root",
             write_effect="read_only",
             index_effect="none",
-            preconditions=("--family must be one of scaffolds.SUPPORTED_FAMILIES", "Never mutates workspace files"),
+            preconditions=(
+                "--family must be one of scaffolds.SUPPORTED_FAMILIES",
+                "Use --phase-id / --task-id (NOT --id) for phase-* and task-* families",
+                "Pass --source-spec-id for plan-*, and --plan-id for phase/task/result/review families",
+                "Never mutates workspace files",
+            ),
         ),
     ),
 
@@ -900,7 +981,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "orch", "execution-and-review", "build-task-brief",
         "Compile a deterministic execution brief for an active task", "read",
-        _orch_family("task", write_effect="read_only"),
+        _orch_family(
+            "task",
+            write_effect="read_only",
+            preconditions=(
+                "Pass --task <path-to-canonical-task.yaml> OR both --plan-id <plan-id> and --task-id <task-id>",
+            ),
+        ),
     ),
     CommandSpec(
         "orch", "execution-and-review", "set-task-progress",
@@ -1073,6 +1160,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
             schema_relpath="references/assets/orchestration/contract/semantic-projection-v2.schema.json",
             anchor="workspace_root",
             write_effect="read_only",
+            preconditions=(
+                "Use --scope (NOT --operation): roots, children, neighbors, detail, or subtree",
+                "--node-id is required for children/neighbors/detail/subtree and forbidden for roots",
+            ),
         ),
     ),
     CommandSpec(
@@ -1085,6 +1176,11 @@ COMMANDS: tuple[CommandSpec, ...] = (
             schema_relpath="references/assets/orchestration/contract/semantic-projection-v2.schema.json",
             anchor="workspace_root",
             write_effect="read_only",
+            preconditions=(
+                "--view (business|implementation) is REQUIRED for all scopes except --scope node-view",
+                "Use --scope (NOT --operation): roots, children, neighbors, detail, subtree, task-links, resolve-link, node-view",
+                "--node-id is required for all scopes except roots (and forbidden for roots); --link-id is required only for resolve-link",
+            ),
         ),
     ),
     CommandSpec(
@@ -1262,7 +1358,15 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "ks", "knowledge-retrieval", "query",
         "Retrieve candidate durable project notes using hybrid lexical/vector search", "read",
-        ContractBinding(kind="none", anchor="knowledge_root", write_effect="read_only"),
+        ContractBinding(
+            kind="none",
+            anchor="knowledge_root",
+            write_effect="read_only",
+            preconditions=(
+                "--project is optional when --workspace-root, --project-root, --knowledge-root, or cwd resolves a canonical workspace",
+                "Use --limit <N> (NOT --top-k) to bound candidate count",
+            ),
+        ),
     ),
     CommandSpec(
         "ks", "knowledge-retrieval", "list-questions",
@@ -2173,7 +2277,10 @@ class _SchemaCompiler:
                     for r in b_res["required"]:
                         if r not in combined_req:
                             combined_req.append(r)
-                for scalar_key in ("type", "const", "enum", "pattern", "format", "additionalProperties"):
+                for scalar_key in (
+                    "type", "const", "enum", "pattern", "format", "additionalProperties",
+                    "minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties", "uniqueItems",
+                ):
                     if scalar_key in b_res and scalar_key not in merged:
                         merged[scalar_key] = b_res[scalar_key]
             if combined_props:
@@ -2244,12 +2351,24 @@ class _SchemaCompiler:
             ("maxLength", "max_length"),
             ("minItems", "min_items"),
             ("maxItems", "max_items"),
+            ("minProperties", "min_properties"),
+            ("maxProperties", "max_properties"),
             ("minimum", "minimum"),
             ("maximum", "maximum"),
             ("uniqueItems", "unique_items"),
         ):
             if src_key in merged:
                 ast[dst_key] = merged[src_key]
+
+        if isinstance(merged.get("required"), list):
+            req_fields = [r for r in merged["required"] if r not in exclude_fields]
+            if req_fields and not isinstance(merged.get("properties"), dict):
+                ast["required_fields"] = req_fields
+            elif req_fields and isinstance(merged.get("properties"), dict):
+                # Preserve required names referencing parent-defined properties (e.g., implementation-review-v3 oneOf).
+                extra_req = [r for r in req_fields if r not in merged["properties"]]
+                if extra_req:
+                    ast["required_fields"] = extra_req
 
         # Object properties
         if isinstance(merged.get("properties"), dict):
@@ -2304,12 +2423,25 @@ class _SchemaCompiler:
         if isinstance(then_clause, dict):
             if isinstance(then_clause.get("required"), list):
                 summary["then_required"] = list(then_clause["required"])
-            elif isinstance(then_clause.get("properties"), dict):
+            if isinstance(then_clause.get("properties"), dict):
                 summary["then_properties"] = sorted(then_clause["properties"].keys())
+                null_fields = [
+                    k for k, v in then_clause["properties"].items()
+                    if isinstance(v, dict) and v.get("type") == "null"
+                ]
+                if null_fields:
+                    summary["then_null_fields"] = sorted(null_fields)
         else_clause = node.get("else")
         if isinstance(else_clause, dict):
             if isinstance(else_clause.get("required"), list):
                 summary["else_required"] = list(else_clause["required"])
+            if isinstance(else_clause.get("properties"), dict):
+                null_fields = [
+                    k for k, v in else_clause["properties"].items()
+                    if isinstance(v, dict) and v.get("type") == "null"
+                ]
+                if null_fields:
+                    summary["else_null_fields"] = sorted(null_fields)
             elif "not" in else_clause:
                 summary["else_forbids"] = True
         return summary
@@ -2324,9 +2456,24 @@ def _extract_root_fields(
     variant_index: int | None = None,
 ) -> dict[str, Any]:
     """Extract caller_fields from a compiled root schema, selecting the current branch for top-level oneOf/anyOf."""
-    if isinstance(compiled.get("fields"), dict) and compiled["fields"]:
-        return dict(compiled["fields"])
     variants = compiled.get("variants")
+    if isinstance(compiled.get("fields"), dict) and compiled["fields"]:
+        fields = dict(compiled["fields"])
+        # Schemas like implementation-review-v3 define top-level properties AND version-gated oneOf required fields.
+        if isinstance(variants, list) and variants:
+            selected: Mapping[str, Any] | None = None
+            if variant_index is not None and 0 <= variant_index < len(variants) and isinstance(variants[variant_index], Mapping):
+                selected = variants[variant_index]
+            else:
+                for variant in reversed(variants):
+                    if isinstance(variant, Mapping) and (variant.get("required_fields") or variant.get("fields")):
+                        selected = variant
+                        break
+            if selected is not None:
+                for req_field in selected.get("required_fields") or ():
+                    if req_field in fields and isinstance(fields[req_field], dict):
+                        fields[req_field] = {**fields[req_field], "required": True}
+        return fields
     if isinstance(variants, list) and variants:
         if variant_index is not None and 0 <= variant_index < len(variants) and isinstance(variants[variant_index], Mapping):
             extracted = _extract_root_fields(variants[variant_index])
@@ -2339,6 +2486,27 @@ def _extract_root_fields(
                 if extracted:
                     return extracted
     return {}
+
+
+def _extract_root_conditionals(
+    compiled: Mapping[str, Any],
+    *,
+    variant_index: int | None = None,
+) -> list[dict[str, Any]]:
+    conds = list(compiled.get("conditional_constraints") or ())
+    variants = compiled.get("variants")
+    if isinstance(variants, list) and variants:
+        selected: Mapping[str, Any] | None = None
+        if variant_index is not None and 0 <= variant_index < len(variants) and isinstance(variants[variant_index], Mapping):
+            selected = variants[variant_index]
+        else:
+            for variant in reversed(variants):
+                if isinstance(variant, Mapping) and (variant.get("fields") or variant.get("conditional_constraints")):
+                    selected = variant
+                    break
+        if selected is not None:
+            conds.extend(selected.get("conditional_constraints") or ())
+    return conds
 
 
 # ---------------------------------------------------------------------------
@@ -2364,6 +2532,12 @@ def _example_for_pattern(pattern: str) -> str:
         (r"^\^oq-", "oq-example"),
         (r"^\^entry-", "entry-" + "0" * 32),
         (r"^\^stage-", "stage-1"),
+        (r"^\^VAL-", "VAL-001"),
+        (r"^\^\(OUT\|CON\)-", "OUT-example"),
+        (r"^\^AUTH-", "AUTH-001"),
+        (r"^\^\[A-Z\]\[A-Z0-9_-\]\*-\[0-9\]\+", "REQ-001"),
+        (r"^\^\[0-9\]\{4\}-\[0-9\]\{2\}-\[0-9\]\{2\}\$", "2026-01-01"),
+        (r"semantic/parts/model-", ".work-bundle/semantic/parts/model-example/" + "0" * 64 + ".yaml"),
         (r"^\^sha256:", "sha256:" + "0" * 64),
         (r"^\^path-sha256:", "path-sha256:" + "0" * 64),
         (r"^\^\[0-9a-f\]\{64\}\$", "0" * 64),
@@ -2376,32 +2550,91 @@ def _example_for_pattern(pattern: str) -> str:
     return "example-id"
 
 
-def synthesize_example_from_ast(ast: Mapping[str, Any], *, depth: int = 0) -> Any:
+def _cond_matches(result: Mapping[str, Any], when: Mapping[str, Any]) -> bool:
+    for key, expected in when.items():
+        if key not in result:
+            return False
+        actual = result[key]
+        if isinstance(expected, list):
+            if actual not in expected:
+                return False
+        elif actual != expected:
+            return False
+    return True
+
+
+def synthesize_example_from_ast(
+    ast: Mapping[str, Any],
+    *,
+    depth: int = 0,
+    context_defaults: Mapping[str, Any] | None = None,
+) -> Any:
     if depth > MAX_EXAMPLE_DEPTH:
         return {} if ast.get("type") == "object" else [] if ast.get("type") == "array" else "<value>"
     if "const" in ast:
         return ast["const"]
     if "enum" in ast and ast["enum"]:
-        return ast["enum"][0]
-    if "variants" in ast and ast["variants"]:
+        non_null = [v for v in ast["enum"] if v is not None]
+        return non_null[0] if non_null else None
+
+    has_fields = isinstance(ast.get("fields"), dict) and bool(ast["fields"])
+    if "variants" in ast and ast["variants"] and not has_fields:
+        if ast.get("nullable"):
+            return None
         return synthesize_example_from_ast(ast["variants"][0], depth=depth + 1)
 
     t = ast.get("type")
     if isinstance(t, list):
         t = t[0] if t else "string"
 
-    if t == "object" or "fields" in ast:
+    if t == "object" or has_fields:
         result: dict[str, Any] = {}
         fields = ast.get("fields") or {}
+        extra_required: set[str] = set(ast.get("required_fields") or ())
+        if isinstance(ast.get("variants"), list) and ast["variants"]:
+            first_var = ast["variants"][0]
+            if isinstance(first_var, Mapping):
+                extra_required.update(first_var.get("required_fields") or ())
         for name, f_ast in fields.items():
-            if f_ast.get("required"):
+            if f_ast.get("required") or name in extra_required:
                 result[name] = synthesize_example_from_ast(f_ast, depth=depth + 1)
+        for name in sorted(extra_required):
+            if name not in result:
+                result[name] = "<string>"
+        eval_ctx = {**(context_defaults or {}), **result}
+        for cond in ast.get("conditional_constraints") or ():
+            when = cond.get("when")
+            if isinstance(when, Mapping):
+                if _cond_matches(eval_ctx, when):
+                    for nf in cond.get("then_null_fields") or ():
+                        result[nf] = None
+                    for rf in cond.get("then_required") or ():
+                        if rf not in result and rf in fields:
+                            result[rf] = synthesize_example_from_ast(fields[rf], depth=depth + 1)
+                elif all(k in eval_ctx for k in when):
+                    for nf in cond.get("else_null_fields") or ():
+                        result[nf] = None
+                    for rf in cond.get("else_required") or ():
+                        if rf not in result and rf in fields:
+                            result[rf] = synthesize_example_from_ast(fields[rf], depth=depth + 1)
+        min_props = int(ast.get("min_properties") or 0)
+        if min_props > len(result):
+            addl = ast.get("additional_properties")
+            sample_val = synthesize_example_from_ast(addl, depth=depth + 1) if isinstance(addl, Mapping) else "<string>"
+            idx = 1
+            while len(result) < min_props:
+                key = "example_key" if idx == 1 else f"example_key_{idx}"
+                if key not in result:
+                    result[key] = sample_val
+                idx += 1
         return result
 
     if t == "array":
         min_items = int(ast.get("min_items") or 0)
-        if min_items > 0 and isinstance(ast.get("items"), dict):
-            return [synthesize_example_from_ast(ast["items"], depth=depth + 1)]
+        if min_items > 0:
+            if isinstance(ast.get("items"), dict):
+                return [synthesize_example_from_ast(ast["items"], depth=depth + 1) for _ in range(min_items)]
+            return ["<string>" for _ in range(min_items)]
         return []
 
     if t == "boolean":
@@ -2425,8 +2658,28 @@ def synthesize_example_from_ast(ast: Mapping[str, Any], *, depth: int = 0) -> An
     return "<string>"
 
 
+def _command_accepts_payload_file(command: str, cli_args: Iterable[Mapping[str, Any]]) -> bool:
+    if command == "settle-lightweight-stage":
+        return False
+    if command == "stage-event-append":
+        return True
+    for arg in cli_args:
+        for flag in arg.get("flags") or ():
+            if flag in PAYLOAD_FILE_FLAGS:
+                return True
+    return False
+
+
 def _build_cli_skeleton(surface: str, command: str, cli_args: list[dict[str, Any]]) -> str:
     script = SURFACE_SCRIPTS[surface]
+    if surface == "orch" and command == "read-spec-flow":
+        return f"{script} read-spec-flow --id <id> --view business"
+    if surface == "orch" and command == "build-task-brief":
+        return f"{script} build-task-brief --task <path-to-task.yaml>  # or --plan-id <plan-id> --task-id <task-id>"
+    if surface == "wb" and command in ("validate-rules", "create-rules"):
+        return f"{script} {command} --scope project --workspace-root <workspace-root>"
+    if surface == "wb" and command in ("doctor", "render-doctor-report"):
+        return f"{script} {command} <workspace-or-project-root>"
     parts = [script, command]
     seen_mutex: set[str] = set()
     for arg in cli_args:
@@ -2500,10 +2753,27 @@ def _load_ks_transaction_constants() -> tuple[list[str], list[str]]:
         return sorted(tx.REQUEST_FIELDS), sorted(tx.EFFECTS)
 
 
-def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None, Any]:
+def _compile_payload_contract(
+    spec: CommandSpec,
+    *,
+    accepts_payload: bool = False,
+    cli_defaults: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, Any]:
     """Compile payload_contract AST and optional minimal payload skeleton."""
     binding = spec.contract
     if binding.kind == "none":
+        if binding.preconditions:
+            return {
+                "family": None,
+                "schema_id": None,
+                "schema_path": None,
+                "anchor": binding.anchor,
+                "accepts_payload_file": False,
+                "request_envelope": None,
+                "caller_fields": {},
+                "script_owned_fields": [],
+                "preconditions": list(binding.preconditions),
+            }, None
         return None, None
 
     if binding.kind == "scaffold-index":
@@ -2521,6 +2791,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             "schema_id": "artifact-family-catalog-v16",
             "schema_path": "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml",
             "anchor": "workspace_root",
+            "accepts_payload_file": False,
             "request_envelope": None,
             "supported_families": family_map,
             "caller_fields": {},
@@ -2541,6 +2812,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             schema_doc, schema_path, exclude_fields=frozenset(script_owned)
         )
         caller_fields = _extract_root_fields(compiled_root, variant_index=binding.variant_index)
+        root_conditionals = _extract_root_conditionals(compiled_root, variant_index=binding.variant_index)
         reader_compat = _resolve_reader_compatible_schemas(str(binding.family))
         payload_contract = {
             "family": binding.family,
@@ -2548,6 +2820,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             "schema_path": schema_path.relative_to(REPO_ROOT).as_posix(),
             "representation": policy.get("representation"),
             "anchor": policy.get("anchor"),
+            "accepts_payload_file": accepts_payload,
             "locator_template": (policy.get("locator") or {}).get("template"),
             "identity": policy.get("identity"),
             "lifecycle": policy.get("lifecycle"),
@@ -2558,9 +2831,14 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             "script_owned_fields": script_owned,
             "preconditions": list(binding.preconditions),
         }
+        if root_conditionals:
+            payload_contract["conditional_constraints"] = root_conditionals
         payload_example = None
-        if spec.effect_kind == "write" and caller_fields:
-            payload_example = synthesize_example_from_ast({"type": "object", "fields": caller_fields})
+        if accepts_payload and caller_fields:
+            root_ast: dict[str, Any] = {"type": "object", "fields": caller_fields}
+            if root_conditionals:
+                root_ast["conditional_constraints"] = root_conditionals
+            payload_example = synthesize_example_from_ast(root_ast, context_defaults=cli_defaults)
         return payload_contract, payload_example
 
     if binding.kind == "orchestration-standalone":
@@ -2572,20 +2850,27 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             schema_doc, schema_path, exclude_fields=frozenset(script_owned)
         )
         caller_fields = _extract_root_fields(compiled_root, variant_index=binding.variant_index)
+        root_conditionals = _extract_root_conditionals(compiled_root, variant_index=binding.variant_index)
         payload_contract = {
             "family": binding.family,
             "schema_id": binding.schema_id or schema_doc.get("$id"),
             "schema_path": binding.schema_relpath,
             "representation": "yaml-or-json",
             "anchor": binding.anchor or "workspace_root",
+            "accepts_payload_file": accepts_payload,
             "request_envelope": None,
             "caller_fields": caller_fields,
             "script_owned_fields": script_owned,
             "preconditions": list(binding.preconditions),
         }
+        if root_conditionals:
+            payload_contract["conditional_constraints"] = root_conditionals
         payload_example = None
-        if spec.effect_kind in ("write", "lifecycle") and caller_fields:
-            payload_example = synthesize_example_from_ast({"type": "object", "fields": caller_fields})
+        if accepts_payload and caller_fields:
+            root_ast = {"type": "object", "fields": caller_fields}
+            if root_conditionals:
+                root_ast["conditional_constraints"] = root_conditionals
+            payload_example = synthesize_example_from_ast(root_ast, context_defaults=cli_defaults)
         return payload_contract, payload_example
 
     if binding.kind == "ks-mutation":
@@ -2628,6 +2913,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             "schema_path": binding.schema_relpath,
             "representation": "yaml-or-json-request-envelope",
             "anchor": binding.anchor or "knowledge_root",
+            "accepts_payload_file": accepts_payload,
             "request_envelope": {
                 "required_fields": request_fields,
                 "effects": effects,
@@ -2638,7 +2924,7 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             "preconditions": list(binding.preconditions),
         }
         payload_example = None
-        if spec.command in ("write-note", "mutate-knowledge"):
+        if accepts_payload and spec.command in ("write-note", "mutate-knowledge"):
             rec_example = synthesize_example_from_ast({"type": "object", "fields": record_fields})
             rec_example["schema_version"] = 2
             rec_example["perspective"] = "<leaf-perspective>"
@@ -2668,12 +2954,19 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             "schema_path": schema_path.relative_to(REPO_ROOT).as_posix(),
             "representation": fam_entry.get("representation", "yaml"),
             "anchor": binding.anchor or "workspace_root",
+            "accepts_payload_file": accepts_payload,
             "request_envelope": None,
             "caller_fields": caller_fields,
             "script_owned_fields": [],
             "preconditions": list(binding.preconditions),
         }
-        return payload_contract, None
+        payload_example = None
+        if accepts_payload and caller_fields:
+            payload_example = synthesize_example_from_ast(
+                {"type": "object", "fields": caller_fields},
+                context_defaults=cli_defaults,
+            )
+        return payload_contract, payload_example
 
     if binding.kind == "work-bundle-schema":
         assert binding.schema_relpath is not None
@@ -2687,13 +2980,14 @@ def _compile_payload_contract(spec: CommandSpec) -> tuple[dict[str, Any] | None,
             "schema_path": binding.schema_relpath,
             "representation": "json-or-yaml",
             "anchor": binding.anchor or "workspace_root",
+            "accepts_payload_file": accepts_payload,
             "request_envelope": None,
             "caller_fields": caller_fields,
             "script_owned_fields": [],
             "preconditions": list(binding.preconditions),
         }
         payload_example = None
-        if spec.command == "stage-event-append" and caller_fields:
+        if accepts_payload and spec.command == "stage-event-append" and caller_fields:
             payload_example = synthesize_example_from_ast({"type": "object", "fields": caller_fields})
         return payload_contract, payload_example
 
@@ -2820,7 +3114,11 @@ def build_level2(
 
     subparser = _get_live_subparser(surface, spec.command, active_parser=active_parser, active_routes=active_routes)
     cli_args, resolution_flags = introspect_parser_args(subparser)
-    payload_contract, payload_example = _compile_payload_contract(spec)
+    accepts_payload = _command_accepts_payload_file(spec.command, cli_args)
+    cli_defaults = {arg["name"]: arg["default"] for arg in cli_args if arg.get("default") is not None}
+    payload_contract, payload_example = _compile_payload_contract(
+        spec, accepts_payload=accepts_payload, cli_defaults=cli_defaults
+    )
 
     minimal_example: dict[str, Any] = {
         "cli": _build_cli_skeleton(surface, spec.command, cli_args),
@@ -2872,7 +3170,57 @@ def render_help_epilog(surface: str) -> str:
     return "\n".join(lines)
 
 
-def _format_field_tree(fields: Mapping[str, Any], indent: int = 2, max_depth: int = 3) -> list[str]:
+def _format_scalar_extras(node: Mapping[str, Any]) -> list[str]:
+    extras: list[str] = []
+    if "const" in node:
+        extras.append(f"const={node['const']!r}")
+    if "enum" in node:
+        vals = node["enum"]
+        shown = ", ".join("null" if v is None else str(v) for v in vals[:12])
+        if len(vals) > 12:
+            shown += ", ..."
+        extras.append(f"enum=[{shown}]")
+    if "pattern" in node:
+        extras.append(f"pattern={node['pattern']}")
+    if "format" in node:
+        extras.append(f"format={node['format']}")
+    if "min_items" in node:
+        extras.append(f"minItems={node['min_items']}")
+    if "min_properties" in node:
+        extras.append(f"minProperties={node['min_properties']}")
+    if node.get("additional_properties") is False:
+        extras.append("closed")
+    return extras
+
+
+def _format_variants(
+    variants: list[Any],
+    combinator: str,
+    indent: int,
+    max_depth: int,
+) -> list[str]:
+    lines: list[str] = []
+    prefix = " " * indent
+    for idx, var in enumerate(variants, start=1):
+        if not isinstance(var, dict):
+            continue
+        if "ref_cycle" in var:
+            lines.append(f"{prefix}[{combinator} #{idx}]: $ref cycle ({var['ref_cycle']})")
+            continue
+        vt = var.get("type") or ("object" if var.get("fields") else "constraint")
+        if var.get("nullable"):
+            vt = f"{vt}|null"
+        extras = _format_scalar_extras(var)
+        if var.get("required_fields") and not var.get("fields"):
+            extras.append("requires=[" + ", ".join(var["required_fields"]) + "]")
+        extra_str = ("  " + "; ".join(extras)) if extras else ""
+        lines.append(f"{prefix}[{combinator} #{idx}]: {vt}{extra_str}")
+        if max_depth > 0 and isinstance(var.get("fields"), dict) and var["fields"]:
+            lines.extend(_format_field_tree(var["fields"], indent=indent + 2, max_depth=max_depth - 1))
+    return lines
+
+
+def _format_field_tree(fields: Mapping[str, Any], indent: int = 2, max_depth: int = 4) -> list[str]:
     lines: list[str] = []
     prefix = " " * indent
     for name, node in fields.items():
@@ -2880,36 +3228,45 @@ def _format_field_tree(fields: Mapping[str, Any], indent: int = 2, max_depth: in
             continue
         req = "required" if node.get("required") else "optional"
         t = node.get("type")
+        items = node.get("items") if isinstance(node.get("items"), dict) else None
+        if t == "array" and items is not None:
+            it_type = items.get("type")
+            if isinstance(it_type, str):
+                t = f"array[{it_type}]"
+            elif items.get("combinator"):
+                t = f"array[{items['combinator']}]"
+            elif items.get("fields"):
+                t = "array[object]"
         if not t and node.get("variants"):
             t = node.get("combinator", "oneOf")
         if node.get("nullable"):
             t = f"{t}|null"
-        extras: list[str] = []
-        if "const" in node:
-            extras.append(f"const={node['const']!r}")
-        if "enum" in node:
-            vals = node["enum"]
-            shown = ", ".join(str(v) for v in vals[:8])
-            if len(vals) > 8:
-                shown += ", ..."
-            extras.append(f"enum=[{shown}]")
-        if "pattern" in node:
-            extras.append(f"pattern={node['pattern']}")
-        if "format" in node:
-            extras.append(f"format={node['format']}")
+        extras = _format_scalar_extras(node)
+        if items is not None and not items.get("fields") and not items.get("variants"):
+            for item_extra in _format_scalar_extras(items):
+                extras.append(f"item:{item_extra}")
         extra_str = ("  " + "; ".join(extras)) if extras else ""
         lines.append(f"{prefix}{name}: {t} ({req}){extra_str}")
         if max_depth > 0:
             if isinstance(node.get("fields"), dict) and node["fields"]:
                 lines.extend(_format_field_tree(node["fields"], indent=indent + 2, max_depth=max_depth - 1))
-            elif isinstance(node.get("items"), dict) and isinstance(node["items"].get("fields"), dict):
-                lines.append(f"{prefix}  [item]:")
-                lines.extend(_format_field_tree(node["items"]["fields"], indent=indent + 4, max_depth=max_depth - 1))
+            if isinstance(node.get("variants"), list) and node["variants"]:
+                lines.extend(_format_variants(node["variants"], str(node.get("combinator") or "oneOf"), indent=indent + 2, max_depth=max_depth - 1))
+            if items is not None:
+                if isinstance(items.get("fields"), dict) and items["fields"]:
+                    lines.append(f"{prefix}  [item]:")
+                    lines.extend(_format_field_tree(items["fields"], indent=indent + 4, max_depth=max_depth - 1))
+                if isinstance(items.get("variants"), list) and items["variants"]:
+                    lines.extend(_format_variants(items["variants"], str(items.get("combinator") or "oneOf"), indent=indent + 2, max_depth=max_depth - 1))
     return lines
 
 
 def render_compact(data: Mapping[str, Any]) -> str:
     level = data.get("level")
+    if level == "multi":
+        blocks = [render_compact(item) for item in data.get("items") or ()]
+        return "\n\n---\n\n".join(blocks)
+
     if level == 0 and data.get("scope") == "all":
         lines = [f"WorkBundle CLI Surfaces ({data['total_canonical_commands']} canonical commands):"]
         for surf in data["surfaces"]:
@@ -2968,7 +3325,7 @@ def render_compact(data: Mapping[str, Any]) -> str:
             req = "required" if arg["required"] else "optional"
             meta = [arg["type"], req]
             if arg.get("choices"):
-                meta.append("choices=" + "|".join(str(c) for c in arg["choices"][:10]))
+                meta.append("choices=" + "|".join(str(c) for c in arg["choices"]))
             if arg.get("mutex_group"):
                 meta.append(arg["mutex_group"])
             if arg.get("default") not in (None, False, []):
@@ -2981,8 +3338,13 @@ def render_compact(data: Mapping[str, Any]) -> str:
 
     pc = data.get("payload_contract")
     if isinstance(pc, dict):
+        accepts_payload = bool(pc.get("accepts_payload_file"))
         lines.append("")
-        lines.append(f"Payload Contract: {pc.get('family')} ({pc.get('schema_id')})")
+        if pc.get("family"):
+            if accepts_payload:
+                lines.append(f"Payload Contract: {pc.get('family')} ({pc.get('schema_id')})")
+            else:
+                lines.append(f"Referenced Schema: {pc.get('family')} ({pc.get('schema_id')}) [no payload file input]")
         if pc.get("schema_path"):
             lines.append(f"  Schema: {pc['schema_path']}")
         if pc.get("locator_template"):
@@ -2996,16 +3358,18 @@ def render_compact(data: Mapping[str, Any]) -> str:
             lines.append("  Preconditions:")
             for pre in pc["preconditions"]:
                 lines.append(f"    - {pre}")
-        if isinstance(pc.get("request_envelope"), dict):
+        if accepts_payload and isinstance(pc.get("request_envelope"), dict):
             lines.append("  Request Envelope:")
-            lines.extend(_format_field_tree(pc["request_envelope"].get("fields", {}), indent=4, max_depth=2))
-        elif isinstance(pc.get("caller_fields"), dict) and pc["caller_fields"]:
+            lines.extend(_format_field_tree(pc["request_envelope"].get("fields", {}), indent=4, max_depth=3))
+        elif accepts_payload and isinstance(pc.get("caller_fields"), dict) and pc["caller_fields"]:
             lines.append("  Caller Fields:")
-            lines.extend(_format_field_tree(pc["caller_fields"], indent=4, max_depth=2))
+            lines.extend(_format_field_tree(pc["caller_fields"], indent=4, max_depth=4))
         elif isinstance(pc.get("supported_families"), dict):
             lines.append("  Supported Scaffold Families:")
             for k, v in pc["supported_families"].items():
                 lines.append(f"    {k} -> {v['writer_command']} (schemas: {', '.join(v['reader_schemas'])})")
+        elif not accepts_payload and pc.get("caller_fields"):
+            lines.append(f"  Note: Pass '--format json' to inspect the full referenced schema AST ({len(pc['caller_fields'])} top-level fields).")
 
     oc = data.get("output_contract") or {}
     lines.append("")
@@ -3042,8 +3406,8 @@ def build_guide_parser(surface: str) -> argparse.ArgumentParser:
 def add_guide_arguments(parser: argparse.ArgumentParser, surface: str) -> None:
     parser.add_argument(
         "target",
-        nargs="?",
-        help="Optional category slug or command name (omit for Level 0 categories).",
+        nargs="*",
+        help="Optional category slug(s) or command name(s) (omit for Level 0 categories).",
     )
     parser.add_argument(
         "--format",
@@ -3051,18 +3415,37 @@ def add_guide_arguments(parser: argparse.ArgumentParser, surface: str) -> None:
         default="compact",
         help="Output format (default: compact).",
     )
-    if surface == "wb":
-        parser.add_argument(
-            "--all",
-            action="store_true",
-            dest="all_surfaces",
-            help="List Level 0 categories across wb.py, orch.py, ks.py, and remote.py.",
-        )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_surfaces",
+        help="List Level 0 categories across wb.py, orch.py, ks.py, and remote.py.",
+    )
+    # Accept and ignore common workspace resolution flags on `guide` so agents copying
+    # a standard invocation template do not hit CLI_ARGUMENT_ERROR.
+    existing_flags = {opt for action in parser._actions for opt in action.option_strings}
+    for flag in ("--workspace-root", "--project-root", "--config-root", "--cwd"):
+        if flag not in existing_flags:
+            parser.add_argument(flag, default=None, help=argparse.SUPPRESS)
+
+
+def _resolve_single_guide_target(
+    surface: str,
+    target: str,
+    *,
+    active_parser: argparse.ArgumentParser | None = None,
+    active_routes: Mapping[str, Callable[[list[str]], int]] | None = None,
+) -> dict[str, Any] | None:
+    if (surface, target) in _CATEGORY_MAP:
+        return build_level1(surface, target, active_parser=active_parser, active_routes=active_routes)
+    if (surface, target) in _COMMAND_MAP or (surface, target) in _ALIAS_MAP or (surface, target) in _RETIRED_MAP:
+        return build_level2(surface, target, active_parser=active_parser, active_routes=active_routes)
+    return None
 
 
 def run_guide(
     surface: str,
-    target: str | None,
+    target: str | Sequence[str] | None,
     *,
     fmt: str = "compact",
     all_surfaces: bool = False,
@@ -3072,45 +3455,52 @@ def run_guide(
     from invocation_observation import report_failure
 
     script = SURFACE_SCRIPTS[surface]
+    if target is None:
+        targets: list[str] = []
+    elif isinstance(target, str):
+        targets = [target]
+    else:
+        targets = [str(item) for item in target if str(item)]
+
     if all_surfaces:
-        if surface != "wb":
+        if targets:
             report_failure(
                 code="CLI_ARGUMENT_ERROR",
-                message=f"--all is supported on 'wb.py guide --all'. Run '{script} guide'.",
-                code_safe=True,
-                message_safe=True,
-            )
-            print(f"error: --all is only supported via 'wb.py guide --all'", file=sys.stderr)
-            return 2
-        if target is not None:
-            report_failure(
-                code="CLI_ARGUMENT_ERROR",
-                message="Use 'wb.py guide --all' without a target, or 'wb.py guide <category|command>'.",
+                message=f"Use '{script} guide --all' without a target, or '{script} guide <category|command>'.",
                 code_safe=True,
                 message_safe=True,
             )
             print("error: --all cannot be combined with a category or command target.", file=sys.stderr)
-            print("Hint: Run 'wb.py guide --all' or 'wb.py guide <category|command>'.", file=sys.stderr)
+            print(f"Hint: Run '{script} guide --all' or '{script} guide <category|command>'.", file=sys.stderr)
             return 2
-        data = build_level0_all()
-    elif target is None:
+        data: dict[str, Any] = build_level0_all()
+    elif not targets:
         data = build_level0(surface)
-    elif (surface, target) in _CATEGORY_MAP:
-        data = build_level1(surface, target, active_parser=active_parser, active_routes=active_routes)
-    elif (surface, target) in _COMMAND_MAP or (surface, target) in _ALIAS_MAP or (surface, target) in _RETIRED_MAP:
-        data = build_level2(surface, target, active_parser=active_parser, active_routes=active_routes)
+    elif len(targets) == 1:
+        resolved = _resolve_single_guide_target(
+            surface, targets[0], active_parser=active_parser, active_routes=active_routes
+        )
+        if resolved is None:
+            safe_msg, hint = _unknown_guide_target_messages(surface, targets[0])
+            report_failure(code="CLI_GUIDE_UNKNOWN_TARGET", message=safe_msg, code_safe=True, message_safe=True)
+            print(f"{script} guide: error: unknown category or command.", file=sys.stderr)
+            print(hint, file=sys.stderr)
+            return 2
+        data = resolved
     else:
-        closest = closest_guide_target(surface, target)
-        if closest is not None:
-            safe_msg = f"Unknown guide target. Closest match: {closest}. Run '{script} guide {closest}'."
-            hint = f"Hint: Did you mean '{closest}'? Run '{script} guide {closest}' or '{script} guide'."
-        else:
-            safe_msg = f"Unknown guide target. Run '{script} guide' for categorized commands."
-            hint = f"Hint: Run '{script} guide' to list categories."
-        report_failure(code="CLI_GUIDE_UNKNOWN_TARGET", message=safe_msg, code_safe=True, message_safe=True)
-        print(f"{script} guide: error: unknown category or command.", file=sys.stderr)
-        print(hint, file=sys.stderr)
-        return 2
+        items: list[dict[str, Any]] = []
+        for single in targets:
+            resolved = _resolve_single_guide_target(
+                surface, single, active_parser=active_parser, active_routes=active_routes
+            )
+            if resolved is None:
+                safe_msg, hint = _unknown_guide_target_messages(surface, single)
+                report_failure(code="CLI_GUIDE_UNKNOWN_TARGET", message=safe_msg, code_safe=True, message_safe=True)
+                print(f"{script} guide: error: unknown category or command.", file=sys.stderr)
+                print(hint, file=sys.stderr)
+                return 2
+            items.append(resolved)
+        data = {"level": "multi", "surface": surface, "script": script, "items": items}
 
     if fmt == "json":
         print(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True))
@@ -3123,20 +3513,77 @@ def run_guide(
 # Pre-Strict CLI Error Diagnostics (CLI stderr hints + safe v1 SQLite JSON)
 # ---------------------------------------------------------------------------
 
+def _suggest_target(
+    surface: str,
+    raw_token: str | None,
+    *,
+    allow_categories: bool,
+) -> tuple[str, str] | None:
+    """Resolve closed synonym, cross-surface exact match, or close match without echoing raw_token."""
+    if not raw_token or raw_token.startswith("-"):
+        return None
+    hint = _COMMON_TARGET_HINTS.get((surface, raw_token))
+    if hint is not None:
+        h_surf, h_target = hint
+        if allow_categories or (h_surf, h_target) in _COMMAND_MAP:
+            return h_surf, h_target
+    # Check exact match on sibling surfaces (e.g. wb.py guide write-spec -> orch.py guide write-spec)
+    for other in SURFACES:
+        if other == surface:
+            continue
+        if (other, raw_token) in _COMMAND_MAP:
+            return other, raw_token
+        if (other, raw_token) in _ALIAS_MAP:
+            return other, _ALIAS_MAP[(other, raw_token)].canonical
+        if (other, raw_token) in _RETIRED_MAP:
+            return other, _RETIRED_MAP[(other, raw_token)].replacement
+        if allow_categories and (other, raw_token) in _CATEGORY_MAP:
+            return other, raw_token
+    # Close match on current surface
+    candidates = canonical_command_names(surface)
+    if allow_categories:
+        candidates = tuple(c.slug for c in _CATEGORIES_BY_SURFACE[surface]) + candidates
+    matches = difflib.get_close_matches(raw_token, candidates, n=1, cutoff=0.6)
+    if matches:
+        return surface, matches[0]
+    return None
+
+
+def _unknown_guide_target_messages(surface: str, raw_token: str | None) -> tuple[str, str]:
+    script = SURFACE_SCRIPTS[surface]
+    suggestion = _suggest_target(surface, raw_token, allow_categories=True)
+    if suggestion is not None:
+        s_surf, s_target = suggestion
+        s_script = SURFACE_SCRIPTS[s_surf]
+        if s_surf != surface:
+            safe_msg = f"Unknown guide target on '{script}'. Found on '{s_script}': run '{s_script} guide {s_target}'."
+            hint = f"Hint: Found on '{s_script}'. Run '{s_script} guide {s_target}' or '{script} guide'."
+        else:
+            safe_msg = f"Unknown guide target. Closest match: {s_target}. Run '{script} guide {s_target}'."
+            hint = f"Hint: Did you mean '{s_target}'? Run '{script} guide {s_target}' or '{script} guide'."
+        return safe_msg, hint
+    return (
+        f"Unknown guide target. Run '{script} guide' for categorized commands.",
+        f"Hint: Run '{script} guide' to list categories, or '{script} guide --all' for all surfaces.",
+    )
+
+
 def closest_canonical_command(surface: str, raw_token: str | None) -> str | None:
     if not raw_token or raw_token.startswith("-"):
         return None
+    hint = _COMMON_TARGET_HINTS.get((surface, raw_token))
+    if hint is not None and hint[0] == surface and (surface, hint[1]) in _COMMAND_MAP:
+        return hint[1]
     canonical = canonical_command_names(surface)
     matches = difflib.get_close_matches(raw_token, canonical, n=1, cutoff=0.6)
     return matches[0] if matches else None
 
 
 def closest_guide_target(surface: str, raw_token: str | None) -> str | None:
-    if not raw_token or raw_token.startswith("-"):
-        return None
-    candidates = tuple(c.slug for c in _CATEGORIES_BY_SURFACE[surface]) + canonical_command_names(surface)
-    matches = difflib.get_close_matches(raw_token, candidates, n=1, cutoff=0.6)
-    return matches[0] if matches else None
+    suggestion = _suggest_target(surface, raw_token, allow_categories=True)
+    if suggestion is not None and suggestion[0] == surface:
+        return suggestion[1]
+    return None
 
 
 def _known_parser_tokens(parser: argparse.ArgumentParser) -> set[str]:
@@ -3178,13 +3625,19 @@ def _extract_safe_flag_detail(parser: argparse.ArgumentParser, message: str) -> 
 def diagnose_unknown_command(surface: str, raw_token: str | None = None) -> tuple[str, str, str]:
     """Return (safe_code, safe_sqlite_message, stderr_hint) without retaining raw_token."""
     script = SURFACE_SCRIPTS[surface]
-    closest = closest_canonical_command(surface, raw_token)
-    if closest is not None:
-        safe_msg = f"Closest command: {closest}. Run '{script} guide {closest}'."
-        hint = f"Hint: Did you mean '{closest}'? Run '{script} guide {closest}' for usage and contract AST, or '{script} guide' for categories."
-    else:
-        safe_msg = f"Run '{script} guide' for categorized commands."
-        hint = f"Hint: Run '{script} guide' to browse command categories, or '{script} --help' for an overview."
+    suggestion = _suggest_target(surface, raw_token, allow_categories=False)
+    if suggestion is not None:
+        s_surf, s_cmd = suggestion
+        s_script = SURFACE_SCRIPTS[s_surf]
+        if s_surf != surface:
+            safe_msg = f"Command belongs to '{s_script}': {s_cmd}. Run '{s_script} guide {s_cmd}'."
+            hint = f"Hint: '{s_cmd}' belongs to '{s_script}'. Run '{s_script} guide {s_cmd}' or '{script} guide'."
+        else:
+            safe_msg = f"Closest command: {s_cmd}. Run '{script} guide {s_cmd}'."
+            hint = f"Hint: Did you mean '{s_cmd}'? Run '{script} guide {s_cmd}' for usage and contract AST, or '{script} guide' for categories."
+        return "CLI_UNKNOWN_COMMAND", safe_msg, hint
+    safe_msg = f"Run '{script} guide' for categorized commands."
+    hint = f"Hint: Run '{script} guide' to browse command categories, or '{script} --help' for an overview."
     return "CLI_UNKNOWN_COMMAND", safe_msg, hint
 
 
@@ -3232,6 +3685,13 @@ def diagnose_parser_error(
         if canonical_cmd is None and session_command:
             canonical_cmd = canonicalize_command_name(surface, session_command)
 
+    if surface and canonical_cmd == "guide":
+        guide_cmd = f"{script} guide"
+        return (
+            "CLI_ARGUMENT_ERROR",
+            f"{detail} Run '{guide_cmd}'.",
+            f"Hint: Run '{guide_cmd} [category|command ...]' or '{guide_cmd} --all'.",
+        )
     if surface and canonical_cmd:
         guide_cmd = f"{script} guide {canonical_cmd}"
         return (

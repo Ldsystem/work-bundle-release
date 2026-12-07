@@ -1598,17 +1598,56 @@ def _compile_task_validation(task: dict[str, Any]) -> list[Any]:
     )
 
 
+def _validate_task_selector_args(args: argparse.Namespace) -> None:
+    raw_task = getattr(args, "task", None)
+    plan_id = getattr(args, "plan_id", None)
+    task_id = getattr(args, "task_id", None)
+    if raw_task and (plan_id or task_id):
+        from invocation_observation import report_failure
+        msg = "Mutually exclusive arguments: --task cannot be combined with --plan-id/--task-id. Run 'orch.py guide build-task-brief'."
+        report_failure(code="CLI_ARGUMENT_ERROR", message=msg, code_safe=True, message_safe=True)
+        print(f"orch.py build-task-brief: error: {msg}", file=sys.stderr)
+        raise SystemExit(2)
+    if not raw_task and not (plan_id and task_id):
+        from invocation_observation import report_failure
+        msg = "Missing required arguments: --task (or both --plan-id and --task-id). Run 'orch.py guide build-task-brief'."
+        report_failure(code="CLI_ARGUMENT_ERROR", message=msg, code_safe=True, message_safe=True)
+        print(f"orch.py build-task-brief: error: {msg}", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def _resolve_task_selector_path(args: argparse.Namespace, root: Path, task_root: Path, policy: dict[str, Any]) -> Path:
+    _validate_task_selector_args(args)
+    raw_task = getattr(args, "task", None)
+    if raw_task:
+        return _input_path(raw_task, root, task_root, "task")
+    plan_id = getattr(args, "plan_id", None)
+    task_id = getattr(args, "task_id", None)
+    from review_identity import load_canonical_plan_tree
+    plan_path, _plan_data = _find_plan(root, str(plan_id))
+    state = plan_path.relative_to(task_root).parts[0]
+    tree = load_canonical_plan_tree(root, str(plan_id), state=state)
+    task_entry = tree["tasks"].get(str(task_id))
+    if task_entry is None:
+        raise SystemExit(f"Unknown canonical task binding: {task_id} under {plan_id}")
+    return canonical_artifact_path(
+        policy, {"workspace_root": root}, identity=str(task_id),
+        state=state, bindings={"plan": str(plan_id), "phase": str(task_entry["phase_id"])},
+    )
+
+
 def _task_context(
     args: argparse.Namespace,
     *,
     task_override: dict[str, Any] | None = None,
 ) -> tuple[Path, Path, dict[str, Any], dict[str, str], list[Path]]:
+    _validate_task_selector_args(args)
     explicit_root = getattr(args, "_resolved_root", None)
     root = Path(str(explicit_root)).resolve() if explicit_root else resolve_workspace_root(args)
     task_root = root / ".work-bundle/orchestration/plan"
-    task_path = _input_path(args.task, root, task_root, "task")
-    task_data = dict(task_override) if task_override is not None else _read_structured(task_path)[0]
     policy = family_policy(load_catalog(PLAN_CATALOG), "task")
+    task_path = _resolve_task_selector_path(args, root, task_root, policy)
+    task_data = dict(task_override) if task_override is not None else _read_structured(task_path)[0]
     if task_override is not None:
         # A staged amendment is the content being compiled. Malformed editable
         # target bytes are not authority for that candidate's semantic payload.

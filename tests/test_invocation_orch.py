@@ -192,3 +192,81 @@ def test_root_global_values_merge_without_losing_child_truncation(native, monkey
     assert parameters["truncated"]
     assert parameters["values"]["workspace_root"] == "<redacted>"
     assert len(row["parameters_json"].encode()) <= 16384
+
+
+def test_build_task_brief_accepts_plan_and_task_id_and_rejects_bad_selectors(native, monkeypatch, tmp_path):
+    wrapper, dispatcher, root = native
+    # Missing selector -> exit 2 CLI_ARGUMENT_ERROR
+    monkeypatch.setattr(sys, "argv", ["orch.py", "build-task-brief"])
+    with pytest.raises(SystemExit) as caught:
+        wrapper.main()
+    assert caught.value.code == 2
+    diag = json.loads(recorded(root)[-1]["failure_diagnostic_json"])
+    assert diag["code"] == "CLI_ARGUMENT_ERROR" and "orch.py guide build-task-brief" in diag["message"]
+
+    # Conflicting --task and --plan-id -> exit 2 CLI_ARGUMENT_ERROR
+    monkeypatch.setattr(sys, "argv", ["orch.py", "build-task-brief", "--task", "t.yaml", "--plan-id", "p1", "--task-id", "t1"])
+    with pytest.raises(SystemExit) as caught2:
+        wrapper.main()
+    assert caught2.value.code == 2
+
+    # --plan-id + --task-id resolves canonical task path via _resolve_task_selector_path
+    import execution_context
+    import review_identity
+    ws = tmp_path / "ws"
+    (ws / ".work-bundle").mkdir(parents=True)
+    plan_file = ws / ".work-bundle/orchestration/plan/active/plan-demo/plan-demo.plan.yaml"
+    task_file = ws / ".work-bundle/orchestration/plan/active/plan-demo/phase-1/task-1.task.yaml"
+    task_file.parent.mkdir(parents=True)
+    plan_file.write_text("id: plan-demo\n", encoding="utf-8")
+    task_file.write_text("id: task-1\n", encoding="utf-8")
+    monkeypatch.setattr(execution_context, "_find_plan", lambda _root, _pid: (plan_file, {"id": "plan-demo"}))
+    monkeypatch.setattr(
+        review_identity,
+        "load_canonical_plan_tree",
+        lambda _root, _pid, state="active": {"tasks": {"task-1": {"phase_id": "phase-1"}}},
+    )
+    policy = execution_context.family_policy(execution_context.load_catalog(execution_context.PLAN_CATALOG), "task")
+    parsed = dispatcher.build_parser().parse_args(["build-task-brief", "--plan-id", "plan-demo", "--task-id", "task-1"])
+    resolved = execution_context._resolve_task_selector_path(
+        parsed, ws, ws / ".work-bundle/orchestration/plan", policy,
+    )
+    assert resolved.resolve() == task_file.resolve()
+
+
+def test_artifact_error_records_safe_schema_diagnostic_without_canary_leak(native, monkeypatch, tmp_path):
+    wrapper, _dispatcher, root = native
+    import specs
+    ws = tmp_path / "ws"
+    (ws / ".work-bundle").mkdir(parents=True)
+    monkeypatch.setattr(specs, "resolve_workspace_root", lambda _args: ws)
+    bad_spec = tmp_path / "bad-spec.yaml"
+    bad_spec.write_text(
+        "secret_canary_field: super-secret-canary-value\n"
+        "project: demo\n"
+        "semantic_model_disposition:\n"
+        "  disposition: not-needed\n"
+        "  rationale: test\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "orch.py", "write-spec", "--workspace-root", str(ws),
+            "--id", "spec-bad", "--title", "Bad Spec", "--purpose", "test",
+            "--component", "test", "--status", "draft",
+            "--content-file", str(bad_spec),
+        ],
+    )
+    with pytest.raises(SystemExit) as caught:
+        wrapper.main()
+    assert caught.value.code != 0
+    row = recorded(root)[-1]
+    assert row["failure_diagnostic_json"] is not None
+    diag = json.loads(row["failure_diagnostic_json"])
+    assert diag["version"] == 1
+    assert isinstance(diag["code"], str) and diag["code"].startswith("schema.")
+    assert isinstance(diag["message"], str) and "specification:" in diag["message"]
+    for path in (root / "usage").iterdir():
+        assert b"canary" not in path.read_bytes()

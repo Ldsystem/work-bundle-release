@@ -264,18 +264,25 @@ def _parse_rules_command_args(args: list[str], prog: str) -> tuple[Path, str, Pa
     parser = WBArgumentParser(prog=prog)
     parser.add_argument("rules_root", nargs="?")
     parser.add_argument("--scope", choices=sorted(_RULE_STORE_SCOPES))
-    parser.add_argument("--project-root")
+    parser.add_argument("--project-root", help="Workspace or project root (for --scope project or toolkit boundary)")
+    parser.add_argument("--workspace-root", help="Workspace container root (alias for --project-root)")
     parsed = parser.parse_args(args)
     if parsed.rules_root and parsed.scope:
         return Path(parsed.rules_root), "explicit", None, ["rules_root_and_scope_are_mutually_exclusive"]
+    if parsed.workspace_root and parsed.project_root:
+        ws_resolved = Path(parsed.workspace_root).expanduser().resolve()
+        pr_resolved = Path(parsed.project_root).expanduser().resolve()
+        if ws_resolved != pr_resolved:
+            return Path("."), parsed.scope or "explicit", None, ["workspace_root_and_project_root_conflict"]
+    raw_root_arg = parsed.workspace_root or parsed.project_root
     if parsed.scope:
-        project_root = _resolve_project_root(parsed.project_root)
+        project_root = _resolve_project_root(raw_root_arg)
         try:
             return resolve_rule_store_root(parsed.scope, project_root), parsed.scope, project_root, None
         except ValueError as exc:
             return Path("."), parsed.scope, project_root, [str(exc)]
     if parsed.rules_root:
-        return Path(parsed.rules_root), "explicit", _resolve_project_root(parsed.project_root), None
+        return Path(parsed.rules_root), "explicit", _resolve_project_root(raw_root_arg), None
     return Path("."), "explicit", None, ["rules_root_or_scope_required"]
 
 

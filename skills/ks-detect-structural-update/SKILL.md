@@ -7,7 +7,7 @@ description: 'Decide whether a candidate insight belongs in durable knowledge be
 
 Decide whether a candidate insight passes the structural-value gate for durable project knowledge before persistence.
 
-Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from `.work-bundle/project.yaml`. Shared workflow: `$work_bundle_root/references/assets/keep-summarizing/workflow.md`. Run `ks.py guide knowledge-registry` or `ks.py guide knowledge-retrieval` for catalog and duplicate checks.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from `.work-bundle/project.yaml`. Shared workflow: `$work_bundle_root/references/assets/keep-summarizing/workflow.md`. Run `wb.py guide perspectives` or `ks.py guide knowledge-retrieval` for catalog and duplicate checks.
 
 ## Use / Do Not Use
 

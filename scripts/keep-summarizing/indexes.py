@@ -440,7 +440,8 @@ def rebuild_indexes(root: Path, project: str) -> dict[str, object]:
 
 
 def cmd_index(args: argparse.Namespace) -> None:
-    print(json.dumps(rebuild_indexes(project_dir(args.project, args), args.project), ensure_ascii=False))
+    slug, root = resolve_project_and_dir(args)
+    print(json.dumps(rebuild_indexes(root, slug), ensure_ascii=False))
 
 
 def build_open_question_index(root: Path, project: str) -> list[dict[str, object]]:
@@ -496,6 +497,6 @@ def build_open_question_index(root: Path, project: str) -> list[dict[str, object
 
 
 def cmd_index_open_questions(args: argparse.Namespace) -> None:
-    root = project_dir(args.project, args)
-    rows = build_open_question_index(root, args.project)
+    slug, root = resolve_project_and_dir(args)
+    rows = build_open_question_index(root, slug)
     print(f"indexed {len(rows)} open questions")

@@ -25,9 +25,11 @@ SUPPORTED_FAMILIES = {
     "specification-v1": ("specification", "write-spec"),
     "specification-v3": ("specification", "write-spec"),
     "plan-v1": ("root-plan", "write-plan"),
+    "plan-v2": ("root-plan", "write-plan"),
     "task-plan-v1": ("task-plan", "write-task-plan"),
     "task-plan-v3": ("task-plan", "write-task-plan"),
     "phase-v1": ("phase", "write-phase"),
+    "phase-v3": ("phase", "write-phase"),
     "task-v3": ("task", "write-task"),
     "task-v5": ("task", "write-task"),
     "executor-result-v2": ("executor-result", "write-executor-result"),
@@ -232,7 +234,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         if family == "task":
             phase_id = supplied.get("phase_id")
             if not phase_id:
-                raise SystemExit("task-v3 requires --phase-id")
+                raise SystemExit(f"{requested} requires --phase-id")
             parent = read_artifact(CATALOG, "phase", anchors, identity=str(phase_id),
                                    state="active", bindings={"plan": str(plan_id)})
             context["phase"] = {"id": phase_id, "artifact": str(parent["path"])}
@@ -255,7 +257,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     if len(source_ids) != len(set(source_ids)):
         raise SystemExit("Duplicate scaffold source ID")
     if family == "root-plan" and not source_spec_id:
-        raise SystemExit("plan-v1 requires --source-spec-id")
+        raise SystemExit(f"{requested} requires --source-spec-id")
     if source_ids and not source_spec_id:
         raise SystemExit("Scaffold source IDs require a canonical source specification")
     if source_spec_id:

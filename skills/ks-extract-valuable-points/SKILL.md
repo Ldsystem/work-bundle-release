@@ -21,7 +21,7 @@ Source material (conversation, PR, design excerpt), optional project slug/scope,
 ## Workflow
 
 1. Apply structural-value, sensitivity, persistence-gate, and off-switch checks per `ks-persistence-and-scope`.
-2. Query relevant leaves of the effective workspace catalog (`ks.py guide knowledge-registry`) before proposing targets.
+2. Query relevant leaves of the effective workspace catalog (`wb.py guide perspectives`) before proposing targets.
 3. Separate durable conclusions from temporary discussion. Split durable findings into atomic units (one durable question per note); do not output a generic summary or preserve raw conversation order.
 4. Assign each point to the most specific leaf perspective path, proposing update-existing vs create-new. Extract stable domain semantics from implementation/interface-shaped material into domain/workflow/data targets.
 5. Check duplicates/conflicts via `ks.py query` with neutral anchors (never broad JSONL browsing); mark duplicates as `duplicate-covered` or propose one canonical note plus a linked stub.

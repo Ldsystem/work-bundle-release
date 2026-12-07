@@ -988,6 +988,7 @@ def _cmd_guide(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
                 "remote",
                 args.target,
                 fmt=args.format,
+                all_surfaces=bool(getattr(args, "all_surfaces", False)),
                 active_parser=parser,
             )
         )

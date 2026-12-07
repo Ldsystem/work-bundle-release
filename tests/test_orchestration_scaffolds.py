@@ -127,7 +127,7 @@ def test_phase_and_task_statuses_rejected_by_writers_refuse_before_output(
 
 
 def test_explicit_scope_does_not_grow_with_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert tuple(scaffolds.SUPPORTED_FAMILIES) == ("agenda-v1", "sprint-v1", "outline-specification-v1", "outline-specification-v2", "outline-specification-v3", FAMILIES[0], "specification-v3", FAMILIES[1], "task-plan-v1", "task-plan-v3", FAMILIES[2], FAMILIES[3], "task-v5", *FAMILIES[4:])
+    assert tuple(scaffolds.SUPPORTED_FAMILIES) == ("agenda-v1", "sprint-v1", "outline-specification-v1", "outline-specification-v2", "outline-specification-v3", FAMILIES[0], "specification-v3", FAMILIES[1], "plan-v2", "task-plan-v1", "task-plan-v3", FAMILIES[2], "phase-v3", FAMILIES[3], "task-v5", *FAMILIES[4:])
     with pytest.raises(SystemExit, match="Unsupported scaffold family"):
         scaffolds.build_scaffold(type("Args", (), {"family": "future-v1"})())
     with pytest.raises(SystemExit):
@@ -392,3 +392,37 @@ def test_unknown_source_id_refuses_before_output(
     with pytest.raises(SystemExit, match="Unknown source ID"):
         args.func(args)
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("family", ["plan-v2", "phase-v3"])
+def test_catalog16_plan_v2_and_phase_v3_scaffolds_roundtrip_with_current_writers(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, family: str,
+) -> None:
+    owner = scaffolds.SUPPORTED_FAMILIES[family][0]
+    path, document, _body, writer_args, writer, policy = _case(workspace, tmp_path, monkeypatch, owner)
+    monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
+    scaffold_argv = ["scaffold", "--family", family]
+    if family == "plan-v2":
+        scaffold_argv += ["--source-spec-id", "spec-stage5"]
+    else:
+        scaffold_argv += ["--plan-id", "plan-stage5"]
+    before = {item: item.read_bytes() for item in workspace.rglob("*") if item.is_file()}
+    shell = scaffolds.build_scaffold(dispatcher.build_parser().parse_args(scaffold_argv))
+    assert before == {item: item.read_bytes() for item in workspace.rglob("*") if item.is_file()}
+    assert shell["artifact_family"] == family
+    assert set(shell["semantic_input"]).isdisjoint(shell["script_owned_fields"])
+    filled = {key: document[key] for key in shell["semantic_input"]}
+    content = Path(writer_args.content_file)
+    content.write_bytes(yaml.safe_dump(filled).encode())
+    argv = [shell["writer_command"], "--content-file", str(content)]
+    for key, value in shell["invocation_inputs"].items():
+        if isinstance(value, str) and value.startswith("<agent-authored-"):
+            value = getattr(writer_args, key)
+        argv += ["--" + key.replace("_", "-"), str(value)]
+    writer(dispatcher.build_parser().parse_args(argv))
+    bindings = {item["name"]: document[item["field"]]
+                for item in policy["relationships"]["bindings"] if document.get(item["field"]) is not None}
+    stored = artifact_store.read_artifact(scaffolds.CATALOG, owner, {"workspace_root": workspace},
+                                          identity=document["id"], state="active", bindings=bindings)
+    assert stored["data"]["id"] == document["id"]
+    assert Path(stored["path"]) == path

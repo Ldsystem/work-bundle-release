@@ -272,7 +272,47 @@ def resolve_knowledge_base(args: argparse.Namespace | None = None) -> tuple[Path
     return work_bundle_knowledge_root(context.workspace_root), "work-bundle"
 
 
-def project_dir(project: str, args: argparse.Namespace | None = None) -> Path:
+def _infer_project_slug(root: Path) -> str | None:
+    workspace = _infrastructure.find_workspace_root(root)
+    if workspace is not None:
+        try:
+            meta = _infrastructure.load_workspace_metadata(workspace)
+            ws_block = meta.get("workspace") if isinstance(meta, dict) else None
+            if isinstance(ws_block, dict):
+                raw_slug = ws_block.get("slug")
+                if isinstance(raw_slug, str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", raw_slug.strip()):
+                    return raw_slug.strip()
+        except Exception:
+            pass
+    inferred = read_project_slug(root, "")
+    if inferred and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", inferred):
+        return inferred
+    return None
+
+
+def resolve_project_and_dir(args: argparse.Namespace) -> tuple[str, Path]:
+    project = getattr(args, "project", None)
+    if project is not None:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", project):
+            raise SystemExit(f"Invalid project slug: {project}")
+        root = project_dir(project, args)
+        return project, root
+    base, _mode = resolve_knowledge_base(args)
+    root = base.resolve()
+    slug = _infer_project_slug(root)
+    if not slug:
+        raise SystemExit(
+            "Unable to infer project slug from workspace metadata; pass --project <slug>."
+        )
+    return slug, root
+
+
+def project_dir(project: str | None, args: argparse.Namespace | None = None) -> Path:
+    if project is None:
+        if args is None:
+            raise SystemExit("Unable to infer project slug without workspace context; pass --project <slug>.")
+        _, root = resolve_project_and_dir(args)
+        return root
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", project):
         raise SystemExit(f"Invalid project slug: {project}")
     base, mode = resolve_knowledge_base(args)

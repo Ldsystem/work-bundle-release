@@ -92,6 +92,37 @@ def _outline_owner():
                 sys.modules[name] = module
 
 
+_SAFE_DIAGNOSTIC_CODE_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9._-]{0,63}$")
+
+
+def _build_safe_invocation_diagnostic(diagnostics: list[dict[str, Any]]) -> Any:
+    if not diagnostics or not isinstance(diagnostics[0], dict):
+        return None
+    primary = diagnostics[0]
+    code = primary.get("code")
+    if not isinstance(code, str) or not _SAFE_DIAGNOSTIC_CODE_RE.fullmatch(code):
+        return None
+    message: str | None = None
+    family = primary.get("family")
+    keyword = primary.get("keyword")
+    schema_path = primary.get("schema_path")
+    # Never include instance_path or raw payload text (could carry unknown caller tokens).
+    if (
+        isinstance(family, str) and _SAFE_DIAGNOSTIC_CODE_RE.fullmatch(family)
+        and isinstance(keyword, str) and _SAFE_DIAGNOSTIC_CODE_RE.fullmatch(keyword)
+        and isinstance(schema_path, str)
+    ):
+        message = f"{family}: {keyword} at schema {schema_path}"
+    try:
+        scripts_dir = str(Path(__file__).resolve().parents[1])
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from invocation_observation import SafeDiagnostic
+        return SafeDiagnostic(code=code, message=message)
+    except Exception:
+        return None
+
+
 class ArtifactError(SystemExit):
     """Human failure and structured observations from the same safe result."""
 
@@ -103,6 +134,7 @@ class ArtifactError(SystemExit):
         self.write_effect = write_effect
         self.index_effect = index_effect
         self.partial_effect = write_effect == "applied"
+        self.invocation_diagnostic = _build_safe_invocation_diagnostic(diagnostics)
         super().__init__(message)
 
 

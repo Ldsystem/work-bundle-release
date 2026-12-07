@@ -157,14 +157,18 @@ def relocate_records(root: Path, project: str, request: dict, *, config_root=Non
 def cmd_relocate_perspectives(args):
     try:
         request = yaml.load(Path(args.request_file).read_text(encoding="utf-8"), Loader=KnowledgeLoader)
-        result = relocate_records(project_dir(args.project, args), args.project, request,
+        slug, root = resolve_project_and_dir(args)
+        result = relocate_records(root, slug, request,
                                   config_root=args.config_root, dry_run=args.dry_run)
     except (KnowledgeError, _perspectives.InfrastructureError, _infrastructure.InfrastructureError,
             OSError, ValueError, yaml.YAMLError) as exc:
         code = getattr(exc, "code", "KS_INVALID_REQUEST")
+        if isinstance(code, str) and re.fullmatch(r"^(?:KS|WB)_[A-Z0-9_]{1,60}$", code):
+            report_failure(code=code, code_safe=True)
         print(json.dumps({"code": code, "error": str(exc), "details": getattr(exc, "details", {}),
                           "canonical_status": "recovery-required" if code.endswith("RECOVERY_REQUIRED") else "unchanged"}))
         raise SystemExit(2) from exc
     print(json.dumps(result, ensure_ascii=False))
     if result["projection_status"] == "stale":
+        report_failure(code="KS_PROJECTION_STALE", code_safe=True)
         raise SystemExit(1)

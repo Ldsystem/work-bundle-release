@@ -26,7 +26,7 @@ When asked for a custom catalog, analyze selected documents for reusable themes,
 
 ### Design Decomposition
 
-1. Read the full design file and query relevant branches/leaves of the effective workspace catalog (`ks.py guide knowledge-registry`).
+1. Read the full design file and query relevant branches/leaves of the effective workspace catalog (`wb.py guide perspectives`).
 2. Identify design intent even when headings are weak or duplicated; separate durable conclusions from brainstorming, rejected options, and non-persisted open questions.
 3. Group by `desired_parts`, compare against existing notes via `ks.py query`, and prefer updates over duplicates.
 4. Preserve every meaningful source point as an atomic note or update candidate (one durable question per note; unsettled points become `draft-candidate`). Never copy the raw design file as a standalone note or skip uncertain points.
