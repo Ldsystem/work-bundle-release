@@ -70,7 +70,26 @@
       "$ref": "plan-v1.schema.json#/properties/strategy"
     },
     "phase_index": {
-      "$ref": "plan-v1.schema.json#/properties/phase_index"
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "order"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^phase-[a-z0-9][a-z0-9-]*$"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": true
+      }
     },
     "dependency_graph": {
       "$ref": "plan-v1.schema.json#/properties/dependency_graph"

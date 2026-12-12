@@ -70,6 +70,7 @@
       ],
       "properties": {
         "task_id": { "$ref": "#/$defs/safe_id" },
+        "phase_id": { "$ref": "#/$defs/nullable_safe_id" },
         "execution_id": { "$ref": "#/$defs/safe_id" },
         "repository_id": { "$ref": "#/$defs/safe_id" },
         "ownership_state": {
