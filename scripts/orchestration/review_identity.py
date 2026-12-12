@@ -645,7 +645,13 @@ def _carrier_task_authority(
         str(nid) for nid in task.get("source_node_ids", [])
         if isinstance(nid, str) and nid
     ]
-    settled_decisions = slice_settled_decisions(spec_data, task_node_ids, source_ids)
+    settled_decisions = [
+        {
+            **decision,
+            **({"obligation_ids": sorted(decision["obligation_ids"])} if "obligation_ids" in decision else {}),
+        }
+        for decision in slice_settled_decisions(spec_data, task_node_ids, source_ids)
+    ]
 
     flow_contract_ports: list[dict[str, Any]] = []
     if is_flow_spec(spec_data):

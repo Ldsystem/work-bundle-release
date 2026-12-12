@@ -411,10 +411,6 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
                             str(item["id"]) for item in node.get("obligations", [])
                             if isinstance(item, dict) and item.get("id")
                         )
-                        for io_field in ("inputs", "outputs"):
-                            for io_item in node.get(io_field, []):
-                                if isinstance(io_item, dict):
-                                    derived_candidates.extend(str(oid) for oid in io_item.get("obligation_ids", []))
                     derived_source_ids = [
                         oid for oid in dict.fromkeys(derived_candidates)
                         if oid in records

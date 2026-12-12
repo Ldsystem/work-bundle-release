@@ -373,8 +373,8 @@ def test_task_v5_scaffold_hydrates_derived_sources_interfaces_repos_and_targets_
     ])
     shell = scaffolds.build_scaffold(args)
     assert shell["semantic_input"]["source_node_ids"] == ["action-contract"]
-    assert shell["semantic_input"]["source_ids"] == ["REQ-001", "IF-001", "CON-901"]
-    assert [row["source_id"] for row in shell["semantic_input"]["source_obligations"]] == ["REQ-001", "IF-001", "CON-901"]
+    assert shell["semantic_input"]["source_ids"] == ["REQ-001", "IF-001"]
+    assert [row["source_id"] for row in shell["semantic_input"]["source_obligations"]] == ["REQ-001", "IF-001"]
     assert shell["semantic_input"]["interfaces"] == {
         "consumes": ["action-upstream:upstream-payload"],
         "produces": ["action-contract:retained-constraints"],
@@ -385,7 +385,7 @@ def test_task_v5_scaffold_hydrates_derived_sources_interfaces_repos_and_targets_
     assert [t["id"] for t in shell["resolved_context"]["business_targets"]] == ["behavior-check-first", "behavior-retry"]
     assert [g["id"] for g in shell["resolved_context"]["target_gaps"]] == ["gap-retry"]
     assert shell["resolved_context"]["upstream_contracts"][0]["node_id"] == "action-upstream"
-    assert "PRIVATE UPSTREAM TEXT MUST NEVER LEAK" not in json.dumps(shell["resolved_context"]["upstream_contracts"])
+    assert "PRIVATE UPSTREAM TEXT MUST NEVER LEAK" not in json.dumps(shell)
 
     # Multi-node selection excludes intra-task edges from consumes and preserves explicit --source-id override
     multi_args = dispatcher.build_parser().parse_args([
@@ -681,7 +681,8 @@ def test_review_identity_hashes_outline_decisions_and_ports_while_preserving_his
     after_input = review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
     assert after_input != after_port
 
-    # 7. Adding a settled decision to a previously empty task invalidates its current carrier-aware identity
+    # 7. Adding a settled decision to a previously empty task invalidates its current carrier-aware identity,
+    #    and reordering a settled decision's obligation_ids preserves hash stability.
     empty_spec = copy.deepcopy(input_spec)
     empty_spec.pop("context", None)
     for node in flow_specs.flow_nodes(empty_spec):
@@ -693,10 +694,21 @@ def test_review_identity_hashes_outline_decisions_and_ports_while_preserving_his
     added_dec_spec = copy.deepcopy(empty_spec)
     added_node = next(n for n in added_dec_spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
     added_node["context"] = {
-        "decisions": [{"id": "DEC-NEW", "title": "Newly added decision", "rationale": "Must invalidate current hash."}]
+        "decisions": [{
+            "id": "DEC-NEW",
+            "title": "Newly added decision",
+            "rationale": "Must invalidate current hash.",
+            "obligation_ids": ["REQ-001", "IF-001"],
+        }]
     }
     store.write_artifact(CATALOG, "specification", {"workspace_root": workspace}, added_dec_spec, state="active")
     after_added_dec = review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
     assert after_added_dec != before_added_dec
     assert review_identity.task_authority_identity_is_current(workspace, "plan-stage4", "task-stage4", before_added_dec) is False
     assert review_identity.task_authority_identity_is_current(workspace, "plan-stage4", "task-stage4", historical_prior) is True
+
+    reordered_dec_spec = copy.deepcopy(added_dec_spec)
+    reordered_node = next(n for n in reordered_dec_spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    reordered_node["context"]["decisions"][0]["obligation_ids"] = ["IF-001", "REQ-001"]
+    store.write_artifact(CATALOG, "specification", {"workspace_root": workspace}, reordered_dec_spec, state="active")
+    assert review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") == after_added_dec
