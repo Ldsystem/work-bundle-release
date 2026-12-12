@@ -920,6 +920,19 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
+        "orch", "plans-and-tasks", "validate-plan",
+        "Run read-only draft-usable static admission and bounded advisory observations for an active plan", "diagnostic",
+        _orch_family(
+            "root-plan",
+            write_effect="read_only",
+            preconditions=(
+                "--plan-id must reference an active canonical root plan (draft or verified)",
+                "Exits non-zero on hard admission errors; exits 0 with advisory observations only",
+                "Portable target_files validation reads .work-bundle/project.yaml only (zero device_bindings or CodeGraph reads)",
+            ),
+        ),
+    ),
+    CommandSpec(
         "orch", "plans-and-tasks", "write-task-plan",
         "Write or repair a retained lightweight task plan (task-plan-v3)", "write",
         _orch_family(
@@ -971,13 +984,26 @@ COMMANDS: tuple[CommandSpec, ...] = (
             preconditions=(
                 "--family must be one of scaffolds.SUPPORTED_FAMILIES",
                 "Use --phase-id / --task-id (NOT --id) for phase-* and task-* families",
-                "Pass --source-spec-id for plan-*, and --plan-id for phase/task/result/review families",
+                "Pass --outline-id and --stage-id for specification-v3 outline stage hydration",
+                "Pass --source-spec-id for plan-*, --plan-id for phase/task/result/review families, and repeatable --source-node-id for task-v5 flowchart derivation",
                 "Never mutates workspace files",
             ),
         ),
     ),
 
     # ==================== orch: execution-and-review ====================
+    CommandSpec(
+        "orch", "execution-and-review", "ready-wave",
+        "Emit read-only advisory ready-wave scheduling observations for an active plan", "read",
+        _orch_family(
+            "root-plan",
+            write_effect="read_only",
+            preconditions=(
+                "--plan-id must reference an active canonical root plan",
+                "Advisory only: emits ready, blocked, accepted, and write-scope-conflict observations without mutating workspace state or vetoing dispatch",
+            ),
+        ),
+    ),
     CommandSpec(
         "orch", "execution-and-review", "build-task-brief",
         "Compile a deterministic execution brief for an active task", "read",

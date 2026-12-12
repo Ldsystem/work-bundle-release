@@ -2,15 +2,19 @@ import json
 import hashlib
 import subprocess
 import os
+from typing import Any, Mapping, Sequence
 
 from core import *
 from execution_context import (
+    _assert_static_task_fields,
     _dump_yaml,
     _iter_task_bindings,
     _persist_binding,
+    _portable_workspace_members,
     _validate_phase_dependencies,
     _catalog_repository_ids,
     _validate_task_processes,
+    compile_task_authority,
     compile_task_candidate,
     static_plan_task_admission,
 )
@@ -37,11 +41,17 @@ from completion_provenance import (
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from review_identity import (
     canonical_plan_tree_identity,
+    extract_interface_contract_tokens,
     interface_contract_tokens,
     require_qualified_plan_and_spec,
     source_obligation_records,
 )
-from task_ownership import canonical_relative_path
+from task_ownership import (
+    OwnershipBlocker,
+    TaskCandidate,
+    canonical_relative_path,
+    ready_wave_observations,
+)
 
 
 
@@ -371,9 +381,13 @@ def _validate_complete_plan_candidate(
     }
     if phase_candidate is not None:
         phases[str(phase_candidate["id"])] = phase_candidate
+    if not phases or not plan.get("phase_index"):
+        return
     if set(phases) != {str(row["id"]) for row in plan["phase_index"]}:
         return
     for phase_id, phase in phases.items():
+        if not phase.get("task_index"):
+            return
         if {str(row["id"]) for row in phase["task_index"]} != {
             task_id for task_id, task in tasks.items() if task["phase_id"] == phase_id
         }:
@@ -381,6 +395,276 @@ def _validate_complete_plan_candidate(
     for task_id in tasks:
         _task_dependency_ancestors(tasks, task_id)
     _validate_phase_dependencies(phases)
+
+
+def _extract_existing_index(existing: Mapping[str, object] | None, field: str) -> list[dict[str, object]]:
+    if isinstance(existing, Mapping) and isinstance(existing.get(field), list):
+        items = existing[field]
+        if all(
+            isinstance(item, Mapping)
+            and isinstance(item.get("id"), str)
+            and item["id"].strip()
+            and isinstance(item.get("order"), int)
+            and not isinstance(item.get("order"), bool)
+            and item["order"] >= 1
+            for item in items
+        ):
+            return [dict(item) for item in items]
+    return []
+
+
+def _upsert_child_index(
+    existing_index: Sequence[Mapping[str, object]],
+    child_id: str,
+    order: int,
+) -> tuple[list[dict[str, object]], bool]:
+    by_id: dict[str, dict[str, object]] = {}
+    original: list[dict[str, object]] = []
+    for item in existing_index:
+        if not isinstance(item, Mapping):
+            continue
+        copy_item = dict(item)
+        original.append(copy_item)
+        item_id = str(copy_item.get("id") or "")
+        if item_id:
+            by_id[item_id] = copy_item
+    entry = dict(by_id.get(child_id, {}))
+    entry["id"] = child_id
+    entry["order"] = int(order)
+    by_id[child_id] = entry
+    updated = sorted(by_id.values(), key=lambda row: (int(row["order"]), str(row["id"])))
+    return updated, updated != original
+
+
+def _portable_v4_member_prefixes(root: Path) -> list[str]:
+    """Return declared portable member prefixes from .work-bundle/project.yaml only."""
+    members = _portable_workspace_members(root)
+    prefixes: list[str] = []
+    for member in members:
+        for token in (member.get("member_name"), member.get("id")):
+            cleaned = str(token or "").strip().strip("/")
+            if cleaned and cleaned != "." and cleaned not in prefixes:
+                prefixes.append(cleaned)
+    return prefixes
+
+
+def _check_portable_target_file_prefixes(
+    root: Path,
+    task: Mapping[str, object],
+    *,
+    prefixes: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Validate task write paths against portable .work-bundle/project.yaml member prefixes."""
+    allowed = list(_portable_v4_member_prefixes(root) if prefixes is None else prefixes)
+    if not allowed:
+        return []
+    files = task.get("files")
+    raw_paths = files.get("write") if isinstance(files, Mapping) else None
+    if not isinstance(raw_paths, list):
+        raw_paths = task.get("target_files")
+    if not isinstance(raw_paths, list):
+        return []
+    task_id = str(task.get("id") or "")
+    errors: list[dict[str, Any]] = []
+    for raw in raw_paths:
+        raw_text = str(raw).strip()
+        try:
+            canonical = canonical_relative_path(raw_text, allow_tree_pattern=True)
+        except OwnershipBlocker as error:
+            errors.append({
+                "code": "task.target-path-unsafe",
+                "task_id": task_id,
+                "path": raw_text,
+                "message": f"Task {task_id} target_files path is unsafe: {raw_text} ({error.reason})",
+            })
+            continue
+        base = canonical.removesuffix("/**")
+        if base.startswith(".work-bundle/"):
+            continue
+        if base == ".work-bundle" or base in allowed:
+            errors.append({
+                "code": "task.target-prefix-invalid",
+                "task_id": task_id,
+                "path": raw_text,
+                "declared_prefixes": allowed,
+                "message": (
+                    f"Task {task_id} target_files path names a workspace/member root instead of a member-scoped path: "
+                    f"{raw_text}"
+                ),
+            })
+            continue
+        if not any(base.startswith(prefix + "/") for prefix in allowed):
+            errors.append({
+                "code": "task.target-prefix-invalid",
+                "task_id": task_id,
+                "path": raw_text,
+                "declared_prefixes": allowed,
+                "message": (
+                    f"Task {task_id} target_files path must start with a declared member prefix from "
+                    f".work-bundle/project.yaml ({', '.join(allowed)}): {raw_text}"
+                ),
+            })
+    return errors
+
+
+def _apply_task_ergonomics(
+    root: Path,
+    source: Mapping[str, Any],
+    data: dict[str, object],
+    semantic: Mapping[str, object],
+    task_id: str,
+) -> None:
+    """Derive omitted flowchart and mechanical task fields while preserving explicit overrides."""
+    from flow_specs import flow_nodes, is_flow_spec, source_records
+
+    # 1. Mechanical evidence_capability fields (only when omitted)
+    ev_cap = data.get("evidence_capability")
+    if isinstance(ev_cap, Mapping) and isinstance(ev_cap.get("invariants"), list):
+        raw_validation = data.get("validation")
+        validation_ids: list[str] = []
+        val_by_inv: dict[str, list[str]] = {}
+        if isinstance(raw_validation, list):
+            for val in raw_validation:
+                if not isinstance(val, Mapping):
+                    continue
+                vid = val.get("id")
+                if not isinstance(vid, str) or not vid.strip():
+                    continue
+                vid = vid.strip()
+                if vid not in validation_ids:
+                    validation_ids.append(vid)
+                raw_inv_ids = val.get("invariant_ids")
+                if isinstance(raw_inv_ids, list):
+                    for inv_id in raw_inv_ids:
+                        if isinstance(inv_id, str) and inv_id.strip():
+                            bucket = val_by_inv.setdefault(inv_id.strip(), [])
+                            if vid not in bucket:
+                                bucket.append(vid)
+        updated_invariants: list[object] = []
+        for item in ev_cap["invariants"]:
+            if not isinstance(item, Mapping):
+                updated_invariants.append(item)
+                continue
+            inv = dict(item)
+            if "task_id" not in inv:
+                inv["task_id"] = task_id
+            if "closure_result" not in inv:
+                inv["closure_result"] = "pending"
+            if "evidence_ids" not in inv:
+                inv_id = inv.get("id")
+                linked = list(val_by_inv.get(inv_id.strip(), ())) if isinstance(inv_id, str) and inv_id.strip() else []
+                oracle = inv.get("oracle")
+                if not linked and isinstance(oracle, str) and oracle.strip() in validation_ids:
+                    linked = [oracle.strip()]
+                if linked:
+                    inv["evidence_ids"] = linked
+            updated_invariants.append(inv)
+        data["evidence_capability"] = {**ev_cap, "invariants": updated_invariants}
+
+    # 2. Flowchart-driven specification-v3 derivation (only when omitted)
+    spec_data = source["data"]
+    if not is_flow_spec(spec_data):
+        return
+    raw_node_ids = data.get("source_node_ids")
+    if not isinstance(raw_node_ids, list) or not raw_node_ids:
+        return
+    node_ids = [str(nid) for nid in raw_node_ids if isinstance(nid, str) and nid]
+    if not node_ids:
+        return
+    records = source_records(spec_data, str(source.get("body") or ""))
+    all_nodes_by_id = {
+        str(node["id"]): node
+        for node in flow_nodes(spec_data)
+        if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+    }
+    impl_nodes_by_id = {
+        str(node["id"]): node
+        for node in spec_data.get("implementation_flow", {}).get("nodes", [])
+        if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+    }
+
+    if "source_ids" not in semantic:
+        derived_candidates: list[str] = []
+        for nid in node_ids:
+            node = all_nodes_by_id.get(nid)
+            if node is None:
+                continue
+            derived_candidates.extend(
+                str(oid) for oid in node.get("obligation_ids", []) if isinstance(oid, str) and oid
+            )
+            derived_candidates.extend(
+                str(item["id"])
+                for item in node.get("obligations", [])
+                if isinstance(item, Mapping) and isinstance(item.get("id"), str) and item["id"]
+            )
+        derived_source_ids = [oid for oid in dict.fromkeys(derived_candidates) if oid in records]
+        if derived_source_ids:
+            data["source_ids"] = derived_source_ids
+
+    if "source_obligations" not in semantic and isinstance(data.get("source_ids"), list):
+        data["source_obligations"] = [
+            {"source_id": str(sid), "semantic": records[str(sid)]}
+            for sid in data["source_ids"]
+            if str(sid) in records
+        ]
+
+    selected_set = set(node_ids)
+    selected_impl_nodes = [impl_nodes_by_id[nid] for nid in node_ids if nid in impl_nodes_by_id]
+    if "interfaces" not in semantic or (
+        isinstance(semantic.get("interfaces"), Mapping)
+        and any(key not in semantic["interfaces"] for key in ("consumes", "produces", "external_targets"))
+    ):
+        derived_consumes: list[str] = []
+        derived_produces: list[str] = []
+        for node in selected_impl_nodes:
+            for inp in node.get("inputs", []):
+                if not isinstance(inp, Mapping):
+                    continue
+                src = inp.get("from")
+                if not isinstance(src, Mapping):
+                    continue
+                prod_id = src.get("node_id")
+                out_id = src.get("output_id")
+                if (
+                    isinstance(prod_id, str)
+                    and isinstance(out_id, str)
+                    and prod_id in impl_nodes_by_id
+                    and prod_id not in selected_set
+                ):
+                    derived_consumes.append(f"{prod_id}:{out_id}")
+            for out in node.get("outputs", []):
+                if isinstance(out, Mapping) and isinstance(out.get("id"), str) and out["id"]:
+                    derived_produces.append(f"{node['id']}:{out['id']}")
+        if "interfaces" not in semantic:
+            data["interfaces"] = {
+                "consumes": list(dict.fromkeys(derived_consumes)),
+                "produces": list(dict.fromkeys(derived_produces)),
+                "external_targets": [],
+            }
+        elif isinstance(semantic.get("interfaces"), Mapping):
+            iface = dict(semantic["interfaces"])
+            if "consumes" not in iface:
+                iface["consumes"] = list(dict.fromkeys(derived_consumes))
+            if "produces" not in iface:
+                iface["produces"] = list(dict.fromkeys(derived_produces))
+            if "external_targets" not in iface:
+                iface["external_targets"] = []
+            data["interfaces"] = iface
+
+    if "repository_ids" not in semantic and "repository_ids" not in data:
+        derived_repos: list[str] = []
+        for nid in node_ids:
+            node = all_nodes_by_id.get(nid)
+            if node is None:
+                continue
+            for repo_id in node.get("repository_ids", []):
+                if isinstance(repo_id, str) and repo_id:
+                    derived_repos.append(repo_id)
+        catalog_repos = _catalog_repository_ids(root)
+        if catalog_repos is not None:
+            dedup_repos = [rid for rid in dict.fromkeys(derived_repos) if rid in catalog_repos]
+            if dedup_repos:
+                data["repository_ids"] = dedup_repos
 
 
 def _validate_task_shared_authority_before_write(
@@ -420,29 +704,223 @@ def _validate_task_shared_authority_before_write(
             )
 
 
+def _interface_field_tokens(
+    interfaces: Mapping[str, object] | None, field: str,
+) -> list[tuple[str, str, bool]]:
+    """Extract (token, raw_text, prose_embedded) tuples from interfaces.{consumes,produces}."""
+    if not isinstance(interfaces, Mapping):
+        return []
+    raw_values = interfaces.get(field)
+    if not isinstance(raw_values, list):
+        return []
+    extracted: list[tuple[str, str, bool]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in raw_values:
+        candidates: list[str] = []
+        if isinstance(item, str):
+            candidates.append(item)
+        elif isinstance(item, Mapping):
+            val = item.get("id")
+            if isinstance(val, str) and val.strip():
+                candidates.append(val)
+        for text in candidates:
+            for token in sorted(extract_interface_contract_tokens(text)):
+                pair = (token, text)
+                if pair in seen:
+                    continue
+                seen.add(pair)
+                prose_embedded = text.strip() != token
+                extracted.append((token, text, prose_embedded))
+    return extracted
+
+
+def _implementation_flow_composition_edges(
+    spec_data: Mapping[str, Any] | None,
+    tasks: Mapping[str, Mapping[str, object]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Resolve primary cross-task implementation_flow inputs[].from edges and bounded observations."""
+    from flow_specs import is_flow_spec
+
+    if not isinstance(spec_data, Mapping) or not is_flow_spec(spec_data):
+        return [], []
+    impl_nodes = {
+        str(node["id"]): node
+        for node in spec_data.get("implementation_flow", {}).get("nodes", [])
+        if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+    }
+    if not impl_nodes:
+        return [], []
+
+    owners_by_node: dict[str, list[str]] = {}
+    task_produced_tokens: dict[str, set[str]] = {}
+    for task_id in sorted(tasks):
+        task = tasks[task_id]
+        raw_nodes = task.get("source_node_ids")
+        if isinstance(raw_nodes, list):
+            for nid in raw_nodes:
+                if isinstance(nid, str) and nid in impl_nodes:
+                    bucket = owners_by_node.setdefault(nid, [])
+                    if task_id not in bucket:
+                        bucket.append(task_id)
+        task_produced_tokens[task_id] = {
+            token for token, _, _ in _interface_field_tokens(
+                task.get("interfaces") if isinstance(task.get("interfaces"), Mapping) else None,
+                "produces",
+            )
+        }
+
+    resolved_edges: list[dict[str, Any]] = []
+    observations: list[dict[str, Any]] = []
+    seen_edges: set[tuple[str, str, str, str]] = set()
+    seen_obs: set[tuple[str, str, str, str]] = set()
+
+    for consumer_id in sorted(tasks):
+        consumer = tasks[consumer_id]
+        raw_nodes = consumer.get("source_node_ids")
+        if not isinstance(raw_nodes, list):
+            continue
+        consumer_node_set = {str(nid) for nid in raw_nodes if isinstance(nid, str)}
+        for nid in raw_nodes:
+            if not isinstance(nid, str) or nid not in impl_nodes:
+                continue
+            node = impl_nodes[nid]
+            for inp in node.get("inputs", []):
+                if not isinstance(inp, Mapping):
+                    continue
+                src = inp.get("from")
+                if not isinstance(src, Mapping):
+                    continue
+                prod_node_id = src.get("node_id")
+                prod_output_id = src.get("output_id")
+                if not isinstance(prod_node_id, str) or not isinstance(prod_output_id, str):
+                    continue
+                # Exclude descriptive business_flow producers and same-task self-edges.
+                if prod_node_id not in impl_nodes or prod_node_id in consumer_node_set:
+                    continue
+                edge_token = f"{prod_node_id}:{prod_output_id}"
+                candidate_owners = [
+                    tid for tid in owners_by_node.get(prod_node_id, []) if tid != consumer_id
+                ]
+                if not candidate_owners:
+                    obs_key = ("uncovered", consumer_id, prod_node_id, prod_output_id)
+                    if obs_key not in seen_obs:
+                        seen_obs.add(obs_key)
+                        observations.append({
+                            "code": "flow.uncovered-producer",
+                            "consumer_task_id": consumer_id,
+                            "consumer_node_id": nid,
+                            "producer_node_id": prod_node_id,
+                            "output_id": prod_output_id,
+                            "edge": edge_token,
+                            "message": (
+                                f"Task {consumer_id} ({nid}) consumes implementation_flow output {edge_token}, "
+                                f"but no plan task owns {prod_node_id} in source_node_ids."
+                            ),
+                        })
+                    continue
+                if len(candidate_owners) == 1:
+                    producer_id = candidate_owners[0]
+                    edge_key = (producer_id, consumer_id, prod_node_id, prod_output_id)
+                    if edge_key not in seen_edges:
+                        seen_edges.add(edge_key)
+                        resolved_edges.append({
+                            "producer_task_id": producer_id,
+                            "consumer_task_id": consumer_id,
+                            "consumer_node_id": nid,
+                            "producer_node_id": prod_node_id,
+                            "output_id": prod_output_id,
+                            "edge": edge_token,
+                            "resolution": "unique-node-owner",
+                        })
+                    continue
+                explicit_producers = [
+                    tid for tid in candidate_owners if edge_token in task_produced_tokens.get(tid, set())
+                ]
+                if len(explicit_producers) == 1:
+                    producer_id = explicit_producers[0]
+                    edge_key = (producer_id, consumer_id, prod_node_id, prod_output_id)
+                    if edge_key not in seen_edges:
+                        seen_edges.add(edge_key)
+                        resolved_edges.append({
+                            "producer_task_id": producer_id,
+                            "consumer_task_id": consumer_id,
+                            "consumer_node_id": nid,
+                            "producer_node_id": prod_node_id,
+                            "output_id": prod_output_id,
+                            "edge": edge_token,
+                            "resolution": "unique-split-producer",
+                        })
+                else:
+                    obs_key = ("ambiguous", consumer_id, prod_node_id, prod_output_id)
+                    if obs_key not in seen_obs:
+                        seen_obs.add(obs_key)
+                        observations.append({
+                            "code": "flow.ambiguous-split-producer",
+                            "consumer_task_id": consumer_id,
+                            "consumer_node_id": nid,
+                            "producer_node_id": prod_node_id,
+                            "output_id": prod_output_id,
+                            "edge": edge_token,
+                            "candidate_owner_task_ids": candidate_owners,
+                            "explicit_producer_task_ids": explicit_producers,
+                            "message": (
+                                f"Task {consumer_id} ({nid}) consumes {edge_token}, but multiple tasks split "
+                                f"{prod_node_id} ({', '.join(candidate_owners)}) without a unique interfaces.produces owner."
+                            ),
+                        })
+    return resolved_edges, observations
+
+
 def _mechanically_affected_tasks(
     args: argparse.Namespace, candidate: dict[str, object]
 ) -> list[str]:
     """Report candidates for controller semantic impact assessment without qualifying scope."""
 
-    tasks = _current_plan_tasks(args, str(candidate["plan_id"]))
+    plan_id = str(candidate["plan_id"])
+    tasks = _current_plan_tasks(args, plan_id)
     candidate_id = str(candidate["id"])
     tasks[candidate_id] = candidate
     affected = {candidate_id}
+
+    # Primary implementation_flow inputs[].from composition edges (DEC-009 / DEC-014)
+    flow_edges: list[dict[str, Any]] = []
+    try:
+        plan = _active_root_plan(args, plan_id)
+        spec_record = read_artifact(
+            CATALOG_PATH,
+            "specification",
+            _plan_anchors(args),
+            identity=str(plan["source_spec_id"]),
+            state="active",
+        )
+        flow_edges, _ = _implementation_flow_composition_edges(spec_record["data"], tasks)
+    except (ArtifactError, FileNotFoundError, KeyError, SystemExit):
+        flow_edges = []
+
+    flow_upstream: dict[str, set[str]] = {}
+    flow_downstream: dict[str, set[str]] = {}
+    for edge in flow_edges:
+        prod_id = str(edge["producer_task_id"])
+        cons_id = str(edge["consumer_task_id"])
+        flow_upstream.setdefault(cons_id, set()).add(prod_id)
+        flow_downstream.setdefault(prod_id, set()).add(cons_id)
+
     dependency_frontier = list(map(str, candidate.get("depends_on", [])))
+    dependency_frontier.extend(sorted(flow_upstream.get(candidate_id, set())))
     while dependency_frontier:
         dependency_id = dependency_frontier.pop()
-        if dependency_id in affected:
+        if dependency_id in affected or dependency_id not in tasks:
             continue
         affected.add(dependency_id)
         dependency_frontier.extend(map(str, tasks[dependency_id].get("depends_on", [])))
+        dependency_frontier.extend(sorted(flow_upstream.get(dependency_id, set())))
     changed = True
     while changed:
         changed = False
         for task_id, task in tasks.items():
             if task_id in affected:
                 continue
-            dependencies = set(map(str, task.get("depends_on", [])))
+            dependencies = set(map(str, task.get("depends_on", []))) | flow_upstream.get(task_id, set())
             if dependencies.intersection(affected):
                 affected.add(task_id)
                 changed = True
@@ -472,6 +950,1335 @@ def _mechanically_affected_tasks(
         ):
             affected.add(task_id)
     return sorted(affected)
+
+
+_BARRIER_TASK_LIST_KEYS = frozenset({
+    "participants", "barrier_participants", "task_ids", "tasks",
+    "depends_on", "after_tasks", "requires_tasks", "blocked_tasks", "releases_tasks",
+})
+_BARRIER_TASK_SINGLE_KEYS = frozenset({"convergence_owner", "owner_task_id", "task_id"})
+_BARRIER_PHASE_LIST_KEYS = frozenset({"phase_ids", "after_phases", "requires_phases", "blocks_phases"})
+_BARRIER_PHASE_SINGLE_KEYS = frozenset({"phase_id", "target_phase_id"})
+_BARRIER_METADATA_KEYS = frozenset({
+    "id", "name", "kind", "type", "condition", "description", "summary", "reason",
+    "common_contract", "contract", "contract_id", "contract_ids", "validation_ids", "notes",
+})
+_BARRIER_RECOGNIZED_KEYS = (
+    _BARRIER_TASK_LIST_KEYS
+    | _BARRIER_TASK_SINGLE_KEYS
+    | _BARRIER_PHASE_LIST_KEYS
+    | _BARRIER_PHASE_SINGLE_KEYS
+    | _BARRIER_METADATA_KEYS
+)
+_BARRIER_REF_KEYS = (
+    _BARRIER_TASK_LIST_KEYS
+    | _BARRIER_TASK_SINGLE_KEYS
+    | _BARRIER_PHASE_LIST_KEYS
+    | _BARRIER_PHASE_SINGLE_KEYS
+)
+_DEP_GRAPH_RECOGNIZED_KEYS = frozenset({
+    "nodes", "edges", "parallel_groups", "waves", "phases", "phase_edges",
+    "tasks", "task_edges", "adjacency", "summary", "description", "notes", "mode", "kind",
+})
+
+
+def _validate_barriers_and_dependency_graph(
+    plan: Mapping[str, object],
+    phases: Mapping[str, Mapping[str, object]],
+    tasks: Mapping[str, Mapping[str, object]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Validate recognized ID references in barriers/dependency_graph; observe unrecognized shapes."""
+    errors: list[dict[str, Any]] = []
+    observations: list[dict[str, Any]] = []
+    all_task_ids = set(tasks)
+    all_phase_ids = set(phases)
+
+    def _check_ref_id(
+        ref_id: str,
+        *,
+        expected_kind: str,
+        code_prefix: str,
+        context: dict[str, Any],
+    ) -> None:
+        if expected_kind == "task":
+            if ref_id not in all_task_ids:
+                errors.append({
+                    **context,
+                    "code": f"{code_prefix}.dangling-task-ref",
+                    "missing_id": ref_id,
+                    "message": f"Dangling task reference {ref_id} in {code_prefix}",
+                })
+        elif expected_kind == "phase":
+            if ref_id not in all_phase_ids:
+                errors.append({
+                    **context,
+                    "code": f"{code_prefix}.dangling-phase-ref",
+                    "missing_id": ref_id,
+                    "message": f"Dangling phase reference {ref_id} in {code_prefix}",
+                })
+        else:
+            if ref_id.startswith("phase-"):
+                if ref_id not in all_phase_ids:
+                    errors.append({
+                        **context,
+                        "code": f"{code_prefix}.dangling-phase-ref",
+                        "missing_id": ref_id,
+                        "message": f"Dangling phase reference {ref_id} in {code_prefix}",
+                    })
+            elif ref_id not in all_task_ids and ref_id not in all_phase_ids:
+                errors.append({
+                    **context,
+                    "code": f"{code_prefix}.dangling-task-ref",
+                    "missing_id": ref_id,
+                    "message": f"Dangling task/phase reference {ref_id} in {code_prefix}",
+                })
+
+    # 1. phase.barriers
+    for phase_id in sorted(phases):
+        raw_barriers = phases[phase_id].get("barriers")
+        if not isinstance(raw_barriers, list):
+            continue
+        for idx, barrier in enumerate(raw_barriers):
+            if not isinstance(barrier, Mapping):
+                observations.append({
+                    "code": "barrier.unrecognized-shape",
+                    "phase_id": phase_id,
+                    "barrier_index": idx,
+                    "message": f"Phase {phase_id} barrier[{idx}] is not a mapping.",
+                })
+                continue
+            barrier_id = str(barrier.get("id") or f"{phase_id}:barrier-{idx}")
+            ctx = {"phase_id": phase_id, "barrier_id": barrier_id}
+            unknown_keys = sorted(set(barrier) - _BARRIER_RECOGNIZED_KEYS)
+            has_recognized_ref = any(key in _BARRIER_REF_KEYS for key in barrier)
+            if unknown_keys or not has_recognized_ref:
+                observations.append({
+                    **ctx,
+                    "code": "barrier.unrecognized-shape",
+                    **({"unrecognized_keys": unknown_keys} if unknown_keys else {}),
+                    "message": (
+                        f"Phase {phase_id} barrier {barrier_id} uses unrecognized or free-form keys "
+                        f"({', '.join(unknown_keys) if unknown_keys else 'no recognized ref keys'})."
+                    ),
+                })
+            for key in _BARRIER_TASK_LIST_KEYS:
+                if key not in barrier:
+                    continue
+                val = barrier[key]
+                if isinstance(val, list) and all(isinstance(item, str) for item in val):
+                    for tid in val:
+                        _check_ref_id(tid, expected_kind="task", code_prefix="barrier", context={**ctx, "field": key})
+                else:
+                    observations.append({
+                        **ctx,
+                        "code": "barrier.unrecognized-shape",
+                        "field": key,
+                        "message": f"Phase {phase_id} barrier {barrier_id}.{key} is not a list of task IDs.",
+                    })
+            for key in _BARRIER_TASK_SINGLE_KEYS:
+                if key not in barrier or barrier[key] is None:
+                    continue
+                val = barrier[key]
+                if isinstance(val, str) and val.strip():
+                    _check_ref_id(val.strip(), expected_kind="task", code_prefix="barrier", context={**ctx, "field": key})
+                else:
+                    observations.append({
+                        **ctx,
+                        "code": "barrier.unrecognized-shape",
+                        "field": key,
+                        "message": f"Phase {phase_id} barrier {barrier_id}.{key} is not a task ID string.",
+                    })
+            for key in _BARRIER_PHASE_LIST_KEYS:
+                if key not in barrier:
+                    continue
+                val = barrier[key]
+                if isinstance(val, list) and all(isinstance(item, str) for item in val):
+                    for pid in val:
+                        _check_ref_id(pid, expected_kind="phase", code_prefix="barrier", context={**ctx, "field": key})
+                else:
+                    observations.append({
+                        **ctx,
+                        "code": "barrier.unrecognized-shape",
+                        "field": key,
+                        "message": f"Phase {phase_id} barrier {barrier_id}.{key} is not a list of phase IDs.",
+                    })
+            for key in _BARRIER_PHASE_SINGLE_KEYS:
+                if key not in barrier or barrier[key] is None:
+                    continue
+                val = barrier[key]
+                if isinstance(val, str) and val.strip():
+                    _check_ref_id(val.strip(), expected_kind="phase", code_prefix="barrier", context={**ctx, "field": key})
+                else:
+                    observations.append({
+                        **ctx,
+                        "code": "barrier.unrecognized-shape",
+                        "field": key,
+                        "message": f"Phase {phase_id} barrier {barrier_id}.{key} is not a phase ID string.",
+                    })
+
+    # 2. plan.dependency_graph
+    graph = plan.get("dependency_graph")
+    if isinstance(graph, Mapping):
+        unrecognized_top: list[str] = []
+        for key, value in graph.items():
+            key_str = str(key)
+            if key_str in {"summary", "description", "notes", "mode", "kind"}:
+                continue
+            if key_str == "nodes":
+                if not isinstance(value, list):
+                    observations.append({
+                        "code": "dependency_graph.unrecognized-shape",
+                        "field": "nodes",
+                        "message": "plan.dependency_graph.nodes is not a list.",
+                    })
+                    continue
+                for idx, item in enumerate(value):
+                    if isinstance(item, str):
+                        _check_ref_id(item, expected_kind="any", code_prefix="dependency_graph", context={"field": f"nodes[{idx}]"})
+                    elif isinstance(item, Mapping) and isinstance(item.get("id"), str):
+                        _check_ref_id(item["id"], expected_kind="any", code_prefix="dependency_graph", context={"field": f"nodes[{idx}].id"})
+                    else:
+                        observations.append({
+                            "code": "dependency_graph.unrecognized-shape",
+                            "field": f"nodes[{idx}]",
+                            "message": f"plan.dependency_graph.nodes[{idx}] has an unrecognized shape.",
+                        })
+                continue
+            if key_str in {"edges", "phase_edges", "task_edges"}:
+                expected_kind = "phase" if key_str == "phase_edges" else "task" if key_str == "task_edges" else "any"
+                if not isinstance(value, list):
+                    observations.append({
+                        "code": "dependency_graph.unrecognized-shape",
+                        "field": key_str,
+                        "message": f"plan.dependency_graph.{key_str} is not a list.",
+                    })
+                    continue
+                for idx, edge in enumerate(value):
+                    if isinstance(edge, Mapping):
+                        matched_pair = False
+                        for left_k, right_k in (("from", "to"), ("source", "target"), ("source_id", "target_id")):
+                            if left_k in edge and right_k in edge:
+                                matched_pair = True
+                                for side_k in (left_k, right_k):
+                                    side_val = edge[side_k]
+                                    if isinstance(side_val, str):
+                                        _check_ref_id(
+                                            side_val,
+                                            expected_kind=expected_kind,
+                                            code_prefix="dependency_graph",
+                                            context={"field": f"{key_str}[{idx}].{side_k}"},
+                                        )
+                                    else:
+                                        observations.append({
+                                            "code": "dependency_graph.unrecognized-shape",
+                                            "field": f"{key_str}[{idx}].{side_k}",
+                                            "message": f"plan.dependency_graph.{key_str}[{idx}].{side_k} is not a string ID.",
+                                        })
+                                break
+                        if not matched_pair and "task_id" in edge and "depends_on" in edge:
+                            matched_pair = True
+                            if isinstance(edge["task_id"], str):
+                                _check_ref_id(edge["task_id"], expected_kind="task", code_prefix="dependency_graph", context={"field": f"{key_str}[{idx}].task_id"})
+                            deps = edge["depends_on"]
+                            if isinstance(deps, list) and all(isinstance(d, str) for d in deps):
+                                for dep_id in deps:
+                                    _check_ref_id(dep_id, expected_kind="task", code_prefix="dependency_graph", context={"field": f"{key_str}[{idx}].depends_on"})
+                            else:
+                                observations.append({
+                                    "code": "dependency_graph.unrecognized-shape",
+                                    "field": f"{key_str}[{idx}].depends_on",
+                                    "message": f"plan.dependency_graph.{key_str}[{idx}].depends_on is not a string list.",
+                                })
+                        if not matched_pair:
+                            observations.append({
+                                "code": "dependency_graph.unrecognized-shape",
+                                "field": f"{key_str}[{idx}]",
+                                "message": f"plan.dependency_graph.{key_str}[{idx}] has unrecognized edge keys.",
+                            })
+                    elif isinstance(edge, list) and len(edge) == 2 and all(isinstance(s, str) for s in edge):
+                        _check_ref_id(edge[0], expected_kind=expected_kind, code_prefix="dependency_graph", context={"field": f"{key_str}[{idx}][0]"})
+                        _check_ref_id(edge[1], expected_kind=expected_kind, code_prefix="dependency_graph", context={"field": f"{key_str}[{idx}][1]"})
+                    else:
+                        observations.append({
+                            "code": "dependency_graph.unrecognized-shape",
+                            "field": f"{key_str}[{idx}]",
+                            "message": f"plan.dependency_graph.{key_str}[{idx}] is free-form or unrecognized.",
+                        })
+                continue
+            if key_str in {"parallel_groups", "waves"}:
+                if not isinstance(value, list):
+                    observations.append({
+                        "code": "dependency_graph.unrecognized-shape",
+                        "field": key_str,
+                        "message": f"plan.dependency_graph.{key_str} is not a list.",
+                    })
+                    continue
+                for idx, group in enumerate(value):
+                    if isinstance(group, Mapping):
+                        recognized_group_field = False
+                        if isinstance(group.get("phase_id"), str):
+                            recognized_group_field = True
+                            _check_ref_id(group["phase_id"], expected_kind="phase", code_prefix="dependency_graph", context={"field": f"{key_str}[{idx}].phase_id"})
+                        for tkey in ("tasks", "task_ids"):
+                            if tkey in group:
+                                recognized_group_field = True
+                                tlist = group[tkey]
+                                if isinstance(tlist, list) and all(isinstance(t, str) for t in tlist):
+                                    for tid in tlist:
+                                        _check_ref_id(tid, expected_kind="task", code_prefix="dependency_graph", context={"field": f"{key_str}[{idx}].{tkey}"})
+                                else:
+                                    observations.append({
+                                        "code": "dependency_graph.unrecognized-shape",
+                                        "field": f"{key_str}[{idx}].{tkey}",
+                                        "message": f"plan.dependency_graph.{key_str}[{idx}].{tkey} is not a task ID list.",
+                                    })
+                        if not recognized_group_field:
+                            observations.append({
+                                "code": "dependency_graph.unrecognized-shape",
+                                "field": f"{key_str}[{idx}]",
+                                "message": f"plan.dependency_graph.{key_str}[{idx}] has no recognized task/phase keys.",
+                            })
+                    elif isinstance(group, list) and all(isinstance(t, str) for t in group):
+                        for tid in group:
+                            _check_ref_id(tid, expected_kind="task", code_prefix="dependency_graph", context={"field": f"{key_str}[{idx}]"})
+                    else:
+                        observations.append({
+                            "code": "dependency_graph.unrecognized-shape",
+                            "field": f"{key_str}[{idx}]",
+                            "message": f"plan.dependency_graph.{key_str}[{idx}] has an unrecognized shape.",
+                        })
+                continue
+            if key_str in {"tasks", "phases", "adjacency"}:
+                expected_kind = "phase" if key_str == "phases" else "task" if key_str == "tasks" else "any"
+                if isinstance(value, Mapping):
+                    for k_id, deps in value.items():
+                        _check_ref_id(str(k_id), expected_kind=expected_kind, code_prefix="dependency_graph", context={"field": f"{key_str}.{k_id}"})
+                        if isinstance(deps, list) and all(isinstance(d, str) for d in deps):
+                            for dep_id in deps:
+                                _check_ref_id(dep_id, expected_kind=expected_kind, code_prefix="dependency_graph", context={"field": f"{key_str}.{k_id}"})
+                        else:
+                            observations.append({
+                                "code": "dependency_graph.unrecognized-shape",
+                                "field": f"{key_str}.{k_id}",
+                                "message": f"plan.dependency_graph.{key_str}.{k_id} is not a string ID list.",
+                            })
+                else:
+                    observations.append({
+                        "code": "dependency_graph.unrecognized-shape",
+                        "field": key_str,
+                        "message": f"plan.dependency_graph.{key_str} is not a mapping.",
+                    })
+                continue
+            if key_str.startswith("task-") or key_str.startswith("phase-"):
+                expected_kind = "phase" if key_str.startswith("phase-") else "task"
+                _check_ref_id(key_str, expected_kind=expected_kind, code_prefix="dependency_graph", context={"field": key_str})
+                if isinstance(value, list) and all(isinstance(d, str) for d in value):
+                    for dep_id in value:
+                        _check_ref_id(dep_id, expected_kind=expected_kind, code_prefix="dependency_graph", context={"field": key_str})
+                elif isinstance(value, Mapping) and isinstance(value.get("depends_on"), list) and all(isinstance(d, str) for d in value["depends_on"]):
+                    for dep_id in value["depends_on"]:
+                        _check_ref_id(dep_id, expected_kind=expected_kind, code_prefix="dependency_graph", context={"field": f"{key_str}.depends_on"})
+                else:
+                    observations.append({
+                        "code": "dependency_graph.unrecognized-shape",
+                        "field": key_str,
+                        "message": f"plan.dependency_graph.{key_str} has an unrecognized adjacency shape.",
+                    })
+                continue
+            unrecognized_top.append(key_str)
+        if unrecognized_top:
+            observations.append({
+                "code": "dependency_graph.unrecognized-shape",
+                "unrecognized_keys": sorted(unrecognized_top),
+                "message": f"plan.dependency_graph contains unrecognized keys: {', '.join(sorted(unrecognized_top))}",
+            })
+    return errors, observations
+
+
+def _read_active_plan_tree_readonly(
+    root: Path, plan_id: str,
+) -> tuple[dict[str, Any] | None, Path | None, dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, Path], list[dict[str, Any]]]:
+    """Read an active plan tree (draft or verified) strictly read-only without rewriting indexes."""
+    anchors = {"workspace_root": root}
+    catalog = load_catalog(CATALOG_PATH)
+    errors: list[dict[str, Any]] = []
+    root_policy = family_policy(catalog, "root-plan")
+    plan_path = canonical_artifact_path(root_policy, anchors, identity=plan_id, state="active")
+    if not plan_path.is_file():
+        errors.append({
+            "code": "plan.missing",
+            "plan_id": plan_id,
+            "message": f"Active canonical root plan not found: {plan_id}",
+        })
+        return None, None, {}, {}, {}, errors
+    try:
+        raw_plan = read_yaml_mapping(plan_path)
+        source_spec_id = str(raw_plan.get("source_spec_id") or "")
+        plan_record = read_artifact(
+            CATALOG_PATH, "root-plan", anchors, identity=plan_id,
+            state="active", bindings={"source_spec": source_spec_id},
+        )
+        plan = dict(plan_record["data"])
+    except (ArtifactError, FileNotFoundError, SystemExit, OSError) as error:
+        errors.append({
+            "code": "plan.invalid",
+            "plan_id": plan_id,
+            "message": f"Root plan {plan_id} failed canonical validation: {error}",
+        })
+        return None, plan_path, {}, {}, {}, errors
+
+    # Scan active phases belonging to plan_id without writing indexes.
+    phase_policy = family_policy(catalog, "phase")
+    phases: dict[str, dict[str, Any]] = {}
+    for obs in _scan_candidates(CATALOG_PATH, phase_policy, anchors, ["active"]):
+        data = obs.get("data") or {}
+        if str(data.get("plan_id") or "") != plan_id:
+            continue
+        if "diagnostic" in obs:
+            errors.append({
+                "code": "phase.invalid",
+                "phase_id": str(data.get("id") or ""),
+                "path": str(obs.get("path") or ""),
+                "message": f"Phase artifact under plan {plan_id} is invalid: {obs['diagnostic']}",
+            })
+            continue
+        pid = str(data["id"])
+        phases[pid] = dict(data)
+
+    # Scan active tasks belonging to plan_id without writing indexes.
+    task_policy = family_policy(catalog, "task")
+    tasks: dict[str, dict[str, Any]] = {}
+    task_paths: dict[str, Path] = {}
+    for obs in _scan_candidates(CATALOG_PATH, task_policy, anchors, ["active"]):
+        data = obs.get("data") or {}
+        if str(data.get("plan_id") or "") != plan_id:
+            continue
+        if "diagnostic" in obs:
+            errors.append({
+                "code": "task.invalid",
+                "task_id": str(data.get("id") or ""),
+                "path": str(obs.get("path") or ""),
+                "message": f"Task artifact under plan {plan_id} is invalid: {obs['diagnostic']}",
+            })
+            continue
+        tid = str(data["id"])
+        if tid in tasks:
+            errors.append({
+                "code": "plan.duplicate-task",
+                "task_id": tid,
+                "message": f"Duplicate task ID {tid} in plan {plan_id}",
+            })
+            continue
+        tasks[tid] = dict(data)
+        task_paths[tid] = Path(str(obs["path"]))
+
+    return plan, plan_path, phases, tasks, task_paths, errors
+
+
+def _phase_ancestor_map(
+    phases: Mapping[str, Mapping[str, Any]],
+) -> tuple[dict[str, set[str]], list[dict[str, Any]]]:
+    """Compute transitive phase dependency ancestors and report invalid/cyclic phase dependencies."""
+    errors: list[dict[str, Any]] = []
+    ancestors: dict[str, set[str]] = {}
+    for phase_id in sorted(phases):
+        visiting: set[str] = set()
+        visited: set[str] = set()
+        seen_anc: set[str] = set()
+
+        def visit(current_id: str) -> None:
+            if current_id in visiting:
+                errors.append({
+                    "code": "phase.dependency-cycle",
+                    "phase_id": current_id,
+                    "message": f"Phase dependency cycle includes {current_id}",
+                })
+                return
+            if current_id in visited:
+                return
+            visiting.add(current_id)
+            raw_deps = phases[current_id].get("depends_on")
+            if not isinstance(raw_deps, list):
+                errors.append({
+                    "code": "phase.dependency-invalid",
+                    "phase_id": current_id,
+                    "message": f"Phase {current_id} depends_on is invalid",
+                })
+            else:
+                for dep_id in map(str, raw_deps):
+                    if dep_id == current_id or dep_id not in phases:
+                        errors.append({
+                            "code": "phase.dependency-invalid",
+                            "phase_id": current_id,
+                            "dependency_id": dep_id,
+                            "message": f"{current_id} has impossible dependency {dep_id}",
+                        })
+                        continue
+                    seen_anc.add(dep_id)
+                    visit(dep_id)
+            visiting.remove(current_id)
+            visited.add(current_id)
+
+        visit(phase_id)
+        ancestors[phase_id] = seen_anc
+    # Deduplicate identical errors by (code, phase_id, dependency_id)
+    deduped: list[dict[str, Any]] = []
+    seen_err: set[tuple[str, str, str]] = set()
+    for err in errors:
+        key = (str(err.get("code") or ""), str(err.get("phase_id") or ""), str(err.get("dependency_id") or ""))
+        if key not in seen_err:
+            seen_err.add(key)
+            deduped.append(err)
+    return ancestors, deduped
+
+
+def _task_ancestor_map(
+    tasks: Mapping[str, Mapping[str, Any]],
+) -> tuple[dict[str, set[str]], list[dict[str, Any]]]:
+    """Compute transitive task dependency ancestors and report invalid/cyclic task dependencies."""
+    errors: list[dict[str, Any]] = []
+    ancestors: dict[str, set[str]] = {}
+    for task_id in sorted(tasks):
+        visiting: set[str] = set()
+        visited: set[str] = set()
+        seen_anc: set[str] = set()
+
+        def visit(current_id: str) -> None:
+            if current_id in visiting:
+                errors.append({
+                    "code": "task.dependency-cycle",
+                    "task_id": current_id,
+                    "message": f"Task dependency cycle includes {current_id}",
+                })
+                return
+            if current_id in visited:
+                return
+            visiting.add(current_id)
+            raw_deps = tasks[current_id].get("depends_on")
+            if not isinstance(raw_deps, list):
+                errors.append({
+                    "code": "task.dependency-invalid",
+                    "task_id": current_id,
+                    "message": f"Task {current_id} depends_on is invalid",
+                })
+            else:
+                for dep_id in map(str, raw_deps):
+                    if dep_id == current_id or dep_id not in tasks:
+                        errors.append({
+                            "code": "task.dependency-invalid",
+                            "task_id": current_id,
+                            "dependency_id": dep_id,
+                            "message": f"{current_id} has impossible dependency {dep_id}",
+                        })
+                        continue
+                    seen_anc.add(dep_id)
+                    visit(dep_id)
+            visiting.remove(current_id)
+            visited.add(current_id)
+
+        visit(task_id)
+        ancestors[task_id] = seen_anc
+    deduped: list[dict[str, Any]] = []
+    seen_err: set[tuple[str, str, str]] = set()
+    for err in errors:
+        key = (str(err.get("code") or ""), str(err.get("task_id") or ""), str(err.get("dependency_id") or ""))
+        if key not in seen_err:
+            seen_err.add(key)
+            deduped.append(err)
+    return ancestors, deduped
+
+
+def validate_plan(root: Path, plan_id: str) -> dict[str, Any]:
+    """Run read-only deterministic static admission for an active draft or verified plan."""
+    from flow_specs import flow_nodes, is_flow_spec, source_records, validate_source_links
+    from outlines import specification_association
+
+    resolved_root = root.expanduser().resolve()
+    plan, _plan_path, phases, tasks, task_paths, errors = _read_active_plan_tree_readonly(resolved_root, plan_id)
+    observations: list[dict[str, Any]] = []
+
+    if plan is None:
+        return {
+            "plan_id": plan_id,
+            "plan_status": None,
+            "status": "invalid",
+            "valid": False,
+            "errors": errors,
+            "observations": observations,
+            "summary": {
+                "phase_count": 0,
+                "task_count": 0,
+                "error_count": len(errors),
+                "observation_count": 0,
+            },
+        }
+
+    plan_status = str(plan.get("status") or "")
+    anchors = {"workspace_root": resolved_root}
+
+    # 1. Source specification
+    source_spec_id = str(plan.get("source_spec_id") or "")
+    source_record: dict[str, Any] | None = None
+    spec_data: dict[str, Any] | None = None
+    spec_records: dict[str, str] = {}
+    try:
+        source_record = read_artifact(
+            CATALOG_PATH, "specification", anchors, identity=source_spec_id, state="active",
+        )
+        spec_data = dict(source_record["data"])
+        spec_records = source_records(spec_data, str(source_record.get("body") or ""))
+    except (ArtifactError, FileNotFoundError, SystemExit, OSError) as error:
+        errors.append({
+            "code": "plan.source-spec-invalid",
+            "plan_id": plan_id,
+            "source_spec_id": source_spec_id,
+            "message": f"Plan {plan_id} source specification {source_spec_id} is unavailable or invalid: {error}",
+        })
+
+    # 2. phase_index >= 1, unique, matching canonical active phases
+    raw_phase_index = [
+        item for item in (plan.get("phase_index") or []) if isinstance(item, Mapping)
+    ]
+    declared_phase_ids = [str(item.get("id") or "") for item in raw_phase_index]
+    if not declared_phase_ids:
+        errors.append({
+            "code": "plan.empty-phase-index",
+            "plan_id": plan_id,
+            "message": f"Plan {plan_id} must contain at least one phase before admission.",
+        })
+    if len(declared_phase_ids) != len(set(declared_phase_ids)):
+        errors.append({
+            "code": "plan.duplicate-phase-index",
+            "plan_id": plan_id,
+            "message": f"Plan {plan_id} phase_index contains duplicate phase IDs.",
+        })
+    if set(declared_phase_ids) != set(phases):
+        errors.append({
+            "code": "plan.phase-index-mismatch",
+            "plan_id": plan_id,
+            "declared_phase_ids": sorted(set(declared_phase_ids)),
+            "canonical_phase_ids": sorted(phases),
+            "message": f"Plan {plan_id} phase_index does not match canonical phases.",
+        })
+
+    # 3. task_index >= 1 per phase, unique, matching canonical active tasks
+    tasks_by_phase: dict[str, set[str]] = {pid: set() for pid in phases}
+    for tid, tdata in tasks.items():
+        t_phase = str(tdata.get("phase_id") or "")
+        if t_phase not in phases:
+            errors.append({
+                "code": "task.phase-missing",
+                "task_id": tid,
+                "phase_id": t_phase,
+                "message": f"Task {tid} references unknown canonical phase {t_phase}.",
+            })
+        else:
+            tasks_by_phase[t_phase].add(tid)
+
+    for pid in sorted(phases):
+        pdata = phases[pid]
+        raw_tindex = [item for item in (pdata.get("task_index") or []) if isinstance(item, Mapping)]
+        declared_tids = [str(item.get("id") or "") for item in raw_tindex]
+        if not declared_tids:
+            errors.append({
+                "code": "phase.empty-task-index",
+                "phase_id": pid,
+                "message": f"Phase {pid} must contain at least one task before admission.",
+            })
+        if len(declared_tids) != len(set(declared_tids)):
+            errors.append({
+                "code": "phase.duplicate-task-index",
+                "phase_id": pid,
+                "message": f"Phase {pid} task_index contains duplicate task IDs.",
+            })
+        if set(declared_tids) != tasks_by_phase.get(pid, set()):
+            errors.append({
+                "code": "phase.task-index-mismatch",
+                "phase_id": pid,
+                "declared_task_ids": sorted(set(declared_tids)),
+                "canonical_task_ids": sorted(tasks_by_phase.get(pid, set())),
+                "message": f"Phase {pid} task_index does not match canonical tasks.",
+            })
+
+    # 4. source_coverage references
+    validation_strategy_ids = {
+        str(item.get("id") or "")
+        for item in (plan.get("validation_strategy") or [])
+        if isinstance(item, Mapping) and item.get("id")
+    }
+    for coverage in (plan.get("source_coverage") or []):
+        if not isinstance(coverage, Mapping):
+            continue
+        unknown_phases = sorted(set(map(str, coverage.get("phase_ids") or [])) - set(phases))
+        unknown_tasks = sorted(set(map(str, coverage.get("task_ids") or [])) - set(tasks))
+        unknown_vals = sorted(set(map(str, coverage.get("validation_ids") or [])) - validation_strategy_ids)
+        if unknown_phases or unknown_tasks or unknown_vals:
+            errors.append({
+                "code": "plan.source-coverage-dangling",
+                "source_id": str(coverage.get("source_id") or ""),
+                "unknown_phases": unknown_phases,
+                "unknown_tasks": unknown_tasks,
+                "unknown_validation_ids": unknown_vals,
+                "message": "source_coverage references unknown plan members or validation IDs.",
+            })
+
+    # 5. Phase DAG & Task DAG & cross-phase coherence
+    phase_ancestors, phase_dep_errors = _phase_ancestor_map(phases)
+    errors.extend(phase_dep_errors)
+    task_ancestors, task_dep_errors = _task_ancestor_map(tasks)
+    errors.extend(task_dep_errors)
+
+    for tid in sorted(tasks):
+        t_phase = str(tasks[tid].get("phase_id") or "")
+        if t_phase not in phases:
+            continue
+        for dep_id in map(str, tasks[tid].get("depends_on") or []):
+            if dep_id not in tasks:
+                continue
+            dep_phase = str(tasks[dep_id].get("phase_id") or "")
+            if dep_phase == t_phase or dep_phase not in phases:
+                continue
+            if t_phase in phase_ancestors.get(dep_phase, set()):
+                errors.append({
+                    "code": "phase.cross-phase-dependency-inversion",
+                    "task_id": tid,
+                    "phase_id": t_phase,
+                    "dependency_task_id": dep_id,
+                    "dependency_phase_id": dep_phase,
+                    "message": (
+                        f"Cross-phase dependency inversion: task {tid} (phase {t_phase}) depends on "
+                        f"{dep_id} (phase {dep_phase}), while {dep_phase} depends on {t_phase}."
+                    ),
+                })
+            elif dep_phase not in phase_ancestors.get(t_phase, set()):
+                errors.append({
+                    "code": "phase.cross-phase-coherence",
+                    "task_id": tid,
+                    "phase_id": t_phase,
+                    "dependency_task_id": dep_id,
+                    "dependency_phase_id": dep_phase,
+                    "message": (
+                        f"Cross-phase dependency incoherent: task {tid} (phase {t_phase}) depends on "
+                        f"{dep_id} (phase {dep_phase}), but {t_phase}.depends_on does not transitively include {dep_phase}."
+                    ),
+                })
+
+    # 6. Write-scope overlap between unordered tasks
+    sorted_tids = sorted(tasks)
+    write_paths_by_task: dict[str, list[str]] = {}
+    for tid in sorted_tids:
+        try:
+            write_paths_by_task[tid] = _task_write_paths(tasks[tid])
+        except OwnershipBlocker as error:
+            write_paths_by_task[tid] = []
+            errors.append({
+                "code": "task.target-path-unsafe",
+                "task_id": tid,
+                "message": f"Task {tid} write scope is unsafe: {error.reason}",
+            })
+    for idx, left_id in enumerate(sorted_tids):
+        for right_id in sorted_tids[idx + 1:]:
+            if (
+                right_id in task_ancestors.get(left_id, set())
+                or left_id in task_ancestors.get(right_id, set())
+            ):
+                continue
+            collisions = sorted({
+                lp
+                for lp in write_paths_by_task[left_id]
+                for rp in write_paths_by_task[right_id]
+                if _paths_overlap(lp, rp)
+            })
+            if collisions:
+                errors.append({
+                    "code": "task.write-scope-overlap",
+                    "task_ids": [left_id, right_id],
+                    "paths": collisions,
+                    "message": (
+                        f"Unordered tasks {left_id} and {right_id} overlap write scope: {', '.join(collisions)}"
+                    ),
+                })
+
+    # 7. Portable v4 project.yaml target_files prefix checks (zero device_bindings / CodeGraph reads)
+    try:
+        member_prefixes = _portable_v4_member_prefixes(resolved_root)
+    except SystemExit as error:
+        member_prefixes = []
+        errors.append({
+            "code": "workspace.metadata-invalid",
+            "message": f"Portable .work-bundle/project.yaml is invalid: {error}",
+        })
+    if member_prefixes:
+        for tid in sorted_tids:
+            errors.extend(
+                _check_portable_target_file_prefixes(resolved_root, tasks[tid], prefixes=member_prefixes)
+            )
+
+    # 8. Task process repositories, source links, and read-only static brief compilation
+    try:
+        catalog_repos = _catalog_repository_ids(resolved_root)
+    except SystemExit:
+        catalog_repos = None
+    for tid in sorted_tids:
+        tdata = tasks[tid]
+        try:
+            _validate_task_processes(tdata, repository_ids=catalog_repos)
+        except SystemExit as error:
+            errors.append({
+                "code": "task.process-repository-unknown",
+                "task_id": tid,
+                "message": str(error),
+            })
+        if source_record is not None and (is_flow_spec(source_record["data"]) or "source_node_ids" in tdata):
+            try:
+                validate_source_links(source_record, tdata, require_nodes=True)
+            except (ArtifactError, SystemExit) as error:
+                errors.append({
+                    "code": "task.source-links-invalid",
+                    "task_id": tid,
+                    "message": str(error),
+                })
+        tpath = task_paths.get(tid)
+        if tpath is not None:
+            try:
+                _assert_static_task_fields(tdata, tpath)
+                compile_task_authority(resolved_root, tpath)
+            except (ArtifactError, SystemExit) as error:
+                errors.append({
+                    "code": "task.static-compilation-failed",
+                    "task_id": tid,
+                    "message": str(error),
+                })
+
+    # 9. Primary implementation_flow inputs[].from cross-task edges (DEC-009 / DEC-014)
+    flow_edges, flow_obs = _implementation_flow_composition_edges(spec_data, tasks)
+    observations.extend(flow_obs)
+    reported_missing_edges: set[tuple[str, str, str]] = set()
+    for edge in flow_edges:
+        producer_id = str(edge["producer_task_id"])
+        consumer_id = str(edge["consumer_task_id"])
+        token = str(edge["edge"])
+        if producer_id not in task_ancestors.get(consumer_id, set()):
+            reported_missing_edges.add((consumer_id, producer_id, token))
+            errors.append({
+                "code": "flow.missing-composition-dependency",
+                "consumer_task_id": consumer_id,
+                "producer_task_id": producer_id,
+                "producer_node_id": edge["producer_node_id"],
+                "output_id": edge["output_id"],
+                "edge": token,
+                "message": (
+                    f"Task {consumer_id} consumes implementation_flow output {token} owned by "
+                    f"{producer_id}, but {consumer_id}.depends_on does not transitively include {producer_id}."
+                ),
+            })
+
+    # 10. Secondary canonical contract-token checks via review_identity.extract_interface_contract_tokens
+    outline_contract_ids: set[str] = set()
+    has_outline_v3_contracts = False
+    if source_spec_id:
+        try:
+            association = specification_association(resolved_root, source_spec_id)
+        except (ArtifactError, SystemExit):
+            association = None
+        if association is not None:
+            outline_data = association["outline"]
+            outline_contract_ids = {
+                str(c["id"])
+                for c in outline_data.get("contracts", [])
+                if isinstance(c, Mapping) and isinstance(c.get("id"), str)
+            }
+            has_outline_v3_contracts = bool(outline_data.get("schema_version") == 3 and outline_contract_ids)
+
+    spec_is_flow = bool(spec_data is not None and is_flow_spec(spec_data))
+    spec_node_outputs: set[str] = set()
+    impl_nodes_by_id: dict[str, Mapping[str, Any]] = {}
+    owners_by_impl_node: dict[str, list[str]] = {}
+    if spec_is_flow and spec_data is not None:
+        for node in flow_nodes(spec_data):
+            if not isinstance(node, Mapping) or not isinstance(node.get("id"), str):
+                continue
+            for out in node.get("outputs", []):
+                if isinstance(out, Mapping) and isinstance(out.get("id"), str) and out["id"]:
+                    spec_node_outputs.add(f"{node['id']}:{out['id']}")
+        impl_nodes_by_id = {
+            str(node["id"]): node
+            for node in spec_data.get("implementation_flow", {}).get("nodes", [])
+            if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+        }
+        for tid in sorted_tids:
+            for nid in (tasks[tid].get("source_node_ids") or []):
+                if isinstance(nid, str) and nid in impl_nodes_by_id:
+                    owners_by_impl_node.setdefault(nid, []).append(tid)
+
+    token_producers: dict[str, list[str]] = {}
+    for tid in sorted_tids:
+        iface = tasks[tid].get("interfaces") if isinstance(tasks[tid].get("interfaces"), Mapping) else None
+        for token, _raw, _prose in _interface_field_tokens(iface, "produces"):
+            bucket = token_producers.setdefault(token, [])
+            if tid not in bucket:
+                bucket.append(tid)
+
+    for tid in sorted_tids:
+        iface = tasks[tid].get("interfaces") if isinstance(tasks[tid].get("interfaces"), Mapping) else None
+        # Validate produces tokens for unresolved node:output or unknown outline CTR-*
+        for token, _raw, _prose in _interface_field_tokens(iface, "produces"):
+            if ":" in token:
+                if spec_is_flow and token not in spec_node_outputs:
+                    errors.append({
+                        "code": "contract.unresolved-node-output",
+                        "task_id": tid,
+                        "field": "produces",
+                        "token": token,
+                        "message": f"Task {tid} interfaces.produces cites unresolved node:output token {token}.",
+                    })
+            elif token.startswith("CTR-"):
+                if has_outline_v3_contracts and token not in outline_contract_ids and token not in spec_records:
+                    errors.append({
+                        "code": "contract.unresolved-ctr",
+                        "task_id": tid,
+                        "field": "produces",
+                        "token": token,
+                        "message": f"Task {tid} interfaces.produces cites unresolved outline contract token {token}.",
+                    })
+
+        # Validate consumes tokens
+        task_node_set = {str(n) for n in (tasks[tid].get("source_node_ids") or []) if isinstance(n, str)}
+        for token, _raw, prose_embedded in _interface_field_tokens(iface, "consumes"):
+            all_producers = token_producers.get(token, [])
+            self_produced = tid in all_producers
+            peer_producers = [] if self_produced else all_producers
+            if ":" in token:
+                if spec_is_flow:
+                    if token not in spec_node_outputs:
+                        errors.append({
+                            "code": "contract.unresolved-node-output",
+                            "task_id": tid,
+                            "field": "consumes",
+                            "token": token,
+                            "message": f"Task {tid} interfaces.consumes cites unresolved node:output token {token}.",
+                        })
+                        continue
+                else:
+                    if token not in token_producers:
+                        errors.append({
+                            "code": "contract.unresolved-node-output",
+                            "task_id": tid,
+                            "field": "consumes",
+                            "token": token,
+                            "message": f"Task {tid} interfaces.consumes cites unresolved node:output token {token}.",
+                        })
+                        continue
+                if self_produced:
+                    continue
+                if len(peer_producers) == 1:
+                    prod_id = peer_producers[0]
+                    if prod_id not in task_ancestors.get(tid, set()) and (tid, prod_id, token) not in reported_missing_edges:
+                        reported_missing_edges.add((tid, prod_id, token))
+                        errors.append({
+                            "code": "contract.missing-producer-dependency",
+                            "consumer_task_id": tid,
+                            "producer_task_id": prod_id,
+                            "token": token,
+                            "message": (
+                                f"Task {tid} consumes contract token {token} produced by {prod_id}, "
+                                f"but {tid}.depends_on does not transitively include {prod_id}."
+                            ),
+                        })
+                elif len(peer_producers) > 1:
+                    observations.append({
+                        "code": "contract.ambiguous-token-producer",
+                        "consumer_task_id": tid,
+                        "token": token,
+                        "producer_task_ids": peer_producers,
+                        "message": f"Task {tid} consumes {token} which is produced by multiple tasks: {', '.join(peer_producers)}.",
+                    })
+                elif spec_is_flow:
+                    prod_node_id = token.split(":", 1)[0]
+                    if prod_node_id in impl_nodes_by_id and prod_node_id not in task_node_set:
+                        node_owners = [o for o in owners_by_impl_node.get(prod_node_id, []) if o != tid]
+                        if len(node_owners) == 1:
+                            prod_id = node_owners[0]
+                            if prod_id not in task_ancestors.get(tid, set()) and (tid, prod_id, token) not in reported_missing_edges:
+                                reported_missing_edges.add((tid, prod_id, token))
+                                errors.append({
+                                    "code": "contract.missing-producer-dependency",
+                                    "consumer_task_id": tid,
+                                    "producer_task_id": prod_id,
+                                    "token": token,
+                                    "message": (
+                                        f"Task {tid} consumes {token} owned by {prod_id}, "
+                                        f"but {tid}.depends_on does not transitively include {prod_id}."
+                                    ),
+                                })
+            elif token.startswith("CTR-"):
+                resolved_ctr = (
+                    (token in outline_contract_ids)
+                    or (token in spec_records)
+                    or (not has_outline_v3_contracts and token in token_producers)
+                )
+                if not resolved_ctr:
+                    errors.append({
+                        "code": "contract.unresolved-ctr",
+                        "task_id": tid,
+                        "field": "consumes",
+                        "token": token,
+                        "message": f"Task {tid} interfaces.consumes cites unresolved contract token {token}.",
+                    })
+                    continue
+                if self_produced:
+                    continue
+                if len(peer_producers) == 1:
+                    prod_id = peer_producers[0]
+                    if prod_id not in task_ancestors.get(tid, set()) and (tid, prod_id, token) not in reported_missing_edges:
+                        reported_missing_edges.add((tid, prod_id, token))
+                        errors.append({
+                            "code": "contract.missing-producer-dependency",
+                            "consumer_task_id": tid,
+                            "producer_task_id": prod_id,
+                            "token": token,
+                            "message": (
+                                f"Task {tid} consumes contract token {token} produced by {prod_id}, "
+                                f"but {tid}.depends_on does not transitively include {prod_id}."
+                            ),
+                        })
+                elif len(peer_producers) > 1:
+                    observations.append({
+                        "code": "contract.ambiguous-token-producer",
+                        "consumer_task_id": tid,
+                        "token": token,
+                        "producer_task_ids": peer_producers,
+                        "message": f"Task {tid} consumes {token} produced by multiple tasks: {', '.join(peer_producers)}.",
+                    })
+            else:
+                # API-* / IFACE-* / CON-* tokens: hard-fail ONLY on unique intra-plan producer missing depends_on;
+                # emit unmatched or prose-embedded tokens strictly as bounded advisory observations.
+                if self_produced:
+                    continue
+                if len(peer_producers) == 1:
+                    prod_id = peer_producers[0]
+                    if prod_id not in task_ancestors.get(tid, set()) and (tid, prod_id, token) not in reported_missing_edges:
+                        reported_missing_edges.add((tid, prod_id, token))
+                        errors.append({
+                            "code": "contract.missing-producer-dependency",
+                            "consumer_task_id": tid,
+                            "producer_task_id": prod_id,
+                            "token": token,
+                            "message": (
+                                f"Task {tid} consumes intra-plan contract token {token} produced by {prod_id}, "
+                                f"but {tid}.depends_on does not transitively include {prod_id}."
+                            ),
+                        })
+                elif len(peer_producers) > 1:
+                    observations.append({
+                        "code": "contract.ambiguous-token-producer",
+                        "consumer_task_id": tid,
+                        "token": token,
+                        "producer_task_ids": peer_producers,
+                        "message": f"Task {tid} consumes {token} produced by multiple tasks: {', '.join(peer_producers)}.",
+                    })
+                else:
+                    observations.append({
+                        "code": "contract.unmatched-advisory-token",
+                        "task_id": tid,
+                        "field": "consumes",
+                        "token": token,
+                        "prose_embedded": prose_embedded,
+                        "message": (
+                            f"Task {tid} interfaces.consumes cites {token} without an intra-plan producer; "
+                            "reported as bounded observation only."
+                        ),
+                    })
+
+    # 11. phase.barriers & plan.dependency_graph recognized refs vs unrecognized shapes
+    bg_errors, bg_obs = _validate_barriers_and_dependency_graph(plan, phases, tasks)
+    errors.extend(bg_errors)
+    observations.extend(bg_obs)
+
+    # 12. Uncovered implementation_flow action nodes and business_flow gaps (strictly advisory observations)
+    if spec_is_flow and spec_data is not None:
+        covered_nodes = {
+            str(nid)
+            for tdata in tasks.values()
+            for nid in (tdata.get("source_node_ids") or [])
+            if isinstance(nid, str)
+        }
+        parent_ids_with_children = {
+            str(node["parent_id"])
+            for node in impl_nodes_by_id.values()
+            if isinstance(node.get("parent_id"), str) and node["parent_id"]
+        }
+        for nid in sorted(impl_nodes_by_id):
+            node = impl_nodes_by_id[nid]
+            if nid in covered_nodes:
+                continue
+            kind = node.get("kind")
+            if kind == "group" or nid in parent_ids_with_children:
+                continue
+            observations.append({
+                "code": "flow.uncovered-implementation-node",
+                "node_id": nid,
+                "title": str(node.get("title") or nid),
+                "kind": str(kind or "action"),
+                "message": f"implementation_flow node {nid} is not referenced by any task source_node_ids.",
+            })
+        covered_gap_ids = {
+            str(gid)
+            for nid in covered_nodes
+            if nid in impl_nodes_by_id
+            for gid in (impl_nodes_by_id[nid].get("gap_ids") or [])
+            if isinstance(gid, str)
+        }
+        for gap in spec_data.get("business_flow", {}).get("gaps", []):
+            if not isinstance(gap, Mapping) or not isinstance(gap.get("id"), str):
+                continue
+            gid = str(gap["id"])
+            if gid not in covered_gap_ids:
+                observations.append({
+                    "code": "flow.uncovered-business-gap",
+                    "gap_id": gid,
+                    "kind": str(gap.get("kind") or ""),
+                    "summary": str(gap.get("summary") or ""),
+                    "message": f"business_flow gap {gid} is not covered by any task's implementation_flow nodes.",
+                })
+
+    valid = len(errors) == 0
+    return {
+        "plan_id": plan_id,
+        "plan_status": plan_status,
+        "status": "valid" if valid else "invalid",
+        "valid": valid,
+        "errors": errors,
+        "observations": observations,
+        "summary": {
+            "phase_count": len(phases),
+            "task_count": len(tasks),
+            "error_count": len(errors),
+            "observation_count": len(observations),
+        },
+    }
+
+
+def cmd_validate_plan(args: argparse.Namespace) -> None:
+    report = validate_plan(resolve_workspace_root(args), str(args.plan_id))
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    if not report["valid"]:
+        raise SystemExit(1)
+
+
+def _active_accepted_task_ids(root: Path, plan_id: str, valid_task_ids: set[str]) -> set[str]:
+    """Read canonical active accepted-task-result records for plan_id strictly read-only."""
+    anchors = {"workspace_root": root}
+    catalog = load_catalog(CATALOG_PATH)
+    policy = family_policy(catalog, "accepted-task-result")
+    accepted: set[str] = set()
+    for obs in _scan_candidates(CATALOG_PATH, policy, anchors, ["active"]):
+        if "diagnostic" in obs:
+            continue
+        data = obs.get("data") or {}
+        if str(data.get("plan_id") or "") != plan_id:
+            continue
+        tid = str(data.get("task_id") or "")
+        if tid not in valid_task_ids:
+            continue
+        if data.get("unresolved_material_defects"):
+            continue
+        accepted.add(tid)
+    return accepted
+
+
+def compute_ready_wave(root: Path, plan_id: str) -> dict[str, Any]:
+    """Compute advisory ready-wave scheduling observations via task_ownership._ready_wave."""
+    resolved_root = root.expanduser().resolve()
+    plan, _plan_path, phases, tasks, _task_paths, read_errors = _read_active_plan_tree_readonly(resolved_root, plan_id)
+    if plan is None:
+        raise SystemExit(read_errors[0]["message"] if read_errors else f"Active canonical root plan not found: {plan_id}")
+
+    observations: list[dict[str, Any]] = []
+    if read_errors:
+        for err in read_errors:
+            observations.append({
+                "code": "ready_wave.plan_read_diagnostic",
+                "message": err["message"],
+            })
+    plan_status = str(plan.get("status") or "")
+    if plan_status != "verified":
+        observations.append({
+            "code": "ready_wave.draft_plan",
+            "plan_status": plan_status,
+            "message": f"Plan {plan_id} status is {plan_status}; qualify to verified before live execution.",
+        })
+
+    phase_ancestors, phase_dep_errors = _phase_ancestor_map(phases)
+    for err in phase_dep_errors:
+        observations.append({"code": "ready_wave.phase_dependency_diagnostic", "message": err["message"]})
+
+    phase_order = {
+        pid: (int(pdata.get("order") or 0), pid) for pid, pdata in phases.items()
+    }
+    ordered_task_ids = sorted(
+        tasks,
+        key=lambda tid: (
+            phase_order.get(str(tasks[tid].get("phase_id") or ""), (999999, "")),
+            int(tasks[tid].get("order") or 0),
+            tid,
+        ),
+    )
+    tasks_by_phase: dict[str, list[str]] = {}
+    task_phases: dict[str, str] = {}
+    for tid in ordered_task_ids:
+        pid = str(tasks[tid].get("phase_id") or "")
+        task_phases[tid] = pid
+        tasks_by_phase.setdefault(pid, []).append(tid)
+
+    # Extract barrier participant requirements for convergence_owner / blocked_tasks / releases_tasks
+    barrier_info: dict[str, tuple[str, str, list[str]]] = {}
+    for pid in sorted(phases):
+        raw_barriers = phases[pid].get("barriers")
+        if not isinstance(raw_barriers, list):
+            continue
+        for idx, barrier in enumerate(raw_barriers):
+            if not isinstance(barrier, Mapping):
+                continue
+            barrier_id = str(barrier.get("id") or f"{pid}:barrier-{idx}")
+            contract = str(barrier.get("common_contract") or barrier.get("contract") or barrier_id)
+            participants: list[str] = []
+            for pkey in ("participants", "barrier_participants", "task_ids", "tasks"):
+                vals = barrier.get(pkey)
+                if isinstance(vals, list):
+                    for tid in vals:
+                        if isinstance(tid, str) and tid in tasks and tid not in participants:
+                            participants.append(tid)
+            for pkey in ("after_phases", "requires_phases"):
+                vals = barrier.get(pkey)
+                if isinstance(vals, list):
+                    for dep_pid in vals:
+                        if isinstance(dep_pid, str):
+                            for tid in tasks_by_phase.get(dep_pid, ()):
+                                if tid not in participants:
+                                    participants.append(tid)
+            if not participants:
+                continue
+            targets: list[str] = []
+            for tkey in ("convergence_owner", "owner_task_id", "task_id"):
+                val = barrier.get(tkey)
+                if isinstance(val, str) and val in tasks and val not in targets:
+                    targets.append(val)
+            for tkey in ("blocked_tasks", "releases_tasks"):
+                vals = barrier.get(tkey)
+                if isinstance(vals, list):
+                    for tid in vals:
+                        if isinstance(tid, str) and tid in tasks and tid not in targets:
+                            targets.append(tid)
+            for target_tid in targets:
+                effective_participants = [p for p in participants if p != target_tid]
+                if not effective_participants:
+                    continue
+                if target_tid in barrier_info:
+                    prev_contract, prev_barrier, prev_parts = barrier_info[target_tid]
+                    merged = list(dict.fromkeys([*prev_parts, *effective_participants]))
+                    barrier_info[target_tid] = (prev_contract, prev_barrier, merged)
+                else:
+                    barrier_info[target_tid] = (contract, barrier_id, effective_participants)
+
+    # Check live unreleased execution bindings to detect real shared-checkout conflicts
+    active_workspace_by_task: dict[str, str] = {}
+    for binding in _iter_task_bindings(resolved_root):
+        if binding.get("plan_id") != plan_id:
+            continue
+        ownership = binding.get("ownership")
+        if isinstance(ownership, Mapping) and ownership.get("state") == "released":
+            continue
+        btid = str(binding.get("task_id") or "")
+        epath = str(binding.get("execution_path") or "").strip()
+        if btid and epath:
+            active_workspace_by_task[btid] = str(Path(epath).expanduser().resolve())
+
+    accepted = _active_accepted_task_ids(resolved_root, plan_id, set(tasks))
+    candidates: list[TaskCandidate] = []
+    explicit_deps: dict[str, list[str]] = {}
+    phase_dep_lists: dict[str, list[str]] = {
+        pid: sorted(anc) for pid, anc in phase_ancestors.items()
+    }
+    valid_task_set = set(ordered_task_ids)
+
+    for tid in ordered_task_ids:
+        tdata = tasks[tid]
+        own_phase = task_phases[tid]
+        direct = [str(d) for d in (tdata.get("depends_on") or []) if str(d) in valid_task_set and str(d) != tid]
+        explicit_deps[tid] = direct
+        phase_inherited = [
+            pt
+            for dep_pid in sorted(phase_ancestors.get(own_phase, set()))
+            for pt in tasks_by_phase.get(dep_pid, ())
+            if pt != tid
+        ]
+        b_contract: str | None = None
+        b_id: str | None = None
+        b_parts: tuple[str, ...] = ()
+        if tid in barrier_info:
+            b_contract, b_id, parts_list = barrier_info[tid]
+            b_parts = tuple(parts_list)
+        effective_deps = tuple(dict.fromkeys([*direct, *phase_inherited, *b_parts]))
+        try:
+            write_scope = tuple(_task_write_paths(tdata))
+        except OwnershipBlocker:
+            write_scope = ()
+        if not write_scope:
+            observations.append({
+                "code": "ready_wave.empty_write_scope",
+                "task_id": tid,
+                "message": f"Task {tid} has no valid write scope and is excluded from wave scheduling.",
+            })
+            continue
+        exec_ws = active_workspace_by_task.get(tid, f"isolated:{tid}")
+        candidates.append(
+            TaskCandidate(
+                task_id=tid,
+                dependencies=effective_deps,
+                write_scope=write_scope,
+                execution_workspace=exec_ws,
+                common_contract=b_contract,
+                barrier=b_id,
+                barrier_participants=b_parts,
+            )
+        )
+
+    wave_obs = ready_wave_observations(
+        candidates,
+        completed=accepted,
+        accepted_handoffs=accepted,
+        explicit_dependencies=explicit_deps,
+        phase_dependencies=phase_dep_lists,
+        task_phases=task_phases,
+    )
+    ready_task_ids: list[str] = list(wave_obs["ready_task_ids"])
+    ready_tasks = [
+        {
+            "task_id": tid,
+            "phase_id": task_phases[tid],
+            "order": int(tasks[tid].get("order") or 0),
+            "write_scope": _task_write_paths(tasks[tid]),
+            "repository_ids": list(tasks[tid].get("repository_ids") or []),
+        }
+        for tid in ready_task_ids
+    ]
+    return {
+        "advisory": True,
+        "plan_id": plan_id,
+        "plan_status": plan_status,
+        "ready_tasks": ready_tasks,
+        "ready_task_ids": ready_task_ids,
+        "accepted_tasks": list(wave_obs["accepted_tasks"]),
+        "blocked_tasks": list(wave_obs["blocked_tasks"]),
+        "write_scope_conflicts": list(wave_obs["write_scope_conflicts"]),
+        "observations": observations,
+    }
+
+
+def cmd_ready_wave(args: argparse.Namespace) -> None:
+    report = compute_ready_wave(resolve_workspace_root(args), str(args.plan_id))
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
 
 
 
@@ -555,6 +2362,8 @@ def cmd_write_plan(args: argparse.Namespace) -> None:
         "date_created": created,
         "last_updated": today,
     }
+    if "phase_index" not in semantic:
+        data["phase_index"] = _extract_existing_index(existing, "phase_index")
     _validate_candidate("root-plan", data, bindings)
     source = read_artifact(
         CATALOG_PATH, "specification", _plan_anchors(args),
@@ -635,11 +2444,18 @@ def cmd_set_plan_status(args: argparse.Namespace) -> None:
             f"Invalid plan qualification transition: {data['status']} -> {args.status}"
         )
     if args.status == "verified":
+        root = resolve_workspace_root(args)
         path = canonical_artifact_path(
             _plan_policy("root-plan"), _plan_anchors(args), identity=args.id,
             state="active", bindings=bindings,
         )
-        static_plan_task_admission(resolve_workspace_root(args), path)
+        static_plan_task_admission(root, path)
+        report = validate_plan(root, str(args.id))
+        if not report["valid"]:
+            raise SystemExit(
+                "plan review static-admission-blocked: "
+                + "; ".join(item["message"] for item in report["errors"])
+            )
     data["status"] = args.status
     data["last_updated"] = now_date()
     write_artifact(
@@ -768,13 +2584,34 @@ def cmd_write_phase(args: argparse.Namespace) -> None:
         "date_created": _creation_date(existing or {}, today),
         "last_updated": today,
     }
+    if "task_index" not in semantic:
+        data["task_index"] = _extract_existing_index(existing, "task_index")
     _validate_candidate("phase", data, bindings)
+    updated_phase_index, parent_changed = _upsert_child_index(
+        plan.get("phase_index", []), str(args.phase_id), int(data["order"])
+    )
+    plan_candidate = plan
+    plan_bindings = _family_bindings("root-plan", plan)
+    if parent_changed:
+        plan_candidate = {
+            **plan,
+            "phase_index": updated_phase_index,
+            "last_updated": today,
+        }
+        _validate_candidate("root-plan", plan_candidate, plan_bindings)
     tasks = _current_plan_tasks(args, str(args.plan_id))
-    _validate_complete_plan_candidate(args, plan, tasks, phase_candidate=data)
+    _validate_complete_plan_candidate(args, plan_candidate, tasks, phase_candidate=data)
     result = write_artifact(
         CATALOG_PATH, "phase", _plan_anchors(args), data, state="active",
         bindings=bindings,
     )
+    if parent_changed:
+        parent_result = write_artifact(
+            CATALOG_PATH, "root-plan", _plan_anchors(args), plan_candidate, state="active",
+            bindings=plan_bindings,
+        )
+        if parent_result["index_effect"] == "stale":
+            print(json.dumps(parent_result, sort_keys=True), file=sys.stderr)
     if result["index_effect"] == "stale":
         print(json.dumps(result, sort_keys=True), file=sys.stderr)
     print(rel(Path(str(result["path"])), args))
@@ -782,14 +2619,13 @@ def cmd_write_phase(args: argparse.Namespace) -> None:
 
 def _prepare_task_write(
     args: argparse.Namespace, *, require_existing: bool = False
-) -> tuple[dict[str, object], dict[str, str], dict[str, object] | None]:
+) -> tuple[dict[str, object], dict[str, str], dict[str, object] | None, dict[str, object] | None]:
     if args.status != PLANNED_STATUS:
         raise SystemExit("Task status must be planned; execution states require Stage 5")
     _require_plan_admission(args, str(args.plan_id))
     semantic = _semantic_yaml(
         Path(args.content_file), TASK_STRUCTURAL_INPUT_FIELDS, "Task"
     )
-    source_obligation_records(semantic, label="Task")
     plan = _require_draft_plan(args, str(args.plan_id))
     bindings = {"plan": args.plan_id, "phase": args.phase_id}
     existing = _active_artifact_or_none(args, "task", args.task_id, bindings)
@@ -804,40 +2640,66 @@ def _prepare_task_write(
         "date_created": _creation_date(existing or {}, today),
         "last_updated": today,
     }
+    root = resolve_workspace_root(args)
     from flow_specs import validate_source_links, is_flow_spec
     source = read_artifact(CATALOG_PATH, "specification", _plan_anchors(args),
                            identity=str(plan["source_spec_id"]), state="active")
+    _apply_task_ergonomics(root, source, data, semantic, str(args.task_id))
+    if "source_obligations" in semantic:
+        source_obligation_records(data, label="Task")
     if is_flow_spec(source["data"]) or "source_node_ids" in data:
         validate_source_links(source, data, require_nodes=True)
+    source_obligation_records(data, label="Task")
     _validate_candidate("task", data, bindings)
+    prefix_errors = _check_portable_target_file_prefixes(root, data)
+    if prefix_errors:
+        raise SystemExit(prefix_errors[0]["message"])
     try:
-        read_artifact(
+        phase = dict(read_artifact(
             CATALOG_PATH,
             "phase",
             _plan_anchors(args),
             identity=str(args.phase_id),
             state="active",
             bindings={"plan": str(args.plan_id)},
-        )["data"]
+        )["data"])
     except (FileNotFoundError, SystemExit) as error:
         raise SystemExit(
             f"Task parent phase is not canonical for plan {args.plan_id}: {args.phase_id}"
         ) from error
+    updated_task_index, parent_changed = _upsert_child_index(
+        phase.get("task_index", []), str(args.task_id), int(data["order"])
+    )
+    phase_candidate: dict[str, object] | None = None
+    if parent_changed:
+        phase_candidate = {
+            **phase,
+            "task_index": updated_task_index,
+            "last_updated": today,
+        }
+        _validate_candidate("phase", phase_candidate, {"plan": str(args.plan_id)})
     _validate_task_processes(
-        data, repository_ids=_catalog_repository_ids(resolve_workspace_root(args))
+        data, repository_ids=_catalog_repository_ids(root)
     )
     tasks = _validate_task_dependencies_before_write(args, data)
     _validate_task_shared_authority_before_write(data, plan, tasks)
-    _validate_complete_plan_candidate(args, plan, tasks)
-    return data, bindings, existing
+    _validate_complete_plan_candidate(args, plan, tasks, phase_candidate=phase_candidate)
+    return data, bindings, existing, phase_candidate
 
 
 def cmd_write_task(args: argparse.Namespace) -> None:
-    data, bindings, _existing = _prepare_task_write(args)
+    data, bindings, _existing, phase_candidate = _prepare_task_write(args)
     result = write_artifact(
         CATALOG_PATH, "task", _plan_anchors(args), data, state="active",
         bindings=bindings,
     )
+    if phase_candidate is not None:
+        parent_result = write_artifact(
+            CATALOG_PATH, "phase", _plan_anchors(args), phase_candidate, state="active",
+            bindings={"plan": str(args.plan_id)},
+        )
+        if parent_result["index_effect"] == "stale":
+            print(json.dumps(parent_result, sort_keys=True), file=sys.stderr)
     if result["index_effect"] == "stale":
         print(json.dumps(result, sort_keys=True), file=sys.stderr)
     print(rel(Path(str(result["path"])), args))
@@ -846,7 +2708,7 @@ def cmd_write_task(args: argparse.Namespace) -> None:
 def cmd_amend_task(args: argparse.Namespace) -> None:
     """Validate, compile, and atomically amend one current task in place."""
 
-    data, bindings, _existing = _prepare_task_write(args, require_existing=True)
+    data, bindings, _existing, phase_candidate = _prepare_task_write(args, require_existing=True)
     task_path = canonical_artifact_path(
         _plan_policy("task"), _plan_anchors(args), identity=str(args.task_id),
         state="active", bindings=bindings,
@@ -859,6 +2721,13 @@ def cmd_amend_task(args: argparse.Namespace) -> None:
         CATALOG_PATH, "task", _plan_anchors(args), data, state="active",
         bindings=bindings,
     )
+    if phase_candidate is not None:
+        parent_result = write_artifact(
+            CATALOG_PATH, "phase", _plan_anchors(args), phase_candidate, state="active",
+            bindings={"plan": str(args.plan_id)},
+        )
+        if parent_result["index_effect"] == "stale":
+            print(json.dumps(parent_result, sort_keys=True), file=sys.stderr)
     try:
         brief_path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(

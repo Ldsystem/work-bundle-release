@@ -322,6 +322,16 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
                     ],
                     "obligation_ids": ["REQ-002", "CON-001"],
                 },
+                {
+                    "id": "if-core-noise",
+                    "kind": "component",
+                    "title": "Unrelated Auxiliary Utility",
+                    "semantic_state": "proposed",
+                    "summary": "Unrelated task node used to prove non-matching interfaces do not couple",
+                    "repository_ids": ["core-svc"],
+                    "business_target_ids": ["bf-core-runtime"],
+                    "obligation_ids": ["REQ-002"],
+                },
             ],
             "relations": [
                 {
@@ -417,6 +427,7 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
         interfaces: dict,
         allocated_rules: list,
         allocated_skills: list,
+        depends_on: list[str] | None = None,
     ) -> dict:
         return {
             "order": order,
@@ -431,8 +442,8 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
                 "expected_delta": ["Task implemented"],
                 "conflict_status": "clear",
             },
-            "depends_on": [],
-            "source_files": ["src/base.py"],
+            "depends_on": list(depends_on or []),
+            "source_files": ["core-svc/src/base.py"],
             "target_files": target_files,
             "target_symbols": ["handler"],
             "interfaces": interfaces,
@@ -478,7 +489,7 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
                 source_ids=["REQ-001"],
                 obligations=[{"source_id": "REQ-001", "semantic": "REQ-001: Produce CTR-001 contract runtime."}],
                 source_node_ids=["if-core-store"],
-                target_files=["src/store.py"],
+                target_files=["core-svc/src/store.py"],
                 interfaces={
                     "consumes": [],
                     "produces": ["if-core-store:outline-v3-runtime", "CTR-001: pure-YAML outline contract"],
@@ -499,7 +510,7 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
                     {"source_id": "CON-001", "semantic": "CON-001: Respect frozen contracts without stubs."},
                 ],
                 source_node_ids=["bf-core-runtime", "if-core-consumer"],
-                target_files=["src/consumer.py"],
+                target_files=["core-svc/src/consumer.py"],
                 interfaces={
                     "consumes": ["Consumes if-core-store:outline-v3-runtime and CTR-001"],
                     "produces": [],
@@ -510,6 +521,7 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
                     "verification-evidence-before-claim",
                 ],
                 allocated_skills=[{"id": "dev-code-review"}],
+                depends_on=[],
             ),
         ),
         (
@@ -519,13 +531,13 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
                 order=3,
                 source_ids=["REQ-002"],
                 obligations=[{"source_id": "REQ-002", "semantic": "REQ-002: Consume CTR-001 in downstream integration."}],
-                source_node_ids=["if-core-consumer"],
-                target_files=["src/noise.py"],
+                source_node_ids=["if-core-noise"],
+                target_files=["core-svc/src/noise.py"],
                 interfaces={
                     "consumes": ["http://localhost:8080/health", "note: unrelated label"],
                     "produces": ["db-host:5432"],
                     "external_targets": [{
-                        "target_id": "remote.dev.box",
+                        "target_id": "service.dev.box",
                         "permitted_actions": ["run"],
                         "purpose": "Inspect CTR-001 if-core-store:outline-v3-runtime remotely",
                     }],
@@ -543,6 +555,49 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
         ]))
     capsys.readouterr()
 
+    # Negative admission check: task-consumer missing depends_on: [task-producer] fails validate-plan
+    missing_dep_report = plans.validate_plan(ws, "plan-core")
+    assert missing_dep_report["valid"] is False
+    assert any(
+        err["code"] == "flow.missing-composition-dependency"
+        and err["consumer_task_id"] == "task-consumer"
+        and err["producer_task_id"] == "task-producer"
+        for err in missing_dep_report["errors"]
+    )
+
+    # Restore depends_on: ["task-producer"] on task-consumer -> validate-plan passes cleanly
+    consumer_with_dep = _task_payload(
+        task_id="task-consumer",
+        order=2,
+        source_ids=["REQ-002", "CON-001"],
+        obligations=[
+            {"source_id": "REQ-002", "semantic": "REQ-002: Consume CTR-001 in downstream integration."},
+            {"source_id": "CON-001", "semantic": "CON-001: Respect frozen contracts without stubs."},
+        ],
+        source_node_ids=["bf-core-runtime", "if-core-consumer"],
+        target_files=["core-svc/src/consumer.py"],
+        interfaces={
+            "consumes": ["Consumes if-core-store:outline-v3-runtime and CTR-001"],
+            "produces": [],
+            "external_targets": [],
+        },
+        allocated_rules=[
+            {"id": "bottom-up-composition-and-closure", "requirement": "Task override: prove consumer integration"},
+            "verification-evidence-before-claim",
+        ],
+        allocated_skills=[{"id": "dev-code-review"}],
+        depends_on=["task-producer"],
+    )
+    consumer_tf = ws / "task-consumer.yaml"
+    consumer_tf.write_text(yaml.safe_dump(consumer_with_dep, sort_keys=False), encoding="utf-8")
+    plans.cmd_write_task(parser.parse_args([
+        "write-task", "--plan-id", "plan-core", "--phase-id", "phase-core",
+        "--task-id", "task-consumer", "--title", "task-consumer", "--content-file", str(consumer_tf),
+    ]))
+    capsys.readouterr()
+    admitted_report = plans.validate_plan(ws, "plan-core")
+    assert admitted_report["valid"] is True, admitted_report["errors"]
+
     # 4. Verify compiled task brief inheritance + external upstream_contracts + touching relations
     consumer_task_path = ws / ".work-bundle/orchestration/plan/active/plan-core/phase-core/task-consumer.task.yaml"
     brief = execution_context.static_task_brief(ws, consumer_task_path)
@@ -552,8 +607,8 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
         {"id": "verification-evidence-before-claim", "requirement": "Apply this allocated rule."},
     ]
     assert brief["methodology"]["skills"] == [
-        "dev-test-driven-development",
         "orch-design-architecture",
+        "dev-test-driven-development",
         "orch-execute-plan",
         "dev-code-review",
     ]
@@ -565,7 +620,7 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
         ("if-core-store", "outline-v3-runtime"),
     }
     assert "PRIVATE UPSTREAM TEXT MUST NOT LEAK" not in json.dumps(brief)
-    assert "CON-999" not in brief["semantic_authority"]["records"]
+    assert "CON-999" not in {row["id"] for row in brief["obligations"]}
     assert {rel["id"] for rel in flow_ctx["relations"]} == {"rel-upstream-to-runtime", "rel-store-to-consumer"}
 
     # 5. Verify guarded peer contract-token matching & historical exact-string review hash retention

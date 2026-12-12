@@ -220,10 +220,15 @@ def test_listing_reports_duplicate_lifecycle_identity_without_first_file_abort(
     _store(duplicate, family, document, body)
     capsys.readouterr()
     rows = _list(args, family)
-    assert document["id"] in {row["id"] for row in rows}
+    assert document["id"] not in {row["id"] for row in rows}
     reports = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
-    assert any(item["code"] == "identity.duplicate" and item["path"] == str(duplicate)
-               for report in reports for item in report["index_diagnostics"])
+    duplicate_paths = {
+        item["path"]
+        for report in reports
+        for item in report["index_diagnostics"]
+        if item["code"] == "identity.duplicate"
+    }
+    assert {str(path), str(duplicate)} <= duplicate_paths
 
 
 @pytest.mark.parametrize("family", ["specification", "root-plan", "phase", "task"])

@@ -292,13 +292,39 @@ def cmd_related(args: argparse.Namespace) -> None:
 
 
 def cmd_next_action_candidates(args: argparse.Namespace) -> None:
-    rows = canonical_graph(args)["artifacts"]
+    from artifact_store import ArtifactError
+    from plans import compute_ready_wave
+
+    root = resolve_workspace_root(args)
+    rows = canonical_graph(args, root=root)["artifacts"]
+    excluded_by_plan: dict[str, set[str]] = {}
     for row in rows:
         if row["state"] != "active" or row["lifecycle_state"] in {"settled-retained", "unresolved"} or row["relationship_state"] != "resolved":
             continue
         if row["family"] == "executor-result":
             print(json.dumps({"action": "review-executor-result", "executor_result_id": row.get("id"), "reason": "active executor result exists"}, ensure_ascii=False))
         if row["family"] == "task" and row.get("status") == "planned":
+            plan_id = str(row["plan_id"])
+            if plan_id not in excluded_by_plan:
+                try:
+                    wave = compute_ready_wave(root, plan_id)
+                    blocked_ids = {
+                        str(item["task_id"])
+                        for item in wave.get("blocked_tasks", [])
+                        if isinstance(item, dict) and item.get("task_id")
+                    }
+                    empty_scope_ids = {
+                        str(obs["task_id"])
+                        for obs in wave.get("observations", [])
+                        if isinstance(obs, dict)
+                        and obs.get("code") == "ready_wave.empty_write_scope"
+                        and obs.get("task_id")
+                    }
+                    excluded_by_plan[plan_id] = blocked_ids | empty_scope_ids
+                except (ArtifactError, SystemExit, OSError):
+                    excluded_by_plan[plan_id] = set()
+            if str(row["id"]) in excluded_by_plan[plan_id]:
+                continue
             print(json.dumps({"action": "continue-task", "task_id": row["id"], "plan_id": row["plan_id"], "phase_id": row["phase_id"], "reason": "unsettled planned task; controller assesses admission"}, ensure_ascii=False))
 
 

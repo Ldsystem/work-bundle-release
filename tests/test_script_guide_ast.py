@@ -64,12 +64,16 @@ FORBIDDEN_SEMANTIC_VERDICT_KEYS = frozenset({
 
 
 def run_cli(tmp_path: Path, script_name: str, argv: list[str], *, log: bool = True) -> tuple[subprocess.CompletedProcess[str], list[dict]]:
+    real_home = Path.home()
     config = tmp_path / "home" / ".work-bundle"
     config.mkdir(parents=True, exist_ok=True)
     env = {
         **os.environ,
         "HOME": str(tmp_path / "home"),
         "USERPROFILE": str(tmp_path / "home"),
+        "UV_CACHE_DIR": os.environ.get("UV_CACHE_DIR") or str(real_home / ".cache" / "uv"),
+        "UV_PYTHON_INSTALL_DIR": os.environ.get("UV_PYTHON_INSTALL_DIR") or str(real_home / ".local" / "share" / "uv" / "python"),
+        "UV_OFFLINE": os.environ.get("UV_OFFLINE", "1"),
         "WB_CONFIG_ROOT": str(config),
         "WB_WORK_BUNDLE_ROOT": str(ROOT),
         "WORK_BUNDLE_INVOCATION_LOG": "1" if log else "0",
@@ -686,3 +690,29 @@ def test_guide_ergonomics_multi_target_all_workspace_flags_and_cross_surface_hin
         assert "guide guide" not in diag["message"]
     for path in (tmp_path / "home" / ".work-bundle" / "usage").iterdir():
         assert b"canary" not in path.read_bytes()
+
+
+def test_orch_validate_plan_ready_wave_and_scaffold_guide_parity(tmp_path: Path):
+    vp_ast = script_guide.build_level2("orch", "validate-plan")
+    assert vp_ast["category"] == "plans-and-tasks"
+    assert vp_ast["output_contract"]["write_effect"] == "read_only"
+    vp_flags = {opt["flags"][0]: opt for opt in vp_ast["cli_args"] if opt.get("flags")}
+    assert "--plan-id" in vp_flags and vp_flags["--plan-id"]["required"] is True
+
+    rw_ast = script_guide.build_level2("orch", "ready-wave")
+    assert rw_ast["category"] == "execution-and-review"
+    assert rw_ast["output_contract"]["write_effect"] == "read_only"
+    rw_flags = {opt["flags"][0]: opt for opt in rw_ast["cli_args"] if opt.get("flags")}
+    assert "--plan-id" in rw_flags and rw_flags["--plan-id"]["required"] is True
+
+    sc_ast = script_guide.build_level2("orch", "scaffold")
+    sc_flags = {flag for opt in sc_ast["cli_args"] for flag in opt.get("flags", [])}
+    assert {"--outline-id", "--stage-id", "--source-node-id"} <= sc_flags
+    preconditions_text = " ".join(sc_ast["payload_contract"]["preconditions"])
+    assert "--outline-id" in preconditions_text and "--stage-id" in preconditions_text
+    assert "--source-node-id" in preconditions_text
+
+    res, _ = run_cli(tmp_path, "orch.py", ["guide", "validate-plan", "ready-wave", "--format", "json"])
+    assert res.returncode == 0, res.stderr
+    payload = json.loads(res.stdout)
+    assert [item["command"] for item in payload["items"]] == ["validate-plan", "ready-wave"]

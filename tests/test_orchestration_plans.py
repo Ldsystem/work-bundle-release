@@ -995,6 +995,8 @@ def test_public_entrypoint_writes_and_lists_canonical_plan_tree(tmp_path: Path) 
     )
     assert create_phase.returncode == 0, create_phase.stderr
     task_semantic = _task_semantics()
+    task_semantic["source_files"] = ["source/scripts/orchestration/plans.py"]
+    task_semantic["target_files"] = ["source/scripts/orchestration/execution_context.py"]
     task_semantic["validation"][0]["process"]["repository_id"] = "source"
     task_input = _write_yaml(tmp_path / "task.yaml", task_semantic)
     create_task = subprocess.run(
@@ -1119,3 +1121,476 @@ def test_write_task_validates_portable_remote_targets_without_local_bindings(
     # Valid plan qualifies to verified on an unbound host via static_plan_task_admission
     plans.cmd_set_plan_status(_args(workspace, id="plan-stage4", status="verified"))
     assert yaml.safe_load(_plan.read_text(encoding="utf-8"))["status"] == "verified"
+
+
+def test_draft_plan_and_phase_omit_indexes_and_atomically_upsert_sorted_by_order(
+    workspace: Path, tmp_path: Path
+) -> None:
+    plan_sem = _plan_semantics()
+    plan_sem.pop("phase_index")
+    plan_sem["source_coverage"] = [
+        {
+            "source_id": "REQ-001A",
+            "obligation_kind": "requirement",
+            "phase_ids": ["phase-first"],
+            "task_ids": ["task-first", "task-second"],
+            "validation_ids": ["VAL-001"],
+        }
+    ]
+    plan_file = _write_yaml(tmp_path / "draft-plan.yaml", plan_sem)
+    plans.cmd_write_plan(
+        _args(
+            workspace, id="plan-ergo", source_spec_id="spec-stage4",
+            title="Ergonomic Plan", purpose="Test empty draft indexes",
+            component="orchestration", version="1", content_file=str(plan_file), status="draft",
+        )
+    )
+    root_path = workspace / ".work-bundle/orchestration/plan/active/plan-ergo.plan.yaml"
+    assert yaml.safe_load(root_path.read_text(encoding="utf-8"))["phase_index"] == []
+
+    # Empty phase_index fails validate-plan (plan.empty-phase-index) and verification
+    empty_plan_rep = plans.validate_plan(workspace, "plan-ergo")
+    assert empty_plan_rep["valid"] is False
+    assert any(e["code"] == "plan.empty-phase-index" for e in empty_plan_rep["errors"])
+    with pytest.raises(SystemExit, match="static-admission-blocked"):
+        plans.cmd_set_plan_status(_args(workspace, id="plan-ergo", status="verified"))
+
+    # Write phase-second (order 2) without task_index -> atomically upserts root phase_index
+    p2_sem = _phase_semantics()
+    p2_sem.pop("task_index")
+    p2_sem["order"] = 2
+    p2_file = _write_yaml(tmp_path / "phase-2.yaml", p2_sem)
+    plans.cmd_write_phase(
+        _args(
+            workspace, id=None, plan_id="plan-ergo", phase_id="phase-second",
+            title="Second Phase", content_file=str(p2_file), status="planned",
+        )
+    )
+    assert yaml.safe_load(root_path.read_text(encoding="utf-8"))["phase_index"] == [
+        {"id": "phase-second", "order": 2}
+    ]
+    p2_path = workspace / ".work-bundle/orchestration/plan/active/plan-ergo/phase-second.phase.yaml"
+    assert yaml.safe_load(p2_path.read_text(encoding="utf-8"))["task_index"] == []
+
+    # Empty task_index fails validate-plan (phase.empty-task-index) and verification
+    empty_phase_rep = plans.validate_plan(workspace, "plan-ergo")
+    assert empty_phase_rep["valid"] is False
+    assert any(e["code"] == "phase.empty-task-index" for e in empty_phase_rep["errors"])
+    with pytest.raises(SystemExit, match="static-admission-blocked"):
+        plans.cmd_set_plan_status(_args(workspace, id="plan-ergo", status="verified"))
+
+    # Write phase-first (order 1) without task_index -> root phase_index sorted by order
+    p1_sem = _phase_semantics()
+    p1_sem.pop("task_index")
+    p1_sem["order"] = 1
+    p1_file = _write_yaml(tmp_path / "phase-1.yaml", p1_sem)
+    plans.cmd_write_phase(
+        _args(
+            workspace, id=None, plan_id="plan-ergo", phase_id="phase-first",
+            title="First Phase", content_file=str(p1_file), status="planned",
+        )
+    )
+    assert yaml.safe_load(root_path.read_text(encoding="utf-8"))["phase_index"] == [
+        {"id": "phase-first", "order": 1},
+        {"id": "phase-second", "order": 2},
+    ]
+
+    # Updating root plan while omitting phase_index preserves existing phase_index
+    plans.cmd_write_plan(
+        _args(
+            workspace, id="plan-ergo", source_spec_id="spec-stage4",
+            title="Ergonomic Plan Updated", purpose="Preserve index",
+            component="orchestration", version="1", content_file=str(plan_file), status="draft",
+        )
+    )
+    assert yaml.safe_load(root_path.read_text(encoding="utf-8"))["phase_index"] == [
+        {"id": "phase-first", "order": 1},
+        {"id": "phase-second", "order": 2},
+    ]
+
+    # Write task-second (order 2) then task-first (order 1) -> phase-first.task_index sorted by order
+    t2_sem = _task_semantics()
+    t2_sem["order"] = 2
+    t2_sem["target_files"] = ["scripts/orchestration/second.py"]
+    t2_sem["evidence_capability"]["invariants"][0]["task_id"] = "task-second"
+    t2_file = _write_yaml(tmp_path / "t2.yaml", t2_sem)
+    plans.cmd_write_task(
+        _args(
+            workspace, id=None, plan_id="plan-ergo", phase_id="phase-first",
+            task_id="task-second", title="Second Task", content_file=str(t2_file), status="planned",
+        )
+    )
+    t1_sem = _task_semantics()
+    t1_sem["order"] = 1
+    t1_sem["target_files"] = ["scripts/orchestration/first.py"]
+    t1_sem["evidence_capability"]["invariants"][0]["task_id"] = "task-first"
+    t1_file = _write_yaml(tmp_path / "t1.yaml", t1_sem)
+    plans.cmd_write_task(
+        _args(
+            workspace, id=None, plan_id="plan-ergo", phase_id="phase-first",
+            task_id="task-first", title="First Task", content_file=str(t1_file), status="planned",
+        )
+    )
+    p1_path = workspace / ".work-bundle/orchestration/plan/active/plan-ergo/phase-first.phase.yaml"
+    assert yaml.safe_load(p1_path.read_text(encoding="utf-8"))["task_index"] == [
+        {"id": "task-first", "order": 1},
+        {"id": "task-second", "order": 2},
+    ]
+
+    # Write one task into phase-second and verify plan admission succeeds
+    t3_sem = _task_semantics()
+    t3_sem["order"] = 1
+    t3_sem["target_files"] = ["scripts/orchestration/third.py"]
+    t3_sem["evidence_capability"]["invariants"][0]["task_id"] = "task-third"
+    t3_file = _write_yaml(tmp_path / "t3.yaml", t3_sem)
+    plans.cmd_write_task(
+        _args(
+            workspace, id=None, plan_id="plan-ergo", phase_id="phase-second",
+            task_id="task-third", title="Third Task", content_file=str(t3_file), status="planned",
+        )
+    )
+    plans.cmd_set_plan_status(_args(workspace, id="plan-ergo", status="verified"))
+    assert yaml.safe_load(root_path.read_text(encoding="utf-8"))["status"] == "verified"
+
+
+def test_write_and_amend_task_derive_flowchart_and_mechanical_fields_preserving_overrides(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import specs
+
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(tmp_path / "empty-config"))
+    (workspace / "core-svc").mkdir(exist_ok=True)
+    metadata = {
+        "metadata_version": 4,
+        "authority": "canonical",
+        "workspace": {"id": "wb-ergo-flow", "slug": "ergo-flow", "mode": "multi-repository"},
+        "control_plane": {"schema_version": 1, "repository": {"remote": ""}, "sync_policy": {"mode": "manual"}},
+        "source_repositories": [
+            {
+                "id": "core-svc",
+                "role": "source",
+                "remote": {"canonical": "https://example.invalid/core-svc.git", "aliases": []},
+                "default_branch": "main",
+                "workspace_binding": {"type": "member", "name": "core-svc"},
+                "materialization": {"required": True},
+                "operation_policy": "inherit",
+            }
+        ],
+    }
+    (workspace / ".work-bundle/project.yaml").write_text(yaml.safe_dump(metadata), encoding="utf-8")
+
+    spec_data = {
+        "project": "ergo",
+        "repository_ids": ["core-svc"],
+        "source_knowledge": [{"id": "AUTH-001", "path": "notes/arch.md", "constraint": "Keep standalone"}],
+        "related_handoffs": [],
+        "tags": ["flow"],
+        "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+        "initial_user_purpose": "Derive omitted task fields from flowchart specification-v3.",
+        "requirement_breakdown": ["Upstream producer", "Downstream consumer"],
+        "truth_basis": {
+            "purpose": "Test flowchart derivation",
+            "as_is_evidence": ["Verified flow spec"],
+            "decision_authority": ["AUTH-001"],
+            "expected_delta": ["Task writer derives omitted fields"],
+            "conflict_status": "clear",
+        },
+        "scope": {"read": ["core-svc/**"], "write": ["core-svc/**"], "effects": ["Tests"], "non_goals": []},
+        "obligations": [
+            {"id": "REQ-001", "kind": "requirement", "text": "Upstream contract"},
+            {"id": "REQ-002", "kind": "requirement", "text": "Downstream consumer"},
+            {"id": "AUTH-002", "kind": "constraint", "text": "UPSTREAM-ONLY MUST NOT BE SCRAPED"},
+        ],
+        "business_flow": {
+            "source_basis": {
+                "kind": "authored",
+                "availability": "available",
+                "summary": "Test flow",
+                "repository_ids": ["core-svc"],
+            },
+            "nodes": [
+                {
+                    "id": "bf-root",
+                    "title": "Business root",
+                    "kind": "capability",
+                    "semantic_state": "proposed",
+                    "summary": "Business process",
+                    "repository_ids": ["core-svc"],
+                    "obligation_ids": ["REQ-001"],
+                }
+            ],
+            "relations": [],
+        },
+        "implementation_flow": {
+            "nodes": [
+                {
+                    "id": "if-upstream",
+                    "title": "Upstream producer",
+                    "kind": "component",
+                    "semantic_state": "proposed",
+                    "summary": "Produces out-up",
+                    "repository_ids": ["core-svc"],
+                    "business_target_ids": ["bf-root"],
+                    "obligation_ids": ["REQ-001"],
+                    "outputs": [{"id": "out-up", "description": "Upstream output", "obligation_ids": ["REQ-001"]}],
+                },
+                {
+                    "id": "if-downstream",
+                    "title": "Downstream consumer",
+                    "kind": "component",
+                    "semantic_state": "proposed",
+                    "summary": "Consumes out-up and produces out-down",
+                    "repository_ids": ["core-svc"],
+                    "business_target_ids": ["bf-root"],
+                    "obligation_ids": ["REQ-002"],
+                    "obligations": [
+                        {"id": "REQ-003", "kind": "requirement", "text": "Inline node obligation"}
+                    ],
+                    "inputs": [
+                        {
+                            "from": {"node_id": "if-upstream", "output_id": "out-up"},
+                            "description": "Upstream contract",
+                            "obligation_ids": ["AUTH-002"],
+                        }
+                    ],
+                    "outputs": [{"id": "out-down", "description": "Downstream output", "obligation_ids": ["REQ-002"]}],
+                },
+            ],
+            "relations": [
+                {"id": "rel-1", "source_id": "if-upstream", "target_id": "if-downstream", "kind": "feeds"}
+            ],
+        },
+        "knowledge_disposition": {"disposition": "not-needed", "rationale": "Test"},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Test"},
+    }
+    spec_file = _write_yaml(tmp_path / "flow-spec.yaml", spec_data)
+    specs.cmd_write_spec(
+        _args(
+            workspace, id="spec-flow-ergo", title="Flow Spec", purpose="Derive",
+            component="core", version="1", content_file=str(spec_file), status="verified",
+        )
+    )
+    plan_sem = _plan_semantics()
+    plan_sem.pop("phase_index")
+    plan_sem["source_coverage"] = [
+        {"source_id": "REQ-002", "obligation_kind": "requirement", "phase_ids": ["phase-flow"], "task_ids": ["task-down"], "validation_ids": ["VAL-1"]}
+    ]
+    plan_file = _write_yaml(tmp_path / "plan-flow.yaml", plan_sem)
+    plans.cmd_write_plan(
+        _args(
+            workspace, id="plan-flow-ergo", source_spec_id="spec-flow-ergo",
+            title="Flow Plan", purpose="Test derivation", component="core",
+            version="1", content_file=str(plan_file), status="draft",
+        )
+    )
+    phase_sem = _phase_semantics()
+    phase_sem.pop("task_index")
+    phase_sem["source_ids"] = ["REQ-002", "REQ-003"]
+    phase_file = _write_yaml(tmp_path / "phase-flow.yaml", phase_sem)
+    plans.cmd_write_phase(
+        _args(
+            workspace, id=None, plan_id="plan-flow-ergo", phase_id="phase-flow",
+            title="Flow Phase", content_file=str(phase_file), status="planned",
+        )
+    )
+
+    # Omit source_ids, source_obligations, interfaces, repository_ids, and mechanical evidence_capability fields
+    minimal_task = {
+        "order": 1,
+        "task_type": "implementation",
+        "source_node_ids": ["if-downstream"],
+        "truth_basis": {
+            "purpose": "Derive omitted task fields",
+            "as_is_evidence": ["Verified flow spec"],
+            "decision_authority": ["AUTH-001"],
+            "expected_delta": ["Downstream implemented"],
+            "conflict_status": "clear",
+        },
+        "depends_on": [],
+        "source_files": ["core-svc/src/base.py"],
+        "target_files": ["core-svc/src/downstream.py"],
+        "target_symbols": ["run_downstream"],
+        "steps": ["Implement downstream"],
+        "validation": [{
+            "id": "VAL-1",
+            "kind": "process",
+            "invariant_ids": ["INV-1"],
+            "capability_reason": "Direct test",
+            "process": {"argv": ["python3", "-V"], "repository_id": "core-svc", "working_directory": ".", "timeout_seconds": 30},
+        }],
+        "evidence_capability": {
+            "result": "mapped",
+            "reason": "Direct test",
+            "invariants": [{
+                "id": "INV-1",
+                "invariant": "Downstream invariant",
+                "boundary": "integration",
+                "source_ids": ["REQ-002", "REQ-003"],
+                "oracle": "VAL-1",
+                "capability_reason": "Direct test",
+                "freshness": "current-run",
+            }],
+        },
+        "completion_criteria": ["Passes checks"],
+        "methodology": {"primary": "tdd", "skills": ["dev-test-driven-development"]},
+        "executor_profile": {"capability": "judgment", "context_mode": "compiled-brief", "review_capability": "judgment"},
+        "acceptance_review": {"required": False},
+        "allocated_rules": [],
+        "allocated_skills": [],
+        "handoff_contract": "executor-result-v2",
+    }
+    task_file = _write_yaml(tmp_path / "task-down.yaml", minimal_task)
+    plans.cmd_write_task(
+        _args(
+            workspace, id=None, plan_id="plan-flow-ergo", phase_id="phase-flow",
+            task_id="task-down", title="Downstream Task", content_file=str(task_file), status="planned",
+        )
+    )
+    task_path = workspace / ".work-bundle/orchestration/plan/active/plan-flow-ergo/phase-flow/task-down.task.yaml"
+    stored = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    assert stored["source_ids"] == ["REQ-002", "REQ-003"]
+    assert "AUTH-002" not in stored["source_ids"]
+    assert {item["source_id"] for item in stored["source_obligations"]} == {"REQ-002", "REQ-003"}
+    assert stored["interfaces"] == {
+        "consumes": ["if-upstream:out-up"],
+        "produces": ["if-downstream:out-down"],
+        "external_targets": [],
+    }
+    assert stored["repository_ids"] == ["core-svc"]
+    inv = stored["evidence_capability"]["invariants"][0]
+    assert inv["task_id"] == "task-down"
+    assert inv["closure_result"] == "pending"
+    assert inv["evidence_ids"] == ["VAL-1"]
+
+    # Explicit caller overrides in amend-task are preserved (not overwritten by derived defaults)
+    override_task = {
+        **minimal_task,
+        "validation": [
+            *minimal_task["validation"],
+            {
+                "id": "VAL-EXTRA",
+                "kind": "process",
+                "invariant_ids": ["INV-1"],
+                "capability_reason": "Extra override oracle",
+                "process": {"argv": ["python3", "-V"], "repository_id": "core-svc", "working_directory": ".", "timeout_seconds": 30},
+            },
+        ],
+        "interfaces": {"consumes": ["if-upstream:out-up"], "produces": ["if-downstream:out-down", "API-CUSTOM"], "external_targets": []},
+    }
+    override_task["evidence_capability"] = {
+        "result": "mapped",
+        "reason": "Direct test",
+        "invariants": [{
+            **minimal_task["evidence_capability"]["invariants"][0],
+            "task_id": "task-down",
+            "closure_result": "pending",
+            "evidence_ids": ["VAL-1"],
+        }],
+    }
+    override_file = _write_yaml(tmp_path / "task-down-override.yaml", override_task)
+    plans.cmd_amend_task(
+        _args(
+            workspace, id=None, plan_id="plan-flow-ergo", phase_id="phase-flow",
+            task_id="task-down", title="Downstream Task", content_file=str(override_file), status="planned",
+        )
+    )
+    amended = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    assert "API-CUSTOM" in amended["interfaces"]["produces"]
+    assert amended["evidence_capability"]["invariants"][0]["evidence_ids"] == ["VAL-1"]
+
+    # Explicit non-pending closure_result is preserved (not silently overwritten to pending) and rejected by brief compiler
+    bad_closure = {
+        **override_task,
+        "evidence_capability": {
+            "result": "mapped",
+            "reason": "Direct test",
+            "invariants": [{
+                **override_task["evidence_capability"]["invariants"][0],
+                "closure_result": "verified",
+            }],
+        },
+    }
+    bad_closure_file = _write_yaml(tmp_path / "task-bad-closure.yaml", bad_closure)
+    with pytest.raises(SystemExit, match="closure_result must be initialized to pending"):
+        plans.cmd_amend_task(
+            _args(
+                workspace, id=None, plan_id="plan-flow-ergo", phase_id="phase-flow",
+                task_id="task-down", title="Downstream Task", content_file=str(bad_closure_file), status="planned",
+            )
+        )
+
+    # Caller-supplied partial source_obligations MUST STILL be rejected
+    partial_task = {
+        **minimal_task,
+        "source_ids": ["REQ-002", "REQ-003"],
+        "source_obligations": [{"source_id": "REQ-002", "semantic": "REQ-002: Downstream consumer"}],
+    }
+    partial_file = _write_yaml(tmp_path / "task-partial.yaml", partial_task)
+    with pytest.raises(SystemExit, match="exactly bind source_ids"):
+        plans.cmd_write_task(
+            _args(
+                workspace, id=None, plan_id="plan-flow-ergo", phase_id="phase-flow",
+                task_id="task-down", title="Partial", content_file=str(partial_file), status="planned",
+            )
+        )
+
+
+def test_write_task_validates_portable_v4_prefixes_without_device_bindings(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _create_tree(workspace, tmp_path)
+    monkeypatch.setenv("WB_CONFIG_ROOT", str(tmp_path / "no-registry-config"))
+    metadata = {
+        "metadata_version": 4,
+        "authority": "canonical",
+        "workspace": {"id": "wb-prefix", "slug": "prefix", "mode": "multi-repository"},
+        "control_plane": {"schema_version": 1, "repository": {"remote": ""}, "sync_policy": {"mode": "manual"}},
+        "source_repositories": [
+            {
+                "id": "core-repo",
+                "role": "source",
+                "remote": {"canonical": "https://example.invalid/core.git", "aliases": []},
+                "default_branch": "main",
+                "workspace_binding": {"type": "member", "name": "core-dir"},
+                "materialization": {"required": True},
+                "operation_policy": "inherit",
+            }
+        ],
+    }
+    (workspace / ".work-bundle/project.yaml").write_text(yaml.safe_dump(metadata), encoding="utf-8")
+
+    # Unprefixed path fails early at write-task
+    bad_unprefixed = _task_semantics()
+    bad_unprefixed["target_files"] = ["src/app.py"]
+    bad_file = _write_yaml(tmp_path / "bad-unprefixed.yaml", bad_unprefixed)
+    with pytest.raises(SystemExit, match="declared member prefix"):
+        plans.cmd_write_task(
+            _args(
+                workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
+                task_id="task-stage4", title="Bad", content_file=str(bad_file), status="planned",
+            )
+        )
+
+    # Unknown prefix fails early at write-task
+    bad_unknown = _task_semantics()
+    bad_unknown["target_files"] = ["other-dir/src/app.py"]
+    bad_unknown_file = _write_yaml(tmp_path / "bad-unknown.yaml", bad_unknown)
+    with pytest.raises(SystemExit, match="declared member prefix"):
+        plans.cmd_write_task(
+            _args(
+                workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
+                task_id="task-stage4", title="Bad", content_file=str(bad_unknown_file), status="planned",
+            )
+        )
+
+    # Valid workspace_binding.name prefix and .work-bundle/ path succeed without device bindings
+    good = _task_semantics()
+    good["target_files"] = ["core-dir/src/app.py", ".work-bundle/orchestration/docs/note.md"]
+    good["validation"][0]["process"]["repository_id"] = "core-repo"
+    good_file = _write_yaml(tmp_path / "good-prefix.yaml", good)
+    plans.cmd_write_task(
+        _args(
+            workspace, id=None, plan_id="plan-stage4", phase_id="phase-stage4",
+            task_id="task-stage4", title="Good", content_file=str(good_file), status="planned",
+        )
+    )

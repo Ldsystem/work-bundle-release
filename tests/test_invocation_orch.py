@@ -270,3 +270,66 @@ def test_artifact_error_records_safe_schema_diagnostic_without_canary_leak(nativ
     assert isinstance(diag["message"], str) and "specification:" in diag["message"]
     for path in (root / "usage").iterdir():
         assert b"canary" not in path.read_bytes()
+
+
+def test_validate_plan_ready_wave_and_scaffold_selectors_observed(native, monkeypatch):
+    wrapper, dispatcher, root = native
+    seen: list[tuple[str, object]] = []
+    monkeypatch.setattr(dispatcher, "cmd_validate_plan", lambda args: seen.append(("validate-plan", args.plan_id)))
+    monkeypatch.setattr(dispatcher, "cmd_ready_wave", lambda args: seen.append(("ready-wave", args.plan_id)))
+    monkeypatch.setattr(
+        dispatcher,
+        "cmd_scaffold",
+        lambda args: seen.append((
+            "scaffold",
+            (args.family, args.outline_id, args.stage_id, list(args.source_node_id)),
+        )),
+    )
+
+    monkeypatch.setattr(sys, "argv", ["orch.py", "validate-plan", "--plan-id", "plan-demo"])
+    assert wrapper.main() == 0
+    monkeypatch.setattr(sys, "argv", ["orch.py", "ready-wave", "--plan-id", "plan-demo"])
+    assert wrapper.main() == 0
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "orch.py", "scaffold", "--family", "specification-v3",
+            "--outline-id", "outline-demo", "--stage-id", "stage-1",
+        ],
+    )
+    assert wrapper.main() == 0
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "orch.py", "scaffold", "--family", "task-v5",
+            "--plan-id", "plan-demo", "--phase-id", "phase-1", "--task-id", "task-1",
+            "--source-node-id", "if-alpha", "--source-node-id", "if-beta",
+        ],
+    )
+    assert wrapper.main() == 0
+
+    assert seen == [
+        ("validate-plan", "plan-demo"),
+        ("ready-wave", "plan-demo"),
+        ("scaffold", ("specification-v3", "outline-demo", "stage-1", [])),
+        ("scaffold", ("task-v5", None, None, ["if-alpha", "if-beta"])),
+    ]
+    rows = recorded(root)
+    assert [row["command"] for row in rows] == ["validate-plan", "ready-wave", "scaffold", "scaffold"]
+    assert json.loads(rows[0]["parameters_json"])["values"]["plan_id"] == "plan-demo"
+    assert json.loads(rows[1]["parameters_json"])["values"]["plan_id"] == "plan-demo"
+    assert json.loads(rows[2]["parameters_json"])["values"]["outline_id"] == "outline-demo"
+    assert json.loads(rows[2]["parameters_json"])["values"]["stage_id"] == "stage-1"
+    assert json.loads(rows[3]["parameters_json"])["values"]["source_node_id"] == ["if-alpha", "if-beta"]
+
+    # Missing required --plan-id exits 2 with CLI_ARGUMENT_ERROR and guide hint
+    for cmd in ("validate-plan", "ready-wave"):
+        monkeypatch.setattr(sys, "argv", ["orch.py", cmd])
+        with pytest.raises(SystemExit) as caught:
+            wrapper.main()
+        assert caught.value.code == 2
+        diag = json.loads(recorded(root)[-1]["failure_diagnostic_json"])
+        assert diag["code"] == "CLI_ARGUMENT_ERROR"
+        assert f"orch.py guide {cmd}" in diag["message"]

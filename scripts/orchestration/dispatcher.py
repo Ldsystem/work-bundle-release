@@ -54,6 +54,8 @@ cmd_index_plans = _lazy_command("plans", "cmd_index_plans")
 cmd_write_phase = _lazy_command("plans", "cmd_write_phase")
 cmd_write_task = _lazy_command("plans", "cmd_write_task")
 cmd_amend_task = _lazy_command("plans", "cmd_amend_task")
+cmd_validate_plan = _lazy_command("plans", "cmd_validate_plan")
+cmd_ready_wave = _lazy_command("plans", "cmd_ready_wave")
 cmd_finalize_reviewed_plan = _lazy_command("plans", "cmd_finalize_reviewed_plan")
 cmd_archive_task_plan = _lazy_command("task_plans", "cmd_archive_task_plan")
 cmd_git_status = _lazy_command("documents", "cmd_git_status")
@@ -225,7 +227,7 @@ def build_parser() -> argparse.ArgumentParser:
     from scaffolds import SUPPORTED_FAMILIES
     scaffold = sub.add_parser("scaffold", parents=[parent], help="Print current semantic input and canonical review authority identities without writes")
     scaffold.add_argument("--family", choices=tuple(SUPPORTED_FAMILIES), required=True)
-    for option in ("id", "title", "purpose", "component", "version", "status", "source-spec-id", "plan-id", "phase-id", "task-id", "source-root"):
+    for option in ("id", "title", "purpose", "component", "version", "status", "outline-id", "stage-id", "source-spec-id", "plan-id", "phase-id", "task-id", "source-root"):
         scaffold.add_argument("--" + option, observation_safe=option.endswith("-id") or option == "id")
     scaffold.add_argument("--source-id", observation_safe=True, action="append", default=[])
     scaffold.add_argument("--source-node-id", observation_safe=True, action="append", default=[])
@@ -349,6 +351,12 @@ def build_parser() -> argparse.ArgumentParser:
     amend_task.add_argument("--content-file", required=True)
     amend_task.add_argument("--status", default="planned")
     amend_task.set_defaults(func=cmd_amend_task)
+    validate_plan_cmd = sub.add_parser("validate-plan", parents=[parent], help="Run read-only static admission and advisory diagnostics on a draft or verified plan")
+    validate_plan_cmd.add_argument("--plan-id", observation_safe=True, required=True)
+    validate_plan_cmd.set_defaults(func=cmd_validate_plan)
+    ready_wave_cmd = sub.add_parser("ready-wave", parents=[parent], help="Emit advisory scheduling observations for ready, blocked, accepted, and write-overlapping tasks")
+    ready_wave_cmd.add_argument("--plan-id", observation_safe=True, required=True)
+    ready_wave_cmd.set_defaults(func=cmd_ready_wave)
     write_result = sub.add_parser("write-executor-result", parents=[parent])
     for flag in ("id", "plan-id", "task-id", "content-file"):
         write_result.add_argument(f"--{flag}", observation_safe=flag != "content-file", required=True, **(

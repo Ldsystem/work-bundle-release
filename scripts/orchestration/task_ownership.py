@@ -66,7 +66,7 @@ class TaskCandidate:
         if not self.execution_workspace.strip():
             raise ValueError("execution_workspace must be non-empty")
         for path in self.write_scope:
-            canonical_relative_path(path)
+            canonical_relative_path(path, allow_tree_pattern=True)
 
 
 @dataclass(frozen=True)
@@ -147,9 +147,20 @@ def normalize_subagent_provenance(
 
 
 def _scope_matches(path: str, scope: str) -> bool:
-    left = canonical_relative_path(path)
+    left = canonical_relative_path(path, allow_tree_pattern=True).removesuffix("/**")
     right = canonical_relative_path(scope, allow_tree_pattern=True).removesuffix("/**")
     return left == right or left.startswith(right + "/") or right.startswith(left + "/")
+
+
+def _overlapping_paths(left: Sequence[str], right: Sequence[str]) -> list[str]:
+    pairs: list[str] = []
+    for a in left:
+        for b in right:
+            if _scope_matches(a, b):
+                label = a if a == b else f"{a} <-> {b}"
+                if label not in pairs:
+                    pairs.append(label)
+    return pairs
 
 
 def _scopes_overlap(left: Sequence[str], right: Sequence[str]) -> bool:
@@ -265,6 +276,142 @@ def _ready_wave(
             continue
         wave.append(task)
     return wave
+
+
+def ready_wave_observations(
+    tasks: Sequence[TaskCandidate],
+    *,
+    completed: set[str],
+    accepted_handoffs: set[str],
+    explicit_dependencies: Mapping[str, Sequence[str]] | None = None,
+    phase_dependencies: Mapping[str, Sequence[str]] | None = None,
+    task_phases: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Compute advisory ready-wave scheduling observations using ``_ready_wave``."""
+    wave = _ready_wave(tasks, completed, accepted_handoffs)
+    selected_ids = {task.task_id for task in wave}
+    by_id = {task.task_id: task for task in tasks}
+    tasks_by_phase: dict[str, list[str]] = {}
+    if task_phases:
+        for task in tasks:
+            phase_id = task_phases.get(task.task_id)
+            if phase_id:
+                tasks_by_phase.setdefault(phase_id, []).append(task.task_id)
+
+    def unaccepted_overlapping_ancestors(task: TaskCandidate) -> list[str]:
+        pending = list(task.dependencies)
+        visited: set[str] = set()
+        blocking: list[str] = []
+        while pending:
+            ancestor_id = pending.pop()
+            if ancestor_id in visited:
+                continue
+            visited.add(ancestor_id)
+            ancestor = by_id[ancestor_id]
+            if (
+                _scopes_overlap(task.write_scope, ancestor.write_scope)
+                and ancestor_id not in accepted_handoffs
+            ):
+                blocking.append(ancestor_id)
+            pending.extend(ancestor.dependencies)
+        return sorted(blocking)
+
+    blocked_tasks: list[dict[str, object]] = []
+    write_scope_conflicts: list[dict[str, object]] = []
+
+    for task in tasks:
+        if task.task_id in completed or task.task_id in selected_ids:
+            continue
+        reasons: list[dict[str, object]] = []
+        direct_deps = (
+            list(explicit_dependencies.get(task.task_id, ()))
+            if explicit_dependencies is not None
+            else list(task.dependencies)
+        )
+        missing_direct = [dep for dep in direct_deps if dep not in completed]
+        if missing_direct:
+            reasons.append({
+                "code": "unaccepted_dependencies",
+                "task_ids": missing_direct,
+            })
+        if phase_dependencies and task_phases:
+            own_phase = task_phases.get(task.task_id)
+            if own_phase:
+                for dep_phase in phase_dependencies.get(own_phase, ()):
+                    pending_in_phase = [
+                        tid for tid in tasks_by_phase.get(dep_phase, ())
+                        if tid not in completed
+                    ]
+                    if pending_in_phase:
+                        reasons.append({
+                            "code": "unaccepted_phase_dependency",
+                            "phase_id": dep_phase,
+                            "task_ids": pending_in_phase,
+                        })
+        missing_barrier = [
+            participant for participant in task.barrier_participants
+            if participant not in accepted_handoffs
+        ]
+        if missing_barrier:
+            reasons.append({
+                "code": "unaccepted_barrier_participants",
+                "barrier": task.barrier,
+                "task_ids": missing_barrier,
+            })
+        overlap_ancestors = unaccepted_overlapping_ancestors(task)
+        if overlap_ancestors:
+            reasons.append({
+                "code": "unaccepted_overlapping_ancestors",
+                "task_ids": overlap_ancestors,
+            })
+
+        if not reasons:
+            # All prerequisites are satisfied; deferred by wave write-scope or workspace overlap.
+            conflicting_peers: list[str] = []
+            overlapping: list[str] = []
+            shared_workspace_peers: list[str] = []
+            for selected in wave:
+                if task.execution_workspace == selected.execution_workspace:
+                    shared_workspace_peers.append(selected.task_id)
+                paths = _overlapping_paths(task.write_scope, selected.write_scope)
+                if paths:
+                    conflicting_peers.append(selected.task_id)
+                    for p in paths:
+                        if p not in overlapping:
+                            overlapping.append(p)
+            if conflicting_peers:
+                conflict_entry: dict[str, object] = {
+                    "task_id": task.task_id,
+                    "conflicts_with": conflicting_peers,
+                    "overlapping_paths": overlapping,
+                }
+                write_scope_conflicts.append(conflict_entry)
+                reasons.append({
+                    "code": "write_scope_conflict",
+                    "conflicts_with": conflicting_peers,
+                    "overlapping_paths": overlapping,
+                })
+            if shared_workspace_peers:
+                reasons.append({
+                    "code": "shared_execution_workspace",
+                    "conflicts_with": shared_workspace_peers,
+                    "execution_workspace": task.execution_workspace,
+                })
+
+        entry: dict[str, object] = {
+            "task_id": task.task_id,
+            "reasons": reasons,
+        }
+        if task_phases and task.task_id in task_phases:
+            entry["phase_id"] = task_phases[task.task_id]
+        blocked_tasks.append(entry)
+
+    return {
+        "ready_task_ids": [task.task_id for task in wave],
+        "accepted_tasks": sorted(task.task_id for task in tasks if task.task_id in accepted_handoffs),
+        "blocked_tasks": blocked_tasks,
+        "write_scope_conflicts": write_scope_conflicts,
+    }
 
 
 class TaskOwnershipScheduler:
