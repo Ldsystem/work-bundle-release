@@ -17,18 +17,18 @@ Keep orchestration artifacts canonical, executable, and proportionate while scri
 
 ## Must
 
-- Load only the family's contract via catalog v16 (`orch.py guide <command>` and `references/assets/orchestration/contract/semantic-flow-v1.md`). Author new specs, outlines (`outline-specification-v3`), and lightweight plans in semantic YAML via `write-*` writers (Markdown spec/outline/light input stays compatibility input without forced conversion; full plans, phases, tasks, results, and reviews stay schema-owned YAML).
-- Pass semantic input to `write-*` or amendment commands (scaffolds are editable inputs, not canonical copies). Repair active artifacts in place via their owning writer, preserving identity and history; use lifecycle owners for archived metadata.
-- Consume `write_effect` and `index_effect` separately: a stale projection or malformed sibling never undoes an applied target, authorizes direct YAML edits, or decides acceptance; repair siblings via their writer or rebuild route.
-- Give full tasks their five-field Truth Basis, exact files/symbols, validation, completion criteria, and `source_node_ids` (linked light steps may carry them; derive reverse maps without spec backlinks). Resolve decision authority from spec `source_knowledge` aliases (distinct from source IDs) or explicitly none-relevant, carrying constraints into packets.
-- Author business targets, observations, gaps, and solution actions as agent-owned semantics (never script-inferred). Keep workspace semantic models optional, browsable, and free of completeness or per-node gates.
-- Cite obligation IDs downstream instead of repeating prose. Keep ordinary specs concrete, outlines coarse with stage associations, and future stages nonexecutable; pick each stage's light/full path independently.
-- Plan coherent bounded packets with capable oracles, full obligation coverage, and one owner per authoritative path, splitting at dependency, validation, review, or repair seams. Use minimal phases/runtime and early falsification probes without task-count targets or snapshots.
-- Enforce static admission, DAG/source allocation, parallel barrier/convergence metadata, and forbidden peer validation; order overlapping writes to consume predecessors' accepted results and keep unsettled interfaces sequential.
-- Bind freshness to applicable semantic authority closure (status-only fields, append-only evidence, and unrelated spec sections never invalidate qualification). Obtain distinct controller-assessed advice for initial/global qualification and complete affected closure after material local repair.
+- Load the family's catalog v16 contract (`orch.py guide <command>`, `references/assets/orchestration/contract/semantic-flow-v1.md`). Author specs, `outline-specification-v3`, and light plans in semantic YAML via `write-*` (Markdown stays compatibility input; plans, phases, tasks, results, and reviews stay schema-owned YAML).
+- Supply semantic input to `write-*`/amendment writers (scaffolds are editable inputs, not canonical copies). Repair active records in place preserving identity/history; lifecycle owners manage archived metadata.
+- Handle `write_effect` and `index_effect` separately: stale projections or malformed siblings never undo writes, authorize direct edits, or decide acceptance; repair siblings via their writer before rebuilding indexes.
+- Author `specification-v3` `business_flow` (top-down breakdown) and `implementation_flow` (bottom-up composition) as agent-owned semantics, anchoring local obligations, settled decisions, and open questions on flowchart nodes while reserving spec root for global items. Semantic models stay optional without completeness gates.
+- Keep `outline-specification-v3` single-source and coarse (hydrate spec scaffolds read-only via `--outline-id`/`--stage-id`, never duplicating outline fields into specs); keep future stages nonexecutable and pick each stage's light/full path independently. Cite obligation IDs downstream without repeating prose.
+- Give full tasks five-field Truth Basis, portable `project.yaml`-prefixed paths/symbols, capable oracles, completion criteria, and `source_node_ids` (`write-task` derives omitted obligations/interfaces/repos; light steps may cite them without spec backlinks). Resolve `decision_authority` from spec `source_knowledge` aliases or `none-relevant`.
+- Plan bounded packets with full coverage and one owner per write path, splitting at dependency, validation, review, or repair seams (`implementation_flow` `inputs[].from`), using minimal phases/runtime and early probes without task-count targets or snapshots.
+- Enforce static admission (`orch.py validate-plan`), DAG/source allocation, barriers, and write-only fences (`files.read` non-blocking; `files.forbidden` sibling writes only); serialize overlapping writes after accepted predecessors and keep unsettled interfaces sequential.
+- Bind freshness to applicable authority closure (presentation/status fields, append-only evidence, unrelated spec sections, and sibling fences never invalidate qualification). Obtain distinct controller-assessed advice for initial/global qualification and affected closure after material repair.
 
 ## Must Not
 
-- Hand-author canonical files, keep repair copies, add sidecars/proof receipts, or treat search hits, parsers, or post-write checks as verdicts.
-- Expand scope from scaffolds, reviewer advice, file counts, or state deltas, or replace exact targets with broad globs.
-- Embed plans in specs, allocate production tasks to knowledge writes, gate execution on agendas/sprints/history, or require full-tree requalification for local repairs.
+- Hand-author canonical files, keep repair copies, emit sidecars/receipts, or treat search hits, parsers, `validate-plan`, or post-write checks as verdicts.
+- Duplicate outline fields into specs, repeat node-local items at root, expand scope from scaffolds/advice/file counts/deltas, or use globs or device-local paths.
+- Embed plans in specs, allocate tasks to knowledge writes, gate on agendas/sprints/history, or require full-tree requalification for local repairs.

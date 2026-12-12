@@ -3,7 +3,7 @@ id: pattern-first-composition
 applies_when:
   - an agent drafts or refines an outline roadmap, specification, implementation plan, or task decomposition
   - an agent designs capabilities, shapes module boundaries or shared contracts, or refactors structure in orchestrated, lightweight, or standalone work
-  - a user requests architecture design, system decomposition, or contract reconciliation before editing source files
+  - a user requests top-down decomposition, architecture design, or contract reconciliation before editing source files
 enforcement: must
 load: conditional
 requires: []
@@ -13,20 +13,20 @@ requires: []
 
 ## Purpose
 
-Identify the governing architectural pattern, logical flows, and module contracts before editing code so multi-part work stays coherent and single-responsibility.
+Decompose intent top-down from governing patterns and logical flows into single-responsibility boundaries and contracts, proportionate to direct, lightweight, or full work.
 
 ## Must
 
-- Identify the applicable domain and architectural pattern from user intent and verified as-is evidence before coding or adding local workarounds.
-- Treat existing code, specifications, notes, and diagrams as factual evidence rather than authority; propose refactors when warranted with explicit blast radius, migration cost, and tradeoffs.
-- Outline logical business and data paths first (primary, alternative, failure, concurrency), then define single-responsibility module boundaries (`owns`, `excludes`) and explicit cross-module or cross-stage contracts.
-- Keep shared contracts minimal, typed, and caller-shaped; separate shared contracts from module-internal helpers.
-- Reconcile invalidated contracts explicitly: update owned contracts and affected consumers directly, or halt and escalate sibling-owned boundaries with concrete evidence and tradeoffs.
-- Scale design depth to risk and complexity; skip heavy ceremony on bounded local edits.
+- Identify the governing pattern and logical paths (primary, alternative, failure, concurrency) from user intent and verified evidence before coding or splitting modules.
+- Treat existing code, specs, and notes as evidence, not authority; justify structural refactors with blast radius, migration cost, and tradeoffs.
+- In full orchestration (`specification-v3`), anchor top-down breakdown on `business_flow` (intended behavior, observations, gaps) and bottom-up composition on `implementation_flow` (actions, `outputs`, `inputs[].from`), placing local obligations, settled decisions, and open questions on flowchart nodes while keeping spec root strictly for global cross-cutting items.
+- Keep this universal philosophy distinct from multi-stage architecture (`orch-design-architecture` extending the carrier to `outline-specification-v3` `FLOW-*`/`MOD-*`/`CTR-*`).
+- Partition single-responsibility boundaries (`owns`, `excludes`) and minimal typed contracts once flows settle; reconcile owned contracts directly or escalate sibling seams with tradeoffs.
+- Scale depth proportionately (`execution-path-selection`): keep direct edits and lightweight plans concise; reserve full flowcharts, compiled briefs, and wave mechanics strictly for full orchestration.
 
 ## Must Not
 
-- Treat broken abstractions or outdated documents as immutable when evidence proves structural defects.
-- Split work by arbitrary file counts or premature shared helpers before logical flows and module fences are clear.
-- Silently work around a broken contract or mutate sibling-owned modules without coordination.
-- Substitute structural syntax validity for domain, state, and failure correctness.
+- Impose full specs, compiled briefs, or wave mechanics on direct or lightweight work.
+- Split by file count or premature helpers before flows and module fences are clear.
+- Duplicate node-local obligations, decisions, or questions at spec root, or equate syntax validity with correctness.
+- Silently work around broken contracts or mutate sibling-owned modules uncoordinated.

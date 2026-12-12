@@ -23,7 +23,7 @@ rules:
     applies_when:
       - an agent implements, integrates, or refactors code across modules, components, or contracts in orchestrated, lightweight, or standalone work
       - an agent executes an orchestration phase, task, or lightweight task plan against carried contracts and boundaries
-      - an agent verifies multi-component integration or prepares to claim completion on multi-part work
+      - an agent verifies bottom-up composition, multi-component integration, or whole-scope closure before claiming completion
     enforcement: must
     load: conditional
     requires: []
@@ -134,7 +134,7 @@ rules:
     applies_when:
       - an agent drafts or refines an outline roadmap, specification, implementation plan, or task decomposition
       - an agent designs capabilities, shapes module boundaries or shared contracts, or refactors structure in orchestrated, lightweight, or standalone work
-      - a user requests architecture design, system decomposition, or contract reconciliation before editing source files
+      - a user requests top-down decomposition, architecture design, or contract reconciliation before editing source files
     enforcement: must
     load: conditional
     requires: []

@@ -5,50 +5,47 @@ description: 'Create executable WorkBundle plans, phases, and tasks from a verif
 
 # orch-create-implementation-plan
 
-Compile one canonical active `verified` specification into executable WorkBundle `root-plan`, `phase`, and `task` semantic YAML artifacts. Do not use for lightweight coding plans (`dev-create-task-plan`) or post-execution review/finalization.
+Compile one active `verified` `specification-v3` into executable `root-plan` (`plan-v2`), `phase` (`phase-v3`), and `task` (`task-v5`) semantic YAML artifacts. Do not use for lightweight plans (`dev-create-task-plan`) or post-execution review/finalization.
 
-Run `orch.py guide plans-and-tasks` or `orch.py guide write-plan` / `write-phase` / `write-task` / `amend-task` for exact CLI flags and `plan-v2`/`phase-v3`/`task-v5` schema ASTs.
+Run `orch.py guide plans-and-tasks` (or `write-plan` / `write-phase` / `write-task` / `amend-task` / `validate-plan`) for exact CLI flags and schema ASTs.
 
 ## Entry Gate & Canonical Ownership
 
-- Plan only from one active `verified` specification with converged semantics, stable IDs, resolved conflicts, explicit `knowledge_disposition`, and coherent current repository evidence; repair missing spec authority first.
-- Compile only verified authoritative scope—never allocate `EXC-*` or rejected/deferred/non-material proposals as `source_ids`, task scope, or executor briefs.
-- For an outline-selected full stage, plan from its ordinary qualified spec only (outline row is provenance, never `source_spec_id`). A v2 lightweight stage uses `dev-create-task-plan`.
-- Materialize via `orch.py write-plan`, `write-phase`, `write-task`, or bounded `amend-task` (never hand-edit canonical files or create Markdown copies). Store owns structural fields, paths, and parent bindings (`plan_id`, `phase_id`, `source_spec_id`). Use one explicit default phase when no dependency, contract-stabilization, convergence, or capability boundary justifies a split.
-- For flow specs: use `orch.py scaffold --family task-v5`, allocate `source_node_ids` beside `source_ids`, never write task backlinks into the spec, and read reverse maps via `orch.py read-spec-flow --scope task-links` / `resolve-link`. Declare optional `repository_ids` per `references/assets/orchestration/contract/artifact-presentation-v1.md` when known.
+- Plan only from one active `verified` specification with converged semantics, stable IDs, resolved conflicts, explicit `knowledge_disposition`, and coherent repository evidence; never allocate `EXC-*` or deferred/rejected proposals.
+- For an outline-selected full stage, plan from its concrete qualified spec only (outline row is provenance, never `source_spec_id`; lightweight stages use `dev-create-task-plan`).
+- Materialize via `write-plan`, `write-phase`, `write-task`, or bounded `amend-task` (`orch-artifact-authoring`). Draft `plan-v2`/`phase-v3` permit empty child indexes while authoring; use one default phase unless a dependency, contract-stabilization, convergence, or capability boundary justifies a split.
+- Slice tasks directly from `specification-v3` `implementation_flow`: scaffold via `orch.py scaffold --family task-v5 --plan-id <p> --phase-id <ph> --task-id <t> --source-node-id <node>` (beside `--source-id`). `write-task` derives omitted `source_ids`, `source_obligations`, `interfaces`, and `repository_ids` from `source_node_ids` while preserving explicit overrides and rejecting partial `source_obligations`. Never write task backlinks into specs; read reverse maps via `orch.py read-spec-flow --scope task-links` / `resolve-link`.
 
 ## Planning Workflow
 
-1. **Bounded packet decomposition**: derive boundaries from actual source neighborhoods, dependencies, validation/review loops, and repair frontiers—not task counts alone. Keep inseparable work together; use parallel packets only across a stable common contract or task-produced contract boundary, placing joint validation where participating components meet. Include full lifecycle cost (setup, build, diagnosis, cleanup, review); omit optional burdens that add no capable observation. When a consequential assumption exists, make the earliest task cheaply falsify it before broad edits.
-2. **Complete task authority**: give every task exact `source_ids`, five-field `truth_basis` (`purpose`, `as_is_evidence`, `decision_authority` using `AUTH-NNN` or `none-relevant`, `expected_delta`, `conflict_status`), scope, interfaces, dependencies, steps, methodology, allocated rules/skills, `executor_profile` (`mechanical` | `standard` | `judgment`, `context_mode: compiled-brief`, no provider names), and `acceptance_review` (default `required: false`).
-3. **Validation allocation & platform selection**: map every accepted validation-bearing obligation to a stable `evidence_capability` invariant (`source_ids`, `boundary`, `oracle`, `capability_reason`, `freshness`, `task_id`, `evidence_ids`, `closure_result: pending`) and the lightest capable task-local oracle. Use `no_validation_bearing_obligation + reason` only when none exist. Identify essential checks, optional diagnostics, and stopping conditions under `verification-evidence-before-claim`; require compact `executor-result-v2`. When a repository declares `source_repositories[].remote_execution` (`mode: required | preferred`, named environments), choose deliberately per task whether validation/TDD runs locally only, on one remote environment, or across multiple platforms rather than forcing every task onto every platform. Encode selected remote environments in `task-v5` `interfaces.external_targets` as `remote.<repository_id>.<env>` with matching `kind: "process"` validation descriptors (and allocate `ssh-remote-development`/`ssh-remote-dev` when executing remotely). Static admission checks portable declarations against `project.yaml` without reading local `bindings.yaml`; `build-task-brief` enforces local bindings at execution time for explicit `remote.<repository_id>.<env>` targets and for tasks with at least one `kind: "process"` validation targeting a `mode: required` repository (never blocking `kind: "inspection"`-only tasks or local-only tasks on `mode: preferred` repositories).
-4. **Execution-workspace context**: carry the worktree/navigation procedure from `orch-execute-plan` (permanent member vs execution checkout, spec isolation policy, provenance, cleanup, baseline graph context). Concurrent mutating siblings on the same path must isolate or serialize; overlapping writes require strict dependency order and accepted predecessor results.
+1. **Flowchart-sliced packets & parallel waves**: slice tasks from `implementation_flow` nodes (`source_node_ids`) and their determinate cross-task `inputs[].from` contract edges, respecting source neighborhoods, validation/review loops, and repair frontiers (never task-count targets). Schedule disjoint-write tasks in parallel waves across stable or task-produced contracts with joint validation at convergence seams; keep inseparable work together and falsify key assumptions early.
+2. **Complete task authority & portable path fences**: give every task five-field `truth_basis` (`decision_authority` using `AUTH-NNN` or `none-relevant`), exact portable `project.yaml`-prefixed paths (`files.read`, `files.write`, optional `forbidden_files` `oneOf` explicit write-only list vs auto-derived sibling fences), `target_symbols`, interfaces citing canonical contract tokens (`node_id:output_id`, `CTR-*`, `API-*`, `IFACE-*`, `CON-*`), dependencies, steps, methodology, allocated rules/skills, `executor_profile` (`mechanical` | `standard` | `judgment`, `context_mode: compiled-brief`, no provider names), and `acceptance_review` (default `required: false`).
+3. **Validation allocation & platform selection**: map every accepted validation-bearing obligation to an `evidence_capability` invariant (`source_ids`, `boundary`, `oracle`, `capability_reason`, `freshness`, `task_id`, `evidence_ids`, `closure_result: pending`) and the lightest capable oracle (use `no_validation_bearing_obligation + reason` only when none exist); require compact `executor-result-v2` under `verification-evidence-before-claim`. When a repository declares `remote_execution` (`mode: required | preferred`), deliberately choose local, single-remote, or multi-platform validation per task; encode selected targets in `interfaces.external_targets` as `remote.<repository_id>.<env>` with matching `kind: "process"` validations and allocate `ssh-remote-development`/`ssh-remote-dev`. Static admission validates portable `project.yaml` declarations without reading local `bindings.yaml` or CodeGraph; `build-task-brief` enforces local bindings at execution time for explicit `remote.<repository_id>.<env>` targets and `kind: "process"` tasks on `mode: required` repos (never blocking `kind: "inspection"`-only or local-only `mode: preferred` tasks).
+4. **Execution-workspace context**: carry `orch-execute-plan`'s isolation/CodeGraph rules (permanent member vs execution checkout, spec policy, cleanup). Concurrent mutating siblings on the same path must isolate or serialize after accepted predecessor results; `files.read` overlap never blocks dispatch.
 5. **Methodology mapping**:
    - semantic artifact → `dev-semantic-convergence`
    - unexpected behavior → `dev-systematic-debugging`
    - behavior with useful regression → `dev-test-driven-development`
    - behavior-preserving refactor → `loop-coding` with green characterization baseline
-   - setup/config/docs → `direct` with focused deterministic checks
+   - setup/config/docs → `direct` with deterministic checks
    - optional task review (`acceptance_review.required: true`) → `dev-code-review`
-6. **Convergence & static admission**: converge via `dev-semantic-convergence` (source-ID coverage, non-authoritative exclusion, boundaries/write scopes, validation/oracle ownership, methodology/rule allocation, parallel safety, executor context completeness). Run canonical static task admission via the task compiler before initial review, or for the repaired task + mechanically affected closure after bounded repair. Static admission supplies structural facts only, never semantic completeness.
-7. **Independent semantic review & repair**:
-   - Initial/global plan qualification: give a distinct reviewer the verified spec, complete canonical plan tree, and bounded source evidence for advisory `accept`/`repair`/`blocked`.
-   - Bounded repair: return root plan to `draft`, use `amend-task` (or family writer), preserve unaffected qualification, and give the reviewer the complete affected semantic authority closure (never textual delta only). Controller owns qualification, impact classification, repair routing, and continuation. Plan/spec revisions do not consume post-execution review rounds.
-   - Keep planning qualification (`draft`, `verified`, `superseded`) separate from execution state, handoff receipts, and archival/finalization. If execution proves a task under-decomposed, reslice only the affected unaccepted region while preserving accepted regions.
+6. **Convergence & pre-review static admission**: converge via `dev-semantic-convergence` (coverage, boundaries, validation ownership, parallel safety, brief completeness). Run `orch.py validate-plan` before initial review (and on repaired + mechanically affected closure after bounded repair) to verify DAG/determinate `inputs[].from` edges, canonical contract tokens, write-scope separation, and portable prefixes. `validate-plan` reports zero-authority structural facts only—never semantic completeness.
+7. **Independent semantic review & repair**: give a distinct reviewer the verified spec, complete plan tree, and bounded evidence for initial qualification (`accept`/`repair`/`blocked`). For bounded repairs, return root plan to `draft`, repair in place via `amend-task` preserving unaffected qualification, and review complete affected authority closure (never textual delta only). Controller owns qualification and repair routing; reslice only affected unaccepted regions if execution proves under-decomposition.
 
 ## Runtime Rules
 
+- `pattern-first-composition`: `rules/pattern-first-composition.md`
+- `bottom-up-composition-and-closure`: `rules/bottom-up-composition-and-closure.md`
 - `orch-artifact-authoring`: `rules/orchestration/orch-artifact-authoring.md`
 - `orch-handoff-required`: `rules/orchestration/orch-handoff-required.md`
 - `orch-open-questions`: `rules/orchestration/orch-open-questions.md`
 - `orch-orchestration-boundary`: `rules/orchestration/orch-orchestration-boundary.md`
-- `orch-bounded-closure`: `rules/orchestration/orch-bounded-closure.md` (repairing an existing post-execution flow)
+- `orch-bounded-closure`: `rules/orchestration/orch-bounded-closure.md` (post-execution repair)
 
-Central `AGENTS.md` owns indexed rule discovery and loading. Never read durable knowledge directly during downstream execution.
+Central `AGENTS.md` owns indexed rule discovery; never read durable knowledge directly during execution.
 
 ## Self-check
 
-- [ ] Created/repaired via `write-plan`/`write-phase`/`write-task`/`amend-task` with exact parent and `source_spec_id` bindings; no direct canonical edits or revision copies.
-- [ ] Every accepted obligation has explicit phase/task ownership and lightest-capable `evidence_capability` oracle; non-authoritative proposals excluded.
-- [ ] Each authoritative production path has one production owner; early probes precede costly work when falsifying key assumptions.
-- [ ] Static admission passed; distinct reviewer assessed full tree or complete affected closure; controller owns qualification.
+- [ ] Tasks sliced from `implementation_flow` (`source_node_ids`, `inputs[].from`) via canonical writers with portable `project.yaml`-prefixed paths and write-only `forbidden_files`.
+- [ ] Every accepted obligation has explicit ownership and lightest-capable `evidence_capability` oracle; non-authoritative proposals excluded.
+- [ ] `orch.py validate-plan` passed; distinct reviewer assessed full tree or affected closure; controller owns qualification.

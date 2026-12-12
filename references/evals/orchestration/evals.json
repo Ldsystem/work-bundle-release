@@ -10,13 +10,13 @@
     {
       "id": 2,
       "prompt": "Create an implementation specification for the work-bundle migration.",
-      "expected_output": "Selects create-specification, writes a Markdown spec under .work-bundle/orchestration/spec/active/, updates spec index, and includes execution context.",
+      "expected_output": "Selects orch-create-specification, authors specification-v3 semantic YAML under .work-bundle/orchestration/spec/active/ centered on business_flow (top-down breakdown) and implementation_flow (bottom-up composition) with node-centered obligations, decisions, and questions (root strictly global), updates spec index, and includes execution context.",
       "files": []
     },
     {
       "id": 3,
       "prompt": "Create an implementation plan from an active specification.",
-      "expected_output": "Selects create-implementation-plan, creates root plan, phase files, task files, and plan index under .work-bundle/orchestration/plan/active/.",
+      "expected_output": "Selects orch-create-implementation-plan, slices tasks from implementation_flow source_node_ids and inputs[].from edges via canonical plan-v2/phase-v3/task-v5 writers with portable project.yaml prefixes, runs zero-authority orch.py validate-plan pre-review, and updates plan indexes under .work-bundle/orchestration/plan/active/.",
       "files": []
     },
     {
@@ -941,6 +941,30 @@
       "id": "light-retention-direct-and-disposable-projection",
       "prompt": "Fix an authorized one-line typo; no plan or coordination is needed. Separately a regenerable index and scratch test output were deleted, while the canonical lightweight plan and compact outcome remain.",
       "expected_output": "Performs direct work without manufacturing a plan. Rebuilds only a needed derived projection through its owner; scratch/index retention does not become authority. Never deletes canonical plans as cleanup, replays acceptance or adds a workflow gate.",
+      "files": []
+    },
+    {
+      "id": "two-flowchart-carrier-and-outline-projection",
+      "prompt": "Author a stage specification under an active outline-specification-v3 roadmap and compile a downstream task brief. Someone proposes copying outline CTR-* contracts and allocated_rules into the specification YAML.",
+      "expected_output": "Keeps outline-specification-v3 single-source with zero field duplication onto specification-v3; hydrates editable stage seeds read-only via orch.py scaffold --family specification-v3 --outline-id --stage-id (business_flow_seeds, implementation_flow_seeds, inherited_allocations, open_questions); authors business_flow (top-down breakdown) and implementation_flow (bottom-up composition) with node-centered obligations, decisions, and open questions while keeping root strictly global; and relies on build-task-brief automatic downward projection for outline root -> stage -> phase -> task allocations and stage CTR-*/MOD-* fences.",
+      "files": []
+    },
+    {
+      "id": "path-proportionality-and-lightweight-escalation",
+      "prompt": "A developer has a bounded settled single-module refactor and asks whether full two-flowchart specs, compiled briefs, and ready-wave scheduling are required; halfway through, an unresolved cross-module contract seam appears.",
+      "expected_output": "Starts proportionately in dev-create-task-plan applying top-down framing and bottom-up verification without full two-flowchart specs, compiled briefs, or wave machinery. Once the unresolved cross-module seam emerges, stops expanding the lightweight plan and escalates to full orchestration (orch-create-specification / orch-create-implementation-plan, recommending orch-design-architecture for multi-module or multi-stage seams).",
+      "files": []
+    },
+    {
+      "id": "ready-wave-validate-plan-and-write-only-fences",
+      "prompt": "Two independent implementation_flow tasks read the same schema file while writing disjoint modules. A controller runs validate-plan and ready-wave and treats both passing as automatic qualification and dispatch authority.",
+      "expected_output": "Treats validate-plan and ready-wave as zero-authority structural helpers only (never qualification, dispatch authority, or acceptance). Allows concurrent dispatch because files.read is non-blocking context while files.forbidden fences sibling writes only; compiles sidecar-free slim v2 task briefs with single-home decisions[], read-only business_targets/target_gaps, and exact-pinned accepted_dependencies; and keeps qualification, dispatch, and acceptance controller-owned.",
+      "files": []
+    },
+    {
+      "id": "bottom-up-seam-and-business-target-review",
+      "prompt": "Review a completed task and then the integrated plan after a sibling task's auto-derived files.forbidden changed and a spec node presentation label was tidied, while an implementation_flow output contract changed shape.",
+      "expected_output": "Verifies bottom-up unit composition against implementation_flow outputs and inputs[].from contract seams (plus outline CTR-*/MOD-* boundaries) and verifies integrated closure against business_flow targets and classified gaps. Preserves carrier-aware review identity across presentation edits and unrelated auto-derived sibling files.forbidden, while routing affected-closure review for the normative implementation_flow output contract change.",
       "files": []
     }
   ]

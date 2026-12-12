@@ -36,13 +36,13 @@ Open your project in an agentic client that can use the installed skills. You ca
 
 > “This feature needs a specification and a staged implementation plan. Use `orch-create-specification` and `orch-create-implementation-plan`; have a different agent review the actual result.”
 
-WorkBundle does not require a full orchestration plan for every change. A bounded repair can stay lightweight; larger work can use specification, planning, execution, and review stages. In either path, the agent remains responsible for meaning, scope, and acceptance.
+WorkBundle scales to the size of the change. A minor edit can run directly; a bounded settled fix stays lightweight in `dev-create-task-plan`; larger coordinated work uses full specification (`business_flow` for top-down breakdown, `implementation_flow` for bottom-up composition), parallel wave planning (`validate-plan`, advisory `ready-wave`), focused compiled task briefs, and independent review stages. In every path, the agent owns meaning, scope, and acceptance.
 
 ## What it provides
 
 - **Workspace awareness:** Supports a single repository or a workspace with multiple source repositories, so an agent can work in the right checkout without confusing project files with toolkit files.
 - **Durable knowledge:** `ks-*` skills help retrieve and maintain project decisions worth carrying across tasks, without treating current code as proof that it is correct.
-- **Right-sized workflows:** `dev-*` skills support focused changes; `orch-*` skills support specifications, dependent tasks, handoffs, and independent reviews for larger efforts (including opt-in `orch-design-architecture` for flow-first, contract-anchored multi-stage architecture).
+- **Right-sized workflows:** `dev-*` skills support focused lightweight work without full brief/wave overhead; `orch-*` skills support two-flowchart specifications (`business_flow` top-down breakdown and `implementation_flow` bottom-up composition with node-centered obligations, decisions, and questions), flowchart-sliced parallel waves, focused compiled task briefs, compact handoffs, and independent reviews for coordinated efforts (including standalone `orch-design-architecture` for single-source multi-stage `outline-specification-v3` architecture).
 - **SSH remote execution:** `scripts/remote.py` and the built-in `ssh-remote-dev` skill let agents mark repositories with portable remote environment metadata, bind them locally to Linux or Windows OpenSSH machines, sync local checkouts unilaterally, run guarded commands, scripts, detached jobs, and port-forwarding tunnels, and finalize tracked remote resources without altering local repository registration.
 - **Agent-owned judgment:** Tools check necessary structure before writing and report mechanical facts. A reviewer advises; the agent leading the task decides what to repair and whether to accept it.
 

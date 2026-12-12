@@ -3,7 +3,7 @@ id: bottom-up-composition-and-closure
 applies_when:
   - an agent implements, integrates, or refactors code across modules, components, or contracts in orchestrated, lightweight, or standalone work
   - an agent executes an orchestration phase, task, or lightweight task plan against carried contracts and boundaries
-  - an agent verifies multi-component integration or prepares to claim completion on multi-part work
+  - an agent verifies bottom-up composition, multi-component integration, or whole-scope closure before claiming completion
 enforcement: must
 load: conditional
 requires: []
@@ -13,20 +13,19 @@ requires: []
 
 ## Purpose
 
-Respect frozen contracts during execution, prove real integration bottom-up across actual boundaries, and prevent premature local completion claims.
+Compose and verify changes bottom-up across real boundaries against frozen contracts, closing whole-scope outcomes proportionately across direct, lightweight, and full work.
 
 ## Must
 
-- Learn existing patterns, conventions, and contracts from verified as-is evidence before modifying code so changes fit the codebase cleanly.
-- Strictly respect existing or frozen module and cross-stage contracts during execution rather than silently bending boundaries or shipping stubs and proxies.
-- Stop local workarounds when runtime evidence exposes a real contract defect; report concrete failing evidence, affected consumers, and tradeoffs for bounded reconciliation before continuing.
-- Verify composition bottom-up as slices land and at full assembly: unit invariants first, cross-module contract integration second, and end-to-end runtime flows across real boundaries third.
-- Maintain whole-scope coverage closure: account explicitly for every requested top-level outcome as delivered, backed by a contracted seam, or deferred by user authorization before claiming completion.
-- Reconcile settled cross-stage contract or seam changes back to the parent roadmap or specification when applicable.
+- Ground edits in verified as-is patterns and respect frozen module/cross-stage contracts instead of bending boundaries or shipping unlabelled stubs.
+- Stop local workarounds when runtime evidence exposes a contract defect; report failing evidence, affected consumers, and tradeoffs for bounded reconciliation first.
+- Verify bottom-up as slices land and at assembly: unit invariants first, cross-module contract integration second, and end-to-end runtime flows across real boundaries third.
+- In full orchestration, use `implementation_flow` (`outputs[]`, `inputs[].from`) as the bottom-up composition carrier for wave slicing, compiled briefs, and pinned handoffs, closing integrated review against `business_flow` targets and gaps; reconcile settled cross-stage `CTR-*` changes to `outline-specification-v3` when grouped.
+- Keep universal bottom-up verification proportionate in direct and lightweight work without requiring compiled briefs, wave scheduling, or multi-stage outline machinery (`orch-design-architecture`).
+- Close whole-scope coverage: account for every requested top-level outcome as delivered, backed by a contracted seam, or explicitly deferred by user authorization.
 
 ## Must Not
 
-- Defer integration checks until every isolated component is written, or treat unit passes and schema checks as end-to-end proof.
-- Silently bend frozen contracts, bypass invariants, or hide unlabelled stubs behind passing local fixtures.
-- Claim whole-feature completion while requested top-level scope remains unallocated or unverified.
-- Fabricate integration confidence from mocked happy paths that skip real contract boundaries or error paths.
+- Impose full compiled-brief or wave mechanics on direct or lightweight work.
+- Defer integration checks until isolated components finish, or treat unit passes, mocks, or schema validity as end-to-end proof.
+- Silently bend frozen contracts, hide stubs behind local fixtures, or claim completion with unverified outcomes.

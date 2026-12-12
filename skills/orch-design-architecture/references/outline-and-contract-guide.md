@@ -4,16 +4,16 @@ Compact artifact-mapping reference for `orch-design-architecture`. For live CLI 
 
 ## Artifact Mapping Across the Four Steps
 
-| Step | Multi-Stage Roadmap (`outline-specification-v3`) | Active Stage (`specification-v3`) | Execution Tree (`phase-v3` / `task-v5`) |
+| Step | Single-Source Roadmap (`outline-specification-v3`) | Active Stage (`specification-v3` via `scaffold --outline-id --stage-id`) | Execution Tree (`phase-v3` / `task-v5` / slim v2 `task-brief.yaml`) |
 | --- | --- | --- | --- |
-| 1. Evidence audit | `source_knowledge`, `outcomes` (`OUT-*`), `boundaries` (`CON-*`), `repository_ids` | `source_knowledge` (`AUTH-*`), `truth_basis`, `scope` | Carried `truth_basis` and `source_obligations` |
-| 2. Business flows first | `business_flow_outline` (`FLOW-*` with `kind`, `steps`, `stage_ids`) | `business_flow` nodes, `outputs`, `inputs[].from`, `relations` | `source_node_ids` + read-only `source_flow_context` (`upstream_contracts`, `relations`) |
-| 3. Module fences & contracts | `modules` (`MOD-*`), `contracts` (`CTR-*`), stage `produces_contract_ids` / `consumes_contract_ids` | `implementation_flow` nodes (`business_target_ids`, `outputs`, `inputs[].from`) and single-source `obligations` | Task `interfaces.produces` / `interfaces.consumes` citing `node_id:output_id`, `CTR-*`, `API-*`, `IFACE-*`, `CON-*` |
-| 4. Propagation & closure | Root/stage `allocated_rules`, `allocated_skills`; reconcile settled seam changes via `write-outline` | Active stage qualification and bounded `semantic_model_disposition` | Phase `allocated_rules` / `allocated_skills` inherit into compiled task briefs; task overrides same rule ID |
+| 1. Evidence audit | `source_knowledge`, `outcomes` (`OUT-*`), `boundaries` (`CON-*`), `repository_ids` | `source_knowledge` (`AUTH-*`), `truth_basis`, `scope`, `resolved_context.outline_stage.open_questions` | Carried `truth_basis`, `phase_id`, single-home `decisions[]` |
+| 2. Business flows first (top-down carrier) | `business_flow_outline` (`FLOW-*` with `kind`, `steps`, `stage_ids`) | Hydrated via `business_flow_seeds` into `business_flow` nodes, `outputs`, `gaps`, and node-centered obligations/decisions/questions (root strictly global) | `source_node_ids` + read-only `business_targets`, `target_gaps`, and `source_flow_context` (`upstream_contracts`, `relations`) |
+| 3. Module fences & contracts (bottom-up carrier) | `modules` (`MOD-*`), `contracts` (`CTR-*`), stage `produces_contract_ids` / `consumes_contract_ids` | Hydrated via `implementation_flow_seeds` into `implementation_flow` (`business_target_ids`, `gap_ids`, `outputs`, `inputs[].from`) and node-centered obligations | Sliced via `scaffold --family task-v5 --source-node-id`; `interfaces.produces`/`consumes` cite `node_id:output_id`, `CTR-*`, `API-*`, `IFACE-*`, `CON-*`; validated by `orch.py validate-plan` |
+| 4. Zero-duplication projection & closure | Root/stage `allocated_rules`, `allocated_skills` owned once here (never duplicated onto `specification-v3`); reconcile settled seam changes via `write-outline` | Active stage qualification + bounded `semantic_model_disposition` (`inherited_allocations` read-only in scaffold) | `build-task-brief` resolves `outlines.specification_association` to inherit outline root → stage → phase → task rules & non-shadowing skills and surface stage `CTR-*`/`MOD-*`; `review_identity` hashes slice decisions, `implementation_flow` ports, and task-bound outline `CTR-*`/stage rules |
 
 ## Canonical Contract Tokens
 
-Use exact tokens in task `interfaces.produces` and `interfaces.consumes` string entries so peer impact analysis and task authority projections match deterministically:
+Use exact tokens in task `interfaces.produces` and `interfaces.consumes` string entries so `validate-plan`, peer impact analysis, and review-identity projections match deterministically:
 - Flow producer outputs: `<node_id>:<output_id>` (for example, `if-core:outline-v3-contract`)
 - Named cross-stage/interface contracts: `CTR-*`, `API-*`, `IFACE-*`, `CON-*`
 - Keep external execution descriptors in `interfaces.external_targets`; never rely on free-form URLs, ports, or prose labels as contract tokens.
