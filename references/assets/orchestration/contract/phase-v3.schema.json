@@ -58,7 +58,26 @@
           "$ref": "phase-v2.schema.json#/$defs/legacy/properties/depends_on"
         },
         "task_index": {
-          "$ref": "phase-v2.schema.json#/$defs/legacy/properties/task_index"
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "order"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^task-[a-z0-9][a-z0-9-]*$"
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": true
+          }
         },
         "barriers": {
           "$ref": "phase-v2.schema.json#/$defs/legacy/properties/barriers"
@@ -138,7 +157,26 @@
           "$ref": "phase-v2.schema.json#/$defs/current/properties/depends_on"
         },
         "task_index": {
-          "$ref": "phase-v2.schema.json#/$defs/current/properties/task_index"
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "order"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^task-[a-z0-9][a-z0-9-]*$"
+              },
+              "order": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": true
+          }
         },
         "barriers": {
           "$ref": "phase-v2.schema.json#/$defs/current/properties/barriers"

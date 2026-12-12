@@ -6,12 +6,13 @@ product-review verdict, artifact qualification, or lifecycle decision.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import sys
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -447,6 +448,257 @@ def derive_planning_economics(
         "task_review_repairs": len(task_review_repairs),
         "validation_reruns": validation_reruns,
         "first_green_to_final_accept_ms": latency,
+    }
+
+
+def _plain_data(value: Any) -> Any:
+    """Recursively normalize read-only mappings/sequences and date scalars for safe encoding."""
+    if isinstance(value, Mapping):
+        return {str(key): _plain_data(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_data(child) for child in value]
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def _encoded_json_bytes(value: Any) -> int:
+    try:
+        rendered = json.dumps(
+            _plain_data(value),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+    except (TypeError, ValueError):
+        _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+    return len(rendered.encode("utf-8"))
+
+
+def _yaml_safe_loader_without_timestamps(yaml_module: Any) -> type:
+    base_loader = getattr(yaml_module, "CSafeLoader", yaml_module.SafeLoader)
+    cached = getattr(yaml_module, "_wb_stage_events_loader", None)
+    if cached is not None:
+        return cached
+
+    class _PlainScalarLoader(base_loader):
+        """Safe YAML loader keeping ISO date/timestamp scalars as plain text."""
+
+    _PlainScalarLoader.yaml_implicit_resolvers = copy.deepcopy(base_loader.yaml_implicit_resolvers)
+    for key, resolvers in list(_PlainScalarLoader.yaml_implicit_resolvers.items()):
+        _PlainScalarLoader.yaml_implicit_resolvers[key] = [
+            resolver for resolver in resolvers if resolver[0] != "tag:yaml.org,2002:timestamp"
+        ]
+    setattr(yaml_module, "_wb_stage_events_loader", _PlainScalarLoader)
+    return _PlainScalarLoader
+
+
+def _is_v2_task_brief(task_brief: Mapping[str, Any]) -> bool:
+    if task_brief.get("schema_version") == 2:
+        return True
+    if "obligations" in task_brief and not any(
+        key in task_brief for key in ("semantic_authority", "requirements", "constraints")
+    ):
+        return True
+    return False
+
+
+def _collect_obligation_texts(
+    task_brief: Mapping[str, Any],
+    task_data: Mapping[str, Any],
+) -> dict[str, str]:
+    records: dict[str, str] = {}
+    raw_source_obligations = task_data.get("source_obligations")
+    if isinstance(raw_source_obligations, list):
+        for item in raw_source_obligations:
+            if not isinstance(item, Mapping):
+                continue
+            sid = item.get("source_id")
+            semantic = item.get("semantic")
+            if isinstance(sid, str) and sid.strip() and isinstance(semantic, str) and semantic.strip():
+                records[sid.strip()] = semantic.strip()
+    raw_obligations = task_brief.get("obligations")
+    if isinstance(raw_obligations, list):
+        for item in raw_obligations:
+            if not isinstance(item, Mapping):
+                continue
+            sid = item.get("id")
+            text = item.get("text")
+            if (
+                isinstance(sid, str)
+                and sid.strip()
+                and sid.strip() not in records
+                and isinstance(text, str)
+                and text.strip()
+            ):
+                records[sid.strip()] = text.strip()
+    for field in ("requirements", "constraints"):
+        entries = task_brief.get(field)
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, str) and ":" in entry:
+                    sid, rest = entry.split(":", 1)
+                    sid = sid.strip()
+                    rest = rest.strip()
+                    if sid and rest and sid not in records:
+                        records[sid] = rest
+    semantic_authority = task_brief.get("semantic_authority")
+    if isinstance(semantic_authority, Mapping):
+        for section in ("interface_semantics", "validation_semantics"):
+            mapping = semantic_authority.get(section)
+            if isinstance(mapping, Mapping):
+                for sid, entry in mapping.items():
+                    if (
+                        isinstance(sid, str)
+                        and sid.strip()
+                        and sid.strip() not in records
+                        and isinstance(entry, str)
+                    ):
+                        text = entry.removeprefix(f"{sid}:").strip()
+                        if text:
+                            records[sid.strip()] = text
+    return records
+
+
+def _compute_omitted_by_reference_bytes(
+    task_brief: Mapping[str, Any],
+    task_data: Mapping[str, Any] | None,
+) -> int:
+    if task_data is None:
+        return 0
+    if not isinstance(task_data, Mapping):
+        _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+    raw_ids = task_brief.get("source_ids")
+    if not isinstance(raw_ids, list):
+        raw_ids = task_data.get("source_ids")
+    source_ids: list[str] = []
+    if isinstance(raw_ids, list):
+        for item in raw_ids:
+            if isinstance(item, str) and item.strip() and item.strip() not in source_ids:
+                source_ids.append(item.strip())
+    if not source_ids:
+        return 0
+    records = _collect_obligation_texts(task_brief, task_data)
+    try:
+        serialized_task = json.dumps(_plain_data(task_data), sort_keys=True, ensure_ascii=False)
+    except (TypeError, ValueError):
+        _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+    omitted = 0
+    for identifier in source_ids:
+        record_text = records.get(identifier)
+        if not record_text:
+            continue
+        duplicate_references = max(0, serialized_task.count(identifier) - 1)
+        omitted += duplicate_references * max(
+            0, len(record_text.encode("utf-8")) - len(identifier.encode("utf-8"))
+        )
+    return omitted
+
+
+def measure_task_brief_metrics(
+    brief_or_path: Path | os.PathLike[str] | Mapping[str, Any],
+    *,
+    task_data: Mapping[str, Any] | None = None,
+    evidence_projection: Any = None,
+    expansion_reason: str | None = None,
+) -> dict[str, int | str | None]:
+    """Measure closed 8-key compiled context metrics on demand without sidecars.
+
+    Accepts a compiled ``task-brief.yaml`` path or a wrapped/unwrapped brief
+    mapping. Pure read-only: never writes sidecar files or mutates caller data.
+    """
+    if expansion_reason is not None and (
+        not isinstance(expansion_reason, str) or expansion_reason not in CONTEXT_EXPANSION_REASONS
+    ):
+        _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+
+    import yaml
+
+    raw_bytes: bytes | None = None
+    if isinstance(brief_or_path, (Path, os.PathLike)):
+        path = Path(brief_or_path)
+        if is_link_like(path) or not path.is_file():
+            _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+        try:
+            raw_bytes = path.read_bytes()
+            text = raw_bytes.decode("utf-8")
+            parsed = yaml.load(text, Loader=_yaml_safe_loader_without_timestamps(yaml))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
+            _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+        if not isinstance(parsed, Mapping):
+            _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+    elif isinstance(brief_or_path, Mapping):
+        parsed = brief_or_path
+    else:
+        _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+
+    if "task_brief" in parsed:
+        inner = parsed["task_brief"]
+        if not isinstance(inner, Mapping):
+            _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+        task_brief: Mapping[str, Any] = inner
+        has_inline_metrics = "compiled_context_metrics" in parsed
+    else:
+        task_brief = parsed
+        has_inline_metrics = False
+
+    if raw_bytes is not None and not has_inline_metrics:
+        task_brief_bytes = len(raw_bytes)
+    else:
+        try:
+            rendered_yaml = yaml.safe_dump(
+                {"task_brief": _plain_data(task_brief)},
+                sort_keys=False,
+                allow_unicode=True,
+            )
+        except (TypeError, ValueError, yaml.YAMLError):
+            _fail("WB_STAGE_EVENT_CONTEXT_METRICS_INVALID")
+        task_brief_bytes = len(rendered_yaml.encode("utf-8"))
+
+    is_v2 = _is_v2_task_brief(task_brief)
+    truth_basis = task_brief.get("truth_basis")
+    decision_authority = (
+        truth_basis.get("decision_authority", []) if isinstance(truth_basis, Mapping) else []
+    )
+    if is_v2:
+        semantic_projection: dict[str, Any] = {
+            "obligations": task_brief.get("obligations", []),
+            "decisions": task_brief.get("decisions", []),
+            "decision_authority": decision_authority,
+        }
+        capability_projection_bytes = 0
+    else:
+        semantic_projection = {
+            "semantic_authority": task_brief.get("semantic_authority", {}),
+            "requirements": task_brief.get("requirements", []),
+            "constraints": task_brief.get("constraints", []),
+            "decision_authority": decision_authority,
+        }
+        raw_cap = task_brief.get("capability_projection")
+        capability_projection_bytes = (
+            _encoded_json_bytes(raw_cap)
+            if "capability_projection" in task_brief and raw_cap is not None
+            else 0
+        )
+
+    methodology = task_brief.get("methodology")
+    skills = methodology.get("skills", []) if isinstance(methodology, Mapping) else []
+
+    return {
+        "task_brief_bytes": task_brief_bytes,
+        "semantic_authority_bytes": _encoded_json_bytes(semantic_projection),
+        "allocated_rule_bytes": _encoded_json_bytes(task_brief.get("allocated_rules", [])),
+        "allocated_skill_bytes": _encoded_json_bytes(skills),
+        "capability_projection_bytes": capability_projection_bytes,
+        "evidence_projection_bytes": _encoded_json_bytes(
+            evidence_projection
+            if evidence_projection is not None
+            else task_brief.get("evidence_capability", {})
+        ),
+        "omitted_by_reference_bytes": _compute_omitted_by_reference_bytes(task_brief, task_data),
+        "expansion_reason": expansion_reason,
     }
 
 
