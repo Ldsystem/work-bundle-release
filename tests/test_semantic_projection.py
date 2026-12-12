@@ -310,3 +310,82 @@ def test_legacy_lightweight_mapping_is_unknown_without_invented_steps(tmp_path, 
     result = projection(ProjectionReader(), tmp_path, "specification", spec["id"], view="implementation", operation="task-links", node_id="action-dispatch")
     assert result["coverage"]["tasks"] == "partial"
     assert not result["task_links"]["entries"]
+
+
+def test_spec_detail_resolves_node_centered_flowchart_obligations_without_bloating_roots_or_children(
+    tmp_path, example,
+):
+    spec = copy.deepcopy(example["specification"])
+    # Move REQ-001, IF-001, AC-001 onto business_flow nodes so root obligations hold ONLY REQ-002
+    spec["obligations"] = [
+        {"id": "REQ-002", "kind": "requirement", "text": "Global cross-cutting requirement."},
+    ]
+    bf_first = next(n for n in spec["business_flow"]["nodes"] if n["id"] == "behavior-check-first")
+    bf_first["obligations"] = [
+        {"id": "IF-001", "kind": "interface", "text": "Node-authored interface obligation."},
+    ]
+    bf_retry = next(n for n in spec["business_flow"]["nodes"] if n["id"] == "behavior-check-retry")
+    bf_retry["obligations"] = [
+        {"id": "REQ-001", "kind": "requirement", "text": "Node-authored retry requirement."},
+        {"id": "AC-001", "kind": "acceptance", "text": "Node-authored retry acceptance."},
+        {"id": "CON-099", "kind": "constraint", "text": "Node-authored gap constraint."},
+        {"id": "REQ-098", "kind": "requirement", "text": "Unreferenced node obligation."},
+    ]
+    spec["business_flow"]["gaps"][0]["obligation_ids"] = ["REQ-001", "CON-099"]
+    action_contract = next(n for n in spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    action_contract["obligation_ids"] = ["REQ-001"]
+    action_contract["inputs"] = [
+        {
+            "description": "Constraints from business check",
+            "from": {"node_id": "behavior-check-first", "output_id": "constraints"},
+            "obligation_ids": ["IF-001"],
+        }
+    ]
+    action_contract["outputs"] = [
+        {
+            "id": "contract-out",
+            "description": "Emits retry contract",
+            "obligation_ids": ["AC-001", "REQ-001"],
+        }
+    ]
+    action_contract["gap_ids"] = ["gap-retry"]
+    store(tmp_path, "specification", spec)
+
+    reader = ProjectionReader()
+    # roots and children pages MUST remain strictly root-only (zero bloat)
+    biz_roots = projection(reader, tmp_path, "specification", spec["id"], view="business", operation="roots")
+    assert [item["id"] for item in biz_roots["global_authority"]] == ["REQ-002", "AUTH-007"]
+    biz_children = projection(
+        reader, tmp_path, "specification", spec["id"], view="business",
+        operation="children", node_id="behavior-intake",
+    )
+    assert [item["id"] for item in biz_children["global_authority"]] == ["REQ-002", "AUTH-007"]
+    impl_roots = projection(reader, tmp_path, "specification", spec["id"], view="implementation", operation="roots")
+    assert [item["id"] for item in impl_roots["global_authority"]] == ["REQ-002", "AUTH-007"]
+
+    # implementation detail MUST resolve node.obligation_ids, inputs/outputs.obligation_ids,
+    # and attached gaps.obligation_ids from business_flow nodes, deduplicated by id, schema-valid!
+    detail = projection(
+        reader, tmp_path, "specification", spec["id"], view="implementation",
+        operation="detail", node_id="action-contract",
+    )
+    ids = [item["id"] for item in detail["global_authority"]]
+    assert len(ids) == len(set(ids))
+    assert ids[:2] == ["REQ-002", "AUTH-007"]
+    assert set(ids) == {"REQ-002", "AUTH-007", "REQ-001", "IF-001", "AC-001", "CON-099"}
+    assert "REQ-098" not in ids
+    by_id = {item["id"]: item for item in detail["global_authority"]}
+    assert by_id["REQ-001"]["text"] == "Node-authored retry requirement."
+    assert by_id["IF-001"]["text"] == "Node-authored interface obligation."
+    assert by_id["AC-001"]["text"] == "Node-authored retry acceptance."
+    assert by_id["CON-099"]["text"] == "Node-authored gap constraint."
+
+    # A second implementation node that does NOT reference IF-001 does not get IF-001
+    dispatch_detail = projection(
+        reader, tmp_path, "specification", spec["id"], view="implementation",
+        operation="detail", node_id="action-dispatch",
+    )
+    dispatch_ids = [item["id"] for item in dispatch_detail["global_authority"]]
+    assert set(dispatch_ids) == {"REQ-002", "AUTH-007", "AC-001", "REQ-001", "CON-099"}
+    assert "IF-001" not in dispatch_ids
+    assert "REQ-098" not in dispatch_ids

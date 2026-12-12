@@ -840,6 +840,9 @@ def test_outline_v3_pure_yaml_round_trip_typed_architecture_and_settlement(tmp_p
     ("stage-produces-missing", "outline.contract-missing"),
     ("stage-consumes-missing", "outline.contract-missing"),
     ("stage-owner-contradiction", "outline.contract-owner-mismatch"),
+    ("stage-consumes-contradicts-contract", "outline.contract-consumer-mismatch"),
+    ("contract-consumer-contradicts-stage", "outline.contract-consumer-mismatch"),
+    ("stage-consumes-when-contract-has-no-consumers", "outline.contract-consumer-mismatch"),
     ("root-repo-unknown", "presentation.repository"),
     ("module-repo-unknown", "presentation.repository"),
     ("stage-dag-forbidden", "schema.additionalProperties"),
@@ -877,6 +880,12 @@ def test_outline_v3_referential_integrity_and_repository_validation_reject_befor
         semantic["stages"][1]["consumes_contract_ids"] = ["CTR-999"]
     elif damage == "stage-owner-contradiction":
         semantic["stages"][1]["produces_contract_ids"] = ["CTR-001"]
+    elif damage == "stage-consumes-contradicts-contract":
+        semantic["stages"][0]["consumes_contract_ids"] = ["CTR-001"]
+    elif damage == "contract-consumer-contradicts-stage":
+        semantic["stages"][1].pop("consumes_contract_ids", None)
+    elif damage == "stage-consumes-when-contract-has-no-consumers":
+        semantic["contracts"][0].pop("consumer_stage_ids", None)
     elif damage == "root-repo-unknown":
         semantic["repository_ids"] = ["unknown-repo"]
     elif damage == "module-repo-unknown":
@@ -1131,3 +1140,100 @@ def test_outline_v3_open_questions_round_trip_with_typed_option_tendencies(tmp_p
     assert [q["id"] for q in questions] == ["OUT-OQ-1", "OUT-OQ-2"]
     assert questions[0]["advised_options"][0]["tendency"] == "fundamental"
     assert questions[1]["status"] == "resolved"
+
+
+def test_resolve_stage_outline_projection_merges_allocations_and_isolates_stage_records(
+    tmp_path_factory, monkeypatch, capsys,
+):
+    workspace = _init_portable_workspace_metadata(tmp_path_factory)
+    _lightweight_spec(workspace)
+    monkeypatch.setattr(outlines, "resolve_workspace_root", lambda args: workspace)
+    monkeypatch.setattr(outlines, "resolve_working_workspace", lambda root: None)
+    monkeypatch.setattr(outlines, "rel", lambda path, args: Path(path).relative_to(workspace).as_posix())
+
+    semantic = _outline_v3_semantic(
+        business_flow_outline=[
+            {
+                "id": "FLOW-001",
+                "title": "Shared authoring flow",
+                "kind": "primary",
+                "steps": ["Author v3 outline", "Render stage UI"],
+                "stage_ids": ["stage-first", "stage-second"],
+            },
+            {
+                "id": "FLOW-002",
+                "title": "GUI-only failure flow",
+                "kind": "failure",
+                "steps": ["Render missing contract fallback"],
+                "stage_ids": ["stage-second"],
+            },
+        ],
+        open_questions=[
+            {
+                "id": "OUT-OQ-1",
+                "uncertainty": "Global rule scoping",
+                "scope": "outline",
+                "source": "review",
+                "blocking": False,
+                "required_resolution": "Confirm",
+                "advised_options": ["Keep global"],
+            },
+            {
+                "id": "OUT-OQ-2",
+                "uncertainty": "Stage two only question",
+                "scope": "stage-second",
+                "source": "review",
+                "blocking": True,
+                "required_resolution": "Confirm GUI behavior",
+                "advised_options": ["Defer"],
+            },
+        ],
+    )
+    # Add overlapping root/stage rule to verify deduplication order
+    semantic["stages"][0]["allocated_rules"] = ["wb-truth-basis-evidence", "wb-script-runtime"]
+    content = workspace / "outline-proj.yaml"
+    content.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
+    args = dispatcher.build_parser().parse_args([
+        "write-outline", "--id", "outline-proj", "--title", "Projection V3",
+        "--purpose", "Test stage projection", "--content-file", str(content),
+    ])
+    outlines.cmd_write_outline(args)
+    capsys.readouterr()
+
+    before = {p: p.read_bytes() for p in workspace.rglob("*") if p.is_file()}
+    by_spec = outlines.resolve_stage_outline_projection(workspace, spec_id="spec-light")
+    by_pair = outlines.resolve_stage_outline_projection(workspace, outline_id="outline-proj", stage_id="stage-first")
+    assert by_spec == by_pair
+    assert by_spec is not None
+    assert by_spec["outline_id"] == "outline-proj"
+    assert by_spec["stage_id"] == "stage-first"
+    assert by_spec["allocated_rules"] == [
+        "wb-truth-basis-evidence",
+        "bottom-up-composition-and-closure",
+        "wb-script-runtime",
+    ]
+    assert by_spec["allocated_skills"] == [
+        "orch-design-architecture",
+        "dev-test-driven-development",
+    ]
+    assert [c["id"] for c in by_spec["produced_contracts"]] == ["CTR-001"]
+    assert by_spec["consumed_contracts"] == []
+    assert [m["id"] for m in by_spec["modules"]] == ["MOD-store"]
+    assert by_spec["modules"][0]["owns"] == ["outline-specification-v3 schema", "outlines.py writer"]
+    assert by_spec["modules"][0]["excludes"] == ["cross-stage task scheduling"]
+    assert [f["id"] for f in by_spec["business_flows"]] == ["FLOW-001"]
+    assert [o["id"] for o in by_spec["outcomes"]] == ["OUT-001"]
+    assert [b["id"] for b in by_spec["boundaries"]] == ["CON-001"]
+    assert [q["id"] for q in by_spec["open_questions"]] == ["OUT-OQ-1"]
+
+    stage_two = outlines.resolve_stage_outline_projection(workspace, outline_id="outline-proj", stage_id="stage-second")
+    assert stage_two is not None
+    assert stage_two["produced_contracts"] == []
+    assert [c["id"] for c in stage_two["consumed_contracts"]] == ["CTR-001"]
+    assert [m["id"] for m in stage_two["modules"]] == ["MOD-gui"]
+    assert [f["id"] for f in stage_two["business_flows"]] == ["FLOW-001", "FLOW-002"]
+    assert [o["id"] for o in stage_two["outcomes"]] == ["OUT-001"]
+    assert stage_two["boundaries"] == []
+    assert [q["id"] for q in stage_two["open_questions"]] == ["OUT-OQ-1", "OUT-OQ-2"]
+    assert outlines.resolve_stage_outline_projection(workspace, spec_id="spec-unassociated") is None
+    assert before == {p: p.read_bytes() for p in workspace.rglob("*") if p.is_file()}

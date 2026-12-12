@@ -12,7 +12,7 @@ from review_identity import (
     canonical_plan_tree_identity,
     canonical_task_authority_identity, load_canonical_plan_tree,
 )
-from flow_specs import source_records, validate_source_links, is_flow_spec
+from flow_specs import flow_nodes, is_flow_spec, selected_context, source_records, validate_source_links
 
 
 # Deliberate feature boundary: adding a catalog family does not add a scaffold.
@@ -117,14 +117,16 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     if requested not in SUPPORTED_FAMILIES:
         raise SystemExit(f"Unsupported scaffold family: {requested}")
     family, command = SUPPORTED_FAMILIES[requested]
-    if family != "task" and getattr(args, "source_node_id", []):
+    raw_node_ids = list(getattr(args, "source_node_id", None) or getattr(args, "source_node_ids", None) or [])
+    if family != "task" and raw_node_ids:
         raise SystemExit("Scaffold source node IDs require the task family")
     root = resolve_workspace_root(args)
     anchors = {"workspace_root": root}
     if family == "task-plan":
         from task_plans import STATUSES, source_specification
         unsupported = [key for key in ("purpose", "component", "version", "plan_id", "phase_id",
-                                       "task_id", "source_root") if getattr(args, key, None) is not None]
+                                       "task_id", "source_root", "outline_id", "stage_id")
+                       if getattr(args, key, None) is not None]
         if unsupported or getattr(args, "source_id", []):
             raise SystemExit("Task-plan scaffold accepts only --id, --title, --status and --source-spec-id")
         identity = getattr(args, "id", None)
@@ -173,7 +175,8 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         return result
     if family in {"agenda", "sprint"}:
         unsupported = [key for key in ("title", "purpose", "component", "version", "status", "source_spec_id", "plan_id",
-                                     "phase_id", "task_id", "source_root") if getattr(args, key, None) is not None]
+                                     "phase_id", "task_id", "source_root", "outline_id", "stage_id")
+                       if getattr(args, key, None) is not None]
         if unsupported or getattr(args, "source_id", []):
             raise SystemExit("Planning scaffold accepts only --id; business fields belong to semantic input")
         identity = getattr(args, "id", None)
@@ -209,16 +212,60 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         allowed.add("task_id")
     if family == "implementation-review":
         allowed.add("source_root")
+    if requested == "specification-v3":
+        allowed.update({"outline_id", "stage_id"})
     options = {"id", "title", "purpose", "component", "version", "status",
-               "source_spec_id", "plan_id", "phase_id", "task_id", "source_root"}
+               "source_spec_id", "plan_id", "phase_id", "task_id", "source_root",
+               "outline_id", "stage_id"}
     supplied = {key: getattr(args, key, None) for key in options if getattr(args, key, None) is not None}
     unexpected = sorted(set(supplied) - allowed)
     if unexpected:
         raise SystemExit("Unsupported scaffold invocation binding: " + ", ".join(unexpected))
+    outline_id = supplied.get("outline_id")
+    stage_id = supplied.get("stage_id")
+    if outline_id is not None or stage_id is not None:
+        if not (isinstance(outline_id, str) and outline_id.strip() and isinstance(stage_id, str) and stage_id.strip()):
+            raise SystemExit("Scaffold outline hydration requires both --outline-id and --stage-id")
     invocation = dict(supplied)
+    invocation.pop("outline_id", None)
+    invocation.pop("stage_id", None)
     if requested == "outline-specification-v2":
         invocation["schema_version"] = 2
     context: dict[str, Any] = {"source_ids": []}
+    if requested == "specification-v3" and outline_id is not None and stage_id is not None:
+        from outlines import resolve_stage_outline_projection
+        projection = resolve_stage_outline_projection(
+            root, spec_id=supplied.get("id"), outline_id=str(outline_id), stage_id=str(stage_id),
+        )
+        assert projection is not None
+        if supplied.get("id") is None and projection.get("specification_id"):
+            supplied["id"] = str(projection["specification_id"])
+            invocation["id"] = str(projection["specification_id"])
+        context["outline_stage"] = {
+            "outline_id": projection["outline_id"],
+            "outline_title": projection["outline_title"],
+            "outline_status": projection["outline_status"],
+            "stage_id": projection["stage_id"],
+            "stage_title": projection["stage_title"],
+            "intended_outcome": projection["intended_outcome"],
+            "specification_id": projection["specification_id"],
+            "execution_path": projection["execution_path"],
+            "business_flow_seeds": {
+                "flows": projection["business_flows"],
+                "outcomes": projection["outcomes"],
+                "boundaries": projection["boundaries"],
+            },
+            "implementation_flow_seeds": {
+                "modules": projection["modules"],
+                "produced_contracts": projection["produced_contracts"],
+                "consumed_contracts": projection["consumed_contracts"],
+            },
+            "inherited_allocations": {
+                "allocated_rules": projection["allocated_rules"],
+                "allocated_skills": projection["allocated_skills"],
+            },
+            "open_questions": projection["open_questions"],
+        }
     source_spec_id = supplied.get("source_spec_id")
     task = None
     if family not in {"specification", "root-plan", "outline-specification"}:
@@ -299,7 +346,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
             raise SystemExit("Unsupported writer qualification status")
     if source_spec_id and family != "root-plan":
         invocation.pop("source_spec_id", None)  # Resolution-only option, absent from these writers.
-    for key in allowed - {"source_spec_id", "source_root"}:
+    for key in allowed - {"source_spec_id", "source_root", "outline_id", "stage_id"}:
         if key == "status" and family in {"phase", "task"} and key not in supplied:
             continue  # Preserve the existing writer default when omitted.
         invocation.setdefault(key, _placeholder(key))
@@ -329,11 +376,95 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
             for item in context["source_ids"]
         ]
     if family == "task" and (requested == "task-v5" or (source_spec_id and is_flow_spec(source["data"]))):
-        node_ids = list(getattr(args, "source_node_id", []) or [])
+        node_ids = raw_node_ids
         if len(node_ids) != len(set(node_ids)):
             raise SystemExit("Duplicate scaffold source node ID")
         if node_ids:
             validate_source_links(source, {"source_node_ids": node_ids})
+            if source_spec_id and is_flow_spec(source["data"]):
+                flow_slice = selected_context(source["data"], node_ids)
+                context["source_nodes"] = [
+                    {
+                        "id": node["id"],
+                        "title": node.get("title", node["id"]),
+                        "summary": node.get("summary", ""),
+                        **({"kind": node["kind"]} if "kind" in node else {}),
+                        **({"repository_ids": list(node["repository_ids"])} if node.get("repository_ids") else {}),
+                        **({"obligation_ids": list(node["obligation_ids"])} if node.get("obligation_ids") else {}),
+                    }
+                    for node in flow_slice["nodes"]
+                ]
+                context["business_targets"] = flow_slice["business_targets"]
+                context["target_gaps"] = flow_slice["target_gaps"]
+                context["upstream_contracts"] = flow_slice["upstream_contracts"]
+                all_nodes_by_id = {
+                    node["id"]: node
+                    for node in flow_nodes(source["data"])
+                    if isinstance(node, dict) and isinstance(node.get("id"), str)
+                }
+                if not source_ids:
+                    derived_candidates: list[str] = []
+                    for nid in node_ids:
+                        node = all_nodes_by_id.get(nid, {})
+                        derived_candidates.extend(str(oid) for oid in node.get("obligation_ids", []))
+                        derived_candidates.extend(
+                            str(item["id"]) for item in node.get("obligations", [])
+                            if isinstance(item, dict) and item.get("id")
+                        )
+                        for io_field in ("inputs", "outputs"):
+                            for io_item in node.get(io_field, []):
+                                if isinstance(io_item, dict):
+                                    derived_candidates.extend(str(oid) for oid in io_item.get("obligation_ids", []))
+                    derived_source_ids = [
+                        oid for oid in dict.fromkeys(derived_candidates)
+                        if oid in records
+                    ]
+                    if derived_source_ids:
+                        context["source_ids"] = [
+                            {"id": oid, "artifact": str(source["path"]), "status": "verified", "semantic": records[oid]}
+                            for oid in derived_source_ids
+                        ]
+                        semantic["source_ids"] = derived_source_ids
+                        semantic["source_obligations"] = [
+                            {"source_id": item["id"], "semantic": item["semantic"]}
+                            for item in context["source_ids"]
+                        ]
+                impl_nodes_by_id = {
+                    node["id"]: node
+                    for node in source["data"].get("implementation_flow", {}).get("nodes", [])
+                    if isinstance(node, dict) and isinstance(node.get("id"), str)
+                }
+                selected_impl_nodes = [impl_nodes_by_id[nid] for nid in node_ids if nid in impl_nodes_by_id]
+                selected_set = set(node_ids)
+                if selected_impl_nodes:
+                    derived_consumes: list[str] = []
+                    derived_produces: list[str] = []
+                    derived_repos: list[str] = []
+                    for node in selected_impl_nodes:
+                        for inp in node.get("inputs", []):
+                            if not isinstance(inp, dict):
+                                continue
+                            src = inp.get("from")
+                            if not isinstance(src, dict):
+                                continue
+                            prod_id = src.get("node_id")
+                            out_id = src.get("output_id")
+                            if isinstance(prod_id, str) and isinstance(out_id, str) and prod_id not in selected_set:
+                                derived_consumes.append(f"{prod_id}:{out_id}")
+                        for out in node.get("outputs", []):
+                            if isinstance(out, dict) and isinstance(out.get("id"), str) and out["id"]:
+                                derived_produces.append(f"{node['id']}:{out['id']}")
+                        for repo_id in node.get("repository_ids", []):
+                            if isinstance(repo_id, str) and repo_id:
+                                derived_repos.append(repo_id)
+                    semantic["interfaces"] = {
+                        "consumes": list(dict.fromkeys(derived_consumes)),
+                        "produces": list(dict.fromkeys(derived_produces)),
+                        "external_targets": [],
+                    }
+                    dedup_repos = list(dict.fromkeys(derived_repos))
+                    if dedup_repos:
+                        semantic["repository_ids"] = dedup_repos
         semantic["source_node_ids"] = node_ids or _placeholder("source_node_ids")
     result = {"artifact_family": requested, "writer_command": command,
               "invocation_inputs": invocation, "semantic_input": semantic,

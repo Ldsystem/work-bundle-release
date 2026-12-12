@@ -587,6 +587,117 @@ def canonical_plan_tree_identity(
     return {"id": plan_id, "sha256": hashlib.sha256(encoded).hexdigest()}
 
 
+def _carrier_task_authority(
+    root: Path,
+    specification_id: str,
+    spec_data: Mapping[str, Any],
+    task: Mapping[str, Any],
+    source_ids: set[str],
+    closure_contract_tokens: set[str],
+) -> dict[str, Any]:
+    """Project task-bound outline contracts/rules, slice decisions, and flow contract ports."""
+    from flow_specs import is_flow_spec, slice_settled_decisions
+    from outlines import project_stage_outline, specification_association
+
+    outline_authority: dict[str, Any] | None = None
+    association = specification_association(root, specification_id)
+    if association is not None:
+        stage_proj = project_stage_outline(association["outline"], association["stage"])
+        outline_contracts_by_id = {
+            str(contract["id"]): contract
+            for contract in association["outline"].get("contracts", [])
+            if isinstance(contract, Mapping) and isinstance(contract.get("id"), str)
+        }
+        bound_contract_ids = {str(contract["id"]) for contract in stage_proj["contracts"]}
+        bound_contract_ids.update(
+            token for token in closure_contract_tokens if token in outline_contracts_by_id
+        )
+        bound_contracts = []
+        for cid in sorted(bound_contract_ids):
+            contract = outline_contracts_by_id[cid]
+            bound_contracts.append({
+                "id": cid,
+                "kind": str(contract.get("kind") or ""),
+                "owner_stage_id": str(contract.get("owner_stage_id") or ""),
+                "consumer_stage_ids": sorted(
+                    str(stage_id) for stage_id in contract.get("consumer_stage_ids", [])
+                    if isinstance(stage_id, str)
+                ),
+                "producer_module_id": contract.get("producer_module_id"),
+                "consumer_module_ids": sorted(
+                    str(mod_id) for mod_id in contract.get("consumer_module_ids", [])
+                    if isinstance(mod_id, str)
+                ),
+                "statement": str(contract.get("statement") or ""),
+                "source_ids": sorted(
+                    str(sid) for sid in contract.get("source_ids", [])
+                    if isinstance(sid, str)
+                ),
+            })
+        outline_authority = {
+            "outline_id": stage_proj["outline_id"],
+            "stage_id": stage_proj["stage_id"],
+            "allocated_rules": sorted(stage_proj["allocated_rules"]),
+            "contracts": bound_contracts,
+        }
+
+    task_node_ids = [
+        str(nid) for nid in task.get("source_node_ids", [])
+        if isinstance(nid, str) and nid
+    ]
+    settled_decisions = slice_settled_decisions(spec_data, task_node_ids, source_ids)
+
+    flow_contract_ports: list[dict[str, Any]] = []
+    if is_flow_spec(spec_data):
+        impl_nodes = {
+            str(node["id"]): node
+            for node in spec_data.get("implementation_flow", {}).get("nodes", [])
+            if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+        }
+        for nid in sorted({node_id for node_id in task_node_ids if node_id in impl_nodes}):
+            node = impl_nodes[nid]
+            seen_inputs: set[tuple[str, str]] = set()
+            inputs_from: list[dict[str, str]] = []
+            for inp in node.get("inputs", []):
+                if not isinstance(inp, Mapping):
+                    continue
+                src = inp.get("from")
+                if not isinstance(src, Mapping):
+                    continue
+                prod_id = src.get("node_id")
+                out_id = src.get("output_id")
+                if isinstance(prod_id, str) and isinstance(out_id, str):
+                    pair = (prod_id, out_id)
+                    if pair not in seen_inputs:
+                        seen_inputs.add(pair)
+                        inputs_from.append({"node_id": prod_id, "output_id": out_id})
+            inputs_from.sort(key=lambda item: (item["node_id"], item["output_id"]))
+            outputs = [
+                {
+                    "id": str(out.get("id") or ""),
+                    "description": str(out.get("description") or ""),
+                    "obligation_ids": sorted(
+                        str(oid) for oid in out.get("obligation_ids", [])
+                        if isinstance(oid, str)
+                    ),
+                }
+                for out in node.get("outputs", [])
+                if isinstance(out, Mapping)
+            ]
+            outputs.sort(key=lambda item: item["id"])
+            flow_contract_ports.append({
+                "node_id": nid,
+                "inputs_from": inputs_from,
+                "outputs": outputs,
+            })
+
+    return {
+        "outline": outline_authority,
+        "settled_decisions": settled_decisions,
+        "flow_contract_ports": flow_contract_ports,
+    }
+
+
 def _task_authority_identities(
     root: Path,
     plan_id: str,
@@ -894,21 +1005,40 @@ def _task_authority_identities(
             "value": canonical_yaml_plan_value(task),
         }
     )
-    def _encode_authority(records: list[dict[str, object]]) -> dict[str, str]:
-        payload = {
+    carrier_authority = _carrier_task_authority(
+        anchors["workspace_root"],
+        specification_id,
+        specification_record["data"],
+        task,
+        source_ids,
+        closure_contract_tokens,
+    )
+
+    def _encode_authority(
+        records: list[dict[str, object]],
+        *,
+        include_carrier: bool = False,
+    ) -> dict[str, str]:
+        payload: dict[str, object] = {
             "projection_schema": CANONICAL_TASK_AUTHORITY_PROJECTION_SCHEMA,
             "members": members,
             "accepted_dependencies": accepted_dependencies,
             "shared_authority_records": records,
         }
+        if include_carrier:
+            payload["carrier_authority"] = carrier_authority
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         return {"id": task_id, "sha256": hashlib.sha256(encoded).hexdigest()}
 
-    current = _encode_authority(shared_records)
-    historical = _encode_authority(historical_shared_records)
-    identities: list[dict[str, str]] = [current, historical]
-    for prior_records in (exact_shared_records, exact_historical_shared_records):
-        candidate_id = _encode_authority(prior_records)
+    current = _encode_authority(shared_records, include_carrier=True)
+    identities: list[dict[str, str]] = [current]
+    for prior_records in (
+        shared_records,
+        historical_shared_records,
+        exact_shared_records,
+        exact_historical_shared_records,
+    ):
+        candidate_id = _encode_authority(prior_records, include_carrier=False)
         if candidate_id not in identities:
             identities.append(candidate_id)
     return tuple(identities)

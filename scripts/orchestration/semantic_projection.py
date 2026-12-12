@@ -28,6 +28,33 @@ def _authority(data: Mapping[str, Any]) -> list[dict]:
     return copy.deepcopy([*data.get("obligations", []), *knowledge])
 
 
+def _detail_obligations(
+    node: Mapping[str, Any],
+    attached_gaps: list[Mapping[str, Any]],
+    obligations_by_id: Mapping[str, Mapping[str, Any]],
+    *,
+    exclude_ids: set[str] | frozenset[str] = frozenset(),
+) -> list[dict]:
+    """Resolve node-referenced flowchart obligations for detail global_authority."""
+    referenced: list[str] = []
+    referenced.extend(str(oid) for oid in node.get("obligation_ids", []) if isinstance(oid, str))
+    for io_field in ("inputs", "outputs"):
+        for item in node.get(io_field, []):
+            if isinstance(item, Mapping):
+                referenced.extend(str(oid) for oid in item.get("obligation_ids", []) if isinstance(oid, str))
+    for gap in attached_gaps:
+        if isinstance(gap, Mapping):
+            referenced.extend(str(oid) for oid in gap.get("obligation_ids", []) if isinstance(oid, str))
+    resolved: list[dict] = []
+    seen = set(exclude_ids)
+    for oid in referenced:
+        if oid in seen or oid not in obligations_by_id:
+            continue
+        seen.add(oid)
+        resolved.append(copy.deepcopy(dict(obligations_by_id[oid])))
+    return resolved
+
+
 def _flow_adjacency(data: Mapping[str, Any], business: Mapping[str, Any]) -> dict:
     """Index declared evidence and links once, in authored response order."""
     observations, gaps = {}, {}
@@ -231,6 +258,19 @@ class ProjectionReader:
                                 else:
                                     result.update({key: value for key, value in context.items() if value})
                             if kind == "specification":
+                                extra_authority = payload(connection, "contexts", source, "_detail_authority:" + node_id, max_bytes)
+                                if extra_authority:
+                                    seen_authority = {
+                                        item["id"] for item in result["global_authority"]
+                                        if isinstance(item, Mapping) and "id" in item
+                                    }
+                                    result["global_authority"] = [
+                                        *result["global_authority"],
+                                        *(
+                                            item for item in extra_authority
+                                            if isinstance(item, Mapping) and item.get("id") not in seen_authority
+                                        ),
+                                    ]
                                 result["coverage"]["observations"] = "complete"
                         result = graph_page(connection, source, scope, result, bound, state)
                     if not fits(result):

@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from artifact_store import _fail
 from semantic_store import checked_path, digest, load_source, part_path, read_manifest, store_lock
 
-INDEX_VERSION = 6
+INDEX_VERSION = 7
 KIND_RANK = {"repository": 0, "capability": 1, "component": 2}
 SUMMARY_FIELDS = ("id", "title", "summary", "repository_ids", "kind", "parent_id", "entity_ref", "semantic_state")
 DDL = """
@@ -343,19 +343,23 @@ def specification_path(root: Path, identity: str) -> Path | None:
 
 
 def rebuild_specification(connection, root: Path, identity: str, path: Path) -> None:
-    from flow_specs import is_flow_spec, validate_specification, validate_graph, flow_nodes
+    from flow_specs import is_flow_spec, validate_specification, validate_graph, flow_nodes, obligation_definitions
     from planning import located
     from semantic_models import CATALOG
-    from semantic_projection import _authority, _flow_adjacency
+    from semantic_projection import _authority, _detail_obligations, _flow_adjacency
     before = _stamp(path)
     record = located(root, "specification", identity, catalog=CATALOG)
     if record is None:
         _fail("Specification not found", code="semantic.not-found")
     data = record["data"]
     flow = is_flow_spec(data)
+    root_authority = _authority(data)
+    root_authority_ids = {item["id"] for item in root_authority if isinstance(item, Mapping) and "id" in item}
+    all_obligations: dict[str, Mapping[str, Any]] = {}
     graphs = {}
     if flow:
         validate_specification(data)
+        all_obligations = {item["id"]: item for item in obligation_definitions(data)}
         nodes = {node["id"]: node for node in flow_nodes(data)}
         graphs = {view: validate_graph(data[view + "_flow"], source_nodes=nodes)
                   for view in ("business", "implementation")}
@@ -393,6 +397,12 @@ def rebuild_specification(connection, root: Path, identity: str, path: Path) -> 
                     if context["cross_view_links"]:
                         connection.execute("INSERT INTO contexts VALUES(?,?,?)",
                             (source_id, "_links:" + node["id"], _json(context["cross_view_links"])))
+                    detail_obligations = _detail_obligations(
+                        node, context["gaps"], all_obligations, exclude_ids=root_authority_ids,
+                    )
+                    if detail_obligations:
+                        connection.execute("INSERT INTO contexts VALUES(?,?,?)",
+                            (source_id, "_detail_authority:" + node["id"], _json(detail_obligations)))
                 for relation in graph["relations"].values():
                     index_relation(connection, source_id, relation)
                     connection.execute("INSERT INTO relations VALUES(?,?,?,?,?,?)", (source_id, relation["id"], relation["source_id"],
@@ -403,7 +413,7 @@ def rebuild_specification(connection, root: Path, identity: str, path: Path) -> 
             metadata = {"basis": data["business_flow"]["source_basis"] if flow else
                         {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Supported legacy specification has no semantic flow."},
                         "legacy": not flow}
-            connection.execute("INSERT INTO contexts VALUES(?,?,?)", (source_id, "_authority", _json(_authority(data))))
+            connection.execute("INSERT INTO contexts VALUES(?,?,?)", (source_id, "_authority", _json(root_authority)))
             connection.execute("INSERT INTO sources VALUES(?,?,?,?,?)", (source_id, record["digest"], _json(before),
                 _json({"path": str(path.relative_to(root))}), _json(metadata)))
         if _stamp(path) != before:

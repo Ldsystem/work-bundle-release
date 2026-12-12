@@ -67,6 +67,128 @@ def obligation_definitions(data: Mapping[str, Any]) -> list[dict[str, Any]]:
             *(item for node in flow_nodes(data) for item in node.get("obligations", []))]
 
 
+def obligation_origins(data: Mapping[str, Any]) -> dict[str, str | None]:
+    """Map each specification obligation ID to its defining flowchart node ID, or None for root."""
+    origins: dict[str, str | None] = {}
+    for item in data.get("obligations", []):
+        if isinstance(item, Mapping) and isinstance(item.get("id"), str):
+            origins[item["id"]] = None
+    for node in flow_nodes(data):
+        node_id = node.get("id")
+        if not isinstance(node_id, str):
+            continue
+        for item in node.get("obligations", []):
+            if isinstance(item, Mapping) and isinstance(item.get("id"), str):
+                origins[item["id"]] = node_id
+    return origins
+
+
+def _project_settled_decision(
+    decision: Mapping[str, Any],
+    *,
+    origin_node_id: str | None = None,
+) -> dict[str, Any]:
+    dec_oids = list(dict.fromkeys(
+        str(oid) for oid in decision.get("obligation_ids", [])
+        if isinstance(oid, str) and oid
+    ))
+    projected: dict[str, Any] = {
+        "id": str(decision["id"]),
+        "title": str(decision["title"]),
+        "rationale": str(decision["rationale"]),
+    }
+    if dec_oids:
+        projected["obligation_ids"] = dec_oids
+    if origin_node_id is not None:
+        projected["origin_node_id"] = origin_node_id
+    return projected
+
+
+def slice_settled_decisions(
+    data: Mapping[str, Any],
+    source_node_ids: Iterable[str],
+    source_ids: Iterable[str],
+) -> list[dict[str, Any]]:
+    """Collect and deduplicate slice-relevant settled decisions across nodes, targets, and root."""
+    if not is_flow_spec(data):
+        return []
+    selected_node_ids = list(dict.fromkeys(
+        str(nid) for nid in (source_node_ids or []) if isinstance(nid, str) and nid
+    ))
+    source_id_set = {str(sid) for sid in (source_ids or []) if isinstance(sid, str) and sid}
+
+    biz_nodes = {
+        str(node["id"]): node
+        for node in data.get("business_flow", {}).get("nodes", [])
+        if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+    }
+    impl_nodes = {
+        str(node["id"]): node
+        for node in data.get("implementation_flow", {}).get("nodes", [])
+        if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+    }
+    all_nodes: dict[str, Mapping[str, Any]] = {**biz_nodes, **impl_nodes}
+
+    collected: dict[str, dict[str, Any]] = {}
+
+    def _collect_from(
+        context_obj: Any,
+        *,
+        origin_node_id: str | None,
+        allow_unscoped: bool,
+    ) -> None:
+        if not isinstance(context_obj, Mapping):
+            return
+        decisions = context_obj.get("decisions")
+        if not isinstance(decisions, list):
+            return
+        for dec in decisions:
+            if not isinstance(dec, Mapping):
+                continue
+            dec_id = dec.get("id")
+            if not isinstance(dec_id, str) or not dec_id or dec_id in collected:
+                continue
+            dec_oids = [
+                str(oid) for oid in dec.get("obligation_ids", [])
+                if isinstance(oid, str) and oid
+            ]
+            if dec_oids:
+                if not (set(dec_oids) & source_id_set):
+                    continue
+            elif not allow_unscoped:
+                continue
+            collected[dec_id] = _project_settled_decision(dec, origin_node_id=origin_node_id)
+
+    # (a) Direct source_node_ids node-local context.decisions (matching obligation_ids ∩ source_ids or unscoped)
+    for nid in selected_node_ids:
+        node = all_nodes.get(nid)
+        if node is not None:
+            _collect_from(node.get("context"), origin_node_id=nid, allow_unscoped=True)
+
+    # (b) Referenced business_target_ids nodes from selected implementation_flow nodes (same guard)
+    seen_targets: set[str] = set()
+    for nid in selected_node_ids:
+        impl_node = impl_nodes.get(nid)
+        if impl_node is None:
+            continue
+        for target_id in impl_node.get("business_target_ids", []):
+            if not isinstance(target_id, str) or target_id in seen_targets:
+                continue
+            seen_targets.add(target_id)
+            biz_node = biz_nodes.get(target_id)
+            if biz_node is not None:
+                _collect_from(biz_node.get("context"), origin_node_id=target_id, allow_unscoped=True)
+
+    # (c) Root + any flowchart-node context.decisions whose obligation_ids intersect source_ids
+    _collect_from(data.get("context"), origin_node_id=None, allow_unscoped=False)
+    for view in ("business_flow", "implementation_flow"):
+        for node in data.get(view, {}).get("nodes", []):
+            if isinstance(node, Mapping) and isinstance(node.get("id"), str):
+                _collect_from(node.get("context"), origin_node_id=str(node["id"]), allow_unscoped=False)
+
+    return [collected[dec_id] for dec_id in sorted(collected)]
+
+
 def _resolve(references: Iterable[str], available: Mapping[str, Any] | set[str], label: str) -> None:
     missing = sorted(set(references) - set(available))
     if missing:
@@ -228,12 +350,36 @@ def semantic_specification_value(data: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def selected_context(data: Mapping[str, Any], node_ids: Iterable[str]) -> dict[str, Any]:
-    """Carry selected descriptive context; allocated text stays in task authority."""
+    """Carry selected descriptive context; allocated text and decisions stay outside context."""
     nodes = _unique(flow_nodes(data), "specification node")
     selected = list(node_ids)
     selected_set = set(selected)
     _resolve(selected, nodes, "selected context nodes")
+    biz_nodes = {
+        str(node["id"]): node
+        for node in data.get("business_flow", {}).get("nodes", [])
+        if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+    }
+    biz_relations = {
+        str(rel["id"]): rel
+        for rel in data.get("business_flow", {}).get("relations", [])
+        if isinstance(rel, Mapping) and isinstance(rel.get("id"), str)
+    }
+    biz_gaps = {
+        str(gap["id"]): gap
+        for gap in data.get("business_flow", {}).get("gaps", [])
+        if isinstance(gap, Mapping) and isinstance(gap.get("id"), str)
+    }
+    impl_nodes = {
+        str(node["id"]): node
+        for node in data.get("implementation_flow", {}).get("nodes", [])
+        if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+    }
     context = []
+    business_targets: list[dict[str, Any]] = []
+    seen_targets: set[str] = set()
+    target_gaps: list[dict[str, Any]] = []
+    seen_gaps: set[str] = set()
     upstream_contracts: list[dict[str, Any]] = []
     seen_upstream: set[tuple[str, str]] = set()
     for identity in selected:
@@ -241,7 +387,48 @@ def selected_context(data: Mapping[str, Any], node_ids: Iterable[str]) -> dict[s
         definitions = node.pop("obligations", [])
         if definitions:
             node["obligation_ids"] = list(dict.fromkeys([*node.get("obligation_ids", []), *(item["id"] for item in definitions)]))
+        node.pop("context", None)
+        node.pop("source_refs", None)
         context.append(node)
+        if identity in impl_nodes:
+            impl_node = impl_nodes[identity]
+            for target_id in impl_node.get("business_target_ids", []):
+                if not isinstance(target_id, str) or target_id in seen_targets:
+                    continue
+                if target_id in biz_nodes:
+                    seen_targets.add(target_id)
+                    target = biz_nodes[target_id]
+                    business_targets.append({
+                        "id": target_id,
+                        "kind": str(target.get("kind") or "behavior"),
+                        "title": str(target.get("title") or target_id),
+                        "summary": str(target.get("summary") or ""),
+                    })
+                elif target_id in biz_relations:
+                    seen_targets.add(target_id)
+                    rel = biz_relations[target_id]
+                    summary = str(
+                        rel.get("condition")
+                        or rel.get("label")
+                        or f"{rel.get('source_id', '')} -> {rel.get('target_id', '')}"
+                    ).strip()
+                    business_targets.append({
+                        "id": target_id,
+                        "kind": str(rel.get("kind") or "relation"),
+                        "title": str(rel.get("label") or target_id),
+                        "summary": summary,
+                    })
+            for gap_id in impl_node.get("gap_ids", []):
+                if not isinstance(gap_id, str) or gap_id in seen_gaps or gap_id not in biz_gaps:
+                    continue
+                seen_gaps.add(gap_id)
+                gap = biz_gaps[gap_id]
+                target_gaps.append({
+                    "id": gap_id,
+                    "kind": str(gap.get("kind") or ""),
+                    "summary": str(gap.get("summary") or ""),
+                    "obligation_ids": list(dict.fromkeys(str(oid) for oid in gap.get("obligation_ids", []))),
+                })
         for inp in node.get("inputs", []):
             if not isinstance(inp, Mapping):
                 continue
@@ -284,13 +471,17 @@ def selected_context(data: Mapping[str, Any], node_ids: Iterable[str]) -> dict[s
             if not isinstance(relation, Mapping):
                 continue
             if relation.get("source_id") in selected_set or relation.get("target_id") in selected_set:
-                relations.append(copy.deepcopy(dict(relation)))
+                projected_rel = copy.deepcopy(dict(relation))
+                projected_rel.pop("context", None)
+                relations.append(projected_rel)
     return {
         "specification_id": data["id"],
         "role": "context",
         "selected_node_ids": selected,
         "source_basis": copy.deepcopy(data["business_flow"]["source_basis"]),
         "nodes": context,
+        "business_targets": business_targets,
+        "target_gaps": target_gaps,
         "upstream_contracts": upstream_contracts,
         "relations": relations,
     }
