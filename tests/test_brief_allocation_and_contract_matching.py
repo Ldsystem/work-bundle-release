@@ -988,3 +988,111 @@ def test_brief_blocks_credential_values_across_all_projected_v2_fields(
 
     with pytest.raises(SystemExit, match="Blocked credential-like value"):
         execution_context.static_task_brief(workspace, task_path)
+
+
+def test_brief_forbidden_handles_distinct_repo_id_and_member_name_aliases(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
+    _write_two_peer_tasks_plan(
+        workspace,
+        tmp_path,
+        task_specs=[
+            {
+                "id": "task-focus",
+                "depends_on": [],
+                "target_files": ["repo-main/src/focus.py"],
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+            },
+            {
+                "id": "task-sibling",
+                "depends_on": [],
+                "target_files": ["repo-main/src/sibling.py"],
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+            },
+        ],
+    )
+    # Portable project.yaml where repository.id ("repo-main") != workspace_binding.name ("main-checkout").
+    _bind_portable_v4_workspace(workspace, ["repo-main", "repo-other"])
+    meta_path = workspace / ".work-bundle/project.yaml"
+    metadata = yaml.safe_load(meta_path.read_text(encoding="utf-8"))
+    metadata["source_repositories"][0]["workspace_binding"]["name"] = "main-checkout"
+    metadata["source_repositories"][1]["workspace_binding"]["name"] = "other-checkout"
+    meta_path.write_text(yaml.safe_dump(metadata, sort_keys=False), encoding="utf-8")
+    (workspace / "main-checkout").mkdir(exist_ok=True)
+    (workspace / "other-checkout").mkdir(exist_ok=True)
+
+    # Spec uses repo-id prefix; outline MOD-*.excludes uses unprefixed paths including own-write overlap.
+    spec_path = workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml"
+    spec_doc = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    spec_doc["scope"]["forbidden"] = [
+        "repo-main/references/spec_fence.json",
+        "main-checkout/src/focus.py",  # alias own-write overlap must be filtered out
+        "repo-other/src/foreign.py",   # foreign repo must be filtered out
+        "repo-main/**",                # root-wide repo glob must be filtered out
+    ]
+    write_artifact(CATALOG, "specification", {"workspace_root": workspace}, spec_doc, state="active")
+
+    write_artifact(
+        CATALOG,
+        "outline-specification",
+        {"workspace_root": workspace},
+        {
+            "artifact_type": "outline-specification",
+            "schema_version": 3,
+            "id": "outline-alias",
+            "title": "Alias Outline",
+            "purpose": "Verify repo-id vs member-name alias fencing.",
+            "project": "demo",
+            "status": "verified",
+            "date_created": "2026-12-12",
+            "last_updated": "2026-12-12",
+            "source_knowledge": [],
+            "outcomes": [{"id": "OUT-001", "statement": "Keep alias fencing accurate."}],
+            "boundaries": [{"id": "CON-001", "statement": "Avoid write/forbidden overlap."}],
+            "modules": [
+                {
+                    "id": "MOD-main",
+                    "responsibility": "Own main module.",
+                    "owns": ["src/focus.py"],
+                    "excludes": ["src/focus.py", "src/mod_excluded.py"],
+                    "repository_id": "repo-main",
+                }
+            ],
+            "stages": [
+                {
+                    "id": "stage-first",
+                    "title": "First",
+                    "intended_outcome": "Alias test",
+                    "source_ids": ["OUT-001"],
+                    "disposition": "selected",
+                    "reason": None,
+                    "specification_id": "spec-stage4",
+                    "execution_path": "full",
+                    "closure": None,
+                }
+            ],
+            "completion": {"state": "open", "summary": None},
+        },
+        state="active",
+    )
+
+    focus_path = workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4/task-focus.task.yaml"
+    focus_task = yaml.safe_load(focus_path.read_text(encoding="utf-8"))
+    focus_task["forbidden_files"] = ["repo-main/src/explicit_id_fence.py"]
+    focus_task["validation"][0]["process"]["repository_id"] = "repo-main"
+    write_artifact(
+        CATALOG, "task", {"workspace_root": workspace}, focus_task,
+        state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
+    )
+
+    brief = execution_context.static_task_brief(workspace, focus_path)
+    _assert_v2_schema({"task_brief": execution_context._plain_brief_for_validation(brief)})
+    assert brief["files"]["forbidden"] == [
+        "repo-main/src/explicit_id_fence.py",
+        "repo-main/references/spec_fence.json",
+        "main-checkout/src/mod_excluded.py",
+        "repo-main/src/sibling.py",
+    ]
+    assert not any(path.endswith("src/focus.py") for path in brief["files"]["forbidden"])
+    assert not any("repo-other" in path or "foreign.py" in path for path in brief["files"]["forbidden"])

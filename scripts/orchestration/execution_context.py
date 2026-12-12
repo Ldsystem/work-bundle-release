@@ -1196,15 +1196,52 @@ def _portable_workspace_members(root: Path) -> list[dict[str, str]]:
     return members
 
 
+def _members_from_resolved_targets(
+    control_root: Path, targets: Iterable[Mapping[str, Any]] | None
+) -> list[dict[str, str]]:
+    members: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for row in targets or ():
+        if not isinstance(row, Mapping):
+            continue
+        meta = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
+        rid = str(meta.get("id") or "").strip()
+        if not rid or rid in seen:
+            continue
+        seen.add(rid)
+        wb = meta.get("workspace_binding")
+        member_name = (
+            str(wb.get("name") or "").strip() if isinstance(wb, Mapping) else ""
+        )
+        if not member_name and row.get("path"):
+            try:
+                resolved_row = Path(str(row["path"])).resolve()
+                if resolved_row != control_root and resolved_row.is_relative_to(control_root):
+                    member_name = resolved_row.relative_to(control_root).as_posix()
+            except OSError:
+                pass
+        members.append({"id": rid, "member_name": member_name or rid})
+    return members
+
+
 def _source_member_prefixes(
     control_root: Path,
     selected_source: Path,
     repository_id: str | None,
+    *,
+    resolved_targets: Iterable[Mapping[str, Any]] | None = None,
 ) -> tuple[list[str], set[str]]:
     """Return ordered member prefixes for selected_source plus other member prefixes."""
     resolved_control = control_root.expanduser().resolve()
     resolved_source = selected_source.expanduser().resolve()
-    members = _portable_workspace_members(resolved_control)
+    try:
+        members = _portable_workspace_members(resolved_control)
+    except SystemExit:
+        if resolved_targets is None:
+            raise
+        members = _members_from_resolved_targets(resolved_control, resolved_targets)
+    if not members and resolved_targets:
+        members = _members_from_resolved_targets(resolved_control, resolved_targets)
     selected_prefixes: list[str] = []
 
     def _add_prefix(candidate: str | None) -> None:
@@ -1382,7 +1419,9 @@ def create_or_load_task_execution_binding(
                                 capture_output=True, text=True, check=False)
         if common.returncode or Path(common.stdout.strip()).resolve() != Path(str(identity['git_common_dir'])).resolve():
             raise SystemExit('Task execution binding source Git identity does not match the selected repository')
-    selected_prefixes, other_prefixes = _source_member_prefixes(control_root, source, repository_id)
+    selected_prefixes, other_prefixes = _source_member_prefixes(
+        control_root, source, repository_id, resolved_targets=targets
+    )
     canonical_write_scope = _normalize_scope_paths_for_source(
         raw_write_scope,
         selected_prefixes=selected_prefixes,
@@ -1543,7 +1582,9 @@ def renew_task_execution_binding(
     if len(targets) != 1 or str(targets[0]["metadata"]["id"]) != repository_id:
         raise SystemExit("Task binding renewal repository mismatch with canonical write target")
     selected_source = Path(str(targets[0]["path"])).resolve()
-    selected_prefixes, other_prefixes = _source_member_prefixes(control_root, selected_source, repository_id)
+    selected_prefixes, other_prefixes = _source_member_prefixes(
+        control_root, selected_source, repository_id, resolved_targets=targets
+    )
 
     compile_args = argparse.Namespace(
         workspace_root=str(control_root),
@@ -3091,15 +3132,20 @@ def _normalize_forbidden_candidate(
         return None
 
     candidate = normalized
+    task_allowed_tokens = task_member_names | task_repo_ids
+    token_to_repo_id = {
+        token: member["id"]
+        for member in members
+        for token in (member["member_name"], member["id"])
+        if token
+    }
     if members:
-        all_member_tokens = {
-            token for member in members for token in (member["member_name"], member["id"])
-        }
+        all_member_tokens = set(token_to_repo_id)
         repo_id_to_member = {member["id"]: member["member_name"] for member in members}
         if module_repo_id is not None and task_repo_ids and module_repo_id not in task_repo_ids:
             return None
         if uses_member_prefix:
-            if parts[0] in task_member_names:
+            if parts[0] in task_allowed_tokens:
                 if len(parts) == 1:
                     return None
                 candidate = normalized
@@ -3119,16 +3165,28 @@ def _normalize_forbidden_candidate(
             else:
                 return None
         else:
-            if parts[0] in all_member_tokens and parts[0] not in task_member_names:
+            if parts[0] in all_member_tokens and parts[0] not in task_allowed_tokens:
                 return None
-            if parts[0] in task_member_names and len(parts) == 1:
+            if parts[0] in task_allowed_tokens and len(parts) == 1:
                 return None
 
     if write_files:
-        candidate_base = canonical_relative_path(candidate, allow_tree_pattern=True).removesuffix("/**")
+        def _overlap_key(raw_base: str) -> str:
+            base_parts = PurePosixPath(raw_base).parts
+            if base_parts and base_parts[0] in token_to_repo_id:
+                return "/".join((token_to_repo_id[base_parts[0]], *base_parts[1:]))
+            if len(task_repo_ids) == 1:
+                return f"{next(iter(task_repo_ids))}/{raw_base}"
+            return raw_base
+
+        candidate_base = _overlap_key(
+            canonical_relative_path(candidate, allow_tree_pattern=True).removesuffix("/**")
+        )
         for write_path in write_files:
             try:
-                write_base = canonical_relative_path(write_path, allow_tree_pattern=True).removesuffix("/**")
+                write_base = _overlap_key(
+                    canonical_relative_path(write_path, allow_tree_pattern=True).removesuffix("/**")
+                )
             except OwnershipBlocker:
                 if candidate == write_path:
                     return None
@@ -3480,11 +3538,12 @@ def _compile_task_brief_with_meta(
         if is_flow_spec(source):
             source_kinds.update({item["id"]: item["kind"] for item in obligation_definitions(source)})
             source_origins.update(obligation_origins(source))
-            ctx = selected_context(source, task_node_ids)
-            for node in ctx.get("nodes", []):
-                if isinstance(node, dict) and "repository_ids" not in node:
-                    node["repository_ids"] = []
-            flow_context.append(ctx)
+            if task_node_ids:
+                ctx = selected_context(source, task_node_ids)
+                for node in ctx.get("nodes", []):
+                    if isinstance(node, dict) and "repository_ids" not in node:
+                        node["repository_ids"] = []
+                flow_context.append(ctx)
             for decision in slice_settled_decisions(source, task_node_ids, source_ids):
                 decisions_by_id.setdefault(str(decision["id"]), decision)
 

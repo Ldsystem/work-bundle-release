@@ -634,12 +634,14 @@ def _carrier_task_authority(
                     if isinstance(sid, str)
                 ),
             })
-        outline_authority = {
-            "outline_id": stage_proj["outline_id"],
-            "stage_id": stage_proj["stage_id"],
-            "allocated_rules": sorted(stage_proj["allocated_rules"]),
-            "contracts": bound_contracts,
-        }
+        stage_rules = sorted(stage_proj["allocated_rules"])
+        if stage_rules or bound_contracts:
+            outline_authority = {
+                "outline_id": stage_proj["outline_id"],
+                "stage_id": stage_proj["stage_id"],
+                "allocated_rules": stage_rules,
+                "contracts": bound_contracts,
+            }
 
     task_node_ids = [
         str(nid) for nid in task.get("source_node_ids", [])

@@ -437,6 +437,58 @@ def test_slim_v2_brief_emits_typed_obligations_single_home_decisions_and_zero_si
     assert not any("metrics" in p.name for p in brief_path.parent.iterdir())
 
 
+def test_slim_v2_brief_omits_source_flow_context_when_flow_spec_task_omits_source_node_ids(
+    workspace, tmp_path, monkeypatch,
+):
+    _plan, task_path, data = _flow_tree(workspace, tmp_path)
+    data["context"] = {
+        "decisions": [
+            {
+                "id": "DEC-ROOT-ONLY",
+                "title": "Root decision matching REQ-001A",
+                "rationale": "Applies via source_ids even when source_node_ids is absent.",
+                "obligation_ids": ["REQ-001A"],
+            },
+            {
+                "id": "DEC-UNSCOPED",
+                "title": "Unscoped root decision",
+                "rationale": "Must not leak without node anchor.",
+            },
+        ]
+    }
+    data["status"] = "verified"
+    write_artifact(CATALOG, "specification", {"workspace_root": workspace}, data, state="active")
+
+    task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    task["schema_version"] = 3
+    task.pop("source_node_ids", None)
+    write_artifact(
+        CATALOG, "task", {"workspace_root": workspace}, task,
+        state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
+    )
+    phase_path = workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4.phase.yaml"
+    phase_data = yaml.safe_load(phase_path.read_text(encoding="utf-8"))
+    spec_path = workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml"
+    records = {item["source_id"]: item["semantic"] for item in task["source_obligations"]}
+
+    monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
+    monkeypatch.setattr(
+        execution_context,
+        "_task_context",
+        lambda _args, *, task_override=None: (workspace, task_path, task, phase_data, records, [spec_path]),
+    )
+    brief_path = execution_context.build_task_brief(
+        argparse.Namespace(workspace_root=str(workspace), task=str(task_path), _resolved_root=str(workspace))
+    )
+    loaded = yaml.safe_load(brief_path.read_text(encoding="utf-8"))
+    _validate_brief_v2(loaded)
+    tb = loaded["task_brief"]
+    assert "source_node_ids" not in tb
+    assert "source_flow_context" not in tb
+    assert [d["id"] for d in tb["decisions"]] == ["DEC-ROOT-ONLY"]
+    assert {o["id"] for o in tb["obligations"]} >= {"REQ-001A", "AC-001"}
+
+
 def test_yaml_source_records_retain_internal_normative_whitespace():
     data = flow_spec()
     data["obligations"][0]["text"] = "Literal contract:\n  preserve  two spaces"
