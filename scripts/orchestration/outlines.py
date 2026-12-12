@@ -9,6 +9,7 @@ import argparse
 import json
 import hashlib
 import copy
+import re
 import subprocess
 from pathlib import Path
 import sys
@@ -49,11 +50,13 @@ def _structure(data: Mapping[str, Any]) -> None:
                 _fail("Duplicate outline source ID", code="outline.source-duplicate")
             sources.add(identity)
     stages: set[str] = set()
+    stage_by_id: dict[str, Mapping[str, Any]] = {}
     specifications: set[str] = set()
     for stage in data["stages"]:
         if stage["id"] in stages:
             _fail("Duplicate outline stage ID", code="outline.stage-duplicate")
         stages.add(stage["id"])
+        stage_by_id[stage["id"]] = stage
         if not set(stage["source_ids"]).issubset(sources):
             _fail("Unknown outline source ID", code="outline.source-missing")
         spec_id = stage["specification_id"]
@@ -108,6 +111,18 @@ def _structure(data: Mapping[str, Any]) -> None:
         for contract_id in stage.get("consumes_contract_ids", []):
             if contract_id not in contracts:
                 _fail("Unknown consumed outline contract ID", code="outline.contract-missing")
+            if stage["id"] not in contracts[contract_id].get("consumer_stage_ids", []):
+                _fail(
+                    "Consumed contract stage contradicts contract consumer_stage_ids",
+                    code="outline.contract-consumer-mismatch",
+                )
+    for contract_id, contract in contracts.items():
+        for consumer_stage_id in contract.get("consumer_stage_ids", []):
+            if contract_id not in stage_by_id[consumer_stage_id].get("consumes_contract_ids", []):
+                _fail(
+                    "Contract consumer stage contradicts stage consumes_contract_ids",
+                    code="outline.contract-consumer-mismatch",
+                )
     questions: set[str] = set()
     for question in data.get("open_questions", []):
         question_id = question["id"]
@@ -156,6 +171,174 @@ def specification_association(
     if len(matches) > 1:
         _fail("Duplicate outline specification association", code="outline.association-duplicate")
     return matches[0] if matches else None
+
+
+_STAGE_ID_MENTION_RE = re.compile(r"\bstage-[a-z0-9][a-z0-9-]*\b")
+
+
+def project_stage_outline(
+    outline: Mapping[str, Any],
+    stage: Mapping[str, Any],
+    *,
+    outline_path: str | None = None,
+    outline_state: str | None = None,
+) -> dict[str, Any]:
+    """Return a pure read-only stage projection from a validated outline record."""
+    stage_id = str(stage["id"])
+    all_stage_ids = {
+        str(row["id"])
+        for row in outline.get("stages", [])
+        if isinstance(row, Mapping) and isinstance(row.get("id"), str)
+    }
+    stage_source_ids = [str(sid) for sid in stage.get("source_ids", [])]
+    stage_source_set = set(stage_source_ids)
+    outcomes = [
+        copy.deepcopy(dict(item))
+        for item in outline.get("outcomes", [])
+        if isinstance(item, Mapping) and item.get("id") in stage_source_set
+    ]
+    boundaries = [
+        copy.deepcopy(dict(item))
+        for item in outline.get("boundaries", [])
+        if isinstance(item, Mapping) and item.get("id") in stage_source_set
+    ]
+    business_flows = [
+        copy.deepcopy(dict(flow))
+        for flow in outline.get("business_flow_outline", [])
+        if isinstance(flow, Mapping) and stage_id in flow.get("stage_ids", [])
+    ]
+    declared_produced = set(stage.get("produces_contract_ids", []))
+    declared_consumed = set(stage.get("consumes_contract_ids", []))
+    produced_contracts: list[dict[str, Any]] = []
+    consumed_contracts: list[dict[str, Any]] = []
+    stage_contracts: list[dict[str, Any]] = []
+    stage_module_ids: set[str] = set()
+    for contract in outline.get("contracts", []):
+        if not isinstance(contract, Mapping):
+            continue
+        cid = contract.get("id")
+        is_produced = contract.get("owner_stage_id") == stage_id or cid in declared_produced
+        is_consumed = stage_id in contract.get("consumer_stage_ids", []) or cid in declared_consumed
+        if is_produced:
+            produced_contracts.append(copy.deepcopy(dict(contract)))
+            producer_mod = contract.get("producer_module_id")
+            if isinstance(producer_mod, str) and producer_mod:
+                stage_module_ids.add(producer_mod)
+        if is_consumed:
+            consumed_contracts.append(copy.deepcopy(dict(contract)))
+            for consumer_mod in contract.get("consumer_module_ids", []):
+                if isinstance(consumer_mod, str) and consumer_mod:
+                    stage_module_ids.add(consumer_mod)
+        if is_produced or is_consumed:
+            stage_contracts.append(copy.deepcopy(dict(contract)))
+    if not stage_module_ids and len(outline.get("stages", [])) == 1:
+        stage_module_ids = {
+            str(mod["id"])
+            for mod in outline.get("modules", [])
+            if isinstance(mod, Mapping) and isinstance(mod.get("id"), str)
+        }
+    modules = [
+        copy.deepcopy(dict(mod))
+        for mod in outline.get("modules", [])
+        if isinstance(mod, Mapping) and mod.get("id") in stage_module_ids
+    ]
+    allocated_rules = list(dict.fromkeys(
+        str(rule)
+        for rule in [*outline.get("allocated_rules", []), *stage.get("allocated_rules", [])]
+        if isinstance(rule, str) and rule
+    ))
+    allocated_skills = list(dict.fromkeys(
+        str(skill)
+        for skill in [*outline.get("allocated_skills", []), *stage.get("allocated_skills", [])]
+        if isinstance(skill, str) and skill
+    ))
+    open_questions: list[dict[str, Any]] = []
+    for question in outline.get("open_questions", []):
+        if not isinstance(question, Mapping):
+            continue
+        scope_text = str(question.get("scope") or "")
+        mentioned = {
+            match for match in _STAGE_ID_MENTION_RE.findall(scope_text)
+            if match in all_stage_ids
+        }
+        if not mentioned or stage_id in mentioned:
+            open_questions.append(copy.deepcopy(dict(question)))
+    projection: dict[str, Any] = {
+        "outline_id": str(outline["id"]),
+        "outline_title": str(outline["title"]),
+        "outline_status": str(outline["status"]),
+        "outline_schema_version": outline["schema_version"],
+        "stage_id": stage_id,
+        "stage_title": str(stage["title"]),
+        "intended_outcome": str(stage["intended_outcome"]),
+        "specification_id": stage.get("specification_id"),
+        "disposition": str(stage["disposition"]),
+        "execution_path": execution_path(outline, stage),
+        "source_ids": stage_source_ids,
+        "outcomes": outcomes,
+        "boundaries": boundaries,
+        "business_flows": business_flows,
+        "modules": modules,
+        "produced_contracts": produced_contracts,
+        "consumed_contracts": consumed_contracts,
+        "contracts": stage_contracts,
+        "allocated_rules": allocated_rules,
+        "allocated_skills": allocated_skills,
+        "open_questions": open_questions,
+    }
+    if outline_path is not None:
+        projection["outline_path"] = outline_path
+    if outline_state is not None:
+        projection["outline_state"] = outline_state
+    return projection
+
+
+def resolve_stage_outline_projection(
+    root: Path,
+    spec_id: str | None = None,
+    outline_id: str | None = None,
+    stage_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Resolve read-only stage outline projection by specification ID or (outline_id, stage_id)."""
+    workspace_root = Path(root)
+    if outline_id is not None or stage_id is not None:
+        if not outline_id or not stage_id:
+            _fail(
+                "Outline stage projection requires both outline_id and stage_id",
+                code="outline.stage-selector",
+            )
+        record = _located_record(workspace_root, FAMILY, str(outline_id))
+        if record is None:
+            _fail(f"Outline not found at canonical location: {outline_id}", code="outline.missing")
+        _structure(record["data"])
+        stage = next(
+            (row for row in record["data"]["stages"] if row["id"] == str(stage_id)),
+            None,
+        )
+        if stage is None:
+            _fail(f"Unknown outline stage ID: {stage_id}", code="outline.stage-missing")
+        if spec_id is not None and stage.get("specification_id") not in {None, spec_id}:
+            _fail(
+                "Outline stage specification_id contradicts requested specification ID",
+                code="outline.association-mismatch",
+            )
+        return project_stage_outline(
+            record["data"],
+            stage,
+            outline_path=str(record["path"]),
+            outline_state=str(record["state"]),
+        )
+    if spec_id is not None:
+        association = specification_association(workspace_root, str(spec_id))
+        if association is None:
+            return None
+        return project_stage_outline(
+            association["outline"],
+            association["stage"],
+            outline_path=str(association["path"]),
+            outline_state=str(association["state"]),
+        )
+    _fail("Outline stage projection requires spec_id or outline_id and stage_id", code="outline.stage-selector")
 
 
 def _located_record(root: Path, family: str, identity: str, bindings: Mapping[str, str] | None = None,
