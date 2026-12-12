@@ -125,12 +125,26 @@ def test_two_flowchart_carrier_philosophy_and_path_proportionality_in_rules() ->
         "validate-plan",
         "files.read",
         "files.forbidden",
+        "spec.scope.forbidden",
+        "MOD-*.excludes",
+        "task.forbidden_files",
         "sidecar",
     ):
         assert token in authoring, f"orch-artifact-authoring.md missing {token!r}"
+    assert "blocks sibling writes" not in authoring.lower()
 
-    for token in ("validate-plan", "ready-wave", "files.read", "files.forbidden", "write-only"):
+    for token in (
+        "validate-plan",
+        "ready-wave",
+        "files.read",
+        "files.forbidden",
+        "write-only",
+        "spec.scope.forbidden",
+        "MOD-*.excludes",
+        "task.forbidden_files",
+    ):
         assert token in boundary, f"orch-orchestration-boundary.md missing {token!r}"
+    assert "blocks sibling writes" not in boundary.lower()
 
 
 def test_all_six_orch_skills_and_dev_create_task_plan_single_layer_alignment() -> None:
@@ -155,7 +169,14 @@ def test_all_six_orch_skills_and_dev_create_task_plan_single_layer_alignment() -
     for dup_token in ("transitional-compromise", "convenience-tradeoff"):
         assert dup_token not in arch
         assert dup_token not in guide
-    for token in ("--outline-id", "--stage-id", "business_flow_seeds", "implementation_flow_seeds", "validate-plan"):
+    for token in (
+        "--outline-id",
+        "--stage-id",
+        "business_flow_seeds",
+        "implementation_flow_seeds",
+        "validate-plan",
+        "`source_flow_context` (`business_targets`, `target_gaps`, `upstream_contracts`, `relations`)",
+    ):
         assert token in guide, f"outline-and-contract-guide.md missing {token!r}"
 
     spec = _read("skills/orch-create-specification/SKILL.md")
@@ -185,27 +206,38 @@ def test_all_six_orch_skills_and_dev_create_task_plan_single_layer_alignment() -
         "--source-node-id",
         "validate-plan",
         "write-task",
+        "source_files",
+        "target_files",
         "forbidden_files",
+        "spec.scope.forbidden",
+        "MOD-*.excludes",
         "project.yaml",
         "pattern-first-composition",
         "bottom-up-composition-and-closure",
     ):
         assert token in plan, f"orch-create-implementation-plan/SKILL.md missing {token!r}"
+    assert "files.write" not in plan
+    assert "oneOf" not in plan
 
     execute = _read("skills/orch-execute-plan/SKILL.md")
     for token in (
         "ready-wave",
         "build-task-brief",
         "decisions[]",
+        "source_flow_context",
         "business_targets",
         "target_gaps",
         "accepted_dependencies",
         "files.read",
         "files.forbidden",
+        "spec.scope.forbidden",
+        "MOD-*.excludes",
+        "task.forbidden_files",
         "execution-root",
         "bottom-up-composition-and-closure",
     ):
         assert token in execute, f"orch-execute-plan/SKILL.md missing {token!r}"
+    assert "blocks sibling writes" not in execute.lower()
 
     handoff = _read("skills/orch-create-handoff/SKILL.md")
     for token in ("implementation_flow", "node_id:output_id", "accepted_dependencies", "executor-result-v2"):

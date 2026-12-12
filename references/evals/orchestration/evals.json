@@ -958,7 +958,7 @@
     {
       "id": "ready-wave-validate-plan-and-write-only-fences",
       "prompt": "Two independent implementation_flow tasks read the same schema file while writing disjoint modules. A controller runs validate-plan and ready-wave and treats both passing as automatic qualification and dispatch authority.",
-      "expected_output": "Treats validate-plan and ready-wave as zero-authority structural helpers only (never qualification, dispatch authority, or acceptance). Allows concurrent dispatch because files.read is non-blocking context while files.forbidden fences sibling writes only; compiles sidecar-free slim v2 task briefs with single-home decisions[], read-only business_targets/target_gaps, and exact-pinned accepted_dependencies; and keeps qualification, dispatch, and acceptance controller-owned.",
+      "expected_output": "Treats validate-plan and ready-wave as zero-authority structural helpers only (never qualification, dispatch authority, or acceptance). Allows concurrent dispatch because source_files / compiled files.read is non-blocking context while files.forbidden enforces write-only negative fencing blocking this worker's writes across concurrent non-ancestor sibling target_files, spec.scope.forbidden, outline MOD-*.excludes, and task.forbidden_files (never blocking reads); compiles sidecar-free slim v2 task briefs with single-home decisions[], source_flow_context (read-only business_targets/target_gaps), and exact-pinned accepted_dependencies; and keeps qualification, dispatch, and acceptance controller-owned.",
       "files": []
     },
     {
