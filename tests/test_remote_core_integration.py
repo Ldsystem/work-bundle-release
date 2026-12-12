@@ -11,6 +11,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 
+import jsonschema
 import pytest
 import yaml
 
@@ -1045,7 +1046,18 @@ def test_orch_split_portable_declaration_vs_local_binding_preflight(
         argparse.Namespace(workspace_root=str(ws), task=str(task_win), handoff=None, base=None, head=None)
     )
     brief_text = built_win.read_text(encoding="utf-8")
-    brief_doc = yaml.safe_load(brief_text)["task_brief"]
+    brief_envelope = yaml.safe_load(brief_text)
+    assert list(brief_envelope.keys()) == ["task_brief"]
+    assert not any("metrics" in p.name for p in built_win.parent.iterdir())
+    brief_v2_schema = json.loads(
+        (REPO_ROOT / "references/assets/orchestration/contract/compiled-task-brief-v2.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    jsonschema.Draft202012Validator(brief_v2_schema).validate(brief_envelope)
+    brief_doc = brief_envelope["task_brief"]
+    assert brief_doc["schema_version"] == 2
+    assert brief_doc["phase_id"] == "phase-remote"
     re_ctx = brief_doc["remote_execution"]
     assert len(re_ctx["selected_targets"]) == 1
     assert re_ctx["selected_targets"][0]["target_id"] == "remote.repo-req.win-x64"
@@ -1054,6 +1066,21 @@ def test_orch_split_portable_declaration_vs_local_binding_preflight(
     # Airtight non-secret projection: zero remote mirror root, zero ssh_alias, zero local paths
     assert r"C:\Users\secretuser" not in brief_text
     assert "win-secret-alias" not in brief_text
+    # On-demand compiled_context_metrics delegates to stage_events without sidecar files.
+    win_metrics = ec.compiled_context_metrics(built_win)
+    assert set(win_metrics) == {
+        "task_brief_bytes",
+        "semantic_authority_bytes",
+        "allocated_rule_bytes",
+        "allocated_skill_bytes",
+        "capability_projection_bytes",
+        "evidence_projection_bytes",
+        "omitted_by_reference_bytes",
+        "expansion_reason",
+    }
+    assert win_metrics["capability_projection_bytes"] == 0
+    assert win_metrics["task_brief_bytes"] == len(built_win.read_bytes())
+    assert not any("metrics" in p.name for p in built_win.parent.iterdir())
 
     # Case G: Multi-platform selection (both linux-amd64 and win-x64 bound) -> projects both targets
     _register_and_bind(

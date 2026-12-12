@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 
+import jsonschema
 import pytest
 import yaml
 
@@ -16,6 +17,16 @@ import execution_context  # noqa: E402
 import plans  # noqa: E402
 from artifact_store import read_artifact, write_artifact  # noqa: E402
 from test_orchestration_plans import CATALOG, _args, _write_yaml, _create_tree, workspace  # noqa: E402
+
+BRIEF_V2_SCHEMA = json.loads(
+    (REPO_ROOT / "references/assets/orchestration/contract/compiled-task-brief-v2.schema.json").read_text(encoding="utf-8")
+)
+
+
+def _assert_valid_v2(brief: dict) -> None:
+    jsonschema.Draft202012Validator(BRIEF_V2_SCHEMA).validate(
+        {"task_brief": execution_context._plain_brief_for_validation(brief)}
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -131,16 +142,22 @@ def test_v4_static_admission_and_candidate_keep_each_member_scope(
                        bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
 
     admitted = execution_context.static_plan_task_admission(workspace, plan)
+    for item in admitted:
+        _assert_valid_v2(item)
     scopes = {item["task_id"]: item["files"] for item in admitted}
     assert scopes["task-stage4"] == {
+        "path_base": "workspace_root",
         "read": ["repo-main/scripts/read.py"], "write": ["repo-main/scripts/write.py"], "forbidden": [],
     }
     if len(members) > 1:
         assert scopes["task-other"] == {
+            "path_base": "workspace_root",
             "read": ["repo-main/scripts/shared.py"], "write": ["repo-other/scripts/write.py"], "forbidden": [],
         }
     candidate = dict(first, target_files=["repo-main/scripts/amended.py"])
     _, compiled = execution_context.compile_task_candidate(workspace, task, candidate)
+    assert list(compiled.keys()) == ["task_brief"]
+    _assert_valid_v2(compiled["task_brief"])
     assert compiled["task_brief"]["files"]["write"] == ["repo-main/scripts/amended.py"]
     assert yaml.safe_load(task.read_text())["target_files"] == ["repo-main/scripts/write.py"]
 
@@ -216,10 +233,17 @@ def test_compiler_uses_task_source_obligations_not_specification_body_syntax(
     )
 
     admitted = execution_context.static_plan_task_admission(workspace, plan)
-
-    assert admitted[0]["requirements"] == [
-        "REQ-001A: Preserve exact specification authority in the compiled task.",
-        "AC-001: The canonical YAML task compiles from structured plan authority.",
+    _assert_valid_v2(admitted[0])
+    assert admitted[0]["schema_version"] == 2
+    assert admitted[0]["phase_id"] == "phase-stage4"
+    assert "requirements" not in admitted[0]
+    assert "semantic_authority" not in admitted[0]
+    assert [
+        (item["id"], item["kind"], item["text"])
+        for item in admitted[0]["obligations"]
+    ] == [
+        ("REQ-001A", "requirement", "Preserve exact specification authority in the compiled task."),
+        ("AC-001", "requirement", "The canonical YAML task compiles from structured plan authority."),
     ]
 
 

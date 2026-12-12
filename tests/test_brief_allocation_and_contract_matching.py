@@ -1,12 +1,14 @@
 """TDD regressions for phase-to-task allocation inheritance, upstream flow contracts, and guarded peer matching."""
 from __future__ import annotations
 
+import argparse
 import copy
 import hashlib
 import json
 from pathlib import Path
 import sys
 
+import jsonschema
 import pytest
 import yaml
 
@@ -77,15 +79,17 @@ def test_brief_inherits_phase_rules_and_skills_and_task_overrides_requirement(
     )
 
     brief = execution_context.static_task_brief(workspace, task_path)
+    assert brief["schema_version"] == 2
+    assert brief["phase_id"] == "phase-stage4"
+    assert brief["target_symbols"] == ["_task_context"]
+    for removed in ("capability_projection", "semantic_authority", "requirements", "constraints"):
+        assert removed not in brief
     assert brief["allocated_rules"] == [
         {"id": "phase-only-rule", "requirement": "Apply this allocated rule."},
         {"id": "shared-rule", "requirement": "Task override requirement"},
         {"id": "phase-preserved-rule", "requirement": "Keep phase requirement when task repeats bare ID"},
         {"id": "task-name-rule", "requirement": "Task named requirement"},
         {"id": "task-bare-rule", "requirement": "Apply this allocated rule."},
-    ]
-    assert brief["capability_projection"]["rules"] == [
-        {"id": row["id"], "reason": row["requirement"]} for row in brief["allocated_rules"]
     ]
     expected_skills = [
         "meth-skill",
@@ -99,7 +103,6 @@ def test_brief_inherits_phase_rules_and_skills_and_task_overrides_requirement(
         "task-id-skill",
     ]
     assert brief["methodology"]["skills"] == expected_skills
-    assert [row["id"] for row in brief["capability_projection"]["skills"]] == expected_skills
 
 
 @pytest.mark.parametrize("owner", ["phase", "task"])
@@ -285,6 +288,11 @@ def _write_two_peer_tasks_plan(
             "target_files": list(spec_row.get("target_files", [f"src/{spec_row['id']}.py"])),
             "interfaces": copy.deepcopy(spec_row["interfaces"]),
         })
+        ev_cap = row.get("evidence_capability")
+        if isinstance(ev_cap, dict):
+            for inv in ev_cap.get("invariants", []):
+                if isinstance(inv, dict):
+                    inv["task_id"] = row["id"]
         write_artifact(
             CATALOG, "task", {"workspace_root": workspace}, row,
             state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
@@ -458,3 +466,525 @@ def test_review_identity_token_matching_and_historical_exact_string_hash_retenti
         state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
     )
     assert review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-producer") == updated_token_id
+
+
+# ---------------------------------------------------------------------------
+# 4. Outline projection, exact-pinned accepted_dependencies, write-only
+#    fencing, and credential guards across all v2 projected fields
+# ---------------------------------------------------------------------------
+
+
+_BRIEF_V2_SCHEMA = json.loads(
+    (ROOT / "references/assets/orchestration/contract/compiled-task-brief-v2.schema.json").read_text(encoding="utf-8")
+)
+
+
+def _assert_v2_schema(envelope: dict) -> None:
+    jsonschema.Draft202012Validator(_BRIEF_V2_SCHEMA).validate(envelope)
+
+
+def _bind_portable_v4_workspace(workspace: Path, repo_ids: list[str]) -> None:
+    metadata = {
+        "metadata_version": 4,
+        "authority": "canonical",
+        "workspace": {"id": "wb-brief-test", "slug": "brief-test", "mode": "multi-repository"},
+        "control_plane": {"schema_version": 1, "repository": {"remote": ""}, "sync_policy": {"mode": "manual"}},
+        "source_repositories": [
+            {
+                "id": rid,
+                "role": "source",
+                "remote": {"canonical": f"https://example.invalid/{rid}.git"},
+                "default_branch": "main",
+                "workspace_binding": {"type": "member", "name": rid},
+                "materialization": {"required": True},
+                "operation_policy": "inherit",
+            }
+            for rid in repo_ids
+        ],
+    }
+    (workspace / ".work-bundle/project.yaml").write_text(yaml.safe_dump(metadata), encoding="utf-8")
+    for rid in repo_ids:
+        (workspace / rid).mkdir(parents=True, exist_ok=True)
+
+
+def test_brief_inherits_outline_root_stage_phase_task_allocations_and_outline_context(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _plan_path, task_path, _spec = _flow_tree(workspace, tmp_path)
+    _bind_portable_v4_workspace(workspace, ["repo-main", "repo-other"])
+    monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
+
+    outline_doc = {
+        "artifact_type": "outline-specification",
+        "schema_version": 3,
+        "id": "outline-focus",
+        "title": "Focus Outline",
+        "purpose": "Verify outline inheritance into compiled v2 briefs.",
+        "project": "demo",
+        "status": "verified",
+        "date_created": "2026-12-12",
+        "last_updated": "2026-12-12",
+        "source_knowledge": [],
+        "outcomes": [{"id": "OUT-001", "statement": "Emit slim v2 task briefs."}],
+        "boundaries": [{"id": "CON-001", "statement": "Keep runtime sidecar-free."}],
+        "allocated_rules": ["outline-root-rule", "shared-rule"],
+        "allocated_skills": ["outline-root-skill", "shared-skill"],
+        "business_flow_outline": [
+            {
+                "id": "FLOW-001",
+                "title": "Compile slim brief",
+                "kind": "primary",
+                "steps": ["Resolve outline stage", "Emit v2 brief"],
+                "stage_ids": ["stage-first"],
+            }
+        ],
+        "modules": [
+            {
+                "id": "MOD-compiler",
+                "title": "Brief Compiler",
+                "responsibility": "Own execution_context brief compilation.",
+                "owns": ["scripts/orchestration/execution_context.py"],
+                "excludes": [
+                    "scripts/orchestration/outlines.py",
+                    "cross-stage task scheduling",
+                    "repo-other/src/ui.ts",
+                ],
+                "repository_id": "repo-main",
+            },
+            {
+                "id": "MOD-gui",
+                "title": "GUI Adapter",
+                "responsibility": "Render v2 brief read-only.",
+                "owns": ["src/components/StructuredYamlView.tsx"],
+                "excludes": ["server/legacy.ts"],
+                "repository_id": "repo-other",
+            },
+        ],
+        "contracts": [
+            {
+                "id": "CTR-001",
+                "kind": "schema",
+                "owner_stage_id": "stage-first",
+                "consumer_stage_ids": ["stage-second"],
+                "producer_module_id": "MOD-compiler",
+                "consumer_module_ids": ["MOD-gui"],
+                "statement": "task-brief.yaml adheres to compiled-task-brief-v2.",
+                "source_ids": ["OUT-001"],
+            }
+        ],
+        "stages": [
+            {
+                "id": "stage-first",
+                "title": "Compiler Stage",
+                "intended_outcome": "Compile slim v2 briefs.",
+                "source_ids": ["OUT-001", "CON-001"],
+                "disposition": "selected",
+                "reason": None,
+                "specification_id": "spec-stage4",
+                "execution_path": "full",
+                "closure": None,
+                "produces_contract_ids": ["CTR-001"],
+                "consumes_contract_ids": [],
+                "allocated_rules": ["outline-stage-rule"],
+                "allocated_skills": ["outline-stage-skill"],
+            },
+            {
+                "id": "stage-second",
+                "title": "GUI Stage",
+                "intended_outcome": "Render v2 briefs.",
+                "source_ids": ["OUT-001"],
+                "disposition": "proposed",
+                "reason": None,
+                "specification_id": None,
+                "execution_path": "full",
+                "closure": None,
+                "produces_contract_ids": [],
+                "consumes_contract_ids": ["CTR-001"],
+                "allocated_rules": ["stage-two-only-rule"],
+                "allocated_skills": ["stage-two-only-skill"],
+            },
+        ],
+        "completion": {"state": "open", "summary": None},
+    }
+    write_artifact(CATALOG, "outline-specification", {"workspace_root": workspace}, outline_doc, state="active")
+
+    phase_path = workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4.phase.yaml"
+    phase = yaml.safe_load(phase_path.read_text(encoding="utf-8"))
+    phase["allocated_rules"] = [{"id": "shared-rule", "requirement": "Phase refined shared rule."}]
+    phase["allocated_skills"] = ["phase-skill"]
+    write_artifact(CATALOG, "phase", {"workspace_root": workspace}, phase, state="active", bindings={"plan": "plan-stage4"})
+
+    task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    task["source_files"] = ["repo-main/scripts/orchestration/execution_context.py"]
+    task["target_files"] = ["repo-main/scripts/orchestration/execution_context.py"]
+    task["validation"][0]["process"]["repository_id"] = "repo-main"
+    task["allocated_rules"] = [{"id": "task-rule", "requirement": "Task explicit requirement."}]
+    task["allocated_skills"] = ["task-skill", "shared-skill"]
+    write_artifact(
+        CATALOG, "task", {"workspace_root": workspace}, task,
+        state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
+    )
+
+    brief_path = execution_context.build_task_brief(
+        argparse.Namespace(workspace_root=str(workspace), task=str(task_path), _resolved_root=str(workspace))
+    )
+    loaded = yaml.safe_load(brief_path.read_text(encoding="utf-8"))
+    _assert_v2_schema(loaded)
+    tb = loaded["task_brief"]
+
+    assert [r["id"] for r in tb["allocated_rules"]] == [
+        "outline-root-rule",
+        "shared-rule",
+        "outline-stage-rule",
+        "task-rule",
+    ]
+    assert next(r for r in tb["allocated_rules"] if r["id"] == "shared-rule")["requirement"] == "Phase refined shared rule."
+    assert "stage-two-only-rule" not in {r["id"] for r in tb["allocated_rules"]}
+    assert tb["methodology"]["skills"] == [
+        "outline-root-skill",
+        "shared-skill",
+        "outline-stage-skill",
+        "dev-test-driven-development",
+        "phase-skill",
+        "task-skill",
+    ]
+    assert "stage-two-only-skill" not in tb["methodology"]["skills"]
+
+    oc = tb["outline_context"]
+    assert oc["outline_id"] == "outline-focus"
+    assert oc["stage_id"] == "stage-first"
+    assert oc["contracts"][0]["id"] == "CTR-001"
+    assert oc["contracts"][0]["role"] == "produces"
+    assert oc["contracts"][0]["statement"] == "task-brief.yaml adheres to compiled-task-brief-v2."
+    assert [m["id"] for m in oc["modules"]] == ["MOD-compiler"]
+    assert oc["modules"][0]["owns"] == ["scripts/orchestration/execution_context.py"]
+    assert "scripts/orchestration/outlines.py" in oc["modules"][0]["excludes"]
+    # Valid repo-local MOD-*.excludes enters files.forbidden; prose and other-repo paths are filtered out.
+    assert "repo-main/scripts/orchestration/outlines.py" in tb["files"]["forbidden"]
+    assert not any("scheduling" in p for p in tb["files"]["forbidden"])
+    assert not any("repo-other" in p or "legacy.ts" in p for p in tb["files"]["forbidden"])
+
+
+def test_brief_exact_pinned_accepted_dependencies_and_graceful_fallback(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
+    _write_two_peer_tasks_plan(
+        workspace,
+        tmp_path,
+        task_specs=[
+            {
+                "id": "task-dep-pinned",
+                "interfaces": {"consumes": [], "produces": ["CTR-001"], "external_targets": []},
+                "target_files": ["src/dep_pinned.py"],
+            },
+            {
+                "id": "task-dep-tampered",
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+                "target_files": ["src/dep_tampered.py"],
+            },
+            {
+                "id": "task-dep-missing",
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+                "target_files": ["src/dep_missing.py"],
+            },
+            {
+                "id": "task-dep-archived-only",
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+                "target_files": ["src/dep_archived.py"],
+            },
+            {
+                "id": "task-consumer",
+                "depends_on": ["task-dep-pinned", "task-dep-tampered", "task-dep-missing", "task-dep-archived-only"],
+                "interfaces": {"consumes": ["CTR-001"], "produces": [], "external_targets": []},
+                "target_files": ["src/consumer.py"],
+            },
+        ],
+    )
+
+    def _exec_result_payload(tid: str, rid: str, summary: str, change_path: str) -> dict:
+        return {
+            "artifact_type": "executor-result",
+            "schema_version": 2,
+            "id": rid,
+            "plan_id": "plan-stage4",
+            "phase_id": "phase-stage4",
+            "task_id": tid,
+            "result_state": "implemented",
+            "summary": summary,
+            "changes": [{"path": change_path, "summary": f"Updated {change_path}"}],
+            "validation_observations": [{"id": "VAL-001", "result": "passed", "summary": "ok"}],
+            "unresolved_product_blockers": [],
+            "task_fit": {"status": "complete", "summary": "Fits task"},
+            "repository_observations": {},
+            "codegraph_observations": {},
+            "delegation": {},
+            "knowledge_disposition": {"action": "none", "reason": "No note update"},
+            "date_created": "2026-12-12",
+            "last_updated": "2026-12-12",
+        }
+
+    pinned_exec = write_artifact(
+        CATALOG, "executor-result", {"workspace_root": workspace},
+        _exec_result_payload("task-dep-pinned", "result-pinned", "Exact pinned summary.", "src/dep_pinned.py"),
+        state="reviewed", bindings={"plan": "plan-stage4", "task": "task-dep-pinned"},
+    )
+    tampered_exec = write_artifact(
+        CATALOG, "executor-result", {"workspace_root": workspace},
+        _exec_result_payload("task-dep-tampered", "result-tampered", "Original summary.", "src/dep_tampered.py"),
+        state="reviewed", bindings={"plan": "plan-stage4", "task": "task-dep-tampered"},
+    )
+    # Tamper with on-disk file AFTER pinning its digest so sha256 mismatches!
+    Path(tampered_exec["path"]).write_text(
+        Path(tampered_exec["path"]).read_text(encoding="utf-8").replace("Original summary.", "Tampered unpinned summary."),
+        encoding="utf-8",
+    )
+
+    def _write_accepted(tid: str, acc_id: str, exec_id: str, exec_sha: str, state: str = "active") -> None:
+        write_artifact(
+            CATALOG, "accepted-task-result", {"workspace_root": workspace},
+            {
+                "artifact_type": "accepted-task-result",
+                "schema_version": 3,
+                "id": acc_id,
+                "plan_id": "plan-stage4",
+                "task_id": tid,
+                "authority_identity": {"id": tid, "sha256": "1" * 64},
+                "product_identity": {"kind": "commit", "sha256": "2" * 64},
+                "product_sha256": "2" * 64,
+                "executor_result": {"id": exec_id, "sha256": exec_sha},
+                "implementation_review": None,
+                "validation_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "Verified"}],
+                "unresolved_material_defects": [],
+                "knowledge_disposition": {"action": "none", "reason": "No delta"},
+                "knowledge_action": "none",
+                "accepted_at": "2026-12-12T10:00:00Z",
+                "date_created": "2026-12-12",
+                "last_updated": "2026-12-12",
+            },
+            state=state, bindings={"plan": "plan-stage4", "task": tid},
+        )
+
+    _write_accepted("task-dep-pinned", "accepted-pinned", "result-pinned", pinned_exec["digest"])
+    _write_accepted("task-dep-tampered", "accepted-tampered", "result-tampered", tampered_exec["digest"])
+    _write_accepted("task-dep-missing", "accepted-missing", "result-missing", "3" * 64)
+    _write_accepted("task-dep-archived-only", "accepted-retired", "result-retired", "4" * 64, state="archived")
+
+    consumer_path = workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4/task-consumer.task.yaml"
+    brief_path = execution_context.build_task_brief(
+        argparse.Namespace(workspace_root=str(workspace), task=str(consumer_path), _resolved_root=str(workspace))
+    )
+    loaded = yaml.safe_load(brief_path.read_text(encoding="utf-8"))
+    _assert_v2_schema(loaded)
+    deps = {row["task_id"]: row for row in loaded["task_brief"]["accepted_dependencies"]}
+    assert list(deps.keys()) == ["task-dep-pinned", "task-dep-tampered", "task-dep-missing"]
+    assert "task-dep-archived-only" not in deps
+
+    assert deps["task-dep-pinned"]["summary"] == "Exact pinned summary."
+    assert deps["task-dep-pinned"]["changes"] == [{"path": "src/dep_pinned.py", "summary": "Updated src/dep_pinned.py"}]
+    assert deps["task-dep-pinned"]["product_sha256"] == "2" * 64
+    assert deps["task-dep-pinned"]["accepted_at"] == "2026-12-12T10:00:00Z"
+
+    # Mismatched sha256 and missing executor-result fall back gracefully without leaking tampered prose.
+    assert deps["task-dep-tampered"]["summary"] is None
+    assert deps["task-dep-tampered"]["changes"] == []
+    assert "Tampered unpinned summary." not in brief_path.read_text(encoding="utf-8")
+
+    assert deps["task-dep-missing"]["summary"] is None
+    assert deps["task-dep-missing"]["changes"] == []
+
+
+def test_brief_write_only_forbidden_auto_fencing_and_non_blocking_read(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
+    _write_two_peer_tasks_plan(
+        workspace,
+        tmp_path,
+        task_specs=[
+            {
+                "id": "task-ancestor",
+                "depends_on": [],
+                "target_files": ["repo-main/src/ancestor.py"],
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+            },
+            {
+                "id": "task-focus",
+                "depends_on": ["task-ancestor"],
+                "target_files": ["repo-main/src/focus.py"],
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+            },
+            {
+                "id": "task-dependent",
+                "depends_on": ["task-focus"],
+                "target_files": ["repo-main/src/dependent.py"],
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+            },
+            {
+                "id": "task-sibling-same-repo",
+                "depends_on": [],
+                "target_files": ["repo-main/src/sibling.py"],
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+            },
+            {
+                "id": "task-sibling-other-repo",
+                "depends_on": [],
+                "target_files": ["repo-other/src/other_sibling.py"],
+                "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+            },
+        ],
+    )
+    _bind_portable_v4_workspace(workspace, ["repo-main", "repo-other"])
+    # Add spec.scope.forbidden containing prose, out-of-repo broad globs, own-write overlap, and valid repo-local fences.
+    spec_path = workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml"
+    spec_doc = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    spec_doc["scope"]["forbidden"] = [
+        "Do not edit production configs or legacy scripts",
+        "execution-flow/**",
+        "repo-other/**",
+        "repo-main/**",
+        "../outside/**",
+        "repo-main/src/focus.py",
+        "repo-main/references/frozen.schema.json",
+        "repo-main/legacy/**",
+    ]
+    write_artifact(CATALOG, "specification", {"workspace_root": workspace}, spec_doc, state="active")
+
+    # Add explicit task.forbidden_files AND cross-repo + sibling files in files.read (non-blocking!).
+    focus_path = workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4/task-focus.task.yaml"
+    focus_task = yaml.safe_load(focus_path.read_text(encoding="utf-8"))
+    focus_task["source_files"] = [
+        "repo-main/src/sibling.py",
+        "repo-main/references/frozen.schema.json",
+        "repo-other/contracts/frozen.json",
+    ]
+    focus_task["forbidden_files"] = [
+        "repo-main/src/explicit_fence.py",
+        "repo-main/src/focus.py",  # own-write overlap must be filtered out
+        "external-repo/**",        # out-of-repo broad glob must be filtered out
+    ]
+    focus_task["validation"][0]["process"]["repository_id"] = "repo-main"
+    write_artifact(
+        CATALOG, "task", {"workspace_root": workspace}, focus_task,
+        state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
+    )
+
+    brief = execution_context.static_task_brief(workspace, focus_path)
+    _assert_v2_schema({"task_brief": execution_context._plain_brief_for_validation(brief)})
+    assert brief["files"]["path_base"] == "workspace_root"
+    assert brief["files"]["forbidden"] == [
+        "repo-main/src/explicit_fence.py",
+        "repo-main/references/frozen.schema.json",
+        "repo-main/legacy/**",
+        "repo-main/src/sibling.py",
+    ]
+    # Non-blocking read frontier retains sibling and cross-repo files untouched!
+    assert brief["files"]["read"] == [
+        "repo-main/src/sibling.py",
+        "repo-main/references/frozen.schema.json",
+        "repo-other/contracts/frozen.json",
+    ]
+
+
+@pytest.mark.parametrize("field", ["obligation", "decision", "target_symbols", "accepted_dependency", "outline_contract"])
+def test_brief_blocks_credential_values_across_all_projected_v2_fields(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str,
+) -> None:
+    monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
+    secret_payload = "api_key=sk-live-secret999"
+
+    if field == "accepted_dependency":
+        _write_two_peer_tasks_plan(
+            workspace,
+            tmp_path,
+            task_specs=[
+                {"id": "task-dep", "interfaces": {"consumes": [], "produces": [], "external_targets": []}},
+                {"id": "task-stage4", "depends_on": ["task-dep"], "interfaces": {"consumes": [], "produces": [], "external_targets": []}},
+            ],
+        )
+        task_path = workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4/task-stage4.task.yaml"
+        exec_rec = write_artifact(
+            CATALOG, "executor-result", {"workspace_root": workspace},
+            {
+                "artifact_type": "executor-result", "schema_version": 2, "id": "result-dep",
+                "plan_id": "plan-stage4", "phase_id": "phase-stage4", "task_id": "task-dep",
+                "result_state": "implemented", "summary": f"Leaked {secret_payload}",
+                "changes": [{"path": "src/dep.py", "summary": "Updated"}],
+                "validation_observations": [{"id": "VAL-001", "result": "passed", "summary": "ok"}],
+                "unresolved_product_blockers": [],
+                "task_fit": {"status": "complete", "summary": "ok"},
+                "repository_observations": {}, "codegraph_observations": {}, "delegation": {},
+                "knowledge_disposition": {"action": "none", "reason": "none"},
+                "date_created": "2026-12-12", "last_updated": "2026-12-12",
+            },
+            state="reviewed", bindings={"plan": "plan-stage4", "task": "task-dep"},
+        )
+        write_artifact(
+            CATALOG, "accepted-task-result", {"workspace_root": workspace},
+            {
+                "artifact_type": "accepted-task-result", "schema_version": 3, "id": "accepted-dep",
+                "plan_id": "plan-stage4", "task_id": "task-dep",
+                "authority_identity": {"id": "task-dep", "sha256": "1" * 64},
+                "product_identity": {"kind": "commit", "sha256": "2" * 64},
+                "product_sha256": "2" * 64,
+                "executor_result": {"id": "result-dep", "sha256": exec_rec["digest"]},
+                "implementation_review": None,
+                "validation_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "ok"}],
+                "unresolved_material_defects": [],
+                "knowledge_disposition": {"action": "none", "reason": "none"},
+                "knowledge_action": "none",
+                "date_created": "2026-12-12", "last_updated": "2026-12-12",
+            },
+            state="active", bindings={"plan": "plan-stage4", "task": "task-dep"},
+        )
+    else:
+        _plan_path, task_path, spec_data = _flow_tree(workspace, tmp_path)
+        if field == "obligation":
+            spec_data["obligations"][0]["text"] = f"Use {secret_payload}"
+            spec_data["status"] = "verified"
+            write_artifact(CATALOG, "specification", {"workspace_root": workspace}, spec_data, state="active")
+            task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+            task["source_obligations"][0]["semantic"] = f"Use {secret_payload}"
+            write_artifact(CATALOG, "task", {"workspace_root": workspace}, task, state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
+        elif field == "decision":
+            spec_data["context"] = {
+                "decisions": [{
+                    "id": "DEC-LEAK",
+                    "title": "Leaked decision",
+                    "rationale": f"Connect with {secret_payload}",
+                    "obligation_ids": ["REQ-001A"],
+                }]
+            }
+            spec_data["status"] = "verified"
+            write_artifact(CATALOG, "specification", {"workspace_root": workspace}, spec_data, state="active")
+        elif field == "target_symbols":
+            task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+            task["target_symbols"] = [secret_payload]
+            write_artifact(CATALOG, "task", {"workspace_root": workspace}, task, state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
+        elif field == "outline_contract":
+            write_artifact(
+                CATALOG, "outline-specification", {"workspace_root": workspace},
+                {
+                    "artifact_type": "outline-specification", "schema_version": 3, "id": "outline-leak",
+                    "title": "Leak Outline", "purpose": "Test credential guard", "project": "demo",
+                    "status": "verified", "date_created": "2026-12-12", "last_updated": "2026-12-12",
+                    "source_knowledge": [],
+                    "outcomes": [{"id": "OUT-001", "statement": "Outcome"}],
+                    "boundaries": [{"id": "CON-001", "statement": "Boundary"}],
+                    "contracts": [{
+                        "id": "CTR-001", "kind": "schema", "owner_stage_id": "stage-first",
+                        "statement": f"Contract leaking {secret_payload}",
+                    }],
+                    "stages": [{
+                        "id": "stage-first", "title": "First", "intended_outcome": "Out",
+                        "source_ids": ["OUT-001"], "disposition": "selected", "reason": None,
+                        "specification_id": "spec-stage4", "execution_path": "full", "closure": None,
+                        "produces_contract_ids": ["CTR-001"],
+                    }],
+                    "completion": {"state": "open", "summary": None},
+                },
+                state="active",
+            )
+
+    with pytest.raises(SystemExit, match="Blocked credential-like value"):
+        execution_context.static_task_brief(workspace, task_path)

@@ -192,14 +192,45 @@ def _nullable_id(value: Any) -> str | None:
     return value if isinstance(value, str) and ID_RE.fullmatch(value) else None
 
 
-def _blocking_open_questions(spec_data: dict[str, Any]) -> int:
+def _iter_spec_questions(spec_data: dict[str, Any]) -> list[Any]:
+    collected: list[Any] = []
     ctx = spec_data.get("context")
-    questions = ctx.get("questions") if isinstance(ctx, dict) else spec_data.get("open_questions")
-    if not isinstance(questions, list):
+    root_questions = ctx.get("questions") if isinstance(ctx, dict) else spec_data.get("open_questions")
+    if isinstance(root_questions, list):
+        collected.extend(root_questions)
+    for view in ("business_flow", "implementation_flow"):
+        flow = spec_data.get(view)
+        if not isinstance(flow, dict):
+            continue
+        nodes = flow.get("nodes")
+        if not isinstance(nodes, list):
+            continue
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            node_ctx = node.get("context")
+            if not isinstance(node_ctx, dict):
+                continue
+            node_questions = node_ctx.get("questions")
+            if isinstance(node_questions, list):
+                collected.extend(node_questions)
+    return collected
+
+
+def _blocking_open_questions(spec_data: dict[str, Any]) -> int:
+    questions = _iter_spec_questions(spec_data)
+    if not questions:
         return 0
+    seen_ids: set[str] = set()
     count = 0
     for item in questions:
         if isinstance(item, dict):
+            raw_id = item.get("id")
+            if isinstance(raw_id, str) and raw_id.strip():
+                qid = raw_id.strip()
+                if qid in seen_ids:
+                    continue
+                seen_ids.add(qid)
             status_val = item.get("status")
             status = status_val.strip().lower() if isinstance(status_val, str) else ""
             res_val = item.get("resolution")
@@ -374,7 +405,7 @@ def _read_plan_bindings(
                         st = state_doc.get("execution_workspace_state", {}).get("lifecycle_status")
                         if st in {"active", "integrated", "discarded", "retired"}:
                             lifecycle_status = st
-            out.append({
+            entry: dict[str, Any] = {
                 "task_id": task_id,
                 "execution_id": execution_id,
                 "repository_id": repository_id,
@@ -382,7 +413,17 @@ def _read_plan_bindings(
                 "current_owner": current_owner,
                 "checkout_presence": checkout_presence,
                 "lifecycle_status": lifecycle_status,
-            })
+            }
+            if "phase_id" in data:
+                raw_phase_id = data.get("phase_id")
+                if raw_phase_id is None:
+                    entry["phase_id"] = None
+                else:
+                    phase_id = _nullable_id(raw_phase_id)
+                    if not phase_id:
+                        raise ValueError("invalid binding phase_id")
+                    entry["phase_id"] = phase_id
+            out.append(entry)
         except (OSError, ValueError, TypeError, KeyError, CompletionProvenanceError):
             diagnostics.append({"code": "WB_PLAN_STATUS_BINDING_INVALID", "plan_id": plan_id, "path": rel_path})
     return out

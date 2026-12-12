@@ -1814,3 +1814,129 @@ def test_build_task_brief_and_result_writers_sync_runtime_progress(tmp_path: Pat
     _validate(st_acc)
     assert st_acc["plans"][0]["lifecycle_stage"] == "accepted"
     assert st_acc["plans"][0]["task_states"]["task-1"] == {"state": "accepted", "basis": "accepted-result"}
+
+
+def test_blocking_open_questions_scans_root_and_flowchart_nodes_deduplicated_by_id(tmp_path: Path):
+    base = {
+        "uncertainty": "Confirm contract detail",
+        "scope": "stage-1",
+        "source": "spec",
+        "blocking": True,
+        "required_resolution": "Confirm choice",
+        "advised_options": ["Option A"],
+    }
+    spec_doc = {
+        "context": {
+            "questions": [
+                {"id": "OQ-ROOT", **base, "status": "open"},
+                {"id": "OQ-RESOLVED-ROOT", **base, "status": "resolved"},
+            ]
+        },
+        "business_flow": {
+            "nodes": [
+                {
+                    "id": "bf-1",
+                    "context": {
+                        "questions": [
+                            {"id": "OQ-BF", **base},
+                            {"id": "OQ-BF-NONBLOCK", **base, "blocking": False},
+                            {"id": "OQ-BF-RESOLVED", **base, "resolution": "Settled in DEC-1"},
+                        ]
+                    },
+                }
+            ]
+        },
+        "implementation_flow": {
+            "nodes": [
+                {
+                    "id": "if-1",
+                    "context": {
+                        "questions": [
+                            {"id": "OQ-IF", **base, "status": "open"},
+                            {"id": "OQ-BF", **base, "status": "open"},  # duplicate ID across views
+                            {"id": "OQ-IF-CLOSED", **base, "resolved": True},
+                        ]
+                    },
+                }
+            ]
+        },
+    }
+    assert execution_status._blocking_open_questions(spec_doc) == 3
+
+    # End-to-end plan-execution-status enters blocked stage even when only flowchart nodes hold blocking questions.
+    ws, _config = _setup_workspace(tmp_path, "wb-node-oq", "node-oq")
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-node-oq",
+        plan_id="plan-node-oq",
+        phase_id="phase-one",
+        tasks=[{"id": "task-one"}],
+        questions=[],
+    )
+    spec_path = ws / ".work-bundle/orchestration/spec/active/spec-node-oq.spec.yaml"
+    stored_spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    stored_spec["business_flow"]["nodes"][0]["context"] = {
+        "questions": [{"id": "OQ-NODE-BLOCK", **base}]
+    }
+    stored_spec["implementation_flow"]["nodes"][0]["context"] = {
+        "questions": [
+            {"id": "OQ-NODE-BLOCK", **base},  # duplicate ID must count once
+            {"id": "OQ-IMPL-BLOCK", **base},
+        ]
+    }
+    _write_yaml(spec_path, stored_spec)
+
+    payload = execution_status.collect_plan_execution_status(ws, plan_id="plan-node-oq")
+    _validate(payload)
+    assert payload["diagnostics"] == []
+    assert payload["plans"][0]["blocking_open_questions"] == 2
+    assert payload["plans"][0]["lifecycle_stage"] == "blocked"
+
+
+def test_plan_execution_status_projects_optional_binding_phase_id_and_tolerates_historical(tmp_path: Path):
+    ws, _config = _setup_workspace(tmp_path, "wb-bind-phase", "bind-phase")
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-bp",
+        plan_id="plan-bp",
+        phase_id="phase-one",
+        tasks=[
+            {"id": "task-with-phase"},
+            {"id": "task-historical"},
+            {"id": "task-null-phase"},
+            {"id": "task-bad-phase"},
+        ],
+    )
+    wt = tmp_path / "wt-bp"
+    wt.mkdir()
+
+    def _write_binding(tid: str, extra: dict) -> None:
+        path = ws / f".work-bundle/runtime/execution/plan-bp/{tid}/execution-binding.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "workspace_id": "wb-bind-phase",
+            "plan_id": "plan-bp",
+            "task_id": tid,
+            "execution_id": f"exec-{tid}",
+            "repository_id": "repo-a",
+            "execution_path": str(wt),
+            "ownership": _ownership("plan-bp", tid),
+            **extra,
+        }), encoding="utf-8")
+
+    _write_binding("task-with-phase", {"phase_id": "phase-one"})
+    _write_binding("task-historical", {})
+    _write_binding("task-null-phase", {"phase_id": None})
+    _write_binding("task-bad-phase", {"phase_id": "../escape"})
+
+    payload = execution_status.collect_plan_execution_status(ws, plan_id="plan-bp")
+    _validate(payload)
+    by_task = {row["task_id"]: row for row in payload["plans"][0]["bindings"]}
+    assert by_task["task-with-phase"]["phase_id"] == "phase-one"
+    assert "phase_id" not in by_task["task-historical"]
+    assert by_task["task-null-phase"]["phase_id"] is None
+    assert "task-bad-phase" not in by_task
+    assert any(
+        d["code"] == "WB_PLAN_STATUS_BINDING_INVALID" and "task-bad-phase" in str(d.get("path"))
+        for d in payload["diagnostics"]
+    )

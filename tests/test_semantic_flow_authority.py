@@ -6,6 +6,7 @@ import copy
 import json
 from pathlib import Path
 
+import jsonschema
 import pytest
 import yaml
 
@@ -19,10 +20,19 @@ from artifact_store import ArtifactError, read_artifact, write_artifact
 from dispatcher import build_parser
 from flow_specs import (flow_nodes, read_source, source_records,
                         validate_graph, validate_specification)
-from review_identity import canonical_task_authority_identity, canonical_yaml_plan_value
+from review_identity import (
+    canonical_task_authority_identity,
+    canonical_yaml_plan_value,
+    task_authority_identity_is_current,
+)
 
 CONTRACT = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract"
 CATALOG = CONTRACT / "artifact-family-catalog-v16.yaml"
+BRIEF_V2_SCHEMA = json.loads((CONTRACT / "compiled-task-brief-v2.schema.json").read_text(encoding="utf-8"))
+
+
+def _validate_brief_v2(envelope: dict) -> None:
+    jsonschema.Draft202012Validator(BRIEF_V2_SCHEMA).validate(envelope)
 
 
 def flow_spec() -> dict:
@@ -184,19 +194,23 @@ def test_task_scaffold_admission_brief_identity_and_forward_links(workspace, tmp
     assert shell["semantic_input"]["source_node_ids"] == ["action-contract"]
     assert shell["resolved_context"]["source_ids"][0]["semantic"] == source_records(data)["REQ-001A"]
     identity = canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
+    # Switching from implementation_flow node (action-contract with contract ports) to a business_flow
+    # node changes carrier-aware task authority identity under DEC-014/REQ-003.
     task["source_node_ids"] = ["behavior-check-first"]
     write_artifact(CATALOG, "task", {"workspace_root": workspace}, task, state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
-    assert canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") == identity
+    switched_identity = canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
+    assert switched_identity != identity
     assert source_path.read_bytes() == before
+    # Presentation-only edits (such as node title) preserve carrier-aware identity.
     changed = copy.deepcopy(data)
     changed["business_flow"]["nodes"][0]["title"] = "Renamed presentation"
     changed["status"] = "verified"
     write_artifact(CATALOG, "specification", {"workspace_root": workspace}, changed, state="active")
-    assert canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") == identity
+    assert canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") == switched_identity
     assert canonical_yaml_plan_value(changed) == canonical_yaml_plan_value(data)
     changed["obligations"][0]["text"] += " Additional normative constraint."
     write_artifact(CATALOG, "specification", {"workspace_root": workspace}, changed, state="active")
-    assert canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") != identity
+    assert canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") != switched_identity
     assert "tasks" not in read_source(source_path, representation="yaml")[0]
 
 
@@ -213,9 +227,13 @@ def test_explicit_global_authority_is_carried_once_and_changes_task_identity(wor
     write_artifact(CATALOG, "task", {"workspace_root": workspace}, task, state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
     monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
     brief = execution_context.static_task_brief(workspace, task_path)
+    assert brief["schema_version"] == 2
+    assert brief["phase_id"] == "phase-stage4"
+    for removed in ("semantic_authority", "requirements", "constraints", "capability_projection"):
+        assert removed not in brief
     assert json.dumps(brief).count("Retain the original constraint value.") == 1
     assert "Selected local constraint value." not in json.dumps(brief)
-    assert "CON-001" not in brief["semantic_authority"]["records"]
+    assert "CON-001" not in {item["id"] for item in brief["obligations"]}
     selected = next(node for node in brief["source_flow_context"][0]["nodes"] if node["id"] == "behavior-check-retry")
     assert "obligations" not in selected and "CON-001" in selected["obligation_ids"]
     task["source_ids"].append("CON-001")
@@ -223,11 +241,200 @@ def test_explicit_global_authority_is_carried_once_and_changes_task_identity(wor
     write_artifact(CATALOG, "task", {"workspace_root": workspace}, task, state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
     allocated = execution_context.static_task_brief(workspace, task_path)
     assert json.dumps(allocated).count("Selected local constraint value.") == 1
-    assert allocated["semantic_authority"]["records"]["CON-001"]["canonical_field"] == "constraints"
+    con_entry = next(item for item in allocated["obligations"] if item["id"] == "CON-001")
+    assert con_entry["kind"] == "constraint"
+    assert con_entry["text"] == "Selected local constraint value."
+    assert not con_entry["text"].startswith("CON-001:")
+    assert con_entry["origin_node_id"] == "behavior-check-retry"
+    assert len(con_entry["digest"]) == 64
+    _validate_brief_v2({"task_brief": execution_context._plain_brief_for_validation(allocated)})
     identity = canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
+    assert task_authority_identity_is_current(workspace, "plan-stage4", "task-stage4", identity) is True
     data["source_knowledge"][0]["constraint"] += " Additional binding condition."
     write_artifact(CATALOG, "specification", {"workspace_root": workspace}, data, state="active")
     assert canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") != identity
+
+
+def test_slim_v2_brief_emits_typed_obligations_single_home_decisions_and_zero_sidecars(
+    workspace, tmp_path, monkeypatch,
+):
+    _plan, task_path, data = _flow_tree(workspace, tmp_path)
+    data["source_knowledge"] = [{
+        "id": "AUTH-007",
+        "path": ".work-bundle/knowledge/notes/existing.md",
+        "constraint": "Retain single-source authority.",
+    }]
+    data["obligations"] = [
+        {"id": "REQ-001A", "kind": "requirement", "text": "Root requirement text."},
+        {"id": "AC-001", "kind": "acceptance", "text": "Acceptance buckets into requirement."},
+        {"id": "DEC-001", "kind": "decision", "text": "Decision obligation buckets into requirement."},
+        {"id": "GUIDE-001", "kind": "guideline", "text": "Guideline buckets into requirement."},
+        {"id": "IFACE-001", "kind": "interface", "text": "Interface contract text."},
+        {"id": "VAL-001", "kind": "validation", "text": "Validation oracle text."},
+        {"id": "REQ-088", "kind": "requirement", "text": "Sibling-only unallocated obligation."},
+    ]
+    data["context"] = {
+        "decisions": [
+            {
+                "id": "DEC-ROOT-MATCH",
+                "title": "Root decision matching REQ-001A",
+                "rationale": "Applies whenever REQ-001A is allocated.",
+                "obligation_ids": ["REQ-001A"],
+            },
+            {
+                "id": "DEC-ROOT-UNSCOPED",
+                "title": "Root unscoped decision",
+                "rationale": "Must not leak into unrelated task.",
+            },
+            {
+                "id": "DEC-ROOT-SIBLING",
+                "title": "Root sibling decision",
+                "rationale": "Only for REQ-088.",
+                "obligation_ids": ["REQ-088"],
+            },
+        ],
+    }
+    bf_first = next(n for n in data["business_flow"]["nodes"] if n["id"] == "behavior-check-first")
+    bf_first["context"] = {
+        "decisions": [
+            {
+                "id": "DEC-BT-UNSCOPED",
+                "title": "Business target unscoped decision",
+                "rationale": "Applies to behavior-check-first.",
+            },
+            {
+                "id": "DEC-BT-UNALLOCATED",
+                "title": "Business target sibling decision",
+                "rationale": "Only for REQ-088; must not leak.",
+                "obligation_ids": ["REQ-088"],
+            },
+        ],
+        "alternatives": ["Rejected historical alternative"],
+    }
+    bf_dispatch = next(n for n in data["business_flow"]["nodes"] if n["id"] == "behavior-dispatch")
+    bf_dispatch["obligations"] = [
+        {"id": "CON-002", "kind": "constraint", "text": "Node-anchored constraint text."},
+    ]
+    bf_dispatch["context"] = {
+        "decisions": [
+            {
+                "id": "DEC-OTHER-INTERSECT",
+                "title": "Other node decision matching IFACE-001",
+                "rationale": "Cross-node decision tied to IFACE-001.",
+                "obligation_ids": ["IFACE-001"],
+            },
+            {
+                "id": "DEC-OTHER-UNSCOPED",
+                "title": "Other node unscoped decision",
+                "rationale": "Must not leak.",
+            },
+        ],
+    }
+    action = next(n for n in data["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    action["business_target_ids"] = ["behavior-check-first"]
+    action["gap_ids"] = ["gap-retry"]
+    action["context"] = {
+        "decisions": [
+            {
+                "id": "DEC-NODE-DIRECT",
+                "title": "Direct node decision",
+                "rationale": "Governs action-contract.",
+            },
+            {
+                "id": "DEC-NODE-SIBLING",
+                "title": "Direct node sibling decision",
+                "rationale": "Only for REQ-088.",
+                "obligation_ids": ["REQ-088"],
+            },
+        ],
+        "questions": [
+            {
+                "id": "OQ-HISTORY",
+                "uncertainty": "Historical node question",
+                "scope": "action-contract",
+                "source": "audit",
+                "blocking": False,
+                "required_resolution": "Historical",
+                "advised_options": ["Keep"],
+            }
+        ],
+    }
+    data["status"] = "verified"
+    write_artifact(CATALOG, "specification", {"workspace_root": workspace}, data, state="active")
+
+    task = yaml.safe_load(task_path.read_text())
+    task["source_node_ids"] = ["action-contract"]
+    task["source_ids"] = ["REQ-001A", "AC-001", "DEC-001", "GUIDE-001", "IFACE-001", "VAL-001", "CON-002", "AUTH-007"]
+    # Intentionally include double-prefixed "ID: ID: ..." semantics to confirm clean single-source text.
+    task["source_obligations"] = [
+        {"source_id": "REQ-001A", "semantic": "REQ-001A: Root requirement text."},
+        {"source_id": "AC-001", "semantic": "AC-001: Acceptance buckets into requirement."},
+        {"source_id": "DEC-001", "semantic": "DEC-001: Decision obligation buckets into requirement."},
+        {"source_id": "GUIDE-001", "semantic": "GUIDE-001: Guideline buckets into requirement."},
+        {"source_id": "IFACE-001", "semantic": "IFACE-001: Interface contract text."},
+        {"source_id": "VAL-001", "semantic": "VAL-001: Validation oracle text."},
+        {"source_id": "CON-002", "semantic": "CON-002: Node-anchored constraint text."},
+        {"source_id": "AUTH-007", "semantic": "Retain single-source authority."},
+    ]
+    task["truth_basis"]["decision_authority"] = ["AUTH-007"]
+    write_artifact(CATALOG, "task", {"workspace_root": workspace}, task, state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"})
+
+    monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
+    brief_path = execution_context.build_task_brief(
+        argparse.Namespace(workspace_root=str(workspace), task=str(task_path), _resolved_root=str(workspace))
+    )
+    # Zero sidecar files (only task-brief.yaml and optional advisory task-progress.json).
+    siblings = {p.name for p in brief_path.parent.iterdir()}
+    assert "task-brief.yaml" in siblings
+    assert not any("metrics" in name for name in siblings)
+
+    loaded = yaml.safe_load(brief_path.read_text(encoding="utf-8"))
+    assert list(loaded.keys()) == ["task_brief"]
+    _validate_brief_v2(loaded)
+    tb = loaded["task_brief"]
+    assert tb["schema_version"] == 2
+    assert tb["phase_id"] == "phase-stage4"
+    assert tb["target_symbols"] == ["_task_context"]
+    assert tb["files"]["path_base"] == "workspace_root"
+
+    obs_by_id = {item["id"]: item for item in tb["obligations"]}
+    assert "AUTH-007" not in obs_by_id  # Carried once in truth_basis.decision_authority
+    assert json.dumps(tb).count("Retain single-source authority.") == 1
+    assert obs_by_id["REQ-001A"]["kind"] == "requirement" and "origin_node_id" not in obs_by_id["REQ-001A"]
+    assert obs_by_id["AC-001"]["kind"] == "requirement"
+    assert obs_by_id["DEC-001"]["kind"] == "requirement"
+    assert obs_by_id["GUIDE-001"]["kind"] == "requirement"
+    assert obs_by_id["IFACE-001"]["kind"] == "interface"
+    assert obs_by_id["VAL-001"]["kind"] == "validation"
+    assert obs_by_id["CON-002"]["kind"] == "constraint"
+    assert obs_by_id["CON-002"]["origin_node_id"] == "behavior-dispatch"
+    for item in tb["obligations"]:
+        assert not item["text"].startswith(f"{item['id']}:")
+
+    dec_ids = [d["id"] for d in tb["decisions"]]
+    assert dec_ids == ["DEC-BT-UNSCOPED", "DEC-NODE-DIRECT", "DEC-OTHER-INTERSECT", "DEC-ROOT-MATCH"]
+    dec_by_id = {d["id"]: d for d in tb["decisions"]}
+    assert dec_by_id["DEC-NODE-DIRECT"]["origin_node_id"] == "action-contract"
+    assert dec_by_id["DEC-BT-UNSCOPED"]["origin_node_id"] == "behavior-check-first"
+    assert dec_by_id["DEC-OTHER-INTERSECT"]["origin_node_id"] == "behavior-dispatch"
+    assert "origin_node_id" not in dec_by_id["DEC-ROOT-MATCH"]
+
+    # Zero duplication inside source_flow_context; node.context / historical alternatives stripped.
+    sfc = tb["source_flow_context"][0]
+    sfc_json = json.dumps(sfc)
+    assert "DEC-NODE-DIRECT" not in sfc_json
+    assert "DEC-BT-UNSCOPED" not in sfc_json
+    assert "Rejected historical alternative" not in sfc_json
+    assert "OQ-HISTORY" not in sfc_json
+    assert [bt["id"] for bt in sfc["business_targets"]] == ["behavior-check-first"]
+    assert [tg["id"] for tg in sfc["target_gaps"]] == ["gap-retry"]
+
+    # On-demand in-memory metrics delegate to stage_events with zero sidecars created.
+    metrics = execution_context.compiled_context_metrics(brief_path, task_data=task)
+    assert metrics["capability_projection_bytes"] == 0
+    assert metrics["task_brief_bytes"] == len(brief_path.read_bytes())
+    assert metrics["semantic_authority_bytes"] > 0
+    assert not any("metrics" in p.name for p in brief_path.parent.iterdir())
 
 
 def test_yaml_source_records_retain_internal_normative_whitespace():

@@ -1036,17 +1036,17 @@ def _task_authority_identities(
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         return {"id": task_id, "sha256": hashlib.sha256(encoded).hexdigest()}
 
-    current = _encode_authority(shared_records, include_carrier=True)
-    identities: list[dict[str, str]] = [current]
-    for prior_records in (
-        shared_records,
-        historical_shared_records,
-        exact_shared_records,
-        exact_historical_shared_records,
-    ):
-        candidate_id = _encode_authority(prior_records, include_carrier=False)
-        if candidate_id not in identities:
-            identities.append(candidate_id)
+    identities: list[dict[str, str]] = []
+    for include_carrier in (True, False):
+        for candidate_records in (
+            shared_records,
+            historical_shared_records,
+            exact_shared_records,
+            exact_historical_shared_records,
+        ):
+            candidate_id = _encode_authority(candidate_records, include_carrier=include_carrier)
+            if candidate_id not in identities:
+                identities.append(candidate_id)
     return tuple(identities)
 
 

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import jsonschema
 import pytest
 import yaml
 
@@ -327,11 +328,17 @@ def test_active_task_amendment_uses_current_scope_without_replacing_runtime_snap
         task=str(task_path), workspace_id='wb-test', execution_id='active-member', repository_id='repo-main',
         execution_runtime_root=str(case['runtime'])))
     brief = yaml.safe_load(brief_path.read_text())['task_brief']
-    assert brief['files']['write'] == approved
+    assert brief['schema_version'] == 2
+    assert brief['phase_id'] == PHASE
+    assert brief['workspace']['repository_id'] == 'repo-main'
+    assert brief['files']['path_base'] == 'execution_root'
+    assert brief['files']['write'] == ['src/sibling.py', 'src/added.py']
     assert canonical_task_authority_identity(root, PLAN, tid) != authority_before
     assert binding_path.read_bytes() == before
     assert store.path.read_bytes() == provenance_before
-    assert ec.load_task_execution_binding(root, PLAN, tid)['write_scope'] == initial
+    loaded_binding = ec.load_task_execution_binding(root, PLAN, tid)
+    assert loaded_binding['write_scope'] == ['src/sibling.py']
+    assert loaded_binding['phase_id'] == PHASE
     (source / 'src/added.py').write_text('new_task_change = True\n')
     from repository_preflight import task_caused_paths
     assert task_caused_paths(binding['baseline'], ec.capture_repository_evidence(source), source) == ['src/added.py']
@@ -400,6 +407,9 @@ def test_cleaned_released_task_renews_and_executes_with_bounded_retry(case):
     case["prepare"]("fresh")
     fresh = ec.renew_task_execution_binding(**renewal_args(case))
     assert fresh["execution_id"] == "fresh"
+    assert fresh["phase_id"] == PHASE
+    assert fresh["write_scope"] == ["src/current.py"]
+    assert fresh["forbidden_scope"] == ["src/sibling.py"]
     assert fresh["ownership"]["state"] == "active"
     assert fresh["ownership"]["history"] != old["ownership"]["history"]
     assert fresh["baseline"]["head"] == git(Path(fresh["execution_path"]), "rev-parse", "HEAD")
@@ -1380,3 +1390,135 @@ def test_same_plan_integration_skips_released_and_exempts_accepted_siblings_only
     )
     assert res_shared["status"] == "integrated"
     assert (source / "serial_a.txt").read_text() == "serial a\n"
+
+
+def test_bound_brief_normalizes_paths_preserves_cross_repo_reads_and_validates_v2(case):
+    root = case["root"]
+    # Materialize and register a second member repository for cross-repo read check.
+    other = root / "repo-other"
+    (other / "contracts").mkdir(parents=True, exist_ok=True)
+    git(other, "init", "-q", "-b", "main")
+    git(other, "config", "user.name", "Renewal")
+    git(other, "config", "user.email", "renewal@example.invalid")
+    (other / "contracts/frozen.schema.json").write_text("{}\n", encoding="utf-8")
+    git(other, "add", ".")
+    git(other, "commit", "-qm", "base")
+    other_head = git(other, "rev-parse", "HEAD")
+
+    meta_path = root / ".work-bundle/project.yaml"
+    meta = yaml.safe_load(meta_path.read_text(encoding="utf-8"))
+    meta["source_repositories"].append({
+        "id": "repo-other",
+        "role": "source",
+        "remote": {"canonical": "https://example.invalid/repo-other.git"},
+        "default_branch": "main",
+        "workspace_binding": {"type": "member", "name": "repo-other"},
+        "materialization": {"required": True},
+        "operation_policy": "inherit",
+    })
+    meta_path.write_text(yaml.safe_dump(meta), encoding="utf-8")
+    registry_path = case["registry"]
+    reg = yaml.safe_load(registry_path.read_text(encoding="utf-8"))
+    reg["device_bindings"]["wb-test"]["repositories"]["repo-other"] = {
+        "project_root": str(other),
+        "checkout_kind": "managed-worktree",
+        "git_common_dir": str(other / ".git"),
+        "observed_branch": "main",
+        "observed_head": other_head,
+        "observed_at": "2026-09-20T00:00:00Z",
+    }
+    registry_path.write_text(yaml.safe_dump(reg), encoding="utf-8")
+
+    task_path = root / f".work-bundle/orchestration/plan/active/{PLAN}/{PHASE}/{TASK}.task.yaml"
+    task = read_artifact(CATALOG, "task", {"workspace_root": root}, identity=TASK,
+                         state="active", bindings={"plan": PLAN, "phase": PHASE})["data"]
+    task["source_files"] = ["repo-main/src/current.py", "repo-other/contracts/frozen.schema.json"]
+    task["forbidden_files"] = ["repo-main/src/frozen.py"]
+    write_artifact(CATALOG, "task", {"workspace_root": root}, task,
+                   state="active", bindings={"plan": PLAN, "phase": PHASE})
+
+    # Unbound static brief uses workspace_root and keeps member prefixes.
+    unbound = ec.static_task_brief(root, task_path)
+    assert unbound["files"]["path_base"] == "workspace_root"
+    assert "repository_id" not in unbound["workspace"]
+    assert unbound["files"]["write"] == ["repo-main/src/current.py"]
+    assert unbound["files"]["read"] == ["repo-main/src/current.py", "repo-other/contracts/frozen.schema.json"]
+    assert unbound["files"]["forbidden"] == ["repo-main/src/frozen.py", "repo-main/src/sibling.py"]
+
+    # Bound build_task_brief normalizes execution-root paths while preserving cross-repo reads cleanly.
+    brief_path = ec.build_task_brief(argparse.Namespace(
+        workspace_root=str(root),
+        _resolved_root=str(root),
+        task=str(task_path),
+        workspace_id="wb-test",
+        execution_id="old",
+        repository_id="repo-main",
+        execution_runtime_root=str(case["runtime"]),
+    ))
+    assert not any("metrics" in p.name for p in brief_path.parent.iterdir())
+    loaded = yaml.safe_load(brief_path.read_text(encoding="utf-8"))
+    schema = json.loads(ec.BRIEF_V2_SCHEMA_PATH.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(loaded)
+    tb = loaded["task_brief"]
+    assert tb["schema_version"] == 2
+    assert tb["phase_id"] == PHASE
+    assert tb["workspace"]["repository_id"] == "repo-main"
+    assert tb["files"] == {
+        "path_base": "execution_root",
+        "read": ["src/current.py", "repo-other/contracts/frozen.schema.json"],
+        "write": ["src/current.py"],
+        "forbidden": ["src/frozen.py", "src/sibling.py"],
+    }
+
+
+def test_renewal_normalizes_prefixed_and_relative_scopes_and_reconciles_sibling_fences(case):
+    root = case["root"]
+    # Add an explicit static forbidden fence onto TASK while task-sibling provides dynamic sibling fencing.
+    task = read_artifact(CATALOG, "task", {"workspace_root": root}, identity=TASK,
+                         state="active", bindings={"plan": PLAN, "phase": PHASE})["data"]
+    task["forbidden_files"] = ["repo-main/src/frozen.py"]
+    write_artifact(CATALOG, "task", {"workspace_root": root}, task,
+                   state="active", bindings={"plan": PLAN, "phase": PHASE})
+
+    release(case)
+    case["prepare"]("fresh")
+    base_args = renewal_args(case)
+    binding_path = ec._binding_path(root, PLAN, TASK)
+    before = binding_path.read_bytes()
+
+    # Mismatched static forbidden_scope (omits explicit static fence) is rejected before mutation.
+    with pytest.raises(SystemExit, match="approved scope"):
+        ec.renew_task_execution_binding(**{**base_args, "write_scope": ["src/current.py"], "forbidden_scope": []})
+    assert binding_path.read_bytes() == before
+
+    # Explicit wrong forbidden_scope is rejected before mutation.
+    with pytest.raises(SystemExit, match="approved scope"):
+        ec.renew_task_execution_binding(**{**base_args, "write_scope": ["src/current.py"], "forbidden_scope": ["src/wrong.py"]})
+    assert binding_path.read_bytes() == before
+
+    # Explicit write/forbidden overlap is rejected before mutation.
+    with pytest.raises(SystemExit, match="overlaps forbidden scope"):
+        ec.renew_task_execution_binding(**{**base_args, "write_scope": ["src/current.py"], "forbidden_scope": ["src/current.py"]})
+    assert binding_path.read_bytes() == before
+
+    # Execution-root-relative write_scope + static forbidden_scope reconciles dynamic sibling fence cleanly.
+    fresh = ec.renew_task_execution_binding(**{
+        **base_args,
+        "write_scope": ["src/current.py"],
+        "forbidden_scope": ["src/frozen.py"],
+    })
+    assert fresh["phase_id"] == PHASE
+    assert fresh["write_scope"] == ["src/current.py"]
+    assert fresh["forbidden_scope"] == ["src/frozen.py", "src/sibling.py"]
+
+    # Idempotent retries with omitted forbidden_scope OR member-prefixed scopes match identically.
+    assert ec.renew_task_execution_binding(**{
+        **base_args,
+        "write_scope": ["repo-main/src/current.py"],
+        "forbidden_scope": None,
+    }) == fresh
+    assert ec.renew_task_execution_binding(**{
+        **base_args,
+        "write_scope": ["repo-main/src/current.py"],
+        "forbidden_scope": ["repo-main/src/frozen.py", "repo-main/src/sibling.py"],
+    }) == fresh
