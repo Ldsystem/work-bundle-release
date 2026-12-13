@@ -224,10 +224,28 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
         invalid_parents = affected
     for record in records:
         if record["family"] in {"root-plan", "task-plan"} and record["path"] not in invalid_parents:
-            if record["path"] in grouping:
-                continue
             source_spec_id = record["data"].get("source_spec_id")
             spec = find("specification", source_spec_id) if source_spec_id is not None else None
+            if record["path"] in grouping:
+                if record["family"] == "task-plan" and spec and spec["path"] in grouping:
+                    direct_group = grouping[record["path"]]
+                    spec_group = grouping[spec["path"]]
+                    if (
+                        direct_group["outline_id"] != spec_group["outline_id"]
+                        or direct_group["stage_id"] != spec_group["stage_id"]
+                    ):
+                        unresolved.append({
+                            "code": "relationship.association-duplicate",
+                            "source": record["path"],
+                            "field": "source_spec_id",
+                            "target_family": "specification",
+                            "target_id": source_spec_id,
+                        })
+                        invalid_parents.add(record["path"])
+                        del grouping[record["path"]]
+                        if record["path"] in tp_associations and len(tp_associations[record["path"]]) == 1:
+                            tp_associations[record["path"]][0][1]["lifecycle_state"] = "unresolved"
+                continue
             if spec and spec["path"] in grouping:
                 group = dict(grouping[spec["path"]])
                 if record["family"] == "root-plan" and group["closure"] is not None and (group["execution_path"] != "full"

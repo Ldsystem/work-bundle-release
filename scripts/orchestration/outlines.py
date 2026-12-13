@@ -532,6 +532,16 @@ def validate_outline_write(
             if isinstance(module, Mapping) and isinstance(module.get("repository_id"), str)
         }
         validate_repository_labels(root, supplied_module_repos, retained=retained_module_repos)
+    stage_specs = {
+        stage["specification_id"]: stage["id"]
+        for stage in data["stages"]
+        if stage.get("specification_id") is not None
+    }
+    stage_tps = {
+        stage["task_plan_id"]: stage["id"]
+        for stage in data["stages"]
+        if stage.get("task_plan_id") is not None
+    }
     for stage in data["stages"]:
         spec_id = stage["specification_id"]
         tp_id = stage.get("task_plan_id")
@@ -544,6 +554,17 @@ def validate_outline_write(
                     _fail("Outline specification association does not resolve in this workspace", code="outline.specification-missing")
             elif spec["data"]["project"] != data["project"]:
                 _fail("Outline specification project mismatch", code="outline.project-mismatch")
+            from task_plans import associated_task_plans
+            for consuming_tp in associated_task_plans(root, spec_id):
+                consuming_tp_id = consuming_tp["data"]["id"]
+                if (
+                    task_plan_association(root, consuming_tp_id, exclude=excluded) is not None
+                    or (consuming_tp_id in stage_tps and stage_tps[consuming_tp_id] != stage["id"])
+                ):
+                    _fail(
+                        "Specification has a task plan already bound to another outline stage",
+                        code="outline.association-mismatch",
+                    )
             if execution_path(data, stage) == "lightweight":
                 _require_no_live_full_owner(root, spec_id)
         if tp_id is not None:
@@ -564,7 +585,7 @@ def validate_outline_write(
                         _fail("Outline stage task_plan_id source_spec_id does not match stage specification_id", code="outline.association-mismatch")
                 elif tp_spec_id is not None:
                     spec_assoc = specification_association(root, tp_spec_id, exclude=excluded)
-                    if spec_assoc is not None:
+                    if spec_assoc is not None or tp_spec_id in stage_specs:
                         _fail("Outline stage task plan binds to a specification owned by another stage", code="outline.association-mismatch")
         if stage["closure"] is not None:
             _closure(root, data, stage, final_override=final_override)
