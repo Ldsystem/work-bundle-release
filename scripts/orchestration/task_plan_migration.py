@@ -38,6 +38,16 @@ def _native_text(value: str) -> str:
         return stream.read()
 
 
+def _normalize_native_text(value: Any) -> Any:
+    if isinstance(value, str):
+        return _native_text(value)
+    if isinstance(value, dict):
+        return {key: _normalize_native_text(child) for key, child in value.items()}
+    if isinstance(value, list):
+        return [_normalize_native_text(child) for child in value]
+    return value
+
+
 def _safe_path(root: Path, relative: str) -> Path:
     path = Path(relative)
     if path.is_absolute() or ".." in path.parts or path.as_posix() != relative or "\\" in relative:
@@ -158,7 +168,8 @@ def _prepare(item: dict, config_root) -> dict:
         return {"item": item, "source": source}
     original = item["original_content"].encode("utf-8")
     plan = item["plan"]
-    semantic = plan["semantic"]
+    semantic = _normalize_native_text(plan["semantic"])
+    outcome = _normalize_native_text(plan["outcome"])
     if _digest(original) != item["expected_sha256"]:
         raise ValueError("migration.original-digest")
     project = task_plans.project_context(root, plan["source_spec_id"])
@@ -167,7 +178,7 @@ def _prepare(item: dict, config_root) -> dict:
         task_plans.require_orchestration_admission(authority, operation="ordinary_new", flow_id=plan["id"])
     today = task_plans.now_date()
     data = {
-        "outcome": plan["outcome"],
+        "outcome": outcome,
         **semantic,
         "artifact_type": "task-plan",
         "schema_version": 3,
@@ -229,7 +240,10 @@ def _apply(prepared: dict, config_root, row: dict) -> None:
             raise ValueError("migration.source-missing")
         with tempfile.TemporaryDirectory(prefix="task-plan-input-") as scratch:
             semantic_file = Path(scratch) / "input.yaml"
-            payload = {"outcome": plan["outcome"], **plan["semantic"]}
+            payload = {
+                "outcome": _normalize_native_text(plan["outcome"]),
+                **_normalize_native_text(plan["semantic"]),
+            }
             semantic_file.write_text(
                 yaml.safe_dump(payload, allow_unicode=True, sort_keys=True),
                 encoding="utf-8",

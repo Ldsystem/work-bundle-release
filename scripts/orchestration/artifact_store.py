@@ -1257,6 +1257,10 @@ def plan_descendants(
         for plan_id in sorted(plan_ids):
             scoped = copy.deepcopy(policy)
             scoped["locator"]["template"] = policy["locator"]["template"].replace("{plan}", plan_id)
+            for variant in scoped.get("read_variants", ()):
+                locator = variant.get("locator")
+                if isinstance(locator, dict) and isinstance(locator.get("template"), str):
+                    locator["template"] = locator["template"].replace("{plan}", plan_id)
             for item in _scan_candidates(catalog_path, scoped, anchors, policy["lifecycle"]["states"]):
                 if "diagnostic" in item:
                     raise ArtifactError("Invalid plan archive member", [item["diagnostic"]])

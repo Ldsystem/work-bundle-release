@@ -95,9 +95,6 @@
     "allocated_skills": {
       "$ref": "phase-v2.schema.json#/$defs/current/properties/allocated_skills"
     },
-    "delivery": {
-      "$ref": "phase-v2.schema.json#/$defs/current/properties/delivery"
-    },
     "repository_ids": {
       "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
     }

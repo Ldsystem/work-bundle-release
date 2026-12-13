@@ -6,7 +6,7 @@ import datetime as dt
 import json
 from pathlib import Path
 import sys
-from typing import Any
+from typing import Any, Mapping
 from uuid import uuid4
 
 from artifact_store import (
@@ -45,6 +45,15 @@ def project_context(root: Path, source_spec_id: str | None) -> str:
     return _infrastructure.load_workspace_metadata(root)["workspace"]["slug"]
 
 
+def _record_bindings(record: Mapping[str, Any]) -> dict[str, str]:
+    return _validated_bindings(
+        family_policy(load_catalog(CATALOG), FAMILY),
+        record["data"],
+        record.get("validated_bindings"),
+        derive_from_data=True,
+    )
+
+
 def read_task_plan(args: argparse.Namespace, identity: str | None = None) -> dict[str, Any]:
     root = resolve_workspace_root(args)
     record = located(root, FAMILY, identity or args.id, catalog=CATALOG)
@@ -52,13 +61,11 @@ def read_task_plan(args: argparse.Namespace, identity: str | None = None) -> dic
         _fail("Task plan not found at canonical location", code="task-plan.missing")
     # Optional relationships are not locator namespaces. Derive the declared
     # binding through the shared validator after canonical admission.
-    record["validated_bindings"] = _validated_bindings(
-        family_policy(load_catalog(CATALOG), FAMILY), record["data"], None,
-        derive_from_data=True,
-    )
+    record["validated_bindings"] = _record_bindings(record)
     version = record["data"].get("schema_version")
     if type(version) is int and version >= 2:
-        source = source_specification(root, record["data"]["source_spec_id"]) if record["data"].get("source_spec_id") else None
+        spec_id = record["data"].get("source_spec_id")
+        source = located(root, "specification", spec_id, catalog=CATALOG) if spec_id else None
         validate_light(record["data"], source)
     return record
 
@@ -217,19 +224,21 @@ def preflight_archive(root: Path, record: dict[str, Any], *, group_archive_id: s
     from outlines import require_archive_allowed
     anchors = {"workspace_root": root}
     require_archive_allowed(anchors, FAMILY, record["data"], group_archive_id=group_archive_id)
+    bindings = _record_bindings(record)
     targets = artifact_locations(family_policy(load_catalog(CATALOG), FAMILY), anchors,
                                  identity=record["data"]["id"], states=["archived"],
-                                 bindings=record["validated_bindings"])
+                                 bindings=bindings)
     if any(item["path"].exists() for item in targets):
         _fail("Task plan archive destination already exists", code="task-plan.archive-destination")
 
 
 def archive_record(root: Path, record: dict[str, Any]) -> dict[str, Any]:
+    bindings = _record_bindings(record)
     preflight_archive(root, record)
     current_state = record["state"]
     result = transition_artifact(CATALOG, FAMILY, {"workspace_root": root},
                                  identity=record["data"]["id"], current_state=current_state,
-                                 target_state="archived", bindings=record["validated_bindings"])
+                                 target_state="archived", bindings=bindings)
     result["archive_effect"] = "already-archived" if current_state == "archived" else "moved"
     try:
         rebuild_index(CATALOG, FAMILY, {"workspace_root": root})
