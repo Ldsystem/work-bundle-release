@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -43,7 +44,11 @@ def _ensure_managed_runtime(
         return False, "WB_RUNTIME_DEPENDENCY_UNAVAILABLE: install uv to provide " + ", ".join(missing)
     arguments = list(sys.argv if argv is None else argv)
     environment[UV_REEXEC_ENV] = "1"
-    os.execve(uv, [uv, "run", str(Path(__file__).resolve()), *arguments[1:]], environment)
+    command = [uv, "run", str(Path(__file__).resolve()), *arguments[1:]]
+    if os.name == "nt":
+        result = subprocess.run(command, env=environment, check=False)
+        raise SystemExit(result.returncode)
+    os.execve(uv, command, environment)
     return False, "WB_RUNTIME_DEPENDENCY_UNAVAILABLE: uv re-execution returned unexpectedly"
 
 

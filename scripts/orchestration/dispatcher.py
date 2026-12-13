@@ -7,7 +7,7 @@ from pathlib import Path
 from core import _infrastructure
 from invocation_observation import ObservedArgumentParser, observation_active, report_workspace
 import script_guide
-from doctor import cmd_doctor
+from doctor import cmd_catalog_info, cmd_doctor
 from execution_context import (
     cmd_build_implementation_review_candidate,
     cmd_build_task_brief,
@@ -75,6 +75,7 @@ cmd_write_semantic_model = _lazy_command("semantic_models", "cmd_write_semantic_
 cmd_list_semantic_models = _lazy_command("semantic_models", "cmd_list_semantic_models")
 cmd_read_semantic_model = _lazy_command("semantic_projection", "cmd_read_semantic_model")
 cmd_read_spec_flow = _lazy_command("semantic_projection", "cmd_read_spec_flow")
+cmd_force_retire_task_binding = _lazy_command("execution_bindings", "cmd_force_retire_task_binding")
 
 
 
@@ -233,7 +234,23 @@ def build_parser() -> argparse.ArgumentParser:
     scaffold.add_argument("--source-node-id", observation_safe=True, action="append", default=[])
     scaffold.set_defaults(func=cmd_scaffold)
     sub.add_parser("init", parents=[parent]).set_defaults(func=cmd_init)
-    sub.add_parser("doctor", parents=[parent]).set_defaults(func=cmd_doctor)
+    sub.add_parser(
+        "catalog-info",
+        parents=[parent],
+        help="Emit active orchestration catalog pointer, schema version, and family summary",
+    ).set_defaults(func=cmd_catalog_info)
+    doctor_cmd = sub.add_parser(
+        "doctor",
+        parents=[parent],
+        help="Run read-only static toolkit and optional workspace orchestration diagnostics",
+    )
+    doctor_cmd.add_argument(
+        "--json",
+        action="store_true",
+        dest="json_output",
+        help="Emit structured JSON diagnostic report",
+    )
+    doctor_cmd.set_defaults(func=cmd_doctor)
     sub.add_parser("state", parents=[parent]).set_defaults(func=cmd_state)
     sub.add_parser("next-action-candidates", parents=[parent]).set_defaults(func=cmd_next_action_candidates)
     sub.add_parser("git-status", parents=[parent]).set_defaults(func=cmd_git_status)
@@ -258,6 +275,23 @@ def build_parser() -> argparse.ArgumentParser:
     renewal.add_argument("--write-scope", action="append", required=True)
     renewal.add_argument("--forbidden-scope", action="append", default=[])
     renewal.set_defaults(func=cmd_renew_task_execution_binding)
+    force_retire = sub.add_parser(
+        "force-retire-task-binding",
+        parents=[parent],
+        help="Controller-authorized force-retire of a crashed task execution binding",
+    )
+    force_retire.add_argument("--plan-id", required=True, observation_safe=True)
+    force_retire.add_argument("--task-id", required=True, observation_safe=True)
+    force_retire.add_argument("--controller-authorized", action="store_true")
+    force_retire.add_argument("--reason", required=True)
+    force_retire.add_argument(
+        "--owner",
+        "--controller-owner",
+        dest="controller_owner",
+        default="controller",
+        help="Controller owner identifier recorded in ownership history (default: controller)",
+    )
+    force_retire.set_defaults(func=cmd_force_retire_task_binding)
     related = sub.add_parser("related", parents=[parent], help="Read exact canonical artifact relationships, lifecycle and unresolved references")
     related.add_argument("--id", observation_safe=True, required=True)
     related.add_argument("--family", choices=("agenda", "sprint", "outline-specification", "specification", "root-plan", "task-plan", "phase", "task", "executor-result", "implementation-review", "accepted-task-result", "final-workflow-review"))
@@ -272,7 +306,6 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("id", "title", "purpose", "content-file"):
         write_outline.add_argument("--" + flag, required=True, observation_safe=flag == "id")
     write_outline.add_argument("--status", default="draft")
-    write_outline.add_argument("--schema-version", type=int, choices=[1, 2, 3], observation_safe=True)
     write_outline.set_defaults(func=cmd_write_outline)
     list_outlines = sub.add_parser("list-outlines", parents=[parent])
     list_outlines.add_argument("--status")

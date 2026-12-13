@@ -28,12 +28,29 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_ROOT = Path(__file__).resolve().parent
 ORCH_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "orchestration" / "contract"
-ORCH_CATALOG_PATH = ORCH_CONTRACT_DIR / "artifact-family-catalog-v16.yaml"
 INFRA_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "infrastructure" / "contract"
 INFRA_CATALOG_PATH = INFRA_CONTRACT_DIR / "infrastructure-schema-catalog-v2.yaml"
 KS_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "keep-summarizing" / "contract"
 REMOTE_CONTRACT_DIR = REPO_ROOT / "references" / "assets" / "remote" / "contract"
 WB_ASSETS_DIR = REPO_ROOT / "references" / "assets" / "work-bundle"
+
+
+def _load_orch_artifact_store():
+    """Load scripts/orchestration/artifact_store.py without cross-surface core.py collisions."""
+    expected = (SCRIPTS_ROOT / "orchestration" / "artifact_store.py").resolve()
+    existing = sys.modules.get("artifact_store")
+    if existing is not None and Path(str(getattr(existing, "__file__", ""))).resolve() == expected:
+        return existing
+    spec = importlib.util.spec_from_file_location("_script_guide_artifact_store", expected)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load orchestration artifact_store: {expected}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_ORCH_ARTIFACT_STORE = _load_orch_artifact_store()
+ORCH_CATALOG_PATH: Path = _ORCH_ARTIFACT_STORE.CURRENT_CATALOG_PATH
 
 SURFACE_SCRIPTS: dict[str, str] = {
     "wb": "wb.py",
@@ -86,20 +103,30 @@ _COMMON_TARGET_HINTS: dict[tuple[str, str], tuple[str, str]] = {
     ("ks", "perspectives"): ("wb", "perspectives"),
     ("ks", "perspective-list"): ("wb", "perspective-list"),
     ("ks", "perspective-query"): ("wb", "perspective-query"),
+    ("ks", "knowledge-registry"): ("ks", "knowledge-maintenance"),
     ("wb", "execution-workspace-list"): ("wb", "execution-workspace-status"),
     ("wb", "list-workspaces"): ("wb", "show-project"),
     ("wb", "status"): ("wb", "doctor-workspace"),
     ("wb", "rules"): ("wb", "rules-and-audit"),
+    ("wb", "skill-registry"): ("wb", "rules-and-audit"),
+    ("wb", "diagnostics-and-events"): ("wb", "workspace-setup"),
     ("orch", "write-final-review"): ("orch", "write-final-workflow-review"),
     ("orch", "write-result"): ("orch", "write-executor-result"),
     ("orch", "write-review"): ("orch", "write-implementation-review"),
     ("orch", "write-accepted"): ("orch", "write-accepted-task-result"),
     ("orch", "read-model"): ("orch", "read-semantic-model"),
-    ("orch", "semantic-flow"): ("orch", "semantic-flows"),
+    ("orch", "semantic-flow"): ("orch", "specifications-and-outlines"),
+    ("orch", "semantic-flows"): ("orch", "specifications-and-outlines"),
     ("orch", "specs"): ("orch", "specifications-and-outlines"),
     ("orch", "plans"): ("orch", "plans-and-tasks"),
     ("orch", "planning"): ("orch", "planning-and-sprints"),
     ("orch", "execution"): ("orch", "execution-and-review"),
+    ("orch", "force-retire"): ("orch", "force-retire-task-binding"),
+    ("orch", "catalog"): ("orch", "catalog-info"),
+    ("remote", "machines"): ("remote", "setup-and-targets"),
+    ("remote", "repositories"): ("remote", "setup-and-targets"),
+    ("remote", "execution"): ("remote", "execution-and-jobs"),
+    ("remote", "jobs-and-tunnels"): ("remote", "execution-and-jobs"),
     ("remote", "list-machines"): ("remote", "machine-list"),
     ("remote", "add-machine"): ("remote", "machine-add"),
     ("remote", "show-machine"): ("remote", "machine-show"),
@@ -168,30 +195,24 @@ class RetiredSpec:
 
 CATEGORIES: tuple[CategorySpec, ...] = (
     # wb
-    CategorySpec("wb", "workspace-setup", "Initialize, attach, configure, register, and migrate workspaces and members"),
-    CategorySpec("wb", "execution-workspaces", "Prepare, integrate, clean up isolated execution workspaces and evaluation identities"),
-    CategorySpec("wb", "rules-and-audit", "Create/validate runtime rules, capture rule packets, and audit toolkit instructions"),
+    CategorySpec("wb", "workspace-setup", "Initialize, attach, configure, diagnose, register, and migrate workspaces and members"),
+    CategorySpec("wb", "execution-workspaces", "Prepare, integrate, clean up isolated execution workspaces, evaluation identities, and stage events"),
+    CategorySpec("wb", "rules-and-audit", "Create/validate runtime rules, capture rule packets, audit instructions, and manage external skill registry"),
     CategorySpec("wb", "credentials-and-defects", "Inspect/authorize workspace credential metadata and manage defect evidence stores"),
     CategorySpec("wb", "perspectives", "List, query, write, update, adopt, replace, and export perspective catalogs"),
-    CategorySpec("wb", "skill-registry", "Inspect, validate, and register external skills and skill hints"),
-    CategorySpec("wb", "diagnostics-and-events", "Browse CLI guide, run workspace diagnostics, and record/query stage events"),
     # orch
-    CategorySpec("orch", "specifications-and-outlines", "Author, list, index, qualify, and finalize specifications, outlines, and docs"),
-    CategorySpec("orch", "plans-and-tasks", "Author, scaffold, amend, index, archive, and migrate plans, phases, tasks, and task plans"),
-    CategorySpec("orch", "execution-and-review", "Build task briefs/review candidates and record executor results, reviews, and acceptances"),
-    CategorySpec("orch", "semantic-flows", "Author, amend, index, migrate, convert, and project semantic models and spec flows"),
+    CategorySpec("orch", "specifications-and-outlines", "Author, project, qualify, convert, and finalize specifications, outlines, semantic models, and docs"),
+    CategorySpec("orch", "plans-and-tasks", "Author, scaffold, validate, amend, index, archive, and migrate plans, phases, tasks, and task plans"),
+    CategorySpec("orch", "execution-and-review", "Schedule waves, build briefs/review candidates, recover bindings, and record results, reviews, and acceptances"),
     CategorySpec("orch", "planning-and-sprints", "Manage optional agendas, sprints, sprint history entries, and watchpoint migrations"),
-    CategorySpec("orch", "diagnostics-and-state", "Browse CLI guide, initialize orchestration, inspect state, relationships, and preflight"),
+    CategorySpec("orch", "diagnostics-and-state", "Browse CLI guide, inspect active catalog metadata, initialize orchestration, and run doctor/state/preflight"),
     # ks
     CategorySpec("ks", "knowledge-retrieval", "Query durable notes, inspect/match open questions, decompose designs, and resolve roots"),
     CategorySpec("ks", "knowledge-mutation", "Create/update/transition notes, migrate references, and relocate perspectives"),
-    CategorySpec("ks", "knowledge-maintenance", "Browse CLI guide, initialize stores, rebuild indexes, run doctor, and run scoped git"),
-    CategorySpec("ks", "knowledge-registry", "Register, unregister, list, and diagnose knowledge projects in the global registry"),
+    CategorySpec("ks", "knowledge-maintenance", "Browse CLI guide, initialize stores, rebuild indexes, run doctor/scoped git, and manage project registry"),
     # remote
-    CategorySpec("remote", "machines", "Register, inspect, probe, and remove reusable SSH machines"),
-    CategorySpec("remote", "repositories", "Mark portable repository remote_execution environments and manage device-local bindings"),
-    CategorySpec("remote", "execution", "Sync local checkouts/worktrees unilaterally and run remote commands or scripts"),
-    CategorySpec("remote", "jobs-and-tunnels", "Manage detached remote jobs and Windows-portable SSH local port-forwarding tunnels"),
+    CategorySpec("remote", "setup-and-targets", "Register/probe SSH machines, mark repository remote_execution environments, and manage local bindings"),
+    CategorySpec("remote", "execution-and-jobs", "Sync checkouts unilaterally, run remote commands/scripts, and manage detached jobs and SSH tunnels"),
     CategorySpec("remote", "lifecycle", "Clean mirrors, diagnose readiness, finalize resources, prune tombstones, migrate bindings, and inspect redacted status"),
 )
 
@@ -531,8 +552,15 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "wb", "execution-workspaces", "execution-workspace-cleanup-owned",
-        "Remove eligible terminal execution worktrees and owned branches", "lifecycle",
-        ContractBinding(kind="none", anchor="runtime_root", write_effect="removes_owned_execution_worktree"),
+        "Remove eligible terminal execution worktrees and owned branches (supports gated --discard-dirty)", "lifecycle",
+        ContractBinding(
+            kind="none",
+            anchor="runtime_root",
+            write_effect="removes_owned_execution_worktree",
+            preconditions=(
+                "--discard-dirty is strictly gated to lifecycle_status=='discarded' with released ownership; default dirty-worktree refusal stays enforced otherwise",
+            ),
+        ),
     ),
     CommandSpec(
         "wb", "execution-workspaces", "execution-workspace-doctor-stale",
@@ -694,38 +722,38 @@ COMMANDS: tuple[CommandSpec, ...] = (
         _infra_family("perspective-catalog", write_effect="exports_perspective_catalog"),
     ),
 
-    # ==================== wb: skill-registry ====================
+    # ==================== wb: rules-and-audit (includes skill registry) ====================
     CommandSpec(
-        "wb", "skill-registry", "inspect-skill",
+        "wb", "rules-and-audit", "inspect-skill",
         "Inspect an external SKILL.md file and summarize its front matter", "read",
         ContractBinding(kind="none", anchor="external_skill_path", write_effect="read_only"),
     ),
     CommandSpec(
-        "wb", "skill-registry", "validate-registry-entry",
+        "wb", "rules-and-audit", "validate-registry-entry",
         "Validate an external skill registry entry snippet", "diagnostic",
         ContractBinding(kind="none", anchor="work_bundle_config_root", write_effect="read_only"),
     ),
     CommandSpec(
-        "wb", "skill-registry", "register-skill",
+        "wb", "rules-and-audit", "register-skill",
         "Append a validated and confirmed external skill entry to the skill registry", "write",
         ContractBinding(kind="none", anchor="work_bundle_config_root", write_effect="updates_skill_registry",
                         preconditions=("Requires --confirmed", "Built-in WorkBundle skills are forbidden")),
     ),
     CommandSpec(
-        "wb", "skill-registry", "merge-skill-hints",
+        "wb", "rules-and-audit", "merge-skill-hints",
         "Return merged external skill hints for the current workspace", "read",
         ContractBinding(kind="none", anchor="workspace_root", write_effect="read_only"),
         no_parser=True,
     ),
 
-    # ==================== wb: diagnostics-and-events ====================
+    # ==================== wb: workspace-setup (guide & doctor) / execution-workspaces (stage events) ====================
     CommandSpec(
-        "wb", "diagnostics-and-events", "guide",
+        "wb", "workspace-setup", "guide",
         "Browse categorized CLI commands and deterministic contract/schema ASTs (supports --all and multiple targets)", "read",
         ContractBinding(kind="none", anchor="toolkit_root", write_effect="read_only"),
     ),
     CommandSpec(
-        "wb", "diagnostics-and-events", "doctor",
+        "wb", "workspace-setup", "doctor",
         "Run workspace structural health diagnostics (delegates v4 workspaces to doctor-workspace)", "diagnostic",
         ContractBinding(
             kind="none",
@@ -735,12 +763,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "wb", "diagnostics-and-events", "render-doctor-report",
+        "wb", "workspace-setup", "render-doctor-report",
         "Render a Markdown workspace doctor diagnostic report", "diagnostic",
         ContractBinding(kind="none", anchor="project_root", write_effect="read_only"),
     ),
     CommandSpec(
-        "wb", "diagnostics-and-events", "stage-event-append",
+        "wb", "execution-workspaces", "stage-event-append",
         "Append a schema-validated stage event record to the workspace event log", "write",
         ContractBinding(
             kind="work-bundle-schema",
@@ -752,7 +780,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "wb", "diagnostics-and-events", "stage-event-query",
+        "wb", "execution-workspaces", "stage-event-query",
         "Query recorded workspace stage events", "read",
         ContractBinding(
             kind="work-bundle-schema",
@@ -764,7 +792,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "wb", "diagnostics-and-events", "stage-event-export",
+        "wb", "execution-workspaces", "stage-event-export",
         "Export recorded workspace stage events", "write",
         ContractBinding(
             kind="work-bundle-schema",
@@ -779,13 +807,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
     # ==================== orch: specifications-and-outlines ====================
     CommandSpec(
         "orch", "specifications-and-outlines", "write-spec",
-        "Write or update a canonical specification artifact (specification-v3)", "write",
+        "Write or update a canonical specification artifact (specification-v4)", "write",
         _orch_family(
             "specification",
             write_effect="writes_canonical_specification",
             index_effect="updates_spec_index",
             structural_source="scaffolds:specification",
-            preconditions=("--content-file must be valid YAML/JSON matching specification-v3 caller fields", "Must not supply script-owned structural fields"),
+            preconditions=("--content-file (or '-' for stdin) must be valid YAML/JSON matching specification-v4 caller fields", "Must not supply script-owned structural fields"),
         ),
     ),
     CommandSpec(
@@ -805,13 +833,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "specifications-and-outlines", "write-outline",
-        "Write or update an outline specification (outline-specification-v3)", "write",
+        "Write or update an outline specification (outline-specification-v4)", "write",
         _orch_family(
             "outline-specification",
             write_effect="writes_canonical_outline",
             index_effect="updates_outline_index",
             structural_source="scaffolds:outline-specification",
-            preconditions=("--content-file must supply outline semantic input without script-owned fields",),
+            preconditions=("--content-file (or '-' for stdin) must supply canonical YAML outline semantic input without script-owned fields",),
         ),
     ),
     CommandSpec(
@@ -887,19 +915,18 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "plans-and-tasks", "write-phase",
-        "Write or update a canonical phase record under an active plan (phase-v3)", "write",
+        "Write or update a canonical phase record under an active plan (phase-v4)", "write",
         _orch_family(
             "phase",
             write_effect="writes_canonical_phase",
             index_effect="updates_phase_index",
             structural_source="scaffolds:phase",
             preconditions=("--plan-id must reference an active root plan", "Must not supply script-owned structural fields"),
-            variant_index=0,
         ),
     ),
     CommandSpec(
         "orch", "plans-and-tasks", "write-task",
-        "Write a canonical task record under an active phase (task-v5)", "write",
+        "Write a canonical task record under an active phase (task-v6)", "write",
         _orch_family(
             "task",
             write_effect="writes_canonical_task",
@@ -910,7 +937,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "plans-and-tasks", "amend-task",
-        "Amend an existing canonical task record in place (task-v5)", "write",
+        "Amend an existing canonical task record in place (task-v6)", "write",
         _orch_family(
             "task",
             write_effect="amends_canonical_task",
@@ -934,7 +961,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "plans-and-tasks", "write-task-plan",
-        "Write or repair a retained lightweight task plan (task-plan-v3)", "write",
+        "Write or repair a retained lightweight task plan (task-plan-v4)", "write",
         _orch_family(
             "task-plan",
             write_effect="writes_canonical_task_plan",
@@ -960,12 +987,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "plans-and-tasks", "migrate-task-plans",
-        "Preview or apply a caller-classified registered-fleet task-plan migration batch", "lifecycle",
+        "Preview or apply a caller-classified registered-fleet task-plan migration batch (task-plan-migration-v2)", "lifecycle",
         ContractBinding(
             kind="orchestration-standalone",
             family="task-plan-migration",
-            schema_id="task-plan-migration-v1",
-            schema_relpath="references/assets/orchestration/contract/task-plan-migration-v1.schema.json",
+            schema_id="task-plan-migration-v2",
+            schema_relpath="references/assets/orchestration/contract/task-plan-migration-v2.schema.json",
             anchor="workspace_root",
             write_effect="migrates_task_plan_records",
             index_effect="updates_task_plan_index",
@@ -982,10 +1009,10 @@ COMMANDS: tuple[CommandSpec, ...] = (
             write_effect="read_only",
             index_effect="none",
             preconditions=(
-                "--family must be one of scaffolds.SUPPORTED_FAMILIES",
+                "--family must be one of scaffolds.SUPPORTED_FAMILIES (including semantic-model-v2)",
                 "Use --phase-id / --task-id (NOT --id) for phase-* and task-* families",
-                "Pass --outline-id and --stage-id for specification-v3 outline stage hydration",
-                "Pass --source-spec-id for plan-*, --plan-id for phase/task/result/review families, and repeatable --source-node-id for task-v5 flowchart derivation",
+                "Pass --outline-id and --stage-id for specification-v4 or task-plan-v4 outline stage hydration",
+                "Pass --source-spec-id for plan-*, --plan-id for phase/task/result/review families, and repeatable --source-node-id for task-v6 flowchart derivation",
                 "Never mutates workspace files",
             ),
         ),
@@ -1036,6 +1063,18 @@ COMMANDS: tuple[CommandSpec, ...] = (
                      preconditions=("Requires --controller-authorized and explicit --write-scope",)),
     ),
     CommandSpec(
+        "orch", "execution-and-review", "force-retire-task-binding",
+        "Controller-authorized force-retire of a crashed task execution binding", "lifecycle",
+        _orch_family(
+            "task",
+            write_effect="force_retires_task_execution_binding",
+            preconditions=(
+                "Requires --controller-authorized and a non-empty --reason",
+                "Syncs completion-provenance-v1.json and execution-binding.json to state='released' with an audit entry in ownership.history",
+            ),
+        ),
+    ),
+    CommandSpec(
         "orch", "execution-and-review", "write-executor-result",
         "Record a factual executor result for a task (executor-result-v2)", "write",
         _orch_family(
@@ -1069,7 +1108,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "execution-and-review", "write-implementation-review",
-        "Record an independent implementation review (implementation-review-v3)", "write",
+        "Record an independent implementation review (implementation-review-v4)", "write",
         _orch_family(
             "implementation-review",
             write_effect="writes_canonical_implementation_review",
@@ -1090,7 +1129,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "execution-and-review", "write-accepted-task-result",
-        "Record controller acceptance for a reviewed task (accepted-task-result-v3)", "write",
+        "Record controller acceptance for a reviewed task (accepted-task-result-v4)", "write",
         _orch_family(
             "accepted-task-result",
             write_effect="writes_canonical_accepted_task_result",
@@ -1111,7 +1150,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "execution-and-review", "write-final-workflow-review",
-        "Record final workflow review before plan closure (final-workflow-review-v2)", "write",
+        "Record final workflow review before plan closure (final-workflow-review-v3)", "write",
         _orch_family(
             "final-workflow-review",
             write_effect="writes_canonical_final_workflow_review",
@@ -1131,9 +1170,9 @@ COMMANDS: tuple[CommandSpec, ...] = (
         _orch_family("final-workflow-review", write_effect="finalizes_and_archives_plan_tree", index_effect="updates_orchestration_indexes"),
     ),
 
-    # ==================== orch: semantic-flows ====================
+    # ==================== orch: specifications-and-outlines (semantic models & flows) ====================
     CommandSpec(
-        "orch", "semantic-flows", "write-semantic-model",
+        "orch", "specifications-and-outlines", "write-semantic-model",
         "Write a canonical semantic model artifact (semantic-model-v2)", "write",
         _orch_family(
             "semantic-model",
@@ -1147,12 +1186,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "orch", "semantic-flows", "list-semantic-models",
+        "orch", "specifications-and-outlines", "list-semantic-models",
         "List indexed workspace semantic models", "read",
         _orch_family("semantic-model", write_effect="read_only"),
     ),
     CommandSpec(
-        "orch", "semantic-flows", "amend-semantic-model",
+        "orch", "specifications-and-outlines", "amend-semantic-model",
         "Replace a semantic model guarded by --expected-digest", "write",
         _orch_family(
             "semantic-model",
@@ -1166,18 +1205,18 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "orch", "semantic-flows", "migrate-semantic-model",
+        "orch", "specifications-and-outlines", "migrate-semantic-model",
         "Preview or migrate a v1 semantic model to semantic-model-v2", "lifecycle",
         _orch_family("semantic-model", write_effect="migrates_semantic_model_v2", index_effect="updates_semantic_model_index",
                      preconditions=("Requires --dry-run or --apply",)),
     ),
     CommandSpec(
-        "orch", "semantic-flows", "index-semantic-model",
+        "orch", "specifications-and-outlines", "index-semantic-model",
         "Build or rebuild the graph index for a semantic model", "write",
         _orch_family("semantic-model", write_effect="rebuilds_derived_index", index_effect="updates_semantic_model_index"),
     ),
     CommandSpec(
-        "orch", "semantic-flows", "read-semantic-model",
+        "orch", "specifications-and-outlines", "read-semantic-model",
         "Read a bounded semantic projection of a semantic model", "read",
         ContractBinding(
             kind="orchestration-standalone",
@@ -1193,7 +1232,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "orch", "semantic-flows", "read-spec-flow",
+        "orch", "specifications-and-outlines", "read-spec-flow",
         "Read a bounded business/implementation flow projection of a specification", "read",
         ContractBinding(
             kind="orchestration-standalone",
@@ -1210,7 +1249,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "orch", "semantic-flows", "convert-flow-artifacts",
+        "orch", "specifications-and-outlines", "convert-flow-artifacts",
         "Convert explicitly selected legacy records using caller-authored semantic mappings", "lifecycle",
         ContractBinding(kind="none", anchor="workspace_root", write_effect="converts_selected_flow_artifacts",
                         index_effect="updates_orchestration_indexes",
@@ -1333,9 +1372,21 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ContractBinding(kind="none", anchor="workspace_root", write_effect="ensures_orchestration_directories"),
     ),
     CommandSpec(
+        "orch", "diagnostics-and-state", "catalog-info",
+        "Emit active orchestration catalog pointer, schema version, and family summary from active-catalog.json", "read",
+        ContractBinding(kind="none", anchor="toolkit_root", write_effect="read_only"),
+    ),
+    CommandSpec(
         "orch", "diagnostics-and-state", "doctor",
-        "Audit orchestration artifacts, indexes, and schema integrity", "diagnostic",
-        ContractBinding(kind="none", anchor="workspace_root", write_effect="read_only"),
+        "Audit static toolkit contracts and strictly read-only workspace orchestration health (supports --json)", "diagnostic",
+        ContractBinding(
+            kind="none",
+            anchor="workspace_root",
+            write_effect="read_only",
+            preconditions=(
+                "Runs static toolkit checks always; when a workspace resolves via args or cwd, runs strictly read-only schema, index-parity, canonical_graph, empty-active-dir, and terminal-active-agenda checks",
+            ),
+        ),
     ),
     CommandSpec(
         "orch", "diagnostics-and-state", "state",
@@ -1407,11 +1458,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "ks", "knowledge-retrieval", "breakdown-design",
         "Extract deterministic heading/bullet points mapped to perspective catalog leaves", "read",
-        ContractBinding(kind="none", anchor="knowledge_root", write_effect="read_only"),
-    ),
-    CommandSpec(
-        "ks", "knowledge-retrieval", "output",
-        "Legacy reader-facing output directive (redirects to orch.py write-doc)", "read",
         ContractBinding(kind="none", anchor="knowledge_root", write_effect="read_only"),
     ),
     CommandSpec(
@@ -1531,31 +1577,31 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ContractBinding(kind="none", anchor="knowledge_root", write_effect="scoped_knowledge_git_operation"),
     ),
 
-    # ==================== ks: knowledge-registry ====================
+    # ==================== ks: knowledge-maintenance (includes project registry) ====================
     CommandSpec(
-        "ks", "knowledge-registry", "register-project",
+        "ks", "knowledge-maintenance", "register-project",
         "Register a project slug and knowledge root in the global registry", "write",
         _infra_family("project-registry", anchor="work_bundle_config_root", write_effect="upserts_project_registry_entry", index_effect="updates_project_registry"),
     ),
     CommandSpec(
-        "ks", "knowledge-registry", "unregister-project",
+        "ks", "knowledge-maintenance", "unregister-project",
         "Remove a project slug from the global registry", "lifecycle",
         _infra_family("project-registry", anchor="work_bundle_config_root", write_effect="removes_project_registry_entry", index_effect="updates_project_registry"),
     ),
     CommandSpec(
-        "ks", "knowledge-registry", "list-projects",
+        "ks", "knowledge-maintenance", "list-projects",
         "List registered projects in the global project registry", "read",
         _infra_family("project-registry", anchor="work_bundle_config_root", write_effect="read_only"),
     ),
     CommandSpec(
-        "ks", "knowledge-registry", "registry-doctor",
+        "ks", "knowledge-maintenance", "registry-doctor",
         "Diagnose global project registry health and binding consistency", "diagnostic",
         _infra_family("project-registry", anchor="work_bundle_config_root", write_effect="read_only"),
     ),
 
-    # ==================== remote: machines ====================
+    # ==================== remote: setup-and-targets ====================
     CommandSpec(
-        "remote", "machines", "machine-add",
+        "remote", "setup-and-targets", "machine-add",
         "Register or update a reusable SSH machine definition in machines.yaml", "write",
         _remote_schema(
             "remote-machines",
@@ -1565,12 +1611,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "machines", "machine-list",
+        "remote", "setup-and-targets", "machine-list",
         "List registered SSH machines from device-local machines.yaml", "read",
         _remote_schema("remote-machines", "machines-v1", write_effect="read_only"),
     ),
     CommandSpec(
-        "remote", "machines", "machine-show",
+        "remote", "setup-and-targets", "machine-show",
         "Inspect one registered SSH machine entry and cached probe metadata", "read",
         _remote_schema(
             "remote-machines",
@@ -1580,7 +1626,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "machines", "machine-probe",
+        "remote", "setup-and-targets", "machine-probe",
         "Probe remote machine OS/tool capabilities over SSH and cache in machines.yaml", "diagnostic",
         _remote_schema(
             "remote-machines",
@@ -1590,7 +1636,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "machines", "machine-remove",
+        "remote", "setup-and-targets", "machine-remove",
         "Remove a registered SSH machine from device-local machines.yaml", "lifecycle",
         _remote_schema(
             "remote-machines",
@@ -1600,9 +1646,8 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
 
-    # ==================== remote: repositories ====================
     CommandSpec(
-        "remote", "repositories", "repo-mark",
+        "remote", "setup-and-targets", "repo-mark",
         "Mark or update portable source_repositories[].remote_execution in .work-bundle/project.yaml", "write",
         _infra_family(
             "repository-remote-execution",
@@ -1616,7 +1661,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "repositories", "repo-unmark",
+        "remote", "setup-and-targets", "repo-unmark",
         "Remove one environment or the full remote_execution marker from .work-bundle/project.yaml", "lifecycle",
         _infra_family(
             "repository-remote-execution",
@@ -1626,7 +1671,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "repositories", "repo-bind",
+        "remote", "setup-and-targets", "repo-bind",
         "Bind (workspace_id, repository_id, env) to a registered machine in device-local bindings.yaml", "write",
         _remote_schema(
             "remote-bindings",
@@ -1636,7 +1681,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "repositories", "repo-unbind",
+        "remote", "setup-and-targets", "repo-unbind",
         "Remove one environment binding or all device-local bindings for a repository", "lifecycle",
         _remote_schema(
             "remote-bindings",
@@ -1646,12 +1691,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "repositories", "repo-list",
+        "remote", "setup-and-targets", "repo-list",
         "List workspace repositories with portable remote_execution markers and local bindings", "read",
         _remote_schema("remote-bindings", "bindings-v1", write_effect="read_only"),
     ),
     CommandSpec(
-        "remote", "repositories", "repo-show",
+        "remote", "setup-and-targets", "repo-show",
         "Resolve and display the effective local checkout/worktree and remote mirror target", "read",
         _remote_schema(
             "remote-bindings",
@@ -1661,9 +1706,9 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
 
-    # ==================== remote: execution ====================
+    # ==================== remote: execution-and-jobs ====================
     CommandSpec(
-        "remote", "execution", "sync",
+        "remote", "execution-and-jobs", "sync",
         "Unilaterally sync a canonical member checkout or isolated execution worktree to its remote mirror", "write",
         _remote_schema(
             "remote-resource-ledger",
@@ -1673,7 +1718,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "execution", "exec",
+        "remote", "execution-and-jobs", "exec",
         "Evaluate 3-factor dangerous-command ACL, sync unilaterally, and run a command remotely or locally", "write",
         _remote_schema(
             "remote-acl",
@@ -1684,7 +1729,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "execution", "run-script",
+        "remote", "execution-and-jobs", "run-script",
         "Run a synced in-repo script or pre-recorded staged external script on the resolved remote target", "write",
         _remote_schema(
             "remote-acl",
@@ -1695,9 +1740,8 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
 
-    # ==================== remote: jobs-and-tunnels ====================
     CommandSpec(
-        "remote", "jobs-and-tunnels", "job-start",
+        "remote", "execution-and-jobs", "job-start",
         "Start an attributed detached remote job after pre-sync ACL evaluation and record it in the ledger", "lifecycle",
         _remote_schema(
             "remote-acl",
@@ -1708,12 +1752,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "jobs-and-tunnels", "job-list",
+        "remote", "execution-and-jobs", "job-list",
         "List tracked detached remote jobs from the device-local resource ledger", "read",
         _remote_schema("remote-resource-ledger", "resource-ledger-v1", write_effect="read_only"),
     ),
     CommandSpec(
-        "remote", "jobs-and-tunnels", "job-status",
+        "remote", "execution-and-jobs", "job-status",
         "Observe truthful remote detached job liveness (reports unknown when host is unreachable)", "read",
         _remote_schema(
             "remote-resource-ledger",
@@ -1723,7 +1767,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "jobs-and-tunnels", "job-logs",
+        "remote", "execution-and-jobs", "job-logs",
         "Fetch trailing log lines and observed log_bytes for a tracked detached remote job", "read",
         _remote_schema(
             "remote-resource-ledger",
@@ -1733,7 +1777,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "jobs-and-tunnels", "job-stop",
+        "remote", "execution-and-jobs", "job-stop",
         "Stop a tracked detached remote job after verifying PID and process start time", "lifecycle",
         _remote_schema(
             "remote-resource-ledger",
@@ -1743,7 +1787,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "jobs-and-tunnels", "tunnel-open",
+        "remote", "execution-and-jobs", "tunnel-open",
         "Open a Windows-portable SSH local port-forwarding tunnel and record it in the ledger", "lifecycle",
         _remote_schema(
             "remote-resource-ledger",
@@ -1753,12 +1797,12 @@ COMMANDS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
-        "remote", "jobs-and-tunnels", "tunnel-list",
+        "remote", "execution-and-jobs", "tunnel-list",
         "List tracked SSH port-forwarding tunnels from the device-local ledger", "read",
         _remote_schema("remote-resource-ledger", "resource-ledger-v1", write_effect="read_only"),
     ),
     CommandSpec(
-        "remote", "jobs-and-tunnels", "tunnel-close",
+        "remote", "execution-and-jobs", "tunnel-close",
         "Terminate a tracked SSH port-forwarding tunnel and update the ledger", "lifecycle",
         _remote_schema(
             "remote-resource-ledger",
@@ -2812,10 +2856,11 @@ def _compile_payload_contract(
                     "writer_command": writer,
                     "reader_schemas": sorted(scaffolds.reader_schemas(req_name)),
                 }
+        manifest = _ORCH_ARTIFACT_STORE.load_active_catalog_manifest()
         return {
             "family": "scaffold",
-            "schema_id": "artifact-family-catalog-v16",
-            "schema_path": "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml",
+            "schema_id": manifest["catalog_id"],
+            "schema_path": manifest["active_catalog_path"],
             "anchor": "workspace_root",
             "accepts_payload_file": False,
             "request_envelope": None,
@@ -2839,7 +2884,12 @@ def _compile_payload_contract(
         )
         caller_fields = _extract_root_fields(compiled_root, variant_index=binding.variant_index)
         root_conditionals = _extract_root_conditionals(compiled_root, variant_index=binding.variant_index)
-        reader_compat = _resolve_reader_compatible_schemas(str(binding.family))
+        catalog_schemas = {schema_info["id"]} | {
+            variant["schema"]["id"]
+            for variant in policy.get("read_variants", [])
+            if isinstance(variant, Mapping) and isinstance(variant.get("schema"), Mapping)
+        }
+        reader_compat = sorted(catalog_schemas | set(_resolve_reader_compatible_schemas(str(binding.family))))
         payload_contract = {
             "family": binding.family,
             "schema_id": schema_info["id"],

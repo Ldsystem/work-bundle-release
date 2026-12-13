@@ -555,9 +555,158 @@ def inspect_repository_state(
     return result
 
 
+def _observed_heads_for_workspace(
+    workspace_root: Path,
+    repositories: Iterable[Mapping[str, object]],
+) -> dict[str, str]:
+    """Collect observed Git HEAD SHAs from inspected rows and workspace metadata read-only."""
+    observed: dict[str, str] = {}
+    for row in repositories:
+        metadata = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
+        repo_id = str(metadata.get("repository_id") or "").strip()
+        actual_commit = str(metadata.get("actual_commit") or "").strip()
+        if repo_id and actual_commit:
+            observed[repo_id] = actual_commit
+    try:
+        entries = _metadata_repository_entries(workspace_root)
+    except (OSError, SystemExit):
+        entries = []
+    for entry in entries:
+        repo_id = str(entry.get("id") or "").strip()
+        if not repo_id or repo_id in observed:
+            continue
+        raw_root = str(entry.get("project_root") or entry.get("path") or "").strip()
+        if not raw_root:
+            continue
+        candidate = Path(raw_root).expanduser().resolve()
+        if not candidate.is_dir():
+            continue
+        head = _infrastructure.git_head_observation(candidate)
+        if isinstance(head, str) and head.strip():
+            observed[repo_id] = head.strip()
+    return observed
+
+
+def inspect_semantic_models(
+    workspace_root: Path,
+    repositories: Iterable[Mapping[str, object]] = (),
+) -> dict[str, object]:
+    """Read top-level semantic model manifests and compare basis.repository_revisions without blocking."""
+    root = workspace_root.expanduser().resolve()
+    models_dir = root / ".work-bundle" / "semantic" / "models"
+    if not models_dir.is_dir() or models_dir.is_symlink():
+        return {"status": "missing", "models": []}
+    manifest_paths = sorted(
+        path for path in models_dir.glob("*.semantic.yaml")
+        if path.is_file() and not path.is_symlink()
+    )
+    if not manifest_paths:
+        return {"status": "missing", "models": []}
+
+    observed_heads = _observed_heads_for_workspace(root, repositories)
+    models: list[dict[str, object]] = []
+    for manifest_path in manifest_paths:
+        rel_path = manifest_path.relative_to(root).as_posix()
+        fallback_id = manifest_path.name.removesuffix(".semantic.yaml")
+        try:
+            doc = _infrastructure.parse_yaml_mapping(
+                manifest_path.read_text(encoding="utf-8"),
+                source=str(manifest_path),
+            )
+        except (OSError, _infrastructure.InfrastructureError):
+            models.append({
+                "id": fallback_id,
+                "path": rel_path,
+                "title": "",
+                "schema_version": None,
+                "status": "drifted",
+                "reason": "invalid-manifest",
+                "revisions_unrecorded": True,
+                "unrecorded_repositories": [],
+                "recorded_revisions": {},
+                "matched_repositories": [],
+                "drifted_repositories": [],
+                "unobserved_repositories": [],
+            })
+            continue
+
+        model_id = str(doc.get("id") or fallback_id)
+        title = str(doc.get("title") or "")
+        schema_version = doc.get("schema_version")
+        basis = doc.get("basis") if isinstance(doc.get("basis"), Mapping) else {}
+        raw_revisions = (
+            basis.get("repository_revisions")
+            if isinstance(basis.get("repository_revisions"), Mapping)
+            else {}
+        )
+        recorded_revisions = {
+            str(repo_id).strip(): str(revision).strip()
+            for repo_id, revision in sorted(raw_revisions.items())
+            if isinstance(repo_id, str)
+            and repo_id.strip()
+            and isinstance(revision, str)
+            and revision.strip()
+        }
+        basis_repo_ids = (
+            [str(item).strip() for item in basis.get("repository_ids", []) if isinstance(item, str) and item.strip()]
+            if isinstance(basis.get("repository_ids"), list)
+            else []
+        )
+        unrecorded_repositories = sorted(
+            repo_id for repo_id in set(basis_repo_ids) if repo_id not in recorded_revisions
+        )
+        revisions_unrecorded = (not recorded_revisions) or bool(unrecorded_repositories)
+        matched_repositories: list[str] = []
+        drifted_repositories: list[dict[str, object]] = []
+        unobserved_repositories: list[dict[str, object]] = []
+
+        for repo_id, recorded_rev in recorded_revisions.items():
+            actual_commit = observed_heads.get(repo_id)
+            if actual_commit is None:
+                unobserved_repositories.append({
+                    "repository_id": repo_id,
+                    "recorded_revision": recorded_rev,
+                    "actual_commit": None,
+                })
+                continue
+            if actual_commit.lower().startswith(recorded_rev.lower()):
+                matched_repositories.append(repo_id)
+            else:
+                drifted_repositories.append({
+                    "repository_id": repo_id,
+                    "recorded_revision": recorded_rev,
+                    "actual_commit": actual_commit,
+                })
+
+        is_current = (
+            bool(recorded_revisions)
+            and not revisions_unrecorded
+            and not drifted_repositories
+            and not unobserved_repositories
+        )
+        models.append({
+            "id": model_id,
+            "path": rel_path,
+            "title": title,
+            "schema_version": schema_version,
+            "status": "current" if is_current else "drifted",
+            "revisions_unrecorded": revisions_unrecorded,
+            "unrecorded_repositories": unrecorded_repositories,
+            "recorded_revisions": recorded_revisions,
+            "matched_repositories": matched_repositories,
+            "drifted_repositories": drifted_repositories,
+            "unobserved_repositories": unobserved_repositories,
+        })
+
+    overall_status = "current" if all(model["status"] == "current" for model in models) else "drifted"
+    return {"status": overall_status, "models": models}
+
+
 def repository_preflight(
     targets: Iterable[dict[str, object]],
     accepted_baselines: dict[str, list[str]] | None = None,
+    *,
+    workspace_root: Path | None = None,
 ) -> dict[str, object]:
     accepted_baselines = accepted_baselines or {}
     repositories = [
@@ -570,13 +719,14 @@ def repository_preflight(
         )
         for target in targets
     ]
-    return {
-        "repository_preflight": {
-            "status": "passed" if repositories and all(row["status"] == "clean" for row in repositories) else "blocked",
-            "command": "git status --porcelain=v1 --untracked-files=all",
-            "repositories": repositories,
-        }
+    payload: dict[str, object] = {
+        "status": "passed" if repositories and all(row["status"] == "clean" for row in repositories) else "blocked",
+        "command": "git status --porcelain=v1 --untracked-files=all",
+        "repositories": repositories,
     }
+    if workspace_root is not None:
+        payload["semantic_models"] = inspect_semantic_models(workspace_root, repositories)
+    return {"repository_preflight": payload}
 
 
 def _load_baselines(path: str | None) -> dict[str, list[str]]:
@@ -616,6 +766,6 @@ def cmd_repository_preflight(args: argparse.Namespace) -> None:
     if not template.is_file():
         raise SystemExit("WB_REFERENCE_ASSET_MISSING")
     agents_sync = _infrastructure.sync_workspace_agents(root, template.read_text(encoding="utf-8"))
-    result = repository_preflight(targets, baselines)
+    result = repository_preflight(targets, baselines, workspace_root=root)
     result["repository_preflight"]["agents_sync"] = agents_sync
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

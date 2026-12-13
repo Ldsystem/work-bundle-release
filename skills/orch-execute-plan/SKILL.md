@@ -7,7 +7,7 @@ description: Execute verified WorkBundle tasks within accepted scope and return 
 
 Consume the bound task, flowchart-sliced slim v2 compiled brief, accepted dependencies, allocated rules, and methodology. Workers never retrieve durable knowledge or reconstruct controller history.
 
-Run `orch.py guide execution-and-review` (e.g., `ready-wave`, `build-task-brief`, `set-task-progress`, `write-executor-result`, `finalize-reviewed-plan`), `wb.py guide execution-workspaces` (`prepare-codegraph`, `execution-workspace-prepare`, `execution-workspace-integrate`, `execution-workspace-mark-terminal`, `execution-workspace-cleanup-owned`), and `remote.py guide` (remote execution) for exact CLI flags and schema ASTs.
+Run `orch.py guide execution-and-review` (e.g., `ready-wave`, `build-task-brief`, `set-task-progress`, `force-retire-task-binding`, `write-executor-result`, `finalize-reviewed-plan`), `wb.py guide execution-workspaces` (`execution-workspace-prepare`, `execution-workspace-integrate`, `execution-workspace-mark-terminal`, `execution-workspace-cleanup-owned`), `wb.py guide prepare-codegraph`, and `remote.py guide` for exact CLI flags and schema ASTs (`--content-file -` reads stdin on canonical writers).
 
 ## Wave Scheduling, Slim v2 Briefs & Admission
 
@@ -22,17 +22,18 @@ Run `orch.py guide execution-and-review` (e.g., `ready-wave`, `build-task-brief`
 3. Escalate product/oracle defects, broken frozen contracts, unsafe effects, and material scope changes to the controller; obtain a scope amendment before writing additional paths (unaffected accepted work stays valid).
 4. Freeze the commit or worktree with its path-sorted changed-path manifest and persist one factual `executor-result-v2` via `orch.py write-executor-result` (repair the same active identity; never hand-edit canonical files). Report facts only—no verdicts, repair advice, final-audit conclusions, or knowledge-write authorization; report `index_effect: stale` separately.
 
-## Worktree & CodeGraph Context
+## Worktree, CodeGraph & Crashed-Binding Recovery
 
 - Consume `execution_workspace` policy before dispatch (`required`: distinct checkout + branch; `preferred`: justified reuse; `existing`: deliberate reuse). Permanent worktree members are not feature isolation. Sequential tasks may share one checkout; concurrent source writers isolate or serialize. Worktrees never isolate databases, ports, or services.
 - Collect baseline graph context via `wb.py prepare-codegraph --project-root <source-root>` (`references/codegraph-compatibility-v1.yaml`); report concrete fallback if unavailable.
 - When isolating: controller runs `wb.py execution-workspace-prepare` and binds the task/brief to that exact execution identity and normalized execution-root paths before workers write or test there. Hydration never copies graphs or credentials. Inspect the bound checkout against its base (staged/unstaged/untracked changes and affected callers/tests).
 - Same-owner active amendments reuse the existing binding via refreshed brief; released-task resumption requires fresh binding renewal. Optional execution-root `prepare-codegraph` stays outside authority.
+- **Crashed-worker binding recovery**: when an abandoned or crashed worker leaves an unreleased binding and dirty worktree, the controller runs `orch.py force-retire-task-binding --plan-id <plan> --task-id <task> --controller-authorized --reason <text>` (syncing provenance and binding files to `released` with an audit history entry), marks the workspace discarded via `wb.py execution-workspace-mark-terminal --status discarded --evidence <text>`, and disposes of the discarded dirty worktree via gated `wb.py execution-workspace-cleanup-owned --discard-dirty` (default dirty-worktree protection remains enforced without `--discard-dirty` or on non-discarded workspaces).
 
 ## Controller Continuation & Finalization
 
 - For user-authorized finalization (all paths): commit accepted scoped files via ordinary Git, then integrate into the member's declared nonprotected `default_branch` via `wb.py execution-workspace-integrate` (never stash/reset/rewrite accepted commits; protected legacy defaults need explicit policy adoption first).
-- Full active `finalize-reviewed-plan` preflights bound resources, integrates before archive/settlement and binding release, then cleans eligible owned checkouts/branches (preserving dirty, changed-tip, shared, user/harness, or unintegrated resources). Direct/lightweight paths follow the same order via `execution-workspace-mark-terminal --status integrated` and `execution-workspace-cleanup-owned`.
+- Full active `finalize-reviewed-plan` preflights bound resources, integrates before archive/settlement and binding release, cleans eligible owned checkouts/branches (preserving dirty, changed-tip, shared, user/harness, or unintegrated resources), and prunes released execution staging after standalone archive. Direct/lightweight paths follow the same order via `execution-workspace-mark-terminal --status integrated` and `execution-workspace-cleanup-owned`.
 - Settle owned temporary/remote resources via their owning scripts (`rule-work-bundle-lifecycle-authority`; `scripts/remote.py finalize` / `prune`). Requested PRs publish the integrated working head; local finalization authorizes no push/PR or release merge.
 - When `acceptance_review.required: true`, a distinct reviewer assesses the frozen candidate against task authority closure; controller owns repair, acceptance, and continuation.
 

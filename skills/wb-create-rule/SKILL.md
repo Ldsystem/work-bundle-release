@@ -37,6 +37,10 @@ Place scoped rules by ID prefix (`wb-` → `work-bundle/`, `ks-` → `keep-summa
 3. **Agent semantic validation (`applies_when` & Trigger Clarity)**: scripts check mechanics only; agents own semantic trigger quality. Reject vague tokens (`when relevant`, `if needed`, `as appropriate`, `when applicable`, `for general use`) and circular triggers (`before rule selection`, `when selecting rules`). Every `applies_when` entry must name a concrete user-visible or workflow-visible signal before any rule lookup/application prose.
 4. Sync the store index with `wb.py create-rules` and verify mechanics with `wb.py validate-rules` (use `--scope <toolkit|global|project>` or explicit `<rules-root>`).
 
+## Promotion & Graduation
+
+Promote a `project` rule to `global` (or an explicitly authorized `toolkit` checkout) only when proven reusable beyond one workspace: strip project-specific paths or assumptions, keep one canonical owner (remove the lower-scope duplicate because duplicate rule IDs across enabled scopes block rule loading), and run `wb.py create-rules` + `wb.py validate-rules` on both source and destination stores.
+
 ## Runtime Rules
 
 - `agent-facing-reference-maintenance`: `rules/agent-facing-reference-maintenance.md`
@@ -47,4 +51,4 @@ Place scoped rules by ID prefix (`wb-` → `work-bundle/`, `ks-` → `keep-summa
 
 - [ ] Smallest enforceable contract at canonical path with no prohibited legacy fields, mirror-rule duplication, or `.mdc` files.
 - [ ] Every `applies_when` condition starts from an observable signal (no vague or circular triggers).
-- [ ] `index.yaml` mirrors front matter and `wb.py validate-rules` passed on the canonical rules root.
+- [ ] `index.yaml` mirrors front matter and `wb.py validate-rules` passed on the canonical rules root (and both stores after any promotion).

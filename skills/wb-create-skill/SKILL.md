@@ -24,6 +24,10 @@ This WorkBundle workflow specializes the system skill-creator principles of user
 
 Do not substitute scenario presence for execution evidence. When no model runner exists, preserve scenarios for later execution and report only the mechanical validation that actually ran.
 
+## Promotion & Graduation
+
+Promote a proven workspace-local or user-local skill into an authorized global store or built-in toolkit checkout only after verifying target-repository authorization: generalize away repository-specific paths, credentials, and assumptions, keep one canonical owner (retiring the superseded local copy or external registry entry once accepted), add pressure scenarios under `references/evals/` for material judgment paths, and run installation/refresh only when explicitly authorized.
+
 ## Self-check
 
 - Does the description discriminate the real trigger without attracting adjacent work, and does the body preserve the user's purpose, scope, and authorization?

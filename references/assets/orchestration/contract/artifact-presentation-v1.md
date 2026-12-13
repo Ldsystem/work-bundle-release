@@ -1,14 +1,10 @@
 # Artifact presentation metadata
 
-Current catalog `artifact-family-catalog-v14.yaml` selects compatible extension
-schemas `specification-v2`, `plan-v2`, `phase-v3`, `task-v4` and `task-plan-v2`.
-These retain existing serialized `schema_version` values and payload meaning;
-the schema revision adds optional descriptions, not execution or lifecycle state.
-Released schemas/catalogs and historical records stay intact.
+Current Catalog v17 (`active-catalog.json` / `artifact-family-catalog-v17.yaml`) retains optional presentation metadata across `outline-specification-v4`, `specification-v4`, `plan-v2`, `phase-v4`, `task-v6`, and `task-plan-v4` (preserving read-only compatibility for prior extension schemas under `read_variants`). These fields add optional navigation descriptions, not execution or lifecycle state. Released schemas/catalogs (archived under `contract/legacy/`) and historical records stay intact.
 
 ## Repository involvement
 
-Specification, root-plan, phase, task and task-plan accept optional
+Outline, specification, root-plan, phase, task and task-plan accept optional
 `repository_ids: [<portable source-member ID>, ...]`. Missing means undeclared;
 `[]` explicitly means no source repository involved. The agent declares relevant
 scope; do not infer it from paths, parents or workspace membership. This is
@@ -48,13 +44,13 @@ reviews, imply acceptance nor create children for automatic archive movement.
 Product paths are exact canonical repository-relative files: no absolute,
 parent/dot/empty segment, drive, backslash, control-character or glob syntax.
 The optional commit is a full lowercase 40-character Git ID. Without it the
-link denotes current working content; with it GUI uses exact historical Git
-admission and never substitutes current content. Missing targets/objects remain
+link denotes current working content; with it viewers use exact historical Git
+admission and never substitute current content. Missing targets/objects remain
 unavailable. A link does not retain a commit, promise squash/rebase durability,
 create a file or authorize repository access.
 
-GUI presents active/archived task-plans alongside specification-level roots with
-an explicit family, without counting them as specifications or inventing phases/
-tasks. Existing source-spec navigation, outcomes and Markdown remain available.
-Detail/viewer reads stay demand-driven, bounded and freshly admitted. Ordinary
-CLI and workflows need no GUI, new prerequisite or acceptance record.
+Retained task-plans are presented alongside specification-level roots with an
+explicit family, without counting them as specifications or inventing phases/
+tasks. Existing source-spec navigation, outcomes and legacy Markdown reads remain
+available. Detail/viewer reads stay demand-driven, bounded and freshly admitted.
+Ordinary CLI and workflows need no external viewer, new prerequisite or acceptance record.

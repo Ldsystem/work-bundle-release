@@ -1350,5 +1350,8 @@ def cmd_finalize_outline(args: argparse.Namespace) -> None:
         except (Exception, SystemExit) as error:
             _raise_finalization_partial(completed, operation, error)
         completed.append(operation)
+    import plans as plans_module
+    for plan_id in sorted(plan_items):
+        plans_module.prune_released_plan_staging(root, plan_id)
     print(json.dumps({"status": "archived", "outline_id": outline["id"], "archived": archived,
                       "released_tasks": sorted(set(released))}, sort_keys=True))

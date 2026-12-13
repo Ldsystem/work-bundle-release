@@ -12,7 +12,7 @@ from doctor import cmd_doctor
 from git_ops import cmd_git
 from indexes import cmd_index, cmd_index_open_questions
 from migration import cmd_relocate_perspectives
-from notes import cmd_breakdown_design, cmd_output, cmd_write_note
+from notes import cmd_breakdown_design, cmd_write_note
 from project import cmd_init, cmd_language_policy, cmd_resolve
 from query import cmd_query
 from questions import cmd_list_questions, cmd_match_questions
@@ -95,13 +95,6 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     add_resolution_args(doctor)
     doctor.set_defaults(func=cmd_doctor)
-    output = sub.add_parser("output")
-    output.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
-    output.add_argument("--title", required=True)
-    output.add_argument("--content-file", required=True)
-    output.add_argument("--output-file")
-    add_resolution_args(output)
-    output.set_defaults(func=cmd_output)
     breakdown = sub.add_parser("breakdown-design")
     breakdown.add_argument("--project", observation_safe=True, help="Project slug (optional when resolved from workspace metadata)")
     breakdown.add_argument("--input", required=True)

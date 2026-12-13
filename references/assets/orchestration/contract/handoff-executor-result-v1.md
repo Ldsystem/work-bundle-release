@@ -1,9 +1,8 @@
 # Executor Result v2
 
-`executor-result-v2` is the canonical factual continuation record created after executing one plan task. Its machine structure, identity, bindings, location, lifecycle, and index projection are owned by `artifact-family-catalog-v7.yaml` and `executor-result-v2.schema.json`. The v2 schema keeps exact v1 records readable while current writes emit only schema version 2.
+`executor-result-v2` is the canonical factual continuation record created after executing one plan task. Its machine structure, identity, bindings, location, lifecycle, and index projection are owned by Catalog v17 (`active-catalog.json` / `artifact-family-catalog-v17.yaml`) and `executor-result-v2.schema.json`. The v2 schema keeps exact v1 records readable while current writes emit only schema version 2 (`--content-file -` reads stdin).
 
-The agent-authored semantic content records implemented scope, changed paths, focused validation observations, unresolved product blockers, task fit, repository and CodeGraph observations, delegation provenance, task-local knowledge disposition.
-
+The agent-authored semantic content records implemented scope, changed paths, focused validation observations, unresolved product blockers, task fit, repository and CodeGraph observations, delegation provenance, and task-local knowledge disposition.
 
 An executor result never issues a product verdict. It contains no implementation-review decision, accepted-result decision, final-audit conclusion, repair recommendation, or knowledge-write authorization. A distinct reviewer compares the exact frozen implementation directly with the verified specification and plan.
 

@@ -6,11 +6,6 @@ def cmd_write_note(args: argparse.Namespace) -> None:
     cmd_mutate_knowledge(args, kind="note")
 
 
-
-def cmd_output(args: argparse.Namespace) -> None:
-    raise SystemExit("The reader-facing output directive moved to orchestrator create-document. Use orchestrator to write under .work-bundle/orchestration/docs/.")
-
-
 def source_points(text: str) -> list[dict[str, str]]:
     points: list[dict[str, str]] = []
     headings: list[str] = []
