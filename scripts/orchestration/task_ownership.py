@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+import re
 from typing import Iterable, Mapping, Protocol, Sequence
 
 
 PROVENANCE_FIELDS = frozenset({"delegated", "owner_kind", "agent_id", "run_id", "mechanism"})
-SUBAGENT_MECHANISMS = frozenset({"host-native", "execution-flow"})
+SUBAGENT_MECHANISM_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}(:[a-z][a-z0-9-]{0,31})?$")
 MUTATION_EVENT_FIELDS = frozenset({"actor_kind", "paths"})
 MUTATION_ACTOR_KINDS = frozenset({"controller", "subagent"})
 
@@ -134,8 +135,11 @@ def normalize_subagent_provenance(
         raise OwnershipBlocker("workspace-blocked", "subagent ownership provenance is not closed")
     if evidence.get("delegated") is not True or evidence.get("owner_kind") != "subagent":
         raise OwnershipBlocker("workspace-blocked", f"{operation} requires subagent ownership")
-    mechanism = _identifier(evidence.get("mechanism"), "mechanism")
-    if mechanism not in SUBAGENT_MECHANISMS:
+    raw_mechanism = evidence.get("mechanism")
+    if raw_mechanism is not None and not isinstance(raw_mechanism, str):
+        raise OwnershipBlocker("workspace-blocked", "subagent mechanism is unsupported")
+    mechanism = _identifier(raw_mechanism, "mechanism")
+    if SUBAGENT_MECHANISM_RE.fullmatch(mechanism) is None:
         raise OwnershipBlocker("workspace-blocked", "subagent mechanism is unsupported")
     return {
         "delegated": True,

@@ -286,10 +286,12 @@ def artifact_path_from_row(row: dict[str, object], args: argparse.Namespace) -> 
 
 
 def move_to_archive(path: Path, active_root: Path, archived_root: Path) -> Path:
+    source_parent = path.resolve().parent
     relative = path.resolve().relative_to(active_root.resolve())
     target = archived_root / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(path), str(target))
+    _artifact_store.prune_empty_parents(source_parent, stop_root=active_root)
     return target
 
 

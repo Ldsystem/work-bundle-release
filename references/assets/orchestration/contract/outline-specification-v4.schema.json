@@ -1,0 +1,861 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "outline-specification-v4",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifact_type",
+    "schema_version",
+    "id",
+    "project",
+    "title",
+    "purpose",
+    "status",
+    "date_created",
+    "last_updated",
+    "source_knowledge",
+    "outcomes",
+    "boundaries",
+    "stages",
+    "completion"
+  ],
+  "properties": {
+    "artifact_type": {
+      "const": "outline-specification"
+    },
+    "schema_version": {
+      "const": 4
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^outline-[a-z0-9][a-z0-9-]*$"
+    },
+    "project": {
+      "$ref": "#/$defs/text"
+    },
+    "title": {
+      "$ref": "#/$defs/text"
+    },
+    "purpose": {
+      "$ref": "#/$defs/text"
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "verified",
+        "superseded"
+      ]
+    },
+    "date_created": {
+      "type": "string",
+      "format": "date"
+    },
+    "last_updated": {
+      "type": "string",
+      "format": "date"
+    },
+    "repository_ids": {
+      "$ref": "artifact-presentation-v1.schema.json#/$defs/repositoryIds"
+    },
+    "source_knowledge": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "constraint"
+        ],
+        "properties": {
+          "path": {
+            "$ref": "#/$defs/text"
+          },
+          "constraint": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    },
+    "outcomes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "boundaries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "business_flow_outline": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/businessFlowOutline"
+      }
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/moduleFence"
+      }
+    },
+    "contracts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/contractRecord"
+      }
+    },
+    "allocated_rules": {
+      "$ref": "#/$defs/identifierList"
+    },
+    "allocated_skills": {
+      "$ref": "#/$defs/identifierList"
+    },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "$ref": "semantic-flow-v1.schema.json#/$defs/question"
+      }
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/stageV4"
+      }
+    },
+    "completion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "summary"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "open",
+            "completed",
+            "stopped"
+          ]
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "state": {
+            "enum": [
+              "completed",
+              "stopped"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "summary": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    },
+    "notes": {
+      "$ref": "#/$defs/text"
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "identifierList": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "stageId": {
+      "type": "string",
+      "pattern": "^stage-[a-z0-9][a-z0-9-]*$"
+    },
+    "flowId": {
+      "type": "string",
+      "pattern": "^FLOW-[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "moduleId": {
+      "type": "string",
+      "pattern": "^MOD-[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "contractId": {
+      "type": "string",
+      "pattern": "^CTR-[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "repositoryId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "statement"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(OUT|CON)-[a-z0-9][a-z0-9-]*$"
+        },
+        "statement": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "businessFlowOutline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "steps",
+        "stage_ids"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/flowId"
+        },
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "kind": {
+          "enum": [
+            "primary",
+            "alternative",
+            "failure",
+            "concurrency"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "stage_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/stageId"
+          }
+        },
+        "summary": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "moduleFence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "responsibility",
+        "owns",
+        "excludes"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/moduleId"
+        },
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "responsibility": {
+          "$ref": "#/$defs/text"
+        },
+        "owns": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "excludes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "repository_id": {
+          "$ref": "#/$defs/repositoryId"
+        }
+      }
+    },
+    "contractRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "owner_stage_id",
+        "statement"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/contractId"
+        },
+        "kind": {
+          "$ref": "#/$defs/text"
+        },
+        "owner_stage_id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "consumer_stage_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/stageId"
+          }
+        },
+        "producer_module_id": {
+          "$ref": "#/$defs/moduleId"
+        },
+        "consumer_module_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/moduleId"
+          }
+        },
+        "statement": {
+          "$ref": "#/$defs/text"
+        },
+        "source_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sha256"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^final-[a-z0-9][a-z0-9-]*$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "closure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "final_review"
+      ],
+      "properties": {
+        "plan_id": {
+          "type": "string",
+          "pattern": "^plan-[a-z0-9][a-z0-9-]*$"
+        },
+        "final_review": {
+          "$ref": "#/$defs/review"
+        }
+      }
+    },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reference",
+        "instructions",
+        "observable_result",
+        "limitations"
+      ],
+      "properties": {
+        "reference": {
+          "$ref": "#/$defs/text"
+        },
+        "instructions": {
+          "$ref": "#/$defs/text"
+        },
+        "observable_result": {
+          "$ref": "#/$defs/text"
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "result",
+        "summary"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/text"
+        },
+        "result": {
+          "enum": [
+            "passed",
+            "failed",
+            "blocked",
+            "not-run"
+          ]
+        },
+        "summary": {
+          "$ref": "#/$defs/text"
+        },
+        "command": {
+          "type": "string"
+        }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "reason"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "none",
+            "update",
+            "supersede",
+            "reclassify"
+          ]
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "lightweightClosure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "delivery",
+        "validation_outcomes",
+        "knowledge_disposition"
+      ],
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/text"
+        },
+        "delivery": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/delivery"
+            }
+          ]
+        },
+        "validation_outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/observation"
+          }
+        },
+        "knowledge_disposition": {
+          "$ref": "#/$defs/knowledge"
+        }
+      }
+    },
+    "stageV4": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "intended_outcome",
+        "source_ids",
+        "disposition",
+        "specification_id",
+        "closure",
+        "reason",
+        "execution_path"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/stageId"
+        },
+        "title": {
+          "$ref": "#/$defs/text"
+        },
+        "intended_outcome": {
+          "$ref": "#/$defs/text"
+        },
+        "source_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "disposition": {
+          "enum": [
+            "proposed",
+            "selected",
+            "accepted",
+            "omitted"
+          ]
+        },
+        "specification_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^spec-[a-z0-9][a-z0-9-]*$"
+        },
+        "task_plan_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^task-plan-[a-z0-9][a-z0-9-]*$"
+        },
+        "closure": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/closure"
+            },
+            {
+              "$ref": "#/$defs/lightweightClosure"
+            }
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "execution_path": {
+          "enum": [
+            null,
+            "lightweight",
+            "full"
+          ]
+        },
+        "produces_contract_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/contractId"
+          }
+        },
+        "consumes_contract_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/contractId"
+          }
+        },
+        "allocated_rules": {
+          "$ref": "#/$defs/identifierList"
+        },
+        "allocated_skills": {
+          "$ref": "#/$defs/identifierList"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "disposition"
+            ],
+            "properties": {
+              "disposition": {
+                "enum": [
+                  "selected",
+                  "accepted"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "execution_path": {
+                "enum": [
+                  "lightweight",
+                  "full"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "execution_path",
+              "disposition"
+            ],
+            "properties": {
+              "execution_path": {
+                "const": "full"
+              },
+              "disposition": {
+                "enum": [
+                  "selected",
+                  "accepted"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "specification_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "execution_path",
+              "disposition"
+            ],
+            "properties": {
+              "execution_path": {
+                "const": "lightweight"
+              },
+              "disposition": {
+                "enum": [
+                  "selected",
+                  "accepted"
+                ]
+              }
+            }
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "specification_id"
+                ],
+                "properties": {
+                  "specification_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "required": [
+                  "task_plan_id"
+                ],
+                "properties": {
+                  "task_plan_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "execution_path"
+            ],
+            "properties": {
+              "execution_path": {
+                "const": "full"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "task_plan_id": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "accepted"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "closure": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/closure"
+                  },
+                  {
+                    "$ref": "#/$defs/lightweightClosure"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "const": "omitted"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "disposition": {
+                "enum": [
+                  "proposed",
+                  "selected"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "closure": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "execution_path": {
+                "const": null
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "closure": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "execution_path": {
+                "const": "full"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "closure": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/closure"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "execution_path": {
+                "const": "lightweight"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "closure": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/lightweightClosure"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "execution_path": {
+                "const": "lightweight"
+              },
+              "disposition": {
+                "const": "accepted"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "closure": {
+                "properties": {
+                  "delivery": {
+                    "$ref": "#/$defs/delivery"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -26,11 +26,11 @@ from referencing import Registry, Resource
 import yaml
 
 
-_CATALOG_SCHEMA = (
-    Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v1.schema.json"
-)
-_ASSETS_ROOT = Path(__file__).resolve().parents[2] / "references/assets"
+_TOOLKIT_ROOT = Path(__file__).resolve().parents[2]
+_ASSETS_ROOT = _TOOLKIT_ROOT / "references/assets"
+_CONTRACT_ROOT = (_ASSETS_ROOT / "orchestration/contract").resolve()
+_ACTIVE_CATALOG_MANIFEST = _CONTRACT_ROOT / "active-catalog.json"
+_CATALOG_SCHEMA = _CONTRACT_ROOT / "artifact-family-catalog-v1.schema.json"
 
 _JSON_MAPPING_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
 _CATALOG_META_VALIDATOR_CACHE: dict[Path, tuple[tuple[int, int], jsonschema.Draft202012Validator]] = {}
@@ -39,6 +39,15 @@ _ARTIFACT_VALIDATOR_CACHE: dict[
     tuple[Path, bool],
     tuple[dict[Path, tuple[int, int]], jsonschema.Draft202012Validator],
 ] = {}
+_SCHEMA_VERSIONS_CACHE: dict[
+    Path,
+    tuple[dict[Path, tuple[int, int]], frozenset[int] | None],
+] = {}
+_INDEX_FIELD_CANONICAL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "target_sha256": (("target", "sha256"), ("candidate_identity", "sha256")),
+    "product_sha256": (("product_identity", "sha256"),),
+    "knowledge_action": (("knowledge_disposition", "action"),),
+}
 
 
 def _stat_pair(path: Path) -> tuple[int, int] | None:
@@ -248,14 +257,18 @@ def _validation_diagnostics(policy: Mapping[str, Any], errors: Any) -> dict[str,
     return selected
 
 
+def _raise_diagnostic(policy: Mapping[str, Any], diagnostic: dict[str, Any]) -> None:
+    message = (f"Artifact schema validation failed for {policy['name']}: "
+               f"{diagnostic['instance_path'] or '/'}: {diagnostic['keyword']} "
+               f"expected {json.dumps(diagnostic['expected'], ensure_ascii=True)}; "
+               f"found {diagnostic['actual_type']} (schema {diagnostic['schema_path']})")
+    raise ArtifactError(message, [diagnostic])
+
+
 def _raise_schema(policy: Mapping[str, Any], errors: Any) -> None:
     diagnostic = _validation_diagnostics(policy, errors)
     if diagnostic is not None:
-        message = (f"Artifact schema validation failed for {policy['name']}: "
-                   f"{diagnostic['instance_path'] or '/'}: {diagnostic['keyword']} "
-                   f"expected {json.dumps(diagnostic['expected'], ensure_ascii=True)}; "
-                   f"found {diagnostic['actual_type']} (schema {diagnostic['schema_path']})")
-        raise ArtifactError(message, [diagnostic])
+        _raise_diagnostic(policy, diagnostic)
 
 
 _SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -297,6 +310,24 @@ def _read_text(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except UnicodeError:
         _fail(f"Invalid UTF-8 artifact at {_safe_text(path, 400)}", code="parse.encoding")
+
+
+def read_text_input(path_or_dash: str | Path) -> str:
+    """Read UTF-8 text from a file path or '-' (reads sys.stdin once)."""
+    if str(path_or_dash) == "-":
+        try:
+            return sys.stdin.read()
+        except UnicodeError:
+            _fail("Invalid UTF-8 artifact at <stdin>", code="parse.encoding")
+    return _read_text(Path(path_or_dash))
+
+
+def read_yaml_input(path_or_dash: str | Path) -> dict[str, Any]:
+    """Read a maintained YAML mapping from a file path or '-' (reads sys.stdin once)."""
+    if str(path_or_dash) == "-":
+        return _yaml_mapping(read_text_input("-"), source="<stdin>")
+    path = Path(path_or_dash)
+    return _yaml_mapping(_read_text(path), source=str(path))
 
 
 def read_markdown_artifact(path: Path) -> tuple[dict[str, Any], str]:
@@ -347,13 +378,18 @@ def _schema_path(catalog_path: Path, policy: Mapping[str, Any]) -> Path:
     candidate = Path(raw)
     if candidate.is_absolute():
         _fail(f"Artifact schema path escapes catalog directory: {raw}")
-    resolved = (catalog_path.parent / candidate).resolve()
-    catalog_root = catalog_path.parent.resolve()
+    catalog_root = catalog_path.resolve().parent
+    resolved = (catalog_root / candidate).resolve()
     if resolved != catalog_root and catalog_root not in resolved.parents:
         _fail(f"Artifact schema path escapes catalog directory: {raw}")
-    if not resolved.is_file():
-        _fail(f"Artifact schema not found: {resolved}")
-    return resolved
+    if resolved.is_file():
+        return resolved
+    legacy_root = (_CONTRACT_ROOT / "legacy").resolve()
+    if catalog_root == legacy_root or legacy_root in catalog_root.parents:
+        fallback = (_CONTRACT_ROOT / candidate).resolve()
+        if (fallback == _CONTRACT_ROOT or _CONTRACT_ROOT in fallback.parents) and fallback.is_file():
+            return fallback
+    _fail(f"Artifact schema not found: {resolved}")
 
 
 def _safe_relative(raw: str, *, label: str, reject_glob: bool = False) -> Path:
@@ -370,6 +406,37 @@ def _safe_relative(raw: str, *, label: str, reject_glob: bool = False) -> Path:
     if reject_glob and any(character in raw for character in "*?[]"):
         _fail(f"{label} contains literal glob syntax: {raw}")
     return path
+
+
+def load_active_catalog_manifest(manifest_path: Path | None = None) -> dict[str, Any]:
+    """Load and validate the static active orchestration catalog manifest."""
+    path = (manifest_path or _ACTIVE_CATALOG_MANIFEST).resolve()
+    data = _json_mapping(path)
+    expected_keys = {"schema_version", "catalog_id", "active_catalog_path"}
+    if set(data) != expected_keys:
+        _fail(f"Invalid active catalog manifest keys in {path}", code="catalog.manifest")
+    version = data.get("schema_version")
+    if type(version) is not int or version != 1:
+        _fail(f"Unsupported active catalog manifest schema_version: {version}", code="catalog.manifest")
+    catalog_id = data.get("catalog_id")
+    if not isinstance(catalog_id, str) or re.fullmatch(r"^[a-z][a-z0-9-]*-v[0-9]+$", catalog_id) is None:
+        _fail(f"Invalid active catalog_id: {catalog_id}", code="catalog.manifest")
+    active_rel = data.get("active_catalog_path")
+    if not isinstance(active_rel, str):
+        _fail("Invalid active_catalog_path in active catalog manifest", code="catalog.manifest")
+    relative = _safe_relative(active_rel, label="Active catalog path", reject_glob=True)
+    toolkit_root = _TOOLKIT_ROOT.resolve()
+    target = (toolkit_root / relative).resolve()
+    if (target != toolkit_root and toolkit_root not in target.parents) or not target.is_file():
+        _fail(f"Active catalog path not found under toolkit root: {active_rel}", code="catalog.manifest")
+    return {
+        "schema_version": version,
+        "catalog_id": catalog_id,
+        "active_catalog_path": active_rel,
+    }
+
+
+CURRENT_CATALOG_PATH: Path = (_TOOLKIT_ROOT / load_active_catalog_manifest()["active_catalog_path"]).resolve()
 
 
 def load_catalog(catalog_path: Path) -> dict[str, Any]:
@@ -586,8 +653,165 @@ def _artifact_validator(catalog_path: Path, policy: Mapping[str, Any]) -> jsonsc
     return validator
 
 
+def _resolve_local_ref(
+    base_path: Path, ref: str, dep_stats: dict[Path, tuple[int, int]]
+) -> tuple[Path, Any] | None:
+    file_part, _sep, fragment = ref.partition("#")
+    if file_part:
+        target_path = (base_path.parent / file_part).resolve()
+        allowed_roots = (_ASSETS_ROOT.resolve(), base_path.resolve().parent)
+        if (
+            not any(target_path.is_relative_to(root) for root in allowed_roots)
+            or re.fullmatch(r"[a-z0-9-]+\.schema\.json", target_path.name) is None
+            or not target_path.is_file()
+        ):
+            return None
+    else:
+        target_path = base_path.resolve()
+    sig = _stat_pair(target_path)
+    if sig is not None:
+        dep_stats[target_path] = sig
+    node: Any = _json_mapping(target_path)
+    if fragment:
+        if not fragment.startswith("/"):
+            return None
+        for raw_token in fragment[1:].split("/"):
+            token = raw_token.replace("~1", "/").replace("~0", "~")
+            if isinstance(node, dict) and token in node:
+                node = node[token]
+            elif isinstance(node, list) and token.isdigit() and int(token) < len(node):
+                node = node[int(token)]
+            else:
+                return None
+    return target_path, node
+
+
+def _extract_version_values(
+    base_path: Path, subschema: Any, dep_stats: dict[Path, tuple[int, int]], visited: set[tuple[Path, str]]
+) -> frozenset[int] | None:
+    if not isinstance(subschema, dict):
+        return None
+    if isinstance(subschema.get("$ref"), str):
+        key = (base_path, subschema["$ref"])
+        if key in visited:
+            return None
+        visited.add(key)
+        target = _resolve_local_ref(base_path, subschema["$ref"], dep_stats)
+        if target is None:
+            return None
+        return _extract_version_values(target[0], target[1], dep_stats, visited)
+    if "const" in subschema and type(subschema["const"]) is int:
+        return frozenset({subschema["const"]})
+    if isinstance(subschema.get("enum"), list):
+        values = frozenset(item for item in subschema["enum"] if type(item) is int)
+        if values:
+            return values
+    for combinator in ("oneOf", "anyOf"):
+        branches = subschema.get(combinator)
+        if isinstance(branches, list) and branches:
+            collected: set[int] = set()
+            for branch in branches:
+                found = _extract_version_values(base_path, branch, dep_stats, set(visited))
+                if found is None:
+                    return None
+                collected.update(found)
+            if collected:
+                return frozenset(collected)
+    return None
+
+
+def _collect_object_schema_versions(
+    base_path: Path, schema: Any, dep_stats: dict[Path, tuple[int, int]], visited: set[tuple[Path, str]]
+) -> frozenset[int] | None:
+    if not isinstance(schema, dict):
+        return None
+    if isinstance(schema.get("$ref"), str):
+        key = (base_path, schema["$ref"])
+        if key in visited:
+            return None
+        visited.add(key)
+        target = _resolve_local_ref(base_path, schema["$ref"], dep_stats)
+        if target is None:
+            return None
+        return _collect_object_schema_versions(target[0], target[1], dep_stats, visited)
+    props = schema.get("properties")
+    direct: frozenset[int] | None = None
+    if isinstance(props, dict) and "schema_version" in props:
+        direct = _extract_version_values(base_path, props["schema_version"], dep_stats, set(visited))
+    for combinator in ("oneOf", "anyOf"):
+        branches = schema.get(combinator)
+        if isinstance(branches, list) and branches:
+            collected: set[int] = set()
+            all_known = True
+            for branch in branches:
+                found = _collect_object_schema_versions(base_path, branch, dep_stats, set(visited))
+                if found is None:
+                    all_known = False
+                    break
+                collected.update(found)
+            if all_known and collected:
+                return (direct & collected) if direct is not None else frozenset(collected)
+    if direct is not None:
+        return direct
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        narrowed: frozenset[int] | None = None
+        for branch in all_of:
+            found = _collect_object_schema_versions(base_path, branch, dep_stats, set(visited))
+            if found is not None:
+                narrowed = found if narrowed is None else (narrowed & found)
+        if narrowed is not None:
+            return narrowed
+    return None
+
+
+def _declared_schema_versions(schema_path: Path) -> frozenset[int] | None:
+    resolved = schema_path.resolve()
+    cached = _SCHEMA_VERSIONS_CACHE.get(resolved)
+    if cached is not None:
+        dep_stats, versions = cached
+        if all(_stat_pair(dep_path) == sig for dep_path, sig in dep_stats.items()):
+            return versions
+    dep_stats: dict[Path, tuple[int, int]] = {}
+    root_sig = _stat_pair(resolved)
+    if root_sig is not None:
+        dep_stats[resolved] = root_sig
+    versions = _collect_object_schema_versions(resolved, _json_mapping(resolved), dep_stats, set())
+    if root_sig is not None:
+        _SCHEMA_VERSIONS_CACHE[resolved] = (dep_stats, versions)
+    return versions
+
+
+def _narrow_variants(
+    variants: list[dict[str, Any]],
+    data: Mapping[str, Any],
+    *,
+    catalog_path: Path,
+    representation: str | None = None,
+) -> list[dict[str, Any]]:
+    candidates = variants
+    if representation is not None:
+        by_rep = [variant for variant in candidates if variant["representation"] == representation]
+        if by_rep:
+            candidates = by_rep
+    declared_version = data.get("schema_version")
+    if type(declared_version) is int:
+        by_version = []
+        for variant in candidates:
+            versions = _declared_schema_versions(_schema_path(catalog_path, variant))
+            if versions is not None and declared_version in versions:
+                by_version.append(variant)
+        if by_version:
+            candidates = by_version
+    return candidates
+
+
 def select_artifact_policy(
-    policy: Mapping[str, Any], data: Mapping[str, Any], *, catalog_path: Path,
+    policy: Mapping[str, Any],
+    data: Mapping[str, Any],
+    *,
+    catalog_path: Path,
+    representation: str | None = None,
 ) -> dict[str, Any]:
     """Select one declared schema from the payload, never its requested filename."""
     identity_field = str(policy["identity"]["field"])
@@ -601,22 +825,29 @@ def select_artifact_policy(
     variants = family_variants(policy)
     if len(variants) == 1:
         return variants[0]
+    candidates = _narrow_variants(variants, data, catalog_path=catalog_path, representation=representation)
+    if len(candidates) == 1:
+        variant = candidates[0]
+        errors = list(_artifact_validator(catalog_path, variant).iter_errors(dict(data)))
+        if not errors:
+            return variant
+        _raise_schema(variant, errors)
     matches, failures = [], []
-    for variant in variants:
+    for variant in candidates:
         errors = list(_artifact_validator(catalog_path, variant).iter_errors(dict(data)))
         if not errors:
             matches.append(variant)
         else:
-            failures.append(_validation_diagnostics(variant, errors))
+            diagnostic = _validation_diagnostics(variant, errors)
+            if diagnostic is not None:
+                failures.append((variant, diagnostic))
     if len(matches) > 1:
         _fail(f"Ambiguous artifact schema/representation for {policy['name']}", code="schema.ambiguous")
     if matches:
         return matches[0]
-    # Retain the existing actionable leaf diagnostics, including the actual schema.
-    failures.sort(key=lambda item: (-len(item["instance_path"].split("/")), item["alternative_count"]))
-    diagnostic = failures[0]
-    raise ArtifactError(f"Artifact does not match a supported schema for {policy['name']}: "
-                        f"{diagnostic['instance_path'] or '/'}: {diagnostic['keyword']}", [diagnostic])
+    failures.sort(key=lambda item: (-len(item[1]["instance_path"].split("/")), item[1]["alternative_count"]))
+    best_variant, diagnostic = failures[0]
+    _raise_diagnostic(best_variant, diagnostic)
 
 
 def canonical_artifact_path(
@@ -744,20 +975,41 @@ def _stored_candidates(
 ) -> dict[str, Any]:
     text = _read_text(path)
     observed: dict[str, Any] = {"data": None, "matches": [], "errors": []}
+    variants = family_variants(policy)
     parsed: dict[str, tuple[dict[str, Any], str]] = {}
-    for variant in family_variants(policy):
+    parse_errors: list[BaseException] = []
+    seen_reps: list[str] = []
+    for variant in variants:
+        rep = str(variant["representation"])
+        if rep not in seen_reps:
+            seen_reps.append(rep)
+    for representation in seen_reps:
         try:
-            representation = variant["representation"]
-            if representation not in parsed:
-                parsed[representation] = ((parse_yaml_mapping(text, source=str(path)), "")
-                                         if representation == "yaml" else parse_markdown_artifact(text, source=str(path)))
-            data, body = parsed[representation]
-            observed["data"] = data
-            validated = validate_artifact(variant, data, catalog_path=catalog_path, bindings=bindings,
-                                          derive_bindings=derive_bindings)
-            observed["matches"].append((data, body, validated, variant))
+            parsed[representation] = (
+                (parse_yaml_mapping(text, source=str(path)), "")
+                if representation == "yaml"
+                else parse_markdown_artifact(text, source=str(path))
+            )
+            if observed["data"] is None:
+                observed["data"] = parsed[representation][0]
         except (OSError, SystemExit) as exc:
-            observed["errors"].append(exc)
+            parse_errors.append(exc)
+    if not parsed:
+        observed["errors"].extend(parse_errors)
+        return observed
+    for representation, (data, body) in parsed.items():
+        candidates = _narrow_variants(
+            variants, data, catalog_path=catalog_path, representation=representation
+        )
+        for variant in candidates:
+            try:
+                validated = validate_artifact(
+                    variant, data, catalog_path=catalog_path, bindings=bindings,
+                    derive_bindings=derive_bindings,
+                )
+                observed["matches"].append((data, body, validated, variant))
+            except (OSError, SystemExit) as exc:
+                observed["errors"].append(exc)
     return observed
 
 
@@ -765,7 +1017,15 @@ def _one_stored_candidate(observed: Mapping[str, Any], path: Path) -> tuple[dict
     if len(observed["matches"]) > 1:
         _fail(f"Ambiguous artifact schema/representation at {path}", code="schema.ambiguous")
     if not observed["matches"]:
-        raise observed["errors"][0]
+        errors = list(observed["errors"])
+        if len(errors) > 1:
+            def _rank(exc: BaseException) -> tuple[int, int, int]:
+                diag = getattr(exc, "diagnostic", None)
+                if isinstance(diag, dict) and isinstance(diag.get("instance_path"), str):
+                    return (0, -len(diag["instance_path"].split("/")), int(diag.get("alternative_count", 0)))
+                return (1, 0, 0)
+            errors.sort(key=_rank)
+        raise errors[0]
     return observed["matches"][0]
 
 
@@ -838,7 +1098,7 @@ def write_artifact(
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
     family_definition = family_policy(load_catalog(catalog_path), family)
-    policy = select_artifact_policy(family_definition, data, catalog_path=catalog_path)
+    policy = family_variants(family_definition)[0]
     validated = validate_artifact(policy, data, catalog_path=catalog_path, bindings=bindings)
     identity = str(data[policy["identity"]["field"]])
     path = canonical_artifact_path(policy, anchors, identity=identity, state=state, bindings=validated)
@@ -894,6 +1154,38 @@ def write_artifact(
     return result
 
 
+def prune_empty_parents(directory: Path, *, stop_root: Path) -> None:
+    """Remove empty parent directories upward strictly below stop_root."""
+    stop = stop_root.resolve()
+    current = directory.resolve()
+    while current != stop and stop in current.parents:
+        try:
+            current.rmdir()
+        except OSError:
+            break
+        current = current.parent
+
+
+def _family_state_root(
+    policy: Mapping[str, Any], anchors: Mapping[str, Path], state: str,
+) -> Path | None:
+    template = str(policy["locator"]["template"])
+    parts = template.split("/")
+    if "{state}" not in parts:
+        return None
+    state_idx = parts.index("{state}")
+    prefix_parts = parts[:state_idx + 1]
+    if any("{" in part and part != "{state}" for part in prefix_parts):
+        return None
+    rendered = "/".join(prefix_parts).format(state=state)
+    relative = _safe_relative(rendered, label="Artifact state root")
+    anchor = Path(anchors[str(policy["anchor"])]).resolve()
+    target = (anchor / relative).resolve()
+    if target != anchor and anchor not in target.parents:
+        return None
+    return target
+
+
 def transition_artifact(
     catalog_path: Path,
     family: str,
@@ -944,8 +1236,12 @@ def transition_artifact(
     if target.exists():
         _fail(f"Artifact lifecycle destination collision: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
+    source_parent = source.resolve().parent
     os.replace(source, target)
     moved, _moved_body, moved_bindings, policy = _read_stored(catalog_path, policy, target, bindings=validated)
+    state_root = _family_state_root(policy, anchors, current_state)
+    if state_root is not None:
+        prune_empty_parents(source_parent, stop_root=state_root)
     return _result(policy, target, moved, moved_bindings, state=target_state, index_effect="not-rebuilt", partial_effect=False)
 
 
@@ -1043,7 +1339,8 @@ def _scan_candidates(
             observation["bindings"] = bindings
         except (OSError, SystemExit) as exc:
             diagnostic = dict(getattr(exc, "diagnostic", None) or {"code": "read.io"})
-            diagnostic.update(path=str(candidate), family=policy["name"], schema=variant["schema"]["id"])
+            diagnostic.setdefault("schema", variant["schema"]["id"])
+            diagnostic.update(path=str(candidate), family=policy["name"])
             observation["diagnostic"] = diagnostic
     return observations
 
@@ -1094,6 +1391,27 @@ def _check_target_conflicts(
             f"{item['code']} at {_safe_text(item['path'], 400)}" for item in conflicts[:DIAGNOSTIC_LIMIT]), conflicts)
 
 
+def _walk_nested(data: Mapping[str, Any], parts: tuple[str, ...]) -> tuple[bool, Any]:
+    current: Any = data
+    for part in parts:
+        if not isinstance(current, Mapping) or part not in current:
+            return False, None
+        current = current[part]
+    return True, current
+
+
+def extract_index_field(data: Mapping[str, Any], field: str) -> Any:
+    """Extract a flat or dotted index field, resolving retired aliases from nested canonical paths first."""
+    if "." in field:
+        found, value = _walk_nested(data, tuple(field.split(".")))
+        return value if found else None
+    for path in _INDEX_FIELD_CANONICAL_PATHS.get(field, ()):
+        found, value = _walk_nested(data, path)
+        if found and value is not None:
+            return value
+    return data.get(field)
+
+
 def rebuild_index(
     catalog_path: Path, family: str, anchors: Mapping[str, Path]
 ) -> dict[str, Any]:
@@ -1108,7 +1426,8 @@ def rebuild_index(
     if diagnostics:
         raise ArtifactError("Invalid index candidate(s): " + "; ".join(
             f"{item['code']} at {_safe_text(item['path'], None)}" for item in diagnostics), diagnostics)
-    rows = [{field: item["data"][field] for field in index_policy["projection"]} for item in observations]
+    rows = [{field: extract_index_field(item["data"], field) for field in index_policy["projection"]}
+            for item in observations]
     rows.sort(key=lambda row: str(row[policy["identity"]["field"]]))
     index_relative = _safe_relative(str(index_policy["path"]), label="Artifact index path")
     target = (anchor / index_relative).resolve()

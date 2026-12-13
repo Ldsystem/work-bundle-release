@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-plan-migration-v2",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "items"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": [
+        "workspace_id",
+        "workspace_root",
+        "path",
+        "expected_sha256",
+        "classification",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "workspace_id": {
+          "type": "string",
+          "pattern": "^wb-[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "workspace_root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "classification": {
+          "enum": [
+            "lightweight",
+            "excluded",
+            "ambiguous"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "original_content": {
+          "type": "string"
+        },
+        "plan": {
+          "$ref": "#/$defs/plan"
+        }
+      },
+      "if": {
+        "properties": {
+          "classification": {
+            "const": "lightweight"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "original_content",
+          "plan"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "plan"
+              ]
+            },
+            {
+              "required": [
+                "original_content"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "source_spec_id",
+        "status",
+        "state",
+        "semantic",
+        "outcome"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^task-plan-[a-z0-9][a-z0-9-]*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_spec_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "draft",
+            "active",
+            "completed",
+            "stopped",
+            "superseded"
+          ]
+        },
+        "state": {
+          "enum": [
+            "active",
+            "archived"
+          ]
+        },
+        "semantic": {
+          "$ref": "#/$defs/semantic"
+        },
+        "outcome": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "semantic": {
+      "type": "object",
+      "required": [
+        "goal",
+        "methodology",
+        "scope",
+        "steps",
+        "essential_checks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "goal": {
+          "$ref": "task-plan-v4.schema.json#/properties/goal"
+        },
+        "truth_basis": {
+          "$ref": "task-plan-v4.schema.json#/properties/truth_basis"
+        },
+        "methodology": {
+          "$ref": "task-plan-v4.schema.json#/properties/methodology"
+        },
+        "scope": {
+          "$ref": "task-plan-v4.schema.json#/properties/scope"
+        },
+        "interfaces": {
+          "$ref": "task-plan-v4.schema.json#/properties/interfaces"
+        },
+        "steps": {
+          "$ref": "task-plan-v4.schema.json#/properties/steps"
+        },
+        "essential_checks": {
+          "$ref": "task-plan-v4.schema.json#/properties/essential_checks"
+        },
+        "optional_diagnostics": {
+          "$ref": "task-plan-v4.schema.json#/properties/optional_diagnostics"
+        },
+        "stopping_conditions": {
+          "$ref": "task-plan-v4.schema.json#/properties/stopping_conditions"
+        },
+        "knowledge_disposition": {
+          "$ref": "task-plan-v4.schema.json#/properties/knowledge_disposition"
+        },
+        "semantic_model_disposition": {
+          "$ref": "task-plan-v4.schema.json#/properties/semantic_model_disposition"
+        },
+        "context": {
+          "$ref": "task-plan-v4.schema.json#/properties/context"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "repository_ids": {
+          "$ref": "task-plan-v4.schema.json#/properties/repository_ids"
+        },
+        "related_artifacts": {
+          "$ref": "task-plan-v4.schema.json#/properties/related_artifacts"
+        },
+        "products": {
+          "$ref": "task-plan-v4.schema.json#/properties/products"
+        }
+      }
+    }
+  }
+}
