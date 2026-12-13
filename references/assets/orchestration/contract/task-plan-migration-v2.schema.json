@@ -195,14 +195,6 @@
         "context": {
           "$ref": "task-plan-v4.schema.json#/properties/context"
         },
-        "tags": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "uniqueItems": true
-        },
         "repository_ids": {
           "$ref": "task-plan-v4.schema.json#/properties/repository_ids"
         },
