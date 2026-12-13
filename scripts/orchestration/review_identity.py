@@ -9,6 +9,7 @@ import re
 from typing import Any, Mapping
 
 from artifact_store import (
+    CURRENT_CATALOG_PATH,
     canonical_artifact_path,
     family_policy,
     load_catalog,
@@ -34,10 +35,7 @@ SOURCE_HEADING_RE = re.compile(
 SOURCE_TABLE_RE = re.compile(
     rf"^\s*\|\s*(?:\*\*)?(?P<id_table>{SOURCE_ID_PATTERN})(?:\*\*)?\s*\|"
 )
-CURRENT_PLAN_CATALOG = (
-    Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
-)
+CURRENT_PLAN_CATALOG = CURRENT_CATALOG_PATH
 CANONICAL_CONTRACT_INTERFACE_FIELDS = ("consumes", "produces")
 _CONTRACT_URI_SCHEMES = frozenset({
     "http", "https", "ssh", "ftp", "ftps", "file", "ws", "wss",
@@ -97,7 +95,12 @@ def canonical_yaml_plan_value(value: Mapping[str, object]) -> dict[str, object]:
         key: child
         for key, child in sorted(value.items())
         if key not in CANONICAL_YAML_CONTROL_FIELDS
-        and not (value.get("artifact_type") == "task" and value.get("schema_version") == 4 and key == "source_node_ids")
+        and not (
+            value.get("artifact_type") == "task"
+            and type(value.get("schema_version")) is int
+            and value["schema_version"] >= 4
+            and key == "source_node_ids"
+        )
         and not key.startswith("accepted_result")
         and not key.startswith("evidence_reference")
     }
@@ -748,7 +751,7 @@ def _task_authority_identities(
             )
         visiting.add(current_id)
         current = tasks[current_id]
-        raw_dependencies = current.get("depends_on")
+        raw_dependencies = current.get("depends_on", [])
         if not isinstance(raw_dependencies, list):
             raise SystemExit(f"Canonical task depends_on is invalid: {current_id}")
         for dependency_id in map(str, raw_dependencies):
@@ -904,7 +907,7 @@ def _task_authority_identities(
         if records:
             record = records[0]
             dependency_digest = record["digest"]
-            if record["data"].get("schema_version") == 3:
+            if type(record["data"].get("schema_version")) is int and record["data"]["schema_version"] >= 3:
                 observation_free = {
                     key: value for key, value in record["data"].items()
                     if key not in {"started_at", "accepted_at"}
@@ -931,7 +934,8 @@ def _task_authority_identities(
         for source_id in tasks[current_id].get("source_ids", [])
     }
     for current_id in closure_task_ids:
-        if tasks[current_id].get("schema_version") == 4:
+        task_sv = tasks[current_id].get("schema_version")
+        if type(task_sv) is int and task_sv >= 4:
             source_ids.update(_source_ids_in(tasks[current_id].get("truth_basis", {}).get("decision_authority")))
     root_value = tree["root"]
     source_ids.update(_global_source_ids(root_value.get("authority")))

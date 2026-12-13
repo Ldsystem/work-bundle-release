@@ -336,6 +336,24 @@ class FailureOwnershipV1:
         return self._move(to="released", owner=owner, reason=self.reason, repair_owner=None,
                           rereview_owner=None, releasable=True, current_owner=self.original_owner)
 
+    def force_retire(self, controller_owner: str, reason: str) -> "FailureOwnershipV1":
+        """Controller-authorized retirement of a crashed or stalled binding from any non-released state."""
+        _identifier(controller_owner, "controller_owner")
+        cleaned_reason = _nonempty(reason, "reason").strip()
+        if self.state == "released":
+            return self
+        audit_reason = f"force-retire: {cleaned_reason}"
+        return self._move(
+            to="released",
+            owner=controller_owner,
+            reason=audit_reason,
+            repair_owner=None,
+            rereview_owner=None,
+            releasable=True,
+            current_owner=self.original_owner,
+            binding_reason=audit_reason,
+        )
+
 
 def validate_resume_owner(binding: FailureOwnershipV1 | Mapping[str, Any], owner: str) -> bool:
     current = binding.current_owner if isinstance(binding, FailureOwnershipV1) else binding.get("current_owner")
@@ -521,6 +539,32 @@ def release_completion_binding(
         mutation_epoch=store.mutation_epoch,
     )
     return released
+
+
+def force_retire_completion_binding(
+    store: ManagedProvenanceStore,
+    binding_id: str,
+    *,
+    controller_owner: str,
+    reason: str,
+    stage_event_workspace: str | Path | None = None,
+    stage_event: Mapping[str, Any] | None = None,
+) -> FailureOwnershipV1:
+    """Force-retire one stalled or crashed binding under explicit controller authority."""
+    _identifier(controller_owner, "controller_owner")
+    _nonempty(reason, "reason")
+    binding = _load_failure_ownership(store, binding_id)
+    if binding.state == "released":
+        return binding
+    retired = binding.force_retire(controller_owner, reason)
+    _emit_native_stage_event(
+        stage_event_workspace,
+        stage_event,
+        event_type="binding_released",
+        owner=controller_owner,
+        mutation_epoch=store.mutation_epoch,
+    )
+    return retired
 
 
 @dataclass(frozen=True)

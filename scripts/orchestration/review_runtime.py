@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from artifact_store import (
-    ArtifactError, _scan_candidates,
-    canonical_artifact_path, family_policy, load_catalog, read_artifact,
-    read_yaml_mapping, rebuild_index,
+    ArtifactError, CURRENT_CATALOG_PATH, _scan_candidates,
+    canonical_artifact_path, extract_index_field, family_policy, load_catalog, read_artifact,
+    read_yaml_input, read_yaml_mapping, rebuild_index,
     serialize_artifact, transition_artifact, validate_artifact,
 )
 from core import now_date, resolve_workspace_root
@@ -28,13 +28,39 @@ from review_identity import (
 )
 
 
-CURRENT_CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
+CURRENT_CATALOG = CURRENT_CATALOG_PATH
 CURRENT_FAMILIES = {"implementation-review", "accepted-task-result", "final-workflow-review"}
 CURRENT_STRUCTURAL_FIELDS = {
     "artifact_type", "schema_version", "id", "plan_id", "task_id",
     "target_sha256", "product_sha256", "knowledge_action", "date_created", "last_updated",
 }
 ACCEPTED_STRUCTURAL_FIELDS = {"authority_identity", "started_at", "accepted_at"}
+
+
+def _schema_version_at_least(data: Mapping[str, Any], minimum: int) -> bool:
+    version = data.get("schema_version")
+    return type(version) is int and version >= minimum
+
+
+def _review_target_sha256(review_data: Mapping[str, Any]) -> Any:
+    target = review_data.get("target")
+    if isinstance(target, Mapping) and target.get("sha256") is not None:
+        return target.get("sha256")
+    return review_data.get("target_sha256")
+
+
+def _accepted_product_sha256(accepted_data: Mapping[str, Any]) -> Any:
+    product = accepted_data.get("product_identity")
+    if isinstance(product, Mapping) and product.get("sha256") is not None:
+        return product.get("sha256")
+    return accepted_data.get("product_sha256")
+
+
+def _accepted_knowledge_action(accepted_data: Mapping[str, Any]) -> Any:
+    knowledge = accepted_data.get("knowledge_disposition")
+    if isinstance(knowledge, Mapping) and knowledge.get("action") is not None:
+        return knowledge.get("action")
+    return accepted_data.get("knowledge_action")
 
 
 def _utc_now() -> str:
@@ -92,7 +118,7 @@ def _creation_date(data: Mapping[str, Any], today: str) -> str:
 
 
 def _semantic_input(args: argparse.Namespace, family: str) -> dict[str, Any]:
-    data = read_yaml_mapping(Path(str(args.content_file)))
+    data = read_yaml_input(args.content_file)
     forbidden = set(CURRENT_STRUCTURAL_FIELDS)
     if family == "accepted-task-result":
         forbidden.update(ACCEPTED_STRUCTURAL_FIELDS)
@@ -242,7 +268,7 @@ def _rows(args: argparse.Namespace, family: str) -> list[dict[str, Any]]:
                           "index_diagnostic_count": error.diagnostic_count}, sort_keys=True), file=sys.stderr)
         policy = _policy(family)
         observations = _scan_candidates(CURRENT_CATALOG, policy, _anchors(args), policy["index"]["source_states"])
-        rows = [{key: item["data"][key] for key in policy["index"]["projection"]}
+        rows = [{key: extract_index_field(item["data"], key) for key in policy["index"]["projection"]}
                 for item in observations if "diagnostic" not in item]
         rows.sort(key=lambda row: str(row[policy["identity"]["field"]]))
     else:
@@ -293,7 +319,6 @@ def write_implementation_review(args: argparse.Namespace) -> dict[str, Any]:
     except ValueError as error:
         raise SystemExit(str(error)) from error
     data["target"] = checked["target"]
-    data["target_sha256"] = checked["target"]["sha256"]
     return _write(args, "implementation-review", data, _bindings("implementation-review", plan_id=str(args.plan_id), task_id=getattr(args, "task_id", None)))
 
 
@@ -328,16 +353,14 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
             raise SystemExit("Accepted task result requires the exact implementation review advice")
         if reviewed["state"] != "active":
             raise SystemExit("Accepted task result implementation review is not active")
-        if reviewed["data"].get("schema_version") == 3:
+        if _schema_version_at_least(reviewed["data"], 3):
             current_authority = canonical_task_authority_identity(
                 root, str(args.plan_id), str(args.task_id)
             )
             if reviewed["data"].get("authority_identity") != current_authority:
                 raise SystemExit("Accepted task result implementation review authority is stale")
-        if reviewed["data"].get("target_sha256") != product.get("sha256"):
+        if _review_target_sha256(reviewed["data"]) != product.get("sha256"):
             raise SystemExit("Accepted task result product identity does not match review target")
-    data["product_sha256"] = product.get("sha256")
-    data["knowledge_action"] = knowledge.get("action")
     data["authority_identity"] = canonical_task_authority_identity(
         root, str(args.plan_id), str(args.task_id)
     )
@@ -409,7 +432,7 @@ def validate_final_workflow_chain(
             raise SystemExit("Final workflow review accepted result is not current")
         accepted_data = accepted["data"]
         recorded_authority = None
-        if accepted_data.get("schema_version") in {2, 3}:
+        if _schema_version_at_least(accepted_data, 2):
             recorded_authority = accepted_data.get("authority_identity")
             if not isinstance(recorded_authority, dict) or recorded_authority.get("id") != task_id:
                 raise SystemExit("Accepted task result authority binding mismatch")
@@ -447,7 +470,7 @@ def validate_final_workflow_chain(
                 raise SystemExit("Accepted task result implementation review is stale")
             if reviewed["state"] == "superseded" or (not finalization and reviewed["state"] != "active"):
                 raise SystemExit("Accepted task result implementation review is not current")
-            if reviewed["data"].get("schema_version") == 3:
+            if _schema_version_at_least(reviewed["data"], 3):
                 review_authority = reviewed["data"].get("authority_identity")
                 if recorded_authority is not None and (
                     review_authority != recorded_authority
@@ -463,7 +486,7 @@ def validate_final_workflow_chain(
                         raise SystemExit("Accepted task result implementation review authority is stale")
                     stale_authority_error = stale_authority_error or "Accepted task result implementation review authority is stale"
             product = accepted_data.get("product_identity")
-            if not isinstance(product, dict) or reviewed["data"].get("target_sha256") != product.get("sha256"):
+            if not isinstance(product, dict) or _review_target_sha256(reviewed["data"]) != _accepted_product_sha256(accepted_data):
                 raise SystemExit("Accepted task result product identity does not match review target")
             expected_review_refs.add(review_identity)
         else:
@@ -488,7 +511,7 @@ def validate_final_workflow_chain(
         ):
             raise SystemExit("Final workflow review integrated review authority is stale")
         candidate = data.get("candidate_identity")
-        if not isinstance(candidate, dict) or integrated.get("target_sha256") != candidate.get("sha256"):
+        if not isinstance(candidate, dict) or _review_target_sha256(integrated) != candidate.get("sha256"):
             raise SystemExit("Final workflow review integrated review candidate is stale")
     if stale_authority_error and not integrated_refs:
         raise SystemExit(stale_authority_error)
@@ -546,7 +569,7 @@ def _current_plan_integrated_review_refs(
             and content.get("task_id") is None
             and content.get("authority_identity") == data.get("plan_identity")
             and content.get("specification_id") == data.get("specification_id")
-            and content.get("target_sha256") == candidate.get("sha256")
+            and _review_target_sha256(content) == candidate.get("sha256")
         ):
             refs.append({"id": identity, "sha256": reviewed["digest"]})
     return refs
@@ -579,7 +602,6 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
     closure = association["stage"]["closure"] if association else None
     if closure is not None and closure["final_review"]["id"] == args.id:
         old = _reference(args, "final-workflow-review", str(args.id), {"plan": str(args.plan_id)}, anchors=anchors)
-        data["target_sha256"] = candidate["sha256"]
         if closure["plan_id"] != args.plan_id:
             raise SystemExit("Stage settlement reference is stale")
         declared_ids = {
@@ -612,18 +634,15 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
         if closure["final_review"]["sha256"] != old["digest"]:
             # A prior final write may have succeeded before its parent refresh.
             # Only the exact already-stored decision is eligible for this retry.
-            if ({key: value for key, value in document.items() if key not in {"date_created", "last_updated"}}
-                    != {key: value for key, value in old["data"].items() if key not in {"date_created", "last_updated"}}):
+            retry_ignored = {"date_created", "last_updated", "schema_version", "target_sha256"}
+            if ({key: value for key, value in document.items() if key not in retry_ignored}
+                    != {key: value for key, value in old["data"].items() if key not in retry_ignored}):
                 raise SystemExit("Stage settlement reference is stale")
             return refresh_stage_reference(anchors["workspace_root"], association, old)
         closure_fields = {"knowledge_return", "knowledge_disposition", "semantic_model_disposition", "archive_ready", "reasons", "delivery", "repository_finalization"}
         product_fields = set(old["data"]) - CURRENT_STRUCTURAL_FIELDS - closure_fields
         if any(data.get(field) != old["data"].get(field) for field in product_fields):
             raise SystemExit("Product amendment requires reopening the affected stage with closure null")
-        if "semantic_model_disposition" not in data and "semantic_model_disposition" in old["data"]:
-            raise SystemExit(
-                "final-workflow-review requires semantic_model_disposition (use disposition: not-needed when no workspace semantic model or architectural delta applies)"
-            )
         import hashlib
         predicted = {"data": document, "digest": hashlib.sha256(serialize_artifact(_policy("final-workflow-review"), document)).hexdigest()}
         preflight_stage_reference(anchors["workspace_root"], association, predicted)
@@ -636,10 +655,6 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
             _raise_finalization_partial([{"operation": "final-review-write", "identity": str(args.id)}],
                                         {"operation": "outline-settlement", "identity": association["outline"]["id"]}, error)
         return result
-    if "semantic_model_disposition" not in data:
-        raise SystemExit(
-            "final-workflow-review requires semantic_model_disposition (use disposition: not-needed when no workspace semantic model or architectural delta applies)"
-        )
     declared_ids = {
         str(reference.get("id")) for reference in declared_reviews
         if isinstance(reference, dict)
@@ -655,7 +670,6 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
     require_qualified_plan_and_spec(
         anchors["workspace_root"], str(args.plan_id), tree=chain["tree"]
     )
-    data["target_sha256"] = candidate["sha256"]
     return _write(args, "final-workflow-review", data, _bindings("final-workflow-review", plan_id=str(args.plan_id)), anchors=anchors)
 
 

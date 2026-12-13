@@ -25,7 +25,7 @@ from review_identity import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
+CATALOG = store.CURRENT_CATALOG_PATH
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 TASK_PROGRESS_FILENAME = "task-progress.json"
 TASK_PROGRESS_STATES = frozenset({"planned", "in_progress", "completed", "blocked"})
@@ -302,6 +302,7 @@ def _scan_family(
 ) -> list[dict[str, Any]]:
     policy = store.family_policy(catalog, family)
     rows: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
     for variant in store.family_variants(policy):
         template = str(variant["locator"]["template"])
         for state in states:
@@ -310,6 +311,10 @@ def _scan_family(
             values = {"state": state, "id": "*", "plan": plan_id or "*", "phase": "*", "task": "*", "source_spec": "*"}
             pattern = re.sub(r"\{([^}]+)\}", lambda m: str(values.get(m[1], "*")), template)
             for path in sorted(ctx.root.glob(pattern)):
+                rel_path = path.relative_to(ctx.root).as_posix() if path.is_relative_to(ctx.root) else str(path)
+                if rel_path in seen_paths:
+                    continue
+                seen_paths.add(rel_path)
                 try:
                     raw = ctx.read(path, ctx.root)
                     if variant["representation"] == "yaml":

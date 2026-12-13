@@ -26,7 +26,7 @@ from platform_runtime import contains_link_like_component
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
+CATALOG = store.CURRENT_CATALOG_PATH
 LIMIT = 8 * 1024 * 1024
 MAX_FILES = 1024
 PREFIX = "WB_EXECUTION_INVENTORY_"
@@ -190,6 +190,7 @@ class ReadContext:
         policy = store.family_policy(store.load_catalog(CATALOG), family)
         rows = []
         complete = True
+        seen_paths: set[tuple[str, Path]] = set()
         for selected in store.family_variants(policy):
             template = selected["locator"]["template"]
             for state in selected["lifecycle"]["states"]:
@@ -200,17 +201,24 @@ class ReadContext:
                 values = {"state": state, "id": identity or "*", **(bindings or {})}
                 pattern = re.sub(r"\{([^}]+)\}", lambda m: str(values.get(m[1], "*")), template)
                 for path in self.root.glob(pattern):
+                    dedup_key = (state, path)
+                    if dedup_key in seen_paths:
+                        continue
+                    seen_paths.add(dedup_key)
                     try:
                         raw = self.read(path, self.root)
                         if selected["representation"] == "yaml":
                             data = yaml.safe_load(raw)
                         else:
                             data, _body = store.parse_markdown_artifact(raw.decode("utf-8"))
-                        linked = store.validate_artifact(selected, data, catalog_path=CATALOG,
+                        matched = store.select_artifact_policy(
+                            policy, data, catalog_path=CATALOG, representation=selected["representation"]
+                        )
+                        linked = store.validate_artifact(matched, data, catalog_path=CATALOG,
                                                         bindings=bindings, derive_bindings=True)
                         if identity is not None and data.get("id") != identity:
                             raise ObservationError("IDENTITY_MISMATCH")
-                        expected = store.canonical_artifact_path(selected, {"workspace_root": self.root},
+                        expected = store.canonical_artifact_path(matched, {"workspace_root": self.root},
                             identity=data["id"], state=state, bindings=linked)
                         semantic_label = family in {"specification", "outline-specification", "task-plan"}
                         if path != expected or (not semantic_label and data.get("project", "") not in {"", self.project}):
@@ -370,11 +378,18 @@ def _owner_chains(ctx: ReadContext, bindings: list[dict]) -> dict:
                     try:
                         review = ctx.find("implementation-review", review_ref["id"], scope)
                         target = review["data"].get("target", {})
-                        product = data["product_identity"]
+                        product = data.get("product_identity")
+                        product_sha = (
+                            product.get("sha256")
+                            if isinstance(product, dict) and product.get("sha256") is not None
+                            else data.get("product_sha256")
+                        )
+                        flat_product_sha = data.get("product_sha256")
                         if (review["data"].get("task_id") == task_id
                                 and review["digest"] == review_ref["sha256"] and target.get("kind") == "commit"
-                                and product.get("kind") == "commit" and product.get("sha256") == target.get("sha256")
-                                and data.get("product_sha256") == target.get("sha256")):
+                                and isinstance(product, dict) and product.get("kind") == "commit"
+                                and product_sha == target.get("sha256")
+                                and (flat_product_sha is None or flat_product_sha == target.get("sha256"))):
                             result["acceptance_commit"] = known({"id": target["base_commit"],
                                 "provenance": "implementation-review-commit", "review": review["reference"]})
                     except (ObservationError, KeyError, TypeError):

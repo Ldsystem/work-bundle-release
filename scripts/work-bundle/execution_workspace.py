@@ -1395,6 +1395,7 @@ def cleanup_owned(
     *,
     config_root: Path | None = None,
     remote_runner=None,
+    discard_dirty: bool = False,
 ) -> dict[str, object]:
     if runtime_root.expanduser().is_symlink():
         raise ExecutionWorkspaceError("WB_EXECUTION_PROVENANCE_PATH_MISMATCH")
@@ -1425,6 +1426,15 @@ def cleanup_owned(
     owners = _current_binding_owners(runtime_root, workspace_id, execution_id, repository_id, state, identity)
     for ownership in owners:
         assert_binding_released_for_cleanup(ownership)
+    if discard_dirty and state.get("lifecycle_status") != "discarded":
+        if not missing:
+            dirty_check = _git("-C", str(expected_target), "status", "--porcelain=v1", "--untracked-files=all")
+            if dirty_check:
+                raise ExecutionWorkspaceError(
+                    "WB_EXECUTION_WORKSPACE_DIRTY",
+                    {"changed_paths": [line[3:] for line in dirty_check.splitlines() if len(line) > 3]},
+                )
+        raise ExecutionWorkspaceError("WB_EXECUTION_DISCARD_DIRTY_REQUIRES_DISCARDED")
     if tombstone and command_root is not None:
         integration = state["working_integration"]
         tip = str(integration["source_head"])
@@ -1461,20 +1471,25 @@ def cleanup_owned(
         )
         return result
     dirty = _git("-C", str(expected_target), "status", "--porcelain=v1", "--untracked-files=all")
-    if dirty:
+    if dirty and not (discard_dirty and state.get("lifecycle_status") == "discarded"):
         raise ExecutionWorkspaceError(
             "WB_EXECUTION_WORKSPACE_DIRTY",
             {"changed_paths": [line[3:] for line in dirty.splitlines() if len(line) > 3]},
         )
     source_repository = Path(identity["source_repository"])
-    _require_clean(expected_target)
-    _git("-C", str(source_repository), "worktree", "remove", str(expected_target))
+    if discard_dirty and state.get("lifecycle_status") == "discarded":
+        _git("-C", str(source_repository), "worktree", "remove", "--force", str(expected_target))
+    else:
+        _require_clean(expected_target)
+        _git("-C", str(source_repository), "worktree", "remove", str(expected_target))
     if expected_target.exists():
         raise ExecutionWorkspaceError("WB_EXECUTION_CLEANUP_INCOMPLETE")
     record.unlink()
     _remove_empty_runtime_parents(record, runtime_root)
     result = {"status": "cleaned", "path": str(expected_target), "state_path": str(record),
               "branch_retained": state['branch'], "branch_retained_reason": "native-working-integration-proof-missing"}
+    if discard_dirty:
+        result["discarded_dirty"] = bool(dirty)
     if isinstance(completion_ownership, dict):
         result["completion_binding_ownership"] = completion_ownership
     result["remote_finalization"] = _finalize_remote_execution_resources(
@@ -1665,6 +1680,12 @@ def cmd_execution_workspace(action: str, argv: list[str]) -> int:
             parser.add_argument("--expected-source-head", required=True)
             parser.add_argument("--expected-target-head", required=True)
             parser.add_argument("--dry-run", action="store_true")
+        if action == "cleanup-owned":
+            parser.add_argument(
+                "--discard-dirty",
+                action="store_true",
+                help="Allow discarding dirty files strictly when lifecycle_status is discarded and ownership is released",
+            )
         if action == "mark-terminal":
             parser.add_argument("--status", dest="lifecycle_status", choices=sorted(TERMINAL_LIFECYCLE_STATUSES), required=True)
             parser.add_argument("--evidence", required=True)
@@ -1722,7 +1743,11 @@ def cmd_execution_workspace(action: str, argv: list[str]) -> int:
             )
         elif action == "cleanup-owned":
             result = cleanup_owned(
-                parsed.runtime_root, parsed.workspace_id, parsed.execution_id, parsed.repository_id
+                parsed.runtime_root,
+                parsed.workspace_id,
+                parsed.execution_id,
+                parsed.repository_id,
+                discard_dirty=bool(getattr(parsed, "discard_dirty", False)),
             )
         elif action == "mark-terminal":
             result = mark_terminal(
