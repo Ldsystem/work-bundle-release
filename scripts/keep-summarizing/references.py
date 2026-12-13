@@ -13,14 +13,29 @@ import yaml
 
 from core import FILE_EVIDENCE_TYPES, read_front_matter, skill_root, is_relative_to
 
-CATALOG_PATH = skill_root() / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
+def artifact_store():
+    """Load the independent catalog owner without colliding with knowledge core."""
+    name = "knowledge_artifact_store"
+    path = skill_root() / "scripts/orchestration/artifact_store.py"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules[name] = module
+    elif Path(module.__file__).resolve() != path.resolve():
+        raise ImportError("artifact store module collision")
+    return module
+
+
+CATALOG_PATH = artifact_store().CURRENT_CATALOG_PATH
 NOTE_SCHEMA_PATH = skill_root() / "references/assets/keep-summarizing/contract/note-contract-v2.schema.json"
 
 
 def artifact_location_policies(relative: str) -> list[dict]:
     """Catalog-owned location patterns; never extract an ID from a filename."""
     owner = artifact_store()
-    matching = []
+    grouped: dict[tuple[str, str, str], dict] = {}
     for policy in owner.load_catalog(CATALOG_PATH)["families"]:
         if policy["anchor"] != "workspace_root":
             continue
@@ -31,9 +46,14 @@ def artifact_location_policies(relative: str) -> list[dict]:
                 for name in variant["locator"]["variables"]:
                     pattern = pattern.replace(re.escape("{" + name + "}"), "[^/]+")
                 if re.fullmatch(pattern, relative):
-                    matching.append(variant)
+                    key = (policy["name"], variant["representation"], variant["locator"]["template"])
+                    if key not in grouped:
+                        grouped[key] = copy.deepcopy(variant)
+                        grouped[key]["read_variants"] = []
+                    else:
+                        grouped[key]["read_variants"].append(copy.deepcopy(variant))
                     break
-    return matching
+    return list(grouped.values())
 
 
 def canonical_note_target(knowledge: Path, value: str) -> tuple[Path, dict] | None:
@@ -58,21 +78,6 @@ def requires_reference_migration(reference: object, knowledge: Path | None = Non
             and (reference.get("type") not in FILE_EVIDENCE_TYPES
                  or bool(artifact_location_policies(reference["path"]))
                  or (knowledge is not None and canonical_note_target(knowledge, reference["path"]) is not None)))
-
-
-def artifact_store():
-    """Load the independent catalog owner without colliding with knowledge core."""
-    name = "knowledge_artifact_store"
-    path = skill_root() / "scripts/orchestration/artifact_store.py"
-    module = sys.modules.get(name)
-    if module is None:
-        spec = importlib.util.spec_from_file_location(name, path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sys.modules[name] = module
-    elif Path(module.__file__).resolve() != path.resolve():
-        raise ImportError("artifact store module collision")
-    return module
 
 
 def workspace_root(knowledge: Path) -> Path:
@@ -156,8 +161,9 @@ def resolve_reference(knowledge: Path, reference: dict, *, catalog_path: Path = 
             return result("invalid", "KS_REFERENCE_BINDINGS")
         scoped = copy.deepcopy(policy)
         for variant in [scoped, *scoped.get("read_variants", [])]:
-            for name in namespace:
-                variant["locator"]["template"] = variant["locator"]["template"].replace("{" + name + "}", bindings[name])
+            if "locator" in variant:
+                for name in namespace:
+                    variant["locator"]["template"] = variant["locator"]["template"].replace("{" + name + "}", bindings[name])
         anchors = {"workspace_root": workspace_root(knowledge), "toolkit_root": skill_root()}
         candidates = owner._scan_candidates(catalog_path, scoped, anchors, policy["lifecycle"]["states"])
         matches = [item for item in candidates if isinstance(item.get("data"), dict)

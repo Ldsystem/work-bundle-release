@@ -17,15 +17,15 @@ from typing import Any, Mapping
 
 from artifact_presentation import retain_fields, validate_repository_labels
 from artifact_store import (
-    ArtifactError, _fail, _scan_candidates, artifact_locations, canonical_artifact_path, family_policy,
-    load_catalog, parse_markdown_artifact, parse_yaml_mapping, read_artifact, read_markdown_artifact,
+    ArtifactError, CURRENT_CATALOG_PATH as CATALOG_PATH, _fail, _scan_candidates, artifact_locations,
+    canonical_artifact_path, family_policy, family_variants, load_catalog, parse_markdown_artifact,
+    parse_yaml_mapping, read_artifact, read_markdown_artifact, read_text_input, read_yaml_input,
     read_yaml_mapping, rebuild_index, select_artifact_policy, transition_artifact, validate_artifact,
     write_artifact,
 )
 from core import now_date, rel, resolve_workspace_root
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 FAMILY = "outline-specification"
 STRUCTURAL_INPUT_FIELDS = {
     "artifact_type", "schema_version", "id", "title", "purpose", "status",
@@ -52,6 +52,7 @@ def _structure(data: Mapping[str, Any]) -> None:
     stages: set[str] = set()
     stage_by_id: dict[str, Mapping[str, Any]] = {}
     specifications: set[str] = set()
+    task_plans: set[str] = set()
     for stage in data["stages"]:
         if stage["id"] in stages:
             _fail("Duplicate outline stage ID", code="outline.stage-duplicate")
@@ -64,8 +65,17 @@ def _structure(data: Mapping[str, Any]) -> None:
             if spec_id in specifications:
                 _fail("Duplicate outline specification association", code="outline.association-duplicate")
             specifications.add(spec_id)
-        if stage["closure"] is not None and spec_id is None:
-            _fail("Outline closure requires a specification association", code="outline.closure-specification")
+        tp_id = stage.get("task_plan_id")
+        if tp_id is not None:
+            if tp_id in task_plans:
+                _fail("Duplicate outline task plan association", code="outline.association-duplicate")
+            task_plans.add(tp_id)
+        if stage["closure"] is not None:
+            if execution_path(data, stage) == "lightweight":
+                if spec_id is None and tp_id is None:
+                    _fail("Outline closure requires a specification or task plan association", code="outline.closure-specification")
+            elif spec_id is None:
+                _fail("Outline closure requires a specification association", code="outline.closure-specification")
     if data["completion"]["state"] != "open" and any(
         stage["disposition"] in {"proposed", "selected"} for stage in data["stages"]
     ):
@@ -138,15 +148,33 @@ def _matching_stages(data: Any, specification_id: str) -> list[dict[str, Any]]:
             and stage.get("specification_id") == specification_id]
 
 
-def _has_specification_reference(data: Any) -> bool:
+def _matching_task_plan_stages(data: Any, task_plan_id: str) -> list[dict[str, Any]]:
+    if not isinstance(data, dict) or not isinstance(data.get("stages"), list):
+        return []
+    return [stage for stage in data["stages"] if isinstance(stage, dict)
+            and stage.get("task_plan_id") == task_plan_id]
+
+
+def _has_stage_reference(data: Any) -> bool:
     if not isinstance(data, dict) or not isinstance(data.get("stages"), list):
         return False
-    return any(isinstance(stage, dict) and isinstance(stage.get("specification_id"), str)
-               for stage in data["stages"])
+    return any(
+        isinstance(stage, dict)
+        and (isinstance(stage.get("specification_id"), str) or isinstance(stage.get("task_plan_id"), str))
+        for stage in data["stages"]
+    )
+
+
+def _excluded_paths(exclude: Path | set[Path] | frozenset[Path] | None) -> set[Path]:
+    if exclude is None:
+        return set()
+    if isinstance(exclude, Path):
+        return {exclude.resolve()}
+    return {path.resolve() for path in exclude}
 
 
 def specification_association(
-    root: Path, specification_id: str, *, exclude: Path | None = None,
+    root: Path, specification_id: str, *, exclude: Path | set[Path] | frozenset[Path] | None = None,
 ) -> dict[str, Any] | None:
     """Discover exact structured references, ignoring unrelated malformed records.
 
@@ -155,9 +183,10 @@ def specification_association(
     """
     anchors = {"workspace_root": root}
     policy = _policy()
+    excluded = _excluded_paths(exclude)
     matches: list[dict[str, Any]] = []
     for item in _scan_candidates(CATALOG_PATH, policy, anchors, policy["lifecycle"]["states"]):
-        if exclude is not None and item["path"].resolve() == exclude.resolve():
+        if item["path"].resolve() in excluded:
             continue
         stages = _matching_stages(item["data"], specification_id)
         if not stages:
@@ -170,6 +199,31 @@ def specification_association(
                             "path": item["path"], "state": item["state"]})
     if len(matches) > 1:
         _fail("Duplicate outline specification association", code="outline.association-duplicate")
+    return matches[0] if matches else None
+
+
+def task_plan_association(
+    root: Path, task_plan_id: str, *, exclude: Path | set[Path] | frozenset[Path] | None = None,
+) -> dict[str, Any] | None:
+    """Discover exact structured stage.task_plan_id references, ignoring unrelated malformed records."""
+    anchors = {"workspace_root": root}
+    policy = _policy()
+    excluded = _excluded_paths(exclude)
+    matches: list[dict[str, Any]] = []
+    for item in _scan_candidates(CATALOG_PATH, policy, anchors, policy["lifecycle"]["states"]):
+        if item["path"].resolve() in excluded:
+            continue
+        stages = _matching_task_plan_stages(item["data"], task_plan_id)
+        if not stages:
+            continue
+        if "diagnostic" in item:
+            raise ArtifactError("Invalid outline association candidate", [item["diagnostic"]])
+        _structure(item["data"])
+        for stage in stages:
+            matches.append({"outline": item["data"], "stage": stage,
+                            "path": item["path"], "state": item["state"]})
+    if len(matches) > 1:
+        _fail("Duplicate outline task plan association", code="outline.association-duplicate")
     return matches[0] if matches else None
 
 
@@ -272,6 +326,7 @@ def project_stage_outline(
         "stage_title": str(stage["title"]),
         "intended_outcome": str(stage["intended_outcome"]),
         "specification_id": stage.get("specification_id"),
+        "task_plan_id": stage.get("task_plan_id"),
         "disposition": str(stage["disposition"]),
         "execution_path": execution_path(outline, stage),
         "source_ids": stage_source_ids,
@@ -298,8 +353,11 @@ def resolve_stage_outline_projection(
     spec_id: str | None = None,
     outline_id: str | None = None,
     stage_id: str | None = None,
+    task_plan_id: str | None = None,
+    *,
+    require_lightweight: bool = False,
 ) -> dict[str, Any] | None:
-    """Resolve read-only stage outline projection by specification ID or (outline_id, stage_id)."""
+    """Resolve read-only stage outline projection by specification ID, task plan ID, or (outline_id, stage_id)."""
     workspace_root = Path(root)
     if outline_id is not None or stage_id is not None:
         if not outline_id or not stage_id:
@@ -322,23 +380,59 @@ def resolve_stage_outline_projection(
                 "Outline stage specification_id contradicts requested specification ID",
                 code="outline.association-mismatch",
             )
+        if (task_plan_id is not None or require_lightweight) and execution_path(record["data"], stage) == "full":
+            _fail(
+                "Lightweight task plan cannot bind to a full outline stage",
+                code="outline.execution-path",
+            )
+        if task_plan_id is not None and stage.get("task_plan_id") not in {None, task_plan_id}:
+            _fail(
+                "Outline stage task_plan_id contradicts requested task plan ID",
+                code="outline.association-mismatch",
+            )
         return project_stage_outline(
             record["data"],
             stage,
             outline_path=str(record["path"]),
             outline_state=str(record["state"]),
         )
+    if task_plan_id is not None:
+        association = task_plan_association(workspace_root, str(task_plan_id))
+        if association is not None:
+            if execution_path(association["outline"], association["stage"]) == "full":
+                _fail(
+                    "Lightweight task plan cannot bind to a full outline stage",
+                    code="outline.execution-path",
+                )
+            if spec_id is not None and association["stage"].get("specification_id") not in {None, spec_id}:
+                _fail(
+                    "Outline stage specification_id contradicts requested specification ID",
+                    code="outline.association-mismatch",
+                )
+            return project_stage_outline(
+                association["outline"],
+                association["stage"],
+                outline_path=str(association["path"]),
+                outline_state=str(association["state"]),
+            )
+        if spec_id is None:
+            return None
     if spec_id is not None:
         association = specification_association(workspace_root, str(spec_id))
         if association is None:
             return None
+        if require_lightweight and execution_path(association["outline"], association["stage"]) == "full":
+            _fail(
+                "Lightweight task plan cannot bind to a full outline stage",
+                code="outline.execution-path",
+            )
         return project_stage_outline(
             association["outline"],
             association["stage"],
             outline_path=str(association["path"]),
             outline_state=str(association["state"]),
         )
-    _fail("Outline stage projection requires spec_id or outline_id and stage_id", code="outline.stage-selector")
+    _fail("Outline stage projection requires spec_id, task_plan_id, or outline_id and stage_id", code="outline.stage-selector")
 
 
 def _located_record(root: Path, family: str, identity: str, bindings: Mapping[str, str] | None = None,
@@ -407,12 +501,19 @@ def _require_no_live_full_owner(root: Path, specification_id: str) -> None:
             _fail("Lightweight stage conflicts with a live full execution owner", code="outline.live-full-owner")
 
 
-def validate_outline_write(anchors: Mapping[str, Path], data: Mapping[str, Any], *, final_override: Mapping[str, Any] | None = None) -> None:
+def validate_outline_write(
+    anchors: Mapping[str, Path],
+    data: Mapping[str, Any],
+    *,
+    final_override: Mapping[str, Any] | None = None,
+    exclude_paths: set[Path] | frozenset[Path] | None = None,
+) -> None:
     """Prewrite obligations of the shared owner, including direct store callers."""
     root = Path(anchors["workspace_root"])
     _structure(data)
     selected = select_artifact_policy(_policy(), data, catalog_path=CATALOG_PATH)
     target = canonical_artifact_path(selected, anchors, identity=data["id"], state="active")
+    excluded = {target.resolve(), *(path.resolve() for path in (exclude_paths or set()))}
     supplied_module_repos = {
         module["repository_id"]
         for module in data.get("modules", [])
@@ -433,18 +534,38 @@ def validate_outline_write(anchors: Mapping[str, Path], data: Mapping[str, Any],
         validate_repository_labels(root, supplied_module_repos, retained=retained_module_repos)
     for stage in data["stages"]:
         spec_id = stage["specification_id"]
-        if spec_id is None:
-            continue
-        if specification_association(root, spec_id, exclude=target) is not None:
-            _fail("Specification already has an outline association", code="outline.association-duplicate")
-        spec = _located_record(root, "specification", spec_id)
-        if spec is None:
-            if stage["disposition"] != "proposed":
-                _fail("Outline specification association does not resolve in this workspace", code="outline.specification-missing")
-        elif spec["data"]["project"] != data["project"]:
-            _fail("Outline specification project mismatch", code="outline.project-mismatch")
-        if execution_path(data, stage) == "lightweight":
-            _require_no_live_full_owner(root, spec_id)
+        tp_id = stage.get("task_plan_id")
+        if spec_id is not None:
+            if specification_association(root, spec_id, exclude=excluded) is not None:
+                _fail("Specification already has an outline association", code="outline.association-duplicate")
+            spec = _located_record(root, "specification", spec_id)
+            if spec is None:
+                if stage["disposition"] != "proposed":
+                    _fail("Outline specification association does not resolve in this workspace", code="outline.specification-missing")
+            elif spec["data"]["project"] != data["project"]:
+                _fail("Outline specification project mismatch", code="outline.project-mismatch")
+            if execution_path(data, stage) == "lightweight":
+                _require_no_live_full_owner(root, spec_id)
+        if tp_id is not None:
+            if execution_path(data, stage) == "full":
+                _fail("Full outline stage cannot bind to a task plan", code="outline.execution-path")
+            if task_plan_association(root, tp_id, exclude=excluded) is not None:
+                _fail("Task plan already has an outline association", code="outline.association-duplicate")
+            tp = _located_record(root, "task-plan", tp_id)
+            if tp is None:
+                if stage["disposition"] != "proposed":
+                    _fail("Outline task plan association does not resolve in this workspace", code="outline.task-plan-missing")
+            else:
+                if tp["data"]["project"] != data["project"]:
+                    _fail("Outline task plan project mismatch", code="outline.project-mismatch")
+                tp_spec_id = tp["data"].get("source_spec_id")
+                if spec_id is not None:
+                    if tp_spec_id != spec_id:
+                        _fail("Outline stage task_plan_id source_spec_id does not match stage specification_id", code="outline.association-mismatch")
+                elif tp_spec_id is not None:
+                    spec_assoc = specification_association(root, tp_spec_id, exclude=excluded)
+                    if spec_assoc is not None:
+                        _fail("Outline stage task plan binds to a specification owned by another stage", code="outline.association-mismatch")
         if stage["closure"] is not None:
             _closure(root, data, stage, final_override=final_override)
 
@@ -490,20 +611,33 @@ def require_archive_allowed(anchors: Mapping[str, Path], family: str, data: Mapp
     # No declared outline reference means no grouped retention scope. This also
     # preserves ordinary detached-record transitions when only stray files exist.
     candidates = _scan_candidates(CATALOG_PATH, _policy(), {"workspace_root": root}, ["active", "archived"])
-    if not any(_has_specification_reference(item["data"]) for item in candidates):
+    if not any(_has_stage_reference(item["data"]) for item in candidates):
         if group_archive_id is not None:
             _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
         if family == "specification":
             _require_no_active_specification_consumer(root, str(data["id"]))
         return
+    if family == "task-plan":
+        tp_assoc = task_plan_association(root, str(data["id"]))
+        spec_id = data["source_spec_id"]
+        spec_assoc = specification_association(root, spec_id) if spec_id is not None else None
+        if tp_assoc is not None and spec_assoc is not None:
+            if (tp_assoc["outline"]["id"] != spec_assoc["outline"]["id"]
+                    or tp_assoc["stage"]["id"] != spec_assoc["stage"]["id"]):
+                _fail("Task plan outline associations contradict each other", code="outline.association-duplicate")
+        association = tp_assoc or spec_assoc
+        if association is not None:
+            if association["outline"]["completion"]["state"] == "open":
+                _fail("Cannot archive grouped artifact while its outline is open", code="outline.retained")
+            if group_archive_id != association["outline"]["id"]:
+                _fail("Grouped archive requires its exact group finalizer scope", code="outline.archive-scope")
+        elif group_archive_id is not None:
+            _fail("Unbound task plan has no group membership", code="outline.archive-scope")
+        return
     if family == "specification":
         spec_id = str(data["id"])
-    elif family in {"root-plan", "task-plan"}:
+    elif family == "root-plan":
         spec_id = data["source_spec_id"]
-        if spec_id is None:
-            if group_archive_id is not None:
-                _fail("Unbound task plan has no group membership", code="outline.archive-scope")
-            return
     elif family in {"phase", "task", "executor-result", "implementation-review",
                     "accepted-task-result", "final-workflow-review"}:
         plan_id = str(data["plan_id"])
@@ -579,7 +713,8 @@ def cmd_index_outlines(args: argparse.Namespace) -> None:
 
 
 def _is_markdown_front_matter(text: str) -> bool:
-    return text.startswith("---\n") and "\n---\n" in text[4:]
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return normalized.startswith("---\n") and "\n---\n" in normalized[4:]
 
 
 def cmd_write_outline(args: argparse.Namespace) -> None:
@@ -589,17 +724,20 @@ def cmd_write_outline(args: argparse.Namespace) -> None:
         require_orchestration_admission(authority, operation="ordinary_new", flow_id=args.id)
     if args.status not in QUALIFICATION_TRANSITIONS:
         _fail("Invalid outline qualification status")
-    content_path = Path(args.content_file)
-    raw_text = content_path.read_text(encoding="utf-8")
+    source_label = "<stdin>" if str(args.content_file) == "-" else str(args.content_file)
+    raw_text = read_text_input(args.content_file)
     if _is_markdown_front_matter(raw_text):
-        input_format = "markdown-front-matter"
-        semantic, body = parse_markdown_artifact(raw_text, source=str(content_path))
-    else:
-        input_format = "yaml"
-        semantic = parse_yaml_mapping(raw_text, source=str(content_path))
-        body = ""
+        _fail(
+            f"Outline Markdown write input is retired; provide canonical YAML input ({source_label})",
+            code="artifact.markdown-retired",
+        )
+    semantic = parse_yaml_mapping(raw_text, source=source_label)
     if STRUCTURAL_INPUT_FIELDS.intersection(semantic):
         _fail("Outline semantic input contains structural field override")
+    requested_version = getattr(args, "schema_version", None)
+    if requested_version not in {None, 4}:
+        _fail("Canonical YAML outline input emits schema_version 4 only", code="outline.schema-version")
+    version = 4
     anchors = {"workspace_root": root}
     active_locations = [
         item for item in artifact_locations(_policy(), anchors, identity=args.id, states=["active"])
@@ -610,51 +748,27 @@ def cmd_write_outline(args: argparse.Namespace) -> None:
     existing = None
     existing_location = active_locations[0] if active_locations else None
     if existing_location is not None:
+        if existing_location["policy"]["representation"] != "yaml":
+            _fail(
+                f"Active Markdown outline {args.id} cannot be mutated in place; convert it to canonical YAML via orch.py convert-flow-artifacts first",
+                code="artifact.markdown-retired",
+            )
         try:
-            if existing_location["policy"]["representation"] == "yaml":
-                existing = read_yaml_mapping(existing_location["path"])
-            else:
-                existing = read_markdown_artifact(existing_location["path"])[0]
+            existing = read_yaml_mapping(existing_location["path"])
         except ArtifactError:
             existing = {}
     if existing is not None and args.status != "draft":
         _fail("Outline content updates must return the outline to draft")
     if existing is not None and existing.get("status") == "superseded":
         _fail("Superseded outline content cannot be changed")
-    version = getattr(args, "schema_version", None)
-    if input_format == "yaml":
-        if version is None:
-            version = 3
-        if version != 3:
-            _fail("Pure YAML outline input requires schema_version 3", code="outline.schema-version")
-    else:
-        if version is None:
-            existing_ver = (existing or {}).get("schema_version")
-            version = existing_ver if existing_ver in {1, 2} else 1
-        if version not in {1, 2}:
-            _fail("Markdown front-matter outline input requires schema_version 1 or 2", code="outline.schema-version")
-    existing_version = (existing or {}).get("schema_version")
-    if isinstance(existing_version, int) and version < existing_version:
-        _fail("Outline version cannot be downgraded", code="outline.schema-version")
-    if existing_location is not None and existing_location["policy"]["representation"] != input_format:
-        _fail("Outline representation conflicts with existing active outline", code="target.identity-conflict")
-    if existing is not None and existing.get("schema_version") == 1 and version == 2:
-        stages = {row["id"]: row for row in semantic.get("stages", [])}
-        for old in existing.get("stages", []):
-            if old["disposition"] != "accepted":
-                continue
-            current = stages.get(old["id"], {})
-            if any(current.get(key) != old[key] for key in ("specification_id", "closure", "disposition")) or current.get("execution_path") != "full":
-                _fail("Outline upgrade must preserve accepted full associations", code="outline.upgrade-association")
     from specs import _creation_date
     today = now_date()
-    merged_semantic = retain_fields(existing, semantic) if version == 3 else semantic
+    merged_semantic = retain_fields(existing, semantic) if version >= 3 else semantic
     data = {**merged_semantic, "artifact_type": FAMILY, "schema_version": version, "id": args.id,
             "title": args.title, "purpose": args.purpose, "status": args.status,
             "date_created": _creation_date(existing or {}, today), "last_updated": today}
     result = write_artifact(
-        CATALOG_PATH, FAMILY, anchors, data, state="active",
-        body=None if input_format == "yaml" else body,
+        CATALOG_PATH, FAMILY, anchors, data, state="active", body=None,
     )
     if result["index_effect"] == "stale":
         print(json.dumps(result, sort_keys=True), file=sys.stderr)
@@ -673,11 +787,18 @@ def cmd_set_outline_status(args: argparse.Namespace) -> None:
         data = dict(record["data"])
         if record["state"] != "active":
             _fail("Archived outline qualification cannot be changed")
+        if record["representation"] != "yaml":
+            _fail(
+                f"Active Markdown outline {args.id} cannot be mutated in place; convert it to canonical YAML via orch.py convert-flow-artifacts first",
+                code="artifact.markdown-retired",
+            )
         if args.status != data["status"]:
             if args.status not in QUALIFICATION_TRANSITIONS.get(data["status"], set()):
                 _fail("Invalid outline qualification transition")
             data.update(status=args.status, last_updated=now_date())
-        result = write_artifact(CATALOG_PATH, FAMILY, anchors, data, state="active", body=record["body"])
+        if data.get("schema_version") == 3:
+            data["schema_version"] = 4
+        result = write_artifact(CATALOG_PATH, FAMILY, anchors, data, state="active", body=None)
         if result["index_effect"] == "stale":
             print(json.dumps(result, sort_keys=True), file=sys.stderr)
     print(args.id)
@@ -689,8 +810,9 @@ def _stage_settlement_data(association: Mapping[str, Any], review: Mapping[str, 
     final = review["data"]
     if execution_path(data, stage) != "full":
         _fail("Full settlement requires a full stage path", code="outline.execution-path")
+    final_version = final.get("schema_version")
     if (association["state"] != "active" or data["completion"]["state"] != "open"
-            or final.get("schema_version") != 2
+            or not (type(final_version) is int and final_version >= 2)
             or final.get("stage_binding") != {"outline_id": data["id"], "stage_id": stage["id"]}
             or final.get("specification_id") != stage["specification_id"]):
         _fail("Stage settlement requires its exact active open outline association", code="outline.settlement-binding")
@@ -702,6 +824,8 @@ def _stage_settlement_data(association: Mapping[str, Any], review: Mapping[str, 
     else:
         _fail("Stage settlement requires an accepted or explicitly stopped controller decision", code="outline.settlement-outcome")
     stage["closure"] = {"plan_id": final["plan_id"], "final_review": {"id": final["id"], "sha256": review["digest"]}}
+    if data.get("schema_version") == 3:
+        data["schema_version"] = 4
     data["last_updated"] = now_date()
     return data
 
@@ -711,9 +835,16 @@ def cmd_settle_lightweight_stage(args: argparse.Namespace) -> None:
     record = read_outline(args, args.outline_id)
     data = copy.deepcopy(record["data"])
     stage = next((row for row in data["stages"] if row["id"] == args.stage_id), None)
-    if stage is None or data["schema_version"] not in {2, 3} or execution_path(data, stage) != "lightweight":
+    outline_version = data.get("schema_version")
+    if (stage is None or not (type(outline_version) is int and outline_version >= 2)
+            or execution_path(data, stage) != "lightweight"):
         _fail("Settlement requires an exact lightweight stage", code="outline.execution-path")
-    semantic = read_yaml_mapping(Path(args.content_file))
+    if record["representation"] != "yaml":
+        _fail(
+            f"Active Markdown outline {args.outline_id} cannot be mutated in place; convert it to canonical YAML via orch.py convert-flow-artifacts first",
+            code="artifact.markdown-retired",
+        )
+    semantic = read_yaml_input(args.content_file)
     if set(semantic) - {"outcome", "reason", "closure"} or not {"outcome", "closure"}.issubset(semantic):
         _fail("Invalid lightweight settlement input", code="outline.settlement-input")
     outcome = semantic["outcome"]
@@ -731,9 +862,11 @@ def cmd_settle_lightweight_stage(args: argparse.Namespace) -> None:
         _fail("Lightweight settlement requires inline closure", code="outline.settlement-input")
     supplied = {"disposition": disposition, "reason": reason, "closure": closure}
     candidate = copy.deepcopy(data)
+    if candidate.get("schema_version") == 3:
+        candidate["schema_version"] = 4
     candidate_stage = next(row for row in candidate["stages"] if row["id"] == stage["id"])
     candidate_stage.update(supplied)
-    validate_artifact(_policy(), candidate, catalog_path=CATALOG_PATH)
+    validate_artifact(family_variants(_policy())[0], candidate, catalog_path=CATALOG_PATH)
     if all(stage[key] == value for key, value in supplied.items()):
         print(json.dumps({"status": "settled-retained", "outline_id": data["id"],
                           "stage_id": stage["id"], "stage_outcome": outcome,
@@ -743,31 +876,53 @@ def cmd_settle_lightweight_stage(args: argparse.Namespace) -> None:
             or data["completion"]["state"] != "open" or stage["disposition"] != "selected"
             or stage["closure"] is not None):
         _fail("Settlement requires its qualified active selected stage", code="outline.settlement-transition")
-    association = specification_association(root, stage["specification_id"])
-    if (association is None or association["outline"]["id"] != data["id"]
-            or association["stage"]["id"] != stage["id"]):
-        _fail("Settlement specification association is not exact", code="outline.settlement-binding")
-    spec = _located_record(root, "specification", stage["specification_id"])
-    if spec is None or spec["state"] != "active" or spec["data"]["status"] != "verified":
-        _fail("Settlement requires an active qualified ordinary specification", code="outline.specification")
+    spec_id = stage.get("specification_id")
+    tp_id = stage.get("task_plan_id")
+    if spec_id is None and tp_id is None:
+        _fail("Settlement requires a specification or task plan association", code="outline.settlement-binding")
+    if spec_id is not None:
+        association = specification_association(root, spec_id)
+        if (association is None or association["outline"]["id"] != data["id"]
+                or association["stage"]["id"] != stage["id"]):
+            _fail("Settlement specification association is not exact", code="outline.settlement-binding")
+        spec = _located_record(root, "specification", spec_id)
+        if spec is None or spec["state"] != "active" or spec["data"]["status"] != "verified":
+            _fail("Settlement requires an active qualified ordinary specification", code="outline.specification")
+    if tp_id is not None:
+        tp_assoc = task_plan_association(root, tp_id)
+        if (tp_assoc is None or tp_assoc["outline"]["id"] != data["id"]
+                or tp_assoc["stage"]["id"] != stage["id"]):
+            _fail("Settlement task plan association is not exact", code="outline.settlement-binding")
+        tp = _located_record(root, "task-plan", tp_id)
+        if tp is None or tp["state"] != "active" or tp["data"]["status"] == "superseded":
+            _fail("Settlement requires an active non-superseded task plan", code="outline.task-plan")
+        if tp["data"]["project"] != data["project"]:
+            _fail("Outline task plan project mismatch", code="outline.project-mismatch")
+        if spec_id is not None and tp["data"].get("source_spec_id") != spec_id:
+            _fail("Settlement task plan source_spec_id contradicts stage specification_id", code="outline.settlement-binding")
     authority = resolve_working_workspace(root)
     if authority is not None:
         require_orchestration_admission(authority, operation="ordinary_new", flow_id=data["id"])
     candidate["last_updated"] = now_date()
     written = write_artifact(CATALOG_PATH, FAMILY, {"workspace_root": root}, candidate,
-                             state="active", body=record["body"])
+                             state="active", body=None)
     print(json.dumps({**written, "status": "settled-retained", "outline_id": data["id"],
                       "stage_id": stage["id"], "stage_outcome": outcome, "archived": 0}, sort_keys=True))
 
 
-def preflight_stage_reference(root: Path, association: Mapping[str, Any], review: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+def preflight_stage_reference(root: Path, association: Mapping[str, Any], review: Mapping[str, Any]) -> tuple[dict[str, Any], None]:
     data = _stage_settlement_data(association, review)
     current = _located_record(root, FAMILY, data["id"])
     if current is None or current["state"] != "active" or current["data"] != association["outline"]:
         _fail("Outline association changed before settlement", code="outline.settlement-stale")
-    validate_artifact(_policy(), data, catalog_path=CATALOG_PATH)
+    if current["representation"] != "yaml":
+        _fail(
+            f"Active Markdown outline {data['id']} cannot be mutated in place; convert it to canonical YAML via orch.py convert-flow-artifacts first",
+            code="artifact.markdown-retired",
+        )
+    validate_artifact(family_variants(_policy())[0], data, catalog_path=CATALOG_PATH)
     validate_outline_write({"workspace_root": root}, data, final_override=review)
-    return data, current["body"]
+    return data, None
 
 
 def refresh_stage_reference(root: Path, association: Mapping[str, Any], review: Mapping[str, Any]) -> dict[str, Any]:
@@ -1049,9 +1204,31 @@ def _group_members(root: Path, outline: Mapping[str, Any], outline_record: Mappi
     from artifact_store import plan_descendants
     members.extend(plan_descendants(CATALOG_PATH, anchors, plan_ids))
     from task_plans import associated_task_plans
+    direct_task_plans = {stage["task_plan_id"] for stage in outline["stages"] if stage.get("task_plan_id") is not None}
+    seen_task_plans: set[str] = set()
+    for tp_id in sorted(direct_task_plans):
+        tp_assoc = task_plan_association(root, tp_id)
+        if tp_assoc is None or tp_assoc["outline"]["id"] != outline["id"]:
+            _fail("Grouped task plan association changed", code="outline.group-membership")
+        record = _located_record(root, "task-plan", tp_id)
+        if record is not None:
+            if record["data"]["project"] != outline["project"]:
+                _fail("Grouped task plan project mismatch", code="outline.project-mismatch")
+            tp_bindings = (
+                {"source_spec": record["data"]["source_spec_id"]}
+                if record["data"].get("source_spec_id") is not None
+                else {}
+            )
+            members.append({**record, "family": "task-plan", "bindings": tp_bindings})
+            seen_task_plans.add(tp_id)
+        elif any(stage.get("task_plan_id") == tp_id and stage["closure"] is not None for stage in outline["stages"]):
+            _fail("Settled stage task plan is missing", code="outline.task-plan-missing")
     for spec_id in sorted(specs):
-        members.extend({**record, "family": "task-plan", "bindings": record["validated_bindings"]}
-                       for record in associated_task_plans(root, spec_id))
+        for record in associated_task_plans(root, spec_id):
+            if record["data"]["id"] in seen_task_plans:
+                continue
+            seen_task_plans.add(record["data"]["id"])
+            members.append({**record, "family": "task-plan", "bindings": record["validated_bindings"]})
     members.append({**outline_record, "family": FAMILY, "bindings": {}})
     return members
 
@@ -1083,6 +1260,8 @@ def cmd_finalize_outline(args: argparse.Namespace) -> None:
     current_bindings = _iter_task_bindings(root)
     for stage in outline["stages"]:
         if stage["disposition"] != "omitted" or stage["closure"] is not None:
+            continue
+        if stage["specification_id"] is None:
             continue
         plan_ids = {plan_id for plan_id, spec_id in source_by_plan.items() if spec_id == stage["specification_id"]}
         factual = any(item["family"] in {"executor-result", "accepted-task-result", "implementation-review", "final-workflow-review"}

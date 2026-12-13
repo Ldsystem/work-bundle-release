@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from artifact_store import canonical_artifact_path, family_policy, load_catalog, read_artifact
+from artifact_store import (
+    CURRENT_CATALOG_PATH as CATALOG, canonical_artifact_path, family_policy, load_catalog, read_artifact,
+)
 from core import resolve_workspace_root
 from review_identity import (
     canonical_plan_tree_identity,
@@ -17,39 +19,58 @@ from flow_specs import flow_nodes, is_flow_spec, selected_context, source_record
 
 # Deliberate feature boundary: adding a catalog family does not add a scaffold.
 SUPPORTED_FAMILIES = {
+    "agenda": ("agenda", "write-agenda"),
     "agenda-v1": ("agenda", "write-agenda"),
+    "sprint": ("sprint", "write-sprint"),
     "sprint-v1": ("sprint", "write-sprint"),
-    "outline-specification-v1": ("outline-specification", "write-outline"),
-    "outline-specification-v2": ("outline-specification", "write-outline"),
-    "outline-specification-v3": ("outline-specification", "write-outline"),
-    "specification-v1": ("specification", "write-spec"),
-    "specification-v3": ("specification", "write-spec"),
-    "plan-v1": ("root-plan", "write-plan"),
+    "outline-specification": ("outline-specification", "write-outline"),
+    "outline-specification-v4": ("outline-specification", "write-outline"),
+    "specification": ("specification", "write-spec"),
+    "specification-v4": ("specification", "write-spec"),
+    "root-plan": ("root-plan", "write-plan"),
+    "plan": ("root-plan", "write-plan"),
     "plan-v2": ("root-plan", "write-plan"),
-    "task-plan-v1": ("task-plan", "write-task-plan"),
-    "task-plan-v3": ("task-plan", "write-task-plan"),
-    "phase-v1": ("phase", "write-phase"),
-    "phase-v3": ("phase", "write-phase"),
-    "task-v3": ("task", "write-task"),
-    "task-v5": ("task", "write-task"),
+    "task-plan": ("task-plan", "write-task-plan"),
+    "task-plan-v4": ("task-plan", "write-task-plan"),
+    "phase": ("phase", "write-phase"),
+    "phase-v4": ("phase", "write-phase"),
+    "task": ("task", "write-task"),
+    "task-v6": ("task", "write-task"),
+    "executor-result": ("executor-result", "write-executor-result"),
     "executor-result-v2": ("executor-result", "write-executor-result"),
-    "implementation-review-v3": ("implementation-review", "write-implementation-review"),
-    "accepted-task-result-v3": ("accepted-task-result", "write-accepted-task-result"),
-    "final-workflow-review-v2": ("final-workflow-review", "write-final-workflow-review"),
+    "implementation-review": ("implementation-review", "write-implementation-review"),
+    "implementation-review-v4": ("implementation-review", "write-implementation-review"),
+    "accepted-task-result": ("accepted-task-result", "write-accepted-task-result"),
+    "accepted-task-result-v4": ("accepted-task-result", "write-accepted-task-result"),
+    "final-workflow-review": ("final-workflow-review", "write-final-workflow-review"),
+    "final-workflow-review-v3": ("final-workflow-review", "write-final-workflow-review"),
+    "semantic-model": ("semantic-model", "write-semantic-model"),
+    "semantic-model-v2": ("semantic-model", "write-semantic-model"),
 }
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
+
+CANONICAL_SCHEMA_BY_FAMILY = {
+    "agenda": "agenda-v1",
+    "sprint": "sprint-v1",
+    "outline-specification": "outline-specification-v4",
+    "specification": "specification-v4",
+    "root-plan": "plan-v2",
+    "task-plan": "task-plan-v4",
+    "phase": "phase-v4",
+    "task": "task-v6",
+    "executor-result": "executor-result-v2",
+    "implementation-review": "implementation-review-v4",
+    "accepted-task-result": "accepted-task-result-v4",
+    "final-workflow-review": "final-workflow-review-v3",
+    "semantic-model": "semantic-model-v2",
+}
 
 
 def reader_schemas(requested: str) -> set[str]:
-    """Explicit compatible readers for unchanged semantic-input commands."""
-    return {
-        "outline-specification-v2": {"outline-specification-v2", "outline-specification-v3"},
-        "phase-v1": {"phase-v1", "phase-v2", "phase-v3"},
-        "task-v3": {"task-v3", "task-v4", "task-v5"},
-        "specification-v1": {"specification-v1", "specification-v2", "specification-v3"},
-        "plan-v1": {"plan-v1", "plan-v2"},
-        "task-plan-v1": {"task-plan-v1", "task-plan-v2", "task-plan-v3"},
-    }.get(requested, {requested})
+    """Explicit canonical schema for supported scaffold identifiers."""
+    if requested in SUPPORTED_FAMILIES:
+        family, _command = SUPPORTED_FAMILIES[requested]
+        return {CANONICAL_SCHEMA_BY_FAMILY[family]}
+    return {requested}
 
 
 def _placeholder(field: str) -> str:
@@ -63,14 +84,15 @@ def _semantic_shell(family: str) -> dict[str, Any]:
         "agenda": "title kind status description tags links resolution",
         "sprint": "title goal status members",
         "outline-specification": "project source_knowledge outcomes boundaries stages completion",
-        "specification": "project source_knowledge related_handoffs tags execution_workspace",
+        "specification": "execution_workspace initial_user_purpose requirement_breakdown truth_basis scope business_flow implementation_flow knowledge_disposition semantic_model_disposition",
         "root-plan": "source_coverage authority strategy phase_index dependency_graph risks validation_strategy completion_criteria knowledge_base_update semantic_loop execution_workspace",
         "phase": "order source_ids depends_on task_index barriers validation completion_criteria allocated_rules allocated_skills",
-        "task": "order task_type source_ids source_obligations truth_basis depends_on source_files target_files target_symbols interfaces steps validation evidence_capability completion_criteria methodology executor_profile acceptance_review allocated_rules allocated_skills handoff_contract",
+        "task": "order source_ids source_obligations truth_basis target_files interfaces steps validation evidence_capability completion_criteria methodology",
         "executor-result": "result_state summary changes validation_observations unresolved_product_blockers task_fit repository_observations codegraph_observations delegation knowledge_disposition",
         "implementation-review": "scope specification_id authority_identity target implementor_agent_id reviewer reviewed_obligations focused_observations verdict findings",
         "accepted-task-result": "product_identity executor_result implementation_review validation_outcomes unresolved_material_defects knowledge_disposition",
         "final-workflow-review": "specification_id plan_identity candidate_identity coverage accepted_results accepted_reviews test_outcomes unresolved_material_defects knowledge_disposition semantic_model_disposition knowledge_return repository_finalization verdict archive_ready reasons stage_outcome delivery",
+        "semantic-model": "title summary nodes",
     }
     semantic = {field: _placeholder(field) for field in fields[family].split()}
     if family == "implementation-review":
@@ -89,6 +111,9 @@ def _structural_fields(family: str) -> set[str]:
     # The actual readers are the restriction owners.
     if family in {"agenda", "sprint"}:
         from planning import STRUCTURAL_FIELDS
+        return set(STRUCTURAL_FIELDS)
+    if family == "semantic-model":
+        from semantic_models import STRUCTURAL_FIELDS
         return set(STRUCTURAL_FIELDS)
     if family == "task-plan":
         from task_plans import STRUCTURAL_FIELDS
@@ -112,6 +137,35 @@ def _structural_fields(family: str) -> set[str]:
             | ({"stage_binding"} if family == "final-workflow-review" else set()))
 
 
+def _outline_stage_context(projection: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "outline_id": projection["outline_id"],
+        "outline_title": projection["outline_title"],
+        "outline_status": projection["outline_status"],
+        "stage_id": projection["stage_id"],
+        "stage_title": projection["stage_title"],
+        "intended_outcome": projection["intended_outcome"],
+        "specification_id": projection["specification_id"],
+        "task_plan_id": projection.get("task_plan_id"),
+        "execution_path": projection["execution_path"],
+        "business_flow_seeds": {
+            "flows": projection["business_flows"],
+            "outcomes": projection["outcomes"],
+            "boundaries": projection["boundaries"],
+        },
+        "implementation_flow_seeds": {
+            "modules": projection["modules"],
+            "produced_contracts": projection["produced_contracts"],
+            "consumed_contracts": projection["consumed_contracts"],
+        },
+        "inherited_allocations": {
+            "allocated_rules": projection["allocated_rules"],
+            "allocated_skills": projection["allocated_skills"],
+        },
+        "open_questions": projection["open_questions"],
+    }
+
+
 def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     requested = str(args.family)
     if requested not in SUPPORTED_FAMILIES:
@@ -122,22 +176,63 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         raise SystemExit("Scaffold source node IDs require the task family")
     root = resolve_workspace_root(args)
     anchors = {"workspace_root": root}
+    if family == "semantic-model":
+        unsupported = [key for key in ("title", "purpose", "component", "version", "status", "source_spec_id", "plan_id",
+                                       "phase_id", "task_id", "source_root", "outline_id", "stage_id")
+                       if getattr(args, key, None) is not None]
+        if unsupported or getattr(args, "source_id", []):
+            raise SystemExit("Semantic-model scaffold accepts only --id; business fields belong to semantic input")
+        identity = getattr(args, "id", None)
+        if identity:
+            policy = family_policy(load_catalog(CATALOG), family)
+            canonical_artifact_path(policy, anchors, identity=identity, state="current")
+        return {
+            "artifact_family": requested,
+            "writer_command": command,
+            "semantic_format": "yaml",
+            "invocation_inputs": {"id": identity} if identity else {},
+            "semantic_input": _semantic_shell(family),
+            "optional_semantic_fields": ["basis", "relations", "context"],
+            "resolved_context": {},
+            "script_owned_fields": sorted(_structural_fields(family)),
+        }
     if family == "task-plan":
         from task_plans import STATUSES, source_specification
         unsupported = [key for key in ("purpose", "component", "version", "plan_id", "phase_id",
-                                       "task_id", "source_root", "outline_id", "stage_id")
+                                       "task_id", "source_root")
                        if getattr(args, key, None) is not None]
         if unsupported or getattr(args, "source_id", []):
-            raise SystemExit("Task-plan scaffold accepts only --id, --title, --status and --source-spec-id")
+            raise SystemExit("Task-plan scaffold accepts only --id, --title, --status, --source-spec-id, --outline-id and --stage-id")
         identity = getattr(args, "id", None)
         source_spec_id = getattr(args, "source_spec_id", None)
+        outline_id = getattr(args, "outline_id", None)
+        stage_id = getattr(args, "stage_id", None)
+        if outline_id is not None or stage_id is not None:
+            if not (isinstance(outline_id, str) and outline_id.strip() and isinstance(stage_id, str) and stage_id.strip()):
+                raise SystemExit("Scaffold outline hydration requires both --outline-id and --stage-id")
         status = getattr(args, "status", None) or "draft"
         if status not in STATUSES:
             raise SystemExit("Unsupported task-plan status")
+        context: dict[str, Any] = {}
+        if outline_id is not None and stage_id is not None:
+            from outlines import resolve_stage_outline_projection
+            projection = resolve_stage_outline_projection(
+                root,
+                spec_id=source_spec_id,
+                outline_id=str(outline_id),
+                stage_id=str(stage_id),
+                task_plan_id=identity,
+                require_lightweight=True,
+            )
+            assert projection is not None
+            if identity is None and projection.get("task_plan_id"):
+                identity = str(projection["task_plan_id"])
+            if source_spec_id is None and projection.get("specification_id"):
+                source_spec_id = str(projection["specification_id"])
+            context["outline_stage"] = _outline_stage_context(projection)
         bindings = {"source_spec": source_spec_id} if source_spec_id is not None else {}
         canonical_artifact_path(family_policy(load_catalog(CATALOG), family), anchors,
                                 identity=identity or "task-plan-placeholder", state="active", bindings=bindings)
-        context = {}
         if source_spec_id is not None:
             source = source_specification(root, source_spec_id)
             context["specification"] = {"id": source_spec_id, "artifact": source["path"],
@@ -152,27 +247,31 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
             "controller_assessment": _placeholder("controller_assessment"),
             "knowledge_disposition": _placeholder("knowledge_disposition"),
         }
-        result = {"artifact_family": requested, "writer_command": command,
-                "invocation_inputs": invocation, "semantic_input": {"outcome": outcome},
-                "optional_semantic_fields": ["repository_ids", "related_artifacts", "products"],
-                "semantic_body": "# Lightweight execution plan\n\n## Goal\n[Bounded outcome]\n\n"
-                "## Truth Basis\n- Purpose: [why]\n- As-is evidence: [current facts]\n"
-                "- Decision authority: [carried authority]\n- Expected delta: [observable change]\n"
-                "- Conflict status: clear | escalate\n\n## Method\n[tdd | systematic-debugging | direct | loop-coding]\n\n"
-                "## Capability and files\n[Required tools; exact read/write envelope; forbidden effects]\n\n"
-                "## Interfaces\n[Consumed inputs and produced outputs]\n\n## Steps\n[Concrete bounded steps]\n\n"
-                "## Essential checks and stopping conditions\n[Capable checks, optional diagnostics and stopping boundary]\n\n"
-                "## Completion evidence\n[Actual changes, observations and limitations; populate when known]\n\n"
-                "## Knowledge disposition\n[Action and reason]\n",
-                "resolved_context": context, "script_owned_fields": sorted(_structural_fields(family))}
-        if requested == "task-plan-v3":
-            result.pop("semantic_body")
-            result["semantic_format"] = "yaml"
-            result["optional_semantic_fields"] = [*result["optional_semantic_fields"], "semantic_model_disposition"]
-            result["semantic_input"].update({field: _placeholder(field) for field in
-                ("goal", "truth_basis", "methodology", "scope", "steps", "essential_checks",
-                 "stopping_conditions", "knowledge_disposition")})
-        return result
+        semantic_input = {
+            "outcome": outcome,
+            **{field: _placeholder(field) for field in ("goal", "methodology", "scope", "steps", "essential_checks")},
+        }
+        return {
+            "artifact_family": requested,
+            "writer_command": command,
+            "semantic_format": "yaml",
+            "invocation_inputs": invocation,
+            "semantic_input": semantic_input,
+            "optional_semantic_fields": [
+                "truth_basis",
+                "interfaces",
+                "optional_diagnostics",
+                "stopping_conditions",
+                "knowledge_disposition",
+                "semantic_model_disposition",
+                "context",
+                "repository_ids",
+                "related_artifacts",
+                "products",
+            ],
+            "resolved_context": context,
+            "script_owned_fields": sorted(_structural_fields(family)),
+        }
     if family in {"agenda", "sprint"}:
         unsupported = [key for key in ("title", "purpose", "component", "version", "status", "source_spec_id", "plan_id",
                                      "phase_id", "task_id", "source_root", "outline_id", "stage_id")
@@ -183,14 +282,12 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         if identity:
             policy = family_policy(load_catalog(CATALOG), family)
             canonical_artifact_path(policy, anchors, identity=identity, state="active")
-        return {"artifact_family": requested, "writer_command": command,
+        return {"artifact_family": requested, "writer_command": command, "semantic_format": "yaml",
                 "invocation_inputs": {"id": identity} if identity else {},
                 "semantic_input": _semantic_shell(family), "resolved_context": {},
                 "script_owned_fields": sorted(_structural_fields(family))}
-    catalog = load_catalog(CATALOG.with_name("artifact-family-catalog-v9.yaml")
-                           if requested == "outline-specification-v1" else CATALOG)
+    catalog = load_catalog(CATALOG)
     policy = family_policy(catalog, family)
-    # The phase writer authors v1; the released v2 reader also admits retained v1.
     if policy["schema"]["id"] not in reader_schemas(requested):
         raise SystemExit(f"Scaffold requires its explicit supported schema: {requested}")
     allowed = set() if family in {"phase", "task"} else {"id"}
@@ -212,7 +309,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         allowed.add("task_id")
     if family == "implementation-review":
         allowed.add("source_root")
-    if requested == "specification-v3":
+    if family == "specification":
         allowed.update({"outline_id", "stage_id"})
     options = {"id", "title", "purpose", "component", "version", "status",
                "source_spec_id", "plan_id", "phase_id", "task_id", "source_root",
@@ -229,10 +326,8 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     invocation = dict(supplied)
     invocation.pop("outline_id", None)
     invocation.pop("stage_id", None)
-    if requested == "outline-specification-v2":
-        invocation["schema_version"] = 2
     context: dict[str, Any] = {"source_ids": []}
-    if requested == "specification-v3" and outline_id is not None and stage_id is not None:
+    if family == "specification" and outline_id is not None and stage_id is not None:
         from outlines import resolve_stage_outline_projection
         projection = resolve_stage_outline_projection(
             root, spec_id=supplied.get("id"), outline_id=str(outline_id), stage_id=str(stage_id),
@@ -241,31 +336,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         if supplied.get("id") is None and projection.get("specification_id"):
             supplied["id"] = str(projection["specification_id"])
             invocation["id"] = str(projection["specification_id"])
-        context["outline_stage"] = {
-            "outline_id": projection["outline_id"],
-            "outline_title": projection["outline_title"],
-            "outline_status": projection["outline_status"],
-            "stage_id": projection["stage_id"],
-            "stage_title": projection["stage_title"],
-            "intended_outcome": projection["intended_outcome"],
-            "specification_id": projection["specification_id"],
-            "execution_path": projection["execution_path"],
-            "business_flow_seeds": {
-                "flows": projection["business_flows"],
-                "outcomes": projection["outcomes"],
-                "boundaries": projection["boundaries"],
-            },
-            "implementation_flow_seeds": {
-                "modules": projection["modules"],
-                "produced_contracts": projection["produced_contracts"],
-                "consumed_contracts": projection["consumed_contracts"],
-            },
-            "inherited_allocations": {
-                "allocated_rules": projection["allocated_rules"],
-                "allocated_skills": projection["allocated_skills"],
-            },
-            "open_questions": projection["open_questions"],
-        }
+        context["outline_stage"] = _outline_stage_context(projection)
     source_spec_id = supplied.get("source_spec_id")
     task = None
     if family not in {"specification", "root-plan", "outline-specification"}:
@@ -357,10 +428,6 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
         if not supplied.get("task_id"):
             invocation.pop("task_id", None)
     semantic = _semantic_shell(family)
-    if requested == "specification-v3":
-        semantic.update({field: _placeholder(field) for field in
-            ("initial_user_purpose", "requirement_breakdown", "truth_basis", "scope", "obligations",
-             "business_flow", "implementation_flow", "knowledge_disposition", "semantic_model_disposition")})
     if family == "implementation-review":
         task_id = supplied.get("task_id")
         authority = (canonical_task_authority_identity(root, str(supplied["plan_id"]), str(task_id))
@@ -375,7 +442,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
             {"source_id": item["id"], "semantic": item["semantic"]}
             for item in context["source_ids"]
         ]
-    if family == "task" and (requested == "task-v5" or (source_spec_id and is_flow_spec(source["data"]))):
+    if family == "task":
         node_ids = raw_node_ids
         if len(node_ids) != len(set(node_ids)):
             raise SystemExit("Duplicate scaffold source node ID")
@@ -461,15 +528,12 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
                     dedup_repos = list(dict.fromkeys(derived_repos))
                     if dedup_repos:
                         semantic["repository_ids"] = dedup_repos
-        semantic["source_node_ids"] = node_ids or _placeholder("source_node_ids")
-    result = {"artifact_family": requested, "writer_command": command,
+        if node_ids or (source_spec_id and is_flow_spec(source["data"])):
+            semantic["source_node_ids"] = node_ids or _placeholder("source_node_ids")
+    result = {"artifact_family": requested, "writer_command": command, "semantic_format": "yaml",
               "invocation_inputs": invocation, "semantic_input": semantic,
               "resolved_context": context, "script_owned_fields": sorted(_structural_fields(family))}
-    if requested in {"outline-specification-v3", "specification-v3", "task-v5"}:
-        result["semantic_format"] = "yaml"
-    if family in {"specification", "outline-specification"} and requested not in {"specification-v3", "outline-specification-v3"}:
-        result["semantic_body"] = "<agent-authored-" + family + "-body>"
-    if requested == "outline-specification-v3":
+    if family == "outline-specification":
         result["optional_semantic_fields"] = [
             "repository_ids",
             "business_flow_outline",
@@ -480,8 +544,35 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
             "open_questions",
             "notes",
         ]
-    elif family in {"specification", "root-plan", "phase", "task"}:
+    elif family == "specification":
+        result["optional_semantic_fields"] = [
+            "project",
+            "source_knowledge",
+            "related_handoffs",
+            "tags",
+            "obligations",
+            "context",
+            "repository_ids",
+        ]
+    elif family == "root-plan":
         result["optional_semantic_fields"] = ["repository_ids"]
+    elif family == "phase":
+        result["optional_semantic_fields"] = ["delivery", "repository_ids"]
+    elif family == "task":
+        result["optional_semantic_fields"] = [
+            "task_type",
+            "depends_on",
+            "source_files",
+            "forbidden_files",
+            "target_symbols",
+            "executor_profile",
+            "acceptance_review",
+            "allocated_rules",
+            "allocated_skills",
+            "handoff_contract",
+            "repository_ids",
+            "source_node_ids",
+        ]
     elif family == "accepted-task-result":
         result["optional_semantic_fields"] = ["semantic_model_disposition"]
     return result

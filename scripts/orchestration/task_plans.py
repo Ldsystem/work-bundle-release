@@ -10,7 +10,8 @@ from typing import Any
 from uuid import uuid4
 
 from artifact_store import (
-    ArtifactError, _fail, _scan_candidates, _validated_bindings, artifact_locations, canonical_artifact_path, family_policy,
+    ArtifactError, CURRENT_CATALOG_PATH as CATALOG, _fail, _scan_candidates, _validated_bindings,
+    artifact_locations, canonical_artifact_path, extract_index_field, family_policy, family_variants,
     load_catalog, parse_markdown_artifact, read_artifact, read_markdown_artifact,
     rebuild_index, transition_artifact, validate_artifact, write_artifact,
 )
@@ -21,7 +22,6 @@ from artifact_presentation import retain_fields
 from flow_specs import read_source, semantic_input, validate_light
 
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 FAMILY = "task-plan"
 STATUSES = ("draft", "active", "completed", "stopped", "superseded")
 TERMINAL_STATUSES = frozenset({"completed", "stopped", "superseded"})
@@ -56,13 +56,14 @@ def read_task_plan(args: argparse.Namespace, identity: str | None = None) -> dic
         family_policy(load_catalog(CATALOG), FAMILY), record["data"], None,
         derive_from_data=True,
     )
-    if record["data"]["schema_version"] == 2:
+    version = record["data"].get("schema_version")
+    if type(version) is int and version >= 2:
         source = source_specification(root, record["data"]["source_spec_id"]) if record["data"].get("source_spec_id") else None
         validate_light(record["data"], source)
     return record
 
 
-def _semantic_input(path: Path) -> tuple[dict[str, Any], str, int]:
+def _semantic_input(path: str | Path) -> tuple[dict[str, Any], str, int]:
     return semantic_input(path, STRUCTURAL_FIELDS, "Task plan", override_code="task-plan.structural-override")
 
 
@@ -85,7 +86,7 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
         require_orchestration_admission(authority, operation="ordinary_new", flow_id=identity)
     policy = family_policy(load_catalog(CATALOG), FAMILY)
     anchors = {"workspace_root": root}
-    semantic, body, version = _semantic_input(Path(args.content_file))
+    semantic, _body, version = _semantic_input(args.content_file)
     source_spec_id = getattr(args, "source_spec_id", None)
     bindings = {"source_spec": source_spec_id} if source_spec_id is not None else {}
     paths = [item for item in artifact_locations(policy, anchors, identity=identity, states=["active"],
@@ -94,15 +95,29 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
         _fail("Task plan canonical identity collision", code="identity.duplicate")
     existing: dict[str, Any] = {}
     if paths:
+        if paths[0]["policy"]["representation"] != "yaml":
+            _fail(
+                f"Active Markdown task plan {identity} cannot be mutated in place; convert it to canonical YAML via orch.py convert-flow-artifacts first",
+                code="artifact.markdown-retired",
+            )
         try:
             existing = read_source(paths[0]["path"], representation=paths[0]["policy"]["representation"])[0]
         except ArtifactError:
             pass  # The shared writer still checks target identity and binding conflicts.
     if existing.get("status") == "superseded":
         _fail("Superseded task plan content cannot be changed", code="task-plan.superseded")
+    from outlines import execution_path, specification_association, task_plan_association
+    tp_association = task_plan_association(root, identity)
+    if tp_association is not None:
+        if tp_association["state"] == "archived":
+            _fail("Task plan cannot bind to an archived outline specification", code="task-plan.archived-outline")
+        if execution_path(tp_association["outline"], tp_association["stage"]) == "full":
+            _fail("Lightweight task plan cannot bind to a full outline stage", code="outline.execution-path")
+        stage_spec_id = tp_association["stage"].get("specification_id")
+        if stage_spec_id is not None and source_spec_id != stage_spec_id:
+            _fail("Task plan source_spec_id must match its outline stage specification_id", code="outline.association-mismatch")
     source_spec = None
     if source_spec_id is not None:
-        from outlines import execution_path, specification_association
         source_spec = source_specification(root, source_spec_id)
         if source_spec["state"] == "archived" and args.status not in TERMINAL_STATUSES:
             _fail("Non-terminal task plan cannot bind to an archived specification", code="task-plan.archived-source")
@@ -112,17 +127,30 @@ def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
                 _fail("Task plan cannot bind to an archived outline specification", code="task-plan.archived-outline")
             if execution_path(association["outline"], association["stage"]) == "full":
                 _fail("Lightweight task plan cannot bind to a full outline stage", code="outline.execution-path")
+            if tp_association is not None and (
+                tp_association["outline"]["id"] != association["outline"]["id"]
+                or tp_association["stage"]["id"] != association["stage"]["id"]
+            ):
+                _fail("Task plan outline associations contradict each other", code="outline.association-mismatch")
     today = now_date()
-    project = source_spec["data"]["project"] if source_spec is not None else project_context(root, None)
+    if source_spec is not None:
+        if tp_association is not None and source_spec["data"]["project"] != tp_association["outline"]["project"]:
+            _fail("Task plan source specification project contradicts its outline project", code="outline.project-mismatch")
+        project = source_spec["data"]["project"]
+    elif tp_association is not None:
+        project = tp_association["outline"]["project"]
+    else:
+        project = project_context(root, None)
     data = {
         "outcome": None, **retain_fields(existing, semantic), "artifact_type": FAMILY, "schema_version": version,
         "id": identity, "project": project, "title": args.title,
         "source_spec_id": source_spec_id, "status": args.status,
         "date_created": _creation_date(existing, today), "last_updated": today,
     }
-    validate_artifact(policy, data, catalog_path=CATALOG, bindings=bindings)
+    primary_policy = family_variants(policy)[0]
+    validate_artifact(primary_policy, data, catalog_path=CATALOG, bindings=bindings)
     validate_light(data, source_spec)
-    return write_artifact(CATALOG, FAMILY, anchors, data, state="active", bindings=bindings, body=body)
+    return write_artifact(CATALOG, FAMILY, anchors, data, state="active", bindings=bindings, body=None)
 
 
 def cmd_write_task_plan(args: argparse.Namespace) -> None:
@@ -156,7 +184,7 @@ def index_task_plans(args: argparse.Namespace) -> list[dict[str, Any]]:
             continue
         record = read_artifact(CATALOG, FAMILY, anchors, identity=item["data"]["id"],
                                state=item["state"], bindings=item["bindings"])
-        rows.append({**{field: record["data"][field] for field in policy["index"]["projection"]},
+        rows.append({**{field: extract_index_field(record["data"], field) for field in policy["index"]["projection"]},
                      "family": FAMILY, "schema": record["schema"], "schema_version": record["data"]["schema_version"],
                      "path": record["path"], "state": record["state"]})
     return sorted(rows, key=lambda row: row["id"])

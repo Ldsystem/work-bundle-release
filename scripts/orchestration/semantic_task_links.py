@@ -108,7 +108,8 @@ def ensure_task_index(connection, root: Path, spec_id: str) -> dict:
         light = exact("task-plan", str(row.get("id") or ""), {"source_spec": spec_id})
         if light is None:
             continue
-        if light["data"]["schema_version"] != 2:
+        tp_version = light["data"].get("schema_version")
+        if type(tp_version) is not int or tp_version < 2:
             problems = True
             continue
         for step in light["data"].get("steps", []):

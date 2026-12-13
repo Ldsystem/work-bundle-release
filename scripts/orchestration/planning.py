@@ -14,8 +14,8 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 from artifact_store import (
-    ArtifactError, _fail, _scan_candidates, _validated_bindings, artifact_locations, canonical_artifact_path, family_policy,
-    load_catalog, read_artifact, read_markdown_artifact, read_yaml_mapping, rebuild_index,
+    ArtifactError, CURRENT_CATALOG_PATH, _fail, _scan_candidates, _validated_bindings, artifact_locations, canonical_artifact_path, family_policy,
+    load_catalog, read_artifact, read_markdown_artifact, read_yaml_input, read_yaml_mapping, rebuild_index,
     transition_artifact, write_artifact,
 )
 # Keep cross-family readers usable from the knowledge CLI, whose sibling is
@@ -25,7 +25,7 @@ _core = importlib.util.module_from_spec(_core_spec)
 _core_spec.loader.exec_module(_core)
 _infrastructure, now_date, resolve_workspace_root = _core._infrastructure, _core.now_date, _core.resolve_workspace_root
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
+CATALOG = CURRENT_CATALOG_PATH
 FAMILIES = ("agenda", "sprint")
 STRUCTURAL_FIELDS = {"artifact_type", "schema_version", "id", "workspace_id", "date_created", "last_updated"}
 
@@ -250,7 +250,7 @@ def cmd_sprint_policy(args: argparse.Namespace) -> None:
 
 
 def cmd_write(args: argparse.Namespace) -> None:
-    print(json.dumps(write_record(resolve_workspace_root(args), args.planning_family, read_yaml_mapping(Path(args.content_file)),
+    print(json.dumps(write_record(resolve_workspace_root(args), args.planning_family, read_yaml_input(args.content_file),
                                   identity=args.id, expected_digest=args.expected_digest,
                                   config_root=getattr(args, "config_root", None)), ensure_ascii=False))
 

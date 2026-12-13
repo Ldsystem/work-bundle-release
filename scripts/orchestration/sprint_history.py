@@ -20,7 +20,7 @@ import zlib
 import jsonschema
 
 import planning
-from artifact_store import _fail, family_policy, load_catalog, read_markdown_artifact, read_yaml_mapping
+from artifact_store import _fail, family_policy, load_catalog, read_markdown_artifact, read_yaml_input, read_yaml_mapping
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/sprint-entry-v1.schema.json"
 TEXT_BYTES = 16 * 1024
@@ -116,7 +116,8 @@ def _observations(root: Path, data: Mapping, *, reference_cache: dict | None = N
     if target["type"] == "stage":
         outline = observe(target["outline"])
         if outline["status"] == "resolved":
-            content, _body = read_markdown_artifact(Path(outline["resolved"]["path"]))
+            outline_path = Path(outline["resolved"]["path"])
+            content = read_yaml_mapping(outline_path) if outline_path.suffix == ".yaml" else read_markdown_artifact(outline_path)[0]
             if not any(stage["id"] == target["stage_id"] for stage in content["stages"]):
                 observations.append({"type": "stage", "id": target["stage_id"], "status": "missing", "code": "sprint-history.stage"})
     return observations
@@ -373,17 +374,17 @@ def clear_history(root: Path, *, sprint_id: str | None = None, target: Mapping |
 
 
 def cmd_append_sprint_entry(args: argparse.Namespace) -> None:
-    print(json.dumps(append_entry(planning.resolve_workspace_root(args), read_yaml_mapping(Path(args.content_file)),
+    print(json.dumps(append_entry(planning.resolve_workspace_root(args), read_yaml_input(args.content_file),
                                   config_root=getattr(args, "config_root", None)), ensure_ascii=False))
 
 
 def cmd_list_sprint_entries(args: argparse.Namespace) -> None:
-    target = read_yaml_mapping(Path(args.target_file)) if args.target_file else None
+    target = read_yaml_input(args.target_file) if args.target_file else None
     print(json.dumps(list_entries(planning.resolve_workspace_root(args), sprint_id=args.sprint_id, target=target,
                                   limit=args.limit, cursor=args.cursor, config_root=getattr(args, "config_root", None)), ensure_ascii=False))
 
 
 def cmd_clear_sprint_history(args: argparse.Namespace) -> None:
-    target = read_yaml_mapping(Path(args.target_file)) if args.target_file else None
+    target = read_yaml_input(args.target_file) if args.target_file else None
     print(json.dumps(clear_history(planning.resolve_workspace_root(args), sprint_id=args.sprint_id, target=target,
                                    workspace=args.workspace, apply=args.apply, config_root=getattr(args, "config_root", None)), ensure_ascii=False))

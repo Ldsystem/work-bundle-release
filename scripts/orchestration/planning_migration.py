@@ -10,7 +10,7 @@ from typing import Any, Mapping
 import jsonschema
 
 from artifact_store import (
-    _fail, _check_target_conflicts, canonical_artifact_path, family_policy, load_catalog, read_yaml_mapping,
+    _fail, _check_target_conflicts, canonical_artifact_path, family_policy, load_catalog, read_yaml_input,
     serialize_artifact, validate_artifact, rebuild_index,
 )
 import planning
@@ -198,7 +198,7 @@ def transfer_watchpoints(root: Path, request: dict, *, dry_run: bool = True) -> 
 
 def cmd_migrate_watchpoints(args: argparse.Namespace) -> None:
     try:
-        result = transfer_watchpoints(planning.resolve_workspace_root(args), read_yaml_mapping(Path(args.request_file)),
+        result = transfer_watchpoints(planning.resolve_workspace_root(args), read_yaml_input(args.request_file),
                                       dry_run=not args.apply)
     except (OSError, ValueError, RuntimeError, SystemExit) as exc:
         if isinstance(exc, SystemExit) and exc.code == 0:

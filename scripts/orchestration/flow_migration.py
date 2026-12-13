@@ -9,16 +9,14 @@ import re
 from typing import Any, Mapping
 
 from artifact_store import (
-    ArtifactError, _fail, _scan_candidates, artifact_locations, canonical_artifact_path, family_policy,
-    family_variants, load_catalog, read_yaml_mapping, rebuild_index,
-    select_artifact_policy, serialize_artifact, validate_artifact, write_artifact,
+    ArtifactError, CURRENT_CATALOG_PATH as CATALOG, _fail, _scan_candidates, artifact_locations,
+    canonical_artifact_path, family_policy, family_variants, load_catalog, read_yaml_input,
+    rebuild_index, serialize_artifact, validate_artifact, write_artifact,
 )
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from core import now_date, resolve_workspace_root
 from flow_specs import read_source, source_records, validate_light, validate_specification
 from planning import located
-
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 
 
 def _digest(path: Path) -> str:
@@ -28,6 +26,8 @@ def _digest(path: Path) -> str:
 def _pins(root: Path, family: str, identity: str, data: Mapping[str, Any]) -> None:
     if data.get("status") == "superseded" or (family == "task-plan" and data.get("status") != "draft"):
         _fail("Selected record has a retained terminal or started disposition", code="conversion.pinned")
+    if family == "outline-specification":
+        return
     specification = identity if family == "specification" else data.get("source_spec_id")
     if specification is None:
         return  # A standalone light plan has no specification/stage binding.
@@ -65,18 +65,24 @@ def _pins(root: Path, family: str, identity: str, data: Mapping[str, Any]) -> No
 
 def _prepare(root: Path, item: Mapping[str, Any]) -> dict[str, Any]:
     allowed = {"family", "id", "source_sha256", "semantic", "obligation_mapping"}
-    if set(item) - allowed or not {"family", "id", "source_sha256", "semantic", "obligation_mapping"} <= set(item):
+    if set(item) - allowed or not {"family", "id", "source_sha256", "semantic"} <= set(item):
         _fail("Conversion requires family, id, source_sha256, semantic and obligation_mapping", code="conversion.input")
     family, identity = item["family"], item["id"]
-    if family not in {"specification", "task-plan"} or not isinstance(item["semantic"], dict) or not isinstance(item["obligation_mapping"], dict):
+    if family not in {"specification", "task-plan", "outline-specification"} or not isinstance(item["semantic"], dict):
+        _fail("Unsupported selected conversion payload", code="conversion.input")
+    if family in {"specification", "task-plan"} and "obligation_mapping" not in item:
+        _fail("Conversion requires family, id, source_sha256, semantic and obligation_mapping", code="conversion.input")
+    obligation_mapping = item.get("obligation_mapping", {})
+    if not isinstance(obligation_mapping, dict):
         _fail("Unsupported selected conversion payload", code="conversion.input")
     if not isinstance(item["source_sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", item["source_sha256"]) is None:
         _fail("Conversion requires an exact source SHA256", code="conversion.input")
     policy = family_policy(load_catalog(CATALOG), family)
+    primary = family_variants(policy)[0]
     legacy, = [variant for variant in family_variants(policy) if variant["representation"] == "markdown-front-matter"]
     anchors = {"workspace_root": root}
     source = canonical_artifact_path(legacy, anchors, identity=identity, state="active")
-    destination = canonical_artifact_path(policy, anchors, identity=identity, state="active")
+    destination = canonical_artifact_path(primary, anchors, identity=identity, state="active")
     backup = source.with_name("." + source.name + "." + item["source_sha256"] + ".flow-backup")
     recovery = backup.exists() or backup.is_symlink()
     if recovery and (backup.is_symlink() or source.exists()):
@@ -99,13 +105,37 @@ def _prepare(root: Path, item: Mapping[str, Any]) -> dict[str, Any]:
             _fail("Selected conversion source differs from its declared location", code="conversion.source")
     if _digest(original) != item["source_sha256"]:
         _fail("Selected conversion source changed", code="conversion.source-changed")
-    from specs import STRUCTURAL_INPUT_FIELDS
-    from task_plans import STRUCTURAL_FIELDS
-    fields = STRUCTURAL_INPUT_FIELDS if family == "specification" else STRUCTURAL_FIELDS
+    from outlines import STRUCTURAL_INPUT_FIELDS as OUTLINE_STRUCTURAL_FIELDS, validate_outline_write
+    from specs import STRUCTURAL_INPUT_FIELDS as SPEC_STRUCTURAL_FIELDS
+    from task_plans import STRUCTURAL_FIELDS as TASK_PLAN_STRUCTURAL_FIELDS
+    fields = (
+        SPEC_STRUCTURAL_FIELDS if family == "specification"
+        else TASK_PLAN_STRUCTURAL_FIELDS if family == "task-plan"
+        else OUTLINE_STRUCTURAL_FIELDS
+    )
     if set(item["semantic"]) & fields:
         _fail("Conversion semantic mapping overrides structural metadata", code="conversion.structural")
-    candidate = {**data, **item["semantic"], "schema_version": 2,
+    target_version = 4 if family == "outline-specification" else 3
+    candidate = {**data, **item["semantic"], "schema_version": target_version,
                  "status": "draft", "last_updated": now_date()}
+    if family == "outline-specification":
+        if "stages" not in item["semantic"] and isinstance(candidate.get("stages"), list):
+            normalized_stages = []
+            for stage in candidate["stages"]:
+                st = dict(stage)
+                if "execution_path" not in st:
+                    st["execution_path"] = "full" if st.get("disposition") in {"selected", "accepted"} else None
+                normalized_stages.append(st)
+            candidate["stages"] = normalized_stages
+        if data.get("schema_version") == 1:
+            stages_by_id = {row["id"]: row for row in candidate.get("stages", []) if isinstance(row, Mapping) and "id" in row}
+            for old in data.get("stages", []):
+                if old.get("disposition") != "accepted":
+                    continue
+                current = stages_by_id.get(old["id"], {})
+                if (any(current.get(key) != old.get(key) for key in ("specification_id", "closure", "disposition"))
+                        or current.get("execution_path") != "full"):
+                    _fail("Outline upgrade must preserve accepted full associations", code="outline.upgrade-association")
     if recovery and destination.exists():
         published = located(root, family, identity, catalog=CATALOG)
         if published is None or published["representation"] != "yaml" or published["state"] != "active":
@@ -114,20 +144,24 @@ def _prepare(root: Path, item: Mapping[str, Any]) -> dict[str, Any]:
         # the supplied semantic mapping is still compared in full below.
         candidate["last_updated"] = published["data"]["last_updated"]
     bindings = {"source_spec": candidate["source_spec_id"]} if family == "task-plan" and candidate.get("source_spec_id") else {}
-    validate_artifact(policy, candidate, catalog_path=CATALOG, bindings=bindings)
+    validate_artifact(primary, candidate, catalog_path=CATALOG, bindings=bindings)
     if family == "specification":
         validate_specification(candidate)
         previous, current = source_records(data, body), source_records(candidate)
-        if item["obligation_mapping"] != {key: key for key in previous} or any(current.get(key) != value for key, value in previous.items()):
+        if obligation_mapping != {key: key for key in previous} or any(current.get(key) != value for key, value in previous.items()):
             _fail("Conversion must preserve every supported obligation ID and full text", code="conversion.obligations")
-    else:
-        if item["obligation_mapping"]:
+    elif family == "task-plan":
+        if obligation_mapping:
             _fail("Light steps consume source obligations; they define no specification aliases", code="conversion.obligations")
         specification = located(root, "specification", candidate["source_spec_id"], catalog=CATALOG) if candidate.get("source_spec_id") else None
         if candidate.get("source_spec_id") and specification is None:
             _fail("Conversion source specification is unavailable", code="conversion.source")
         validate_light(candidate, specification)
-    selected = select_artifact_policy(policy, candidate, catalog_path=CATALOG)
+    else:
+        if obligation_mapping:
+            _fail("Outline conversion does not accept specification obligation mappings", code="conversion.obligations")
+        validate_outline_write(anchors, candidate, exclude_paths={destination, original})
+    selected = primary
     content = serialize_artifact(selected, candidate)
     # Validate presentation/core effects while the original remains canonical.
     from artifact_presentation import validate_write
@@ -213,7 +247,7 @@ def convert_selected(root: Path, request: Mapping[str, Any], *, apply: bool = Fa
 
 
 def cmd_convert_flow_artifacts(args) -> None:
-    request = read_yaml_mapping(Path(args.input_file))
+    request = read_yaml_input(args.input_file)
     result = convert_selected(resolve_workspace_root(args), request, apply=args.apply)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     if any(row["status"] in {"blocked", "partial"} for row in result["items"]):

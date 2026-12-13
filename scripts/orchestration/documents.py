@@ -1,7 +1,9 @@
 from core import *
-from artifact_store import _scan_candidates, family_policy, load_catalog, read_artifact
+from artifact_store import (
+    CURRENT_CATALOG_PATH as CATALOG, _scan_candidates, extract_index_field,
+    family_policy, load_catalog, read_artifact, read_text_input,
+)
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 BINDING_FAMILIES = {"source_spec": "specification", "plan": "root-plan", "phase": "phase", "task": "task"}
 
 
@@ -34,6 +36,8 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
                                 for item in policy["relationships"]["bindings"]]
                 if policy["name"] == "outline-specification" and isinstance(data.get("stages"), list):
                     related_ids += [(stage.get("specification_id"), policy_by_family["specification"])
+                                    for stage in data["stages"] if isinstance(stage, dict)]
+                    related_ids += [(stage.get("task_plan_id"), policy_by_family["task-plan"])
                                     for stage in data["stages"] if isinstance(stage, dict)]
                 diagnostic["related_ids"] = sorted({value for value, target_policy in related_ids
                                                    if isinstance(value, str) and re.fullmatch(target_policy["identity"]["pattern"], value)})
@@ -93,37 +97,75 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
         if len(unresolved) != before:
             invalid_parents.add(record["path"])
             del edges[start:]
-    associations, roadmap = {}, {}
+    associations, tp_associations, roadmap = {}, {}, {}
     for outline in [record for record in records if record["family"] == "outline-specification"]:
         from outlines import execution_path
         rows = []
         for stage in outline["data"]["stages"]:
-            row = {**stage, "lifecycle_state": "unsettled", "specification_path": None, "schema": "specification-v1",
+            row = {**stage, "lifecycle_state": "unsettled", "specification_path": None, "schema": None,
                    "specification_qualification": None, "specification_state": None,
+                   "task_plan_path": None, "task_plan_status": None, "task_plan_state": None,
                    "execution_path": execution_path(outline["data"], stage)}
             rows.append(row)
             spec_id = stage["specification_id"]
-            if spec_id is None:
-                continue
-            spec = relation(outline, "specification", spec_id, "stages.specification_id", stage_id=stage["id"])
-            if spec is None:
-                # A proposed reservation is intent and still has no child edge.
-                row["lifecycle_state"] = "reserved" if stage["disposition"] == "proposed" else "unresolved"
-                continue
-            row["specification_path"] = spec["path"]
-            row["specification_qualification"] = spec["data"]["status"]
-            row["specification_state"] = spec["state"]
-            if spec["data"]["project"] != outline["data"]["project"]:
-                unresolved.append({"code": "relationship.project-mismatch", "source": outline["path"],
-                                   "field": "stages.specification_id", "target_family": "specification", "target_id": spec_id})
-                edges.pop()
-                row["lifecycle_state"] = "unresolved"
-                continue
-            associations.setdefault(spec["path"], []).append((outline, row))
+            tp_id = stage.get("task_plan_id")
+            spec_ok = False
+            tp_ok = False
+            if spec_id is not None:
+                spec = relation(outline, "specification", spec_id, "stages.specification_id", stage_id=stage["id"])
+                if spec is None:
+                    # A proposed reservation is intent and still has no child edge.
+                    row["lifecycle_state"] = "reserved" if stage["disposition"] == "proposed" else "unresolved"
+                else:
+                    row["specification_path"] = spec["path"]
+                    row["schema"] = spec["schema"]
+                    row["specification_qualification"] = spec["data"]["status"]
+                    row["specification_state"] = spec["state"]
+                    if spec["data"]["project"] != outline["data"]["project"]:
+                        unresolved.append({"code": "relationship.project-mismatch", "source": outline["path"],
+                                           "field": "stages.specification_id", "target_family": "specification", "target_id": spec_id})
+                        edges.pop()
+                        row["lifecycle_state"] = "unresolved"
+                    else:
+                        associations.setdefault(spec["path"], []).append((outline, row))
+                        spec_ok = True
+            if tp_id is not None:
+                tp = relation(outline, "task-plan", tp_id, "stages.task_plan_id", stage_id=stage["id"])
+                if tp is None:
+                    if row["lifecycle_state"] != "unresolved":
+                        row["lifecycle_state"] = "reserved" if stage["disposition"] == "proposed" else "unresolved"
+                else:
+                    row["task_plan_path"] = tp["path"]
+                    row["task_plan_status"] = tp["data"]["status"]
+                    row["task_plan_state"] = tp["state"]
+                    if row["execution_path"] == "full":
+                        unresolved.append({"code": "relationship.execution-path-mismatch", "source": outline["path"],
+                                           "field": "stages.task_plan_id", "target_family": "task-plan", "target_id": tp_id})
+                        edges.pop()
+                        row["lifecycle_state"] = "unresolved"
+                    elif tp["data"]["project"] != outline["data"]["project"]:
+                        unresolved.append({"code": "relationship.project-mismatch", "source": outline["path"],
+                                           "field": "stages.task_plan_id", "target_family": "task-plan", "target_id": tp_id})
+                        edges.pop()
+                        row["lifecycle_state"] = "unresolved"
+                    elif spec_id is not None and tp["data"].get("source_spec_id") != spec_id:
+                        unresolved.append({"code": "relationship.specification-mismatch", "source": outline["path"],
+                                           "field": "stages.task_plan_id", "target_family": "task-plan", "target_id": tp_id})
+                        edges.pop()
+                        row["lifecycle_state"] = "unresolved"
+                    else:
+                        tp_associations.setdefault(tp["path"], []).append((outline, row))
+                        tp_ok = True
             closure = stage["closure"]
-            if closure is not None:
+            if closure is not None and row["lifecycle_state"] != "unresolved":
                 if row["execution_path"] == "lightweight":
-                    row["lifecycle_state"] = "archived" if outline["state"] == "archived" else "settled-retained"
+                    if spec_ok or tp_ok:
+                        row["lifecycle_state"] = "archived" if outline["state"] == "archived" else "settled-retained"
+                    else:
+                        row["lifecycle_state"] = "unresolved"
+                    continue
+                if spec_id is None or not spec_ok:
+                    row["lifecycle_state"] = "unresolved"
                     continue
                 plan = relation(outline, "root-plan", closure["plan_id"], "stages.closure.plan_id",
                                 {"source_spec": spec_id}, stage_id=stage["id"])
@@ -160,6 +202,21 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
                           "disposition": stage["disposition"], "closure": stage["closure"],
                           "execution_path": stage["execution_path"],
                           "lifecycle_state": stage["lifecycle_state"]}
+    for path, associations_for_tp in tp_associations.items():
+        if len(associations_for_tp) != 1:
+            for outline, stage in associations_for_tp:
+                stage["lifecycle_state"] = "unresolved"
+                unresolved.append({"code": "relationship.association-duplicate", "source": outline["path"],
+                                   "field": "stages.task_plan_id", "target_family": "task-plan",
+                                   "target_id": by_key[path]["identity"]})
+            edges = [edge for edge in edges if not (edge["target"] == path and edge["field"] == "stages.task_plan_id")]
+            invalid_parents.add(path)
+            continue
+        outline, stage = associations_for_tp[0]
+        grouping[path] = {"outline_id": outline["identity"], "stage_id": stage["id"],
+                          "disposition": stage["disposition"], "closure": stage["closure"],
+                          "execution_path": stage["execution_path"],
+                          "lifecycle_state": stage["lifecycle_state"]}
     while True:
         affected = invalid_parents | {edge["source"] for edge in edges if edge["target"] in invalid_parents}
         if affected == invalid_parents:
@@ -167,7 +224,10 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
         invalid_parents = affected
     for record in records:
         if record["family"] in {"root-plan", "task-plan"} and record["path"] not in invalid_parents:
-            spec = find("specification", record["data"]["source_spec_id"])
+            if record["path"] in grouping:
+                continue
+            source_spec_id = record["data"].get("source_spec_id")
+            spec = find("specification", source_spec_id) if source_spec_id is not None else None
             if spec and spec["path"] in grouping:
                 group = dict(grouping[spec["path"]])
                 if record["family"] == "root-plan" and group["closure"] is not None and (group["execution_path"] != "full"
@@ -235,9 +295,9 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
         data = record["data"]
         policy = policy_by_family[record["family"]]
         group = grouping.get(record["path"])
-        artifacts.append({**{field: data[field] for field in policy["index"]["projection"]},
+        artifacts.append({**{field: extract_index_field(data, field) for field in policy["index"]["projection"]},
                           "family": record["family"],
-                          "schema": record["schema"].rsplit("-v", 1)[0] + "-v" + str(data["schema_version"]),
+                          "schema": record["schema"],
                           "schema_version": data["schema_version"], "artifact_type": data["artifact_type"],
                           "reader_schema": record["schema"], "path": record["path"],
                           "state": record["state"], "qualification": data.get("status") if record["family"] in {"outline-specification", "specification", "root-plan"} else None,
@@ -250,7 +310,7 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
             "unresolved": unresolved, "diagnostics": diagnostics}
 
 def cmd_write_doc(args: argparse.Namespace) -> None:
-    content = Path(args.content_file).read_text(encoding="utf-8")
+    content = read_text_input(args.content_file)
     target = orchestration_root(args) / "docs" / f"{slugify(args.title)}.md"
     write_text_safely(target, content, args)
     print(rel(target, args))

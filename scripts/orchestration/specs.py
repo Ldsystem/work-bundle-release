@@ -2,18 +2,18 @@
 from __future__ import annotations
 
 from core import *
+from core import _infrastructure
 from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from artifact_presentation import retain_fields
 from artifact_store import (
-    ArtifactError, _scan_candidates,
+    ArtifactError, CURRENT_CATALOG_PATH as CATALOG_PATH, _fail, _scan_candidates,
     atomic_write_bytes,
-    artifact_locations, canonical_artifact_path, family_policy, load_catalog, parse_markdown_artifact,
+    artifact_locations, canonical_artifact_path, family_policy, family_variants, load_catalog, parse_markdown_artifact,
     read_artifact, read_markdown_artifact, rebuild_index, serialize_markdown_mapping, transition_artifact,
     select_artifact_policy, serialize_artifact, validate_artifact, write_artifact,
 )
 from flow_specs import read_source, semantic_input, validate_specification
 
-CATALOG_PATH = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 FAMILY = "specification"
 QUALIFICATION_STATUSES = {"draft", "verified", "superseded"}
 QUALIFICATION_TRANSITIONS = {
@@ -102,7 +102,7 @@ def cmd_index_specs(args: argparse.Namespace) -> None:
     print(f"indexed {result['count']} specs")
 
 
-def _semantic_input(path: Path) -> tuple[dict[str, object], str, int]:
+def _semantic_input(path: str | Path) -> tuple[dict[str, object], str, int]:
     return semantic_input(path, STRUCTURAL_INPUT_FIELDS, "Specification")
 
 
@@ -121,16 +121,22 @@ def cmd_write_spec(args: argparse.Namespace) -> None:
     if args.status not in QUALIFICATION_STATUSES:
         raise SystemExit(f"Invalid spec qualification status: {args.status}")
     identity = args.id or _next_identity(args)
-    authority = resolve_working_workspace(resolve_workspace_root(args))
+    root = resolve_workspace_root(args)
+    authority = resolve_working_workspace(root)
     if authority is not None:
         require_orchestration_admission(authority, operation="ordinary_new", flow_id=identity)
-    semantic, body, version = _semantic_input(Path(args.content_file))
+    semantic, _body, version = _semantic_input(args.content_file)
     paths = [item for item in artifact_locations(_policy(), _anchors(args), identity=identity,
                                                         states=["active"]) if item["path"].exists()]
     if len(paths) > 1:
         raise SystemExit(f"Specification canonical identity collision: {identity}")
     existing = None
     if paths:
+        if paths[0]["policy"]["representation"] != "yaml":
+            _fail(
+                f"Active Markdown specification {identity} cannot be mutated in place; convert it to canonical YAML via orch.py convert-flow-artifacts first",
+                code="artifact.markdown-retired",
+            )
         try:
             existing = read_source(paths[0]["path"], representation=paths[0]["policy"]["representation"])[0]
         except ArtifactError:
@@ -147,13 +153,16 @@ def cmd_write_spec(args: argparse.Namespace) -> None:
         "last_updated": today, "purpose": args.purpose, "component": args.component,
         "version": args.version,
     }
-    if version == 2 and "semantic_model_disposition" not in data:
-        raise SystemExit(
-            "specification-v3 requires semantic_model_disposition (use disposition: not-needed when no workspace semantic model or architectural delta applies)"
-        )
-    validate_artifact(_policy(), data, catalog_path=CATALOG_PATH)
+    if "project" not in data:
+        existing_project = existing.get("project") if isinstance(existing, dict) else None
+        if isinstance(existing_project, str) and existing_project.strip():
+            data["project"] = existing_project
+        else:
+            data["project"] = str(_infrastructure.load_workspace_metadata(root)["workspace"]["slug"])
+    primary_policy = family_variants(_policy())[0]
+    validate_artifact(primary_policy, data, catalog_path=CATALOG_PATH)
     validate_specification(data)
-    result = write_artifact(CATALOG_PATH, FAMILY, _anchors(args), data, state="active", body=body)
+    result = write_artifact(CATALOG_PATH, FAMILY, _anchors(args), data, state="active", body=None)
     if result["index_effect"] == "stale":
         print(json.dumps(result, sort_keys=True), file=sys.stderr)
     print(rel(Path(str(result["path"])), args))
@@ -205,6 +214,11 @@ def cmd_set_spec_status(args: argparse.Namespace) -> None:
         print(args.id)
         return
     current = read_artifact(CATALOG_PATH, FAMILY, _anchors(args), identity=args.id, state="active")
+    if current["representation"] != "yaml":
+        _fail(
+            f"Active Markdown specification {args.id} cannot be mutated in place; convert it to canonical YAML via orch.py convert-flow-artifacts first",
+            code="artifact.markdown-retired",
+        )
     data = dict(current["data"])
     validate_specification(data)
     if data["status"] == args.status:
@@ -216,7 +230,9 @@ def cmd_set_spec_status(args: argparse.Namespace) -> None:
         )
     data["status"] = args.status
     data["last_updated"] = now_date()
-    write_artifact(CATALOG_PATH, FAMILY, _anchors(args), data, state="active", body=str(current["body"]))
+    if data.get("schema_version") == 2:
+        data["schema_version"] = 3
+    write_artifact(CATALOG_PATH, FAMILY, _anchors(args), data, state="active", body=None)
     print(args.id)
 
 

@@ -14,11 +14,13 @@ from typing import Any
 
 from core import now_date, resolve_workspace_root
 from artifact_store import (
-    ArtifactError, _scan_candidates,
+    ArtifactError, CURRENT_CATALOG_PATH, _scan_candidates,
     canonical_artifact_path,
+    extract_index_field,
     family_policy,
     load_catalog,
     read_artifact,
+    read_yaml_input,
     read_yaml_mapping,
     rebuild_index,
     transition_artifact,
@@ -26,10 +28,7 @@ from artifact_store import (
 )
 
 
-CATALOG_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
-)
+CATALOG_PATH = CURRENT_CATALOG_PATH
 FAMILY = "executor-result"
 STRUCTURAL_FIELDS = {
     "artifact_type", "schema_version", "id", "plan_id", "phase_id", "task_id",
@@ -66,8 +65,8 @@ def _read_compact_yaml_metadata(path: Path) -> dict[str, object]:
     return read_yaml_mapping(path)
 
 
-def _semantic_input(path: Path) -> dict[str, Any]:
-    data = read_yaml_mapping(path)
+def _semantic_input(path: str | Path) -> dict[str, Any]:
+    data = read_yaml_input(path)
     overrides = sorted(STRUCTURAL_FIELDS.intersection(data))
     forbidden = sorted(FORBIDDEN_SEMANTIC_FIELDS.intersection(data))
     if overrides:
@@ -124,7 +123,7 @@ def _active_result_or_none(args: argparse.Namespace) -> dict[str, Any] | None:
 
 
 def write_executor_result(args: argparse.Namespace) -> dict[str, Any]:
-    semantic = _semantic_input(Path(str(args.content_file)))
+    semantic = _semantic_input(str(args.content_file))
     phase_id = _canonical_task_phase(args)
     supplied_phase_id = getattr(args, "phase_id", None)
     if supplied_phase_id is not None and str(supplied_phase_id) != phase_id:
@@ -179,7 +178,7 @@ def _index_rows(args: argparse.Namespace) -> list[dict[str, Any]]:
                           "index_diagnostic_count": error.diagnostic_count}, sort_keys=True), file=sys.stderr)
         policy = _policy()
         observations = _scan_candidates(CATALOG_PATH, policy, _anchors(args), policy["index"]["source_states"])
-        rows = [{key: item["data"][key] for key in policy["index"]["projection"]}
+        rows = [{key: extract_index_field(item["data"], key) for key in policy["index"]["projection"]}
                 for item in observations if "diagnostic" not in item]
         return sorted(rows, key=lambda row: str(row["id"]))
     path = Path(str(result["path"]))

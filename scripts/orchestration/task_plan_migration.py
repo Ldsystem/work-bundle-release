@@ -13,17 +13,19 @@ import tempfile
 from typing import Any
 
 import jsonschema
+import yaml
 
 from artifact_store import (
-    _check_target_conflicts, canonical_artifact_path, family_policy, load_catalog,
-    rebuild_index, serialize_artifact, validate_artifact,
+    _artifact_validator, _check_target_conflicts, canonical_artifact_path, family_policy,
+    family_variants, load_catalog, parse_yaml_mapping, read_yaml_input, rebuild_index,
+    serialize_artifact, validate_artifact,
 )
 from core import _infrastructure
 import task_plans
 
 
 LEGACY_ROOT = Path(".work-bundle/runtime/dev-plans")
-SCHEMA = task_plans.CATALOG.with_name("task-plan-migration-v1.schema.json")
+SCHEMA = task_plans.CATALOG.with_name("task-plan-migration-v2.schema.json")
 
 
 def _digest(content: bytes) -> str:
@@ -123,11 +125,22 @@ def _key(item: dict) -> tuple[str, str, str]:
     return item["workspace_id"], item["workspace_root"], item["path"]
 
 
-def _same(record: dict | None, plan: dict, project: str, body: str) -> bool:
-    return (record is not None and all(record["data"][key] == value for key, value in {
-        "id": plan["id"], "title": plan["title"], "project": project,
-        "source_spec_id": plan["source_spec_id"], "status": plan["status"], "outcome": plan["outcome"],
-    }.items()) and record["body"] == body)
+def _contains_text(value: Any, needle: str) -> bool:
+    if isinstance(value, str):
+        return needle in value
+    if isinstance(value, dict):
+        return any(_contains_text(child, needle) for child in value.values())
+    if isinstance(value, list):
+        return any(_contains_text(child, needle) for child in value)
+    return False
+
+
+def _same(record: dict | None, expected_data: dict[str, Any]) -> bool:
+    if record is None or record.get("representation") != "yaml":
+        return False
+    actual = {key: value for key, value in record["data"].items() if key not in {"date_created", "last_updated"}}
+    expected = {key: value for key, value in expected_data.items() if key not in {"date_created", "last_updated"}}
+    return actual == expected
 
 
 def _prepare(item: dict, config_root) -> dict:
@@ -145,6 +158,7 @@ def _prepare(item: dict, config_root) -> dict:
         return {"item": item, "source": source}
     original = item["original_content"].encode("utf-8")
     plan = item["plan"]
+    semantic = plan["semantic"]
     if _digest(original) != item["expected_sha256"]:
         raise ValueError("migration.original-digest")
     project = task_plans.project_context(root, plan["source_spec_id"])
@@ -152,32 +166,45 @@ def _prepare(item: dict, config_root) -> dict:
     if authority is not None:
         task_plans.require_orchestration_admission(authority, operation="ordinary_new", flow_id=plan["id"])
     today = task_plans.now_date()
-    data = {"artifact_type": "task-plan", "schema_version": 1, "id": plan["id"], "project": project,
-            "title": plan["title"], "source_spec_id": plan["source_spec_id"], "status": plan["status"],
-            "outcome": plan["outcome"], "date_created": today, "last_updated": today}
+    data = {
+        "outcome": plan["outcome"],
+        **semantic,
+        "artifact_type": "task-plan",
+        "schema_version": 3,
+        "id": plan["id"],
+        "project": project,
+        "title": plan["title"],
+        "source_spec_id": plan["source_spec_id"],
+        "status": plan["status"],
+        "date_created": today,
+        "last_updated": today,
+    }
     bindings = {"source_spec": plan["source_spec_id"]} if plan["source_spec_id"] is not None else {}
     policy = family_policy(load_catalog(task_plans.CATALOG), "task-plan")
-    validate_artifact(policy, data, catalog_path=task_plans.CATALOG, bindings=bindings)
-    rendered = serialize_artifact(policy, data, _native_text(plan["body"]))
-    body = task_plans.parse_markdown_artifact(rendered.decode("utf-8"), source="migration input")[1]
-    if _native_text(item["original_content"]) not in body:
+    primary = family_variants(policy)[0]
+    validate_artifact(primary, data, catalog_path=task_plans.CATALOG, bindings=bindings)
+    source_spec = task_plans.source_specification(root, plan["source_spec_id"]) if plan["source_spec_id"] is not None else None
+    task_plans.validate_light(data, source_spec)
+    rendered = serialize_artifact(primary, data)
+    staged = parse_yaml_mapping(rendered.decode("utf-8"), source="migration input")
+    if not _contains_text(staged, _native_text(item["original_content"])):
         raise ValueError("migration.original-not-preserved")
     current = task_plans.located(root, "task-plan", plan["id"], catalog=task_plans.CATALOG)
     if current is not None:
-        if not _same(current, plan, project, body) or current["state"] == "archived" and plan["state"] != "archived":
+        if not _same(current, staged) or current["state"] == "archived" and plan["state"] != "archived":
             raise ValueError("migration.target-collision")
     elif not present:
         raise ValueError("migration.source-and-target-missing")
     else:
-        destination = canonical_artifact_path(policy, {"workspace_root": root}, identity=plan["id"],
+        destination = canonical_artifact_path(primary, {"workspace_root": root}, identity=plan["id"],
                                                state="active", bindings=bindings)
         _check_target_conflicts(task_plans.CATALOG, policy, {"workspace_root": root}, destination,
                                 plan["id"], bindings)
     if plan["state"] == "archived":
-        task_plans.preflight_archive(root, current or {"state": "active", "data": data,
+        task_plans.preflight_archive(root, current or {"state": "active", "data": staged,
                                                       "validated_bindings": bindings})
     return {"item": item, "source": source, "source_present": present, "record": current,
-            "project": project, "body": body}
+            "project": project, "data": staged}
 
 
 def _retire(source: Path, expected: str) -> None:
@@ -201,17 +228,21 @@ def _apply(prepared: dict, config_root, row: dict) -> None:
         if not source.is_file():
             raise ValueError("migration.source-missing")
         with tempfile.TemporaryDirectory(prefix="task-plan-input-") as scratch:
-            semantic = Path(scratch) / "input.md"
-            semantic.write_text("---\n" + json.dumps({"outcome": plan["outcome"]}, ensure_ascii=False)
-                                + "\n---\n" + plan["body"], encoding="utf-8", newline="")
+            semantic_file = Path(scratch) / "input.yaml"
+            payload = {"outcome": plan["outcome"], **plan["semantic"]}
+            semantic_file.write_text(
+                yaml.safe_dump(payload, allow_unicode=True, sort_keys=True),
+                encoding="utf-8",
+                newline="",
+            )
             result = task_plans.write_task_plan(argparse.Namespace(
                 workspace_root=str(root), project_root=None, config_root=config_root,
                 id=plan["id"], title=plan["title"], source_spec_id=plan["source_spec_id"],
-                status=plan["status"], content_file=str(semantic)))
+                status=plan["status"], content_file=str(semantic_file)))
         row["applied_operations"].append("written")
         row["index_effect"] = result["index_effect"]
         record = task_plans.located(root, "task-plan", plan["id"], catalog=task_plans.CATALOG)
-    if not _same(record, plan, prepared["project"], prepared["body"]):
+    if not _same(record, prepared["data"]):
         raise ValueError("migration.target-changed")
     if record["state"] != plan["state"]:
         if plan["state"] != "archived":
@@ -221,7 +252,7 @@ def _apply(prepared: dict, config_root, row: dict) -> None:
         row["index_effect"] = result["index_effect"]
         record = task_plans.located(root, "task-plan", plan["id"], catalog=task_plans.CATALOG)
     # Native read proves retained semantic/original content before retiring source.
-    if not _same(record, plan, prepared["project"], prepared["body"]) or record["state"] != plan["state"]:
+    if not _same(record, prepared["data"]) or record["state"] != plan["state"]:
         raise ValueError("migration.preservation-unconfirmed")
     if source.exists():
         _retire(source, item["expected_sha256"])
@@ -258,8 +289,11 @@ def migrate(config_root: str | Path | None, request: dict | None = None, *, appl
         if apply:
             raise ValueError("migration.input-required")
         return _finish(report)
-    errors = sorted(jsonschema.Draft202012Validator(json.loads(SCHEMA.read_text())).iter_errors(request),
-                    key=lambda error: str(list(error.absolute_path)))
+    validator = _artifact_validator(
+        task_plans.CATALOG,
+        {"name": "task-plan-migration", "schema": {"id": "task-plan-migration-v2", "path": SCHEMA.name}},
+    )
+    errors = sorted(validator.iter_errors(request), key=lambda error: str(list(error.absolute_path)))
     if errors:
         raise ValueError("migration.input-shape:" + "/".join(str(part) for part in errors[0].absolute_path)
                          + ":" + errors[0].validator)
@@ -359,13 +393,17 @@ def migrate(config_root: str | Path | None, request: dict | None = None, *, appl
 
 def cmd_migrate_task_plans(args: argparse.Namespace) -> None:
     try:
-        request = _infrastructure.load_yaml_mapping(args.input_file) if args.input_file else None
+        request = read_yaml_input(args.input_file) if args.input_file else None
         if args.apply and request is None:
             raise ValueError("migration.input-required")
         result = migrate(args.config_root, request, apply=args.apply)
-    except (OSError, ValueError, RuntimeError, jsonschema.ValidationError) as error:
+    except (OSError, ValueError, RuntimeError, jsonschema.ValidationError, SystemExit) as error:
+        if isinstance(error, SystemExit) and error.code == 0:
+            raise
+        diagnostic = getattr(error, "diagnostic", None)
+        code = (diagnostic.get("code") if isinstance(diagnostic, dict) else None) or getattr(error, "code", str(error))
         result = {"command": "migrate-task-plans", "status": "incomplete", "mutation_status": "refused",
-                  "code": getattr(error, "code", str(error))}
+                  "code": code}
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     if result["status"] != "complete":
         raise SystemExit(1 if result["mutation_status"] != "refused" else 2)

@@ -9,15 +9,19 @@ import copy
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from artifact_store import ArtifactError, _fail, parse_markdown_artifact, parse_yaml_mapping, parse_yaml_value
+from artifact_store import (
+    ArtifactError, _fail, parse_markdown_artifact, parse_yaml_mapping, read_text_input,
+)
 
 
 def is_flow_spec(data: Mapping[str, Any]) -> bool:
-    return data.get("artifact_type") == "specification" and data.get("schema_version") == 2
+    version = data.get("schema_version")
+    return data.get("artifact_type") == "specification" and type(version) is int and version >= 2
 
 
 def _front_matter(text: str) -> bool:
-    return text.startswith("---\n") and "\n---\n" in text[4:]
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return normalized.startswith("---\n") and "\n---\n" in normalized[4:]
 
 
 def read_source(path: Path, *, representation: str | None = None) -> tuple[dict[str, Any], str]:
@@ -27,24 +31,25 @@ def read_source(path: Path, *, representation: str | None = None) -> tuple[dict[
             else (parse_yaml_mapping(text, source=str(path)), ""))
 
 
-def semantic_input(path: Path, structural_fields: set[str], label: str, *,
-                   override_code: str = "artifact.invalid") -> tuple[dict[str, Any], str, int]:
-    text = path.read_text(encoding="utf-8")
+def semantic_input(
+    path: str | Path,
+    structural_fields: set[str] | frozenset[str] = frozenset(),
+    label: str = "Artifact",
+    *,
+    override_code: str = "artifact.invalid",
+) -> tuple[dict[str, Any], str, int]:
+    source = "<stdin>" if str(path) == "-" else str(path)
+    text = read_text_input(path)
     if _front_matter(text):
-        data, body = parse_markdown_artifact(text, source=str(path))
-        version = 1
-    else:
-        try:
-            parsed = parse_yaml_value(text, source=str(path))
-        except ArtifactError:
-            if path.suffix.lower() in {".yaml", ".yml", ".json"}:
-                raise
-            parsed = None
-        data, body, version = (parsed, "", 2) if isinstance(parsed, dict) else ({}, text, 1)
-    overrides = sorted(structural_fields.intersection(data))
+        _fail(
+            f"{label} Markdown write input is retired; provide canonical YAML input ({source})",
+            code="artifact.markdown-retired",
+        )
+    data = parse_yaml_mapping(text, source=source)
+    overrides = sorted(set(structural_fields).intersection(data))
     if overrides:
         _fail(f"{label} semantic input contains structural field override: " + ", ".join(overrides), code=override_code)
-    return data, body, version
+    return data, "", 3
 
 
 def _unique(items: Iterable[Mapping[str, Any]], label: str) -> dict[str, Mapping[str, Any]]:
@@ -319,7 +324,8 @@ def validate_source_links(specification: Mapping[str, Any], value: Mapping[str, 
 
 
 def validate_light(data: Mapping[str, Any], specification: Mapping[str, Any] | None = None) -> None:
-    if data.get("schema_version") != 2:
+    version = data.get("schema_version")
+    if type(version) is not int or version < 2:
         return
     _unique(data.get("steps", []), "lightweight step")
     if specification is not None:

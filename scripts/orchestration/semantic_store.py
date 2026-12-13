@@ -14,13 +14,12 @@ from typing import Any, Mapping
 import yaml
 
 from artifact_store import (
-    ArtifactError, _fail, atomic_write_bytes, parse_yaml_mapping, validate_artifact,
-    family_policy, load_catalog, select_artifact_policy, rebuild_index,
+    ArtifactError, CURRENT_CATALOG_PATH as CATALOG, _fail, atomic_write_bytes, parse_yaml_mapping,
+    validate_artifact, family_policy, load_catalog, select_artifact_policy, rebuild_index,
 )
 from platform_runtime import blocking_file_lock, contains_link_like_component
 
-CONTRACT = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract"
-CATALOG = CONTRACT / "artifact-family-catalog-v16.yaml"
+CONTRACT = CATALOG.parent
 PART_BYTES = 262144
 PART_ITEMS = 128
 

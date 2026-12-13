@@ -5,7 +5,7 @@ import copy
 import json
 from pathlib import Path
 
-from artifact_store import _fail, read_yaml_mapping
+from artifact_store import _fail, read_yaml_input
 from core import resolve_workspace_root
 from semantic_models import reject_proposed_nodes, repository_labels, validate_model
 from artifact_presentation import validate_repository_labels
@@ -75,7 +75,7 @@ def migrate_model(root: Path, identity: str, *, apply: bool = False, expected_di
 
 
 def cmd_amend_semantic_model(args):
-    result = amend_model(resolve_workspace_root(args), args.id, read_yaml_mapping(Path(args.content_file)), args.expected_digest)
+    result = amend_model(resolve_workspace_root(args), args.id, read_yaml_input(args.content_file), args.expected_digest)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
 
 

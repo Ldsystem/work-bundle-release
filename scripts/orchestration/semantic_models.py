@@ -7,16 +7,14 @@ from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
 from artifact_store import (
-    ArtifactError, _fail, _scan_candidates, canonical_artifact_path, family_policy,
-    load_catalog, read_yaml_mapping, validate_artifact, write_artifact,
-    _check_target_conflicts,
+    ArtifactError, CURRENT_CATALOG_PATH as CATALOG, _fail, _scan_candidates, canonical_artifact_path,
+    extract_index_field, family_policy, load_catalog, read_yaml_input, _check_target_conflicts,
 )
 from artifact_presentation import validate_repository_labels
 from core import _infrastructure, now_date, resolve_workspace_root
 from flow_specs import validate_graph
 from planning import located
 
-CATALOG = Path(__file__).resolve().parents[2] / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml"
 FAMILY = "semantic-model"
 STRUCTURAL_FIELDS = frozenset({"artifact_type", "schema_version", "id", "workspace_id"})
 
@@ -48,10 +46,15 @@ def reject_proposed_nodes(nodes: Iterable[Mapping[str, Any]]) -> None:
 
 
 def validate_model(root: Path, data: Mapping[str, Any]) -> dict[str, Any]:
-    validate_artifact(model_policy(), data, catalog_path=CATALOG)
+    from semantic_store import validate_schema
+    version = data.get("schema_version")
+    if version == 1:
+        validate_schema("semantic-model-v1", data)
+    else:
+        validate_schema("semantic-model-v2", data)
     if data["workspace_id"] != workspace_identity(root):
         _fail("Semantic model belongs to another workspace", code="semantic.workspace")
-    return validate_graph(data) if data["schema_version"] == 1 else {}
+    return validate_graph(data) if version == 1 else {}
 
 
 def read_model_record(root: Path, identity: str) -> dict[str, Any] | None:
@@ -66,7 +69,7 @@ def read_model_record(root: Path, identity: str) -> dict[str, Any] | None:
 
 def write_semantic_model(args) -> dict[str, Any]:
     root = resolve_workspace_root(args)
-    semantic = read_yaml_mapping(Path(args.content_file))
+    semantic = read_yaml_input(args.content_file)
     if STRUCTURAL_FIELDS & semantic.keys():
         _fail("Semantic model input overrides script-owned structural fields", code="semantic.structural-override")
     identity = args.id or f"model-{now_date().replace('-', '')}-{uuid4().hex[:8]}"
@@ -82,7 +85,7 @@ def write_semantic_model(args) -> dict[str, Any]:
         previous = None  # The shared store still guards collisions during malformed-target repair.
     validate_repository_labels(root, repository_labels(data),
                                retained=repository_labels(previous["data"]) if previous else set())
-    from semantic_store import store_lock, load_source, publish
+    from semantic_store import digest, store_lock, load_source, publish
     with store_lock(root):
         try:
             current = load_source(root, identity)
@@ -91,12 +94,16 @@ def write_semantic_model(args) -> dict[str, Any]:
                 raise
             if error.diagnostic.get("code") in {"semantic.source-changed", "semantic.source-invalid", "semantic.item-too-large"}:
                 raise
-            # Preserve the established malformed-target repair/collision boundary.
-            _check_target_conflicts(CATALOG, model_policy(), {"workspace_root": root}, model_path(root, identity), identity, {})
-            return write_artifact(CATALOG, FAMILY, {"workspace_root": root}, data, state="current")
+            # Preserve the established malformed-target repair/collision boundary, publishing canonical v2.
+            target_path = model_path(root, identity)
+            _check_target_conflicts(CATALOG, model_policy(), {"workspace_root": root}, target_path, identity, {})
+            malformed_digest = digest(target_path.read_bytes()) if target_path.is_file() else None
+            return publish(root, data, expected_digest=malformed_digest, previous=None)
         if current and current["manifest"]["schema_version"] == 1:
-            # Historical canonical models stay in their released form until explicit migration.
-            return write_artifact(CATALOG, FAMILY, {"workspace_root": root}, data, state="current")
+            _fail(
+                f"Historical semantic-model-v1 record {identity} cannot be rewritten in place; migrate it via orch.py migrate-semantic-model first",
+                code="semantic.migration-required",
+            )
         return publish(root, data, expected_digest=current["digest"] if current else None, previous=current)
 
 
@@ -111,7 +118,7 @@ def list_semantic_models(root: Path) -> tuple[list[dict[str, Any]], list[dict[st
         try:
             data = item["data"]
             validate_model(root, data)
-            rows.append({**{field: data[field] for field in policy["index"]["projection"]},
+            rows.append({**{field: extract_index_field(data, field) for field in policy["index"]["projection"]},
                          "schema": item["schema"], "path": str(item["path"])})
         except (ArtifactError, OSError) as error:
             diagnostics.append({**(getattr(error, "diagnostic", None) or {"code": "read.io"}),
