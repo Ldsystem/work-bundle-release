@@ -12,15 +12,16 @@ from test_orchestration_stage5_current_path import (
     REPO_ROOT, _args, _executor_semantics, _set_primary_dependencies,
     _task_authority, _write_peer_task, _write_stage5_plan_tree, _write_yaml, workspace,
 )
-from artifact_store import read_artifact, write_artifact
+from artifact_store import CURRENT_CATALOG_PATH, read_artifact, write_artifact
 import documents
 import execution_context
 import handoffs
 import review_runtime
 
 
-CURRENT = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
-LEGACY = CURRENT.with_name("artifact-family-catalog-v9.yaml")
+CURRENT = CURRENT_CATALOG_PATH
+LEGACY_V12 = REPO_ROOT / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v12.yaml"
+LEGACY = REPO_ROOT / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v9.yaml"
 START = "2026-10-10T08:00:00Z"
 ACCEPT = "2026-10-10T10:00:00Z"
 BINDINGS = {"plan": "plan-stage5", "task": "task-stage5"}
@@ -71,7 +72,7 @@ def test_native_acceptance_captures_binding_creation_and_acceptance_clock(
     monkeypatch.setattr(review_runtime, "_utc_now", lambda: ACCEPT, raising=False)
     review_runtime.write_accepted_task_result(args)
     stored = _stored(workspace)["data"]
-    assert stored["schema_version"] == 3
+    assert stored["schema_version"] == 4
     assert stored["started_at"] == START
     assert stored["accepted_at"] == ACCEPT
     assert stored["authority_identity"] == _task_authority(workspace)
@@ -150,7 +151,7 @@ def test_same_product_unknown_observations_are_not_backfilled(
     }
     if version >= 2:
         old["authority_identity"] = _task_authority(workspace)
-    write_artifact(CURRENT, "accepted-task-result", {"workspace_root": workspace},
+    write_artifact(LEGACY_V12, "accepted-task-result", {"workspace_root": workspace},
                    old, state="active", bindings=BINDINGS)
     monkeypatch.setattr(review_runtime, "_utc_now", lambda: ACCEPT, raising=False)
     review_runtime.write_accepted_task_result(args)
@@ -164,7 +165,7 @@ def test_successor_native_navigation_preserves_exact_bindings(workspace: Path) -
     graph = documents.canonical_graph(args, root=workspace)
     records = [row for row in graph["artifacts"] if row["family"] == "accepted-task-result"]
     assert len(records) == 1
-    assert records[0]["schema_version"] == 3
+    assert records[0]["schema_version"] == 4
     assert records[0]["plan_id"] == BINDINGS["plan"]
     assert records[0]["task_id"] == BINDINGS["task"]
     assert records[0]["relationship_state"] == "resolved"
@@ -198,7 +199,7 @@ def test_successor_accepted_result_settles_through_native_full_stage(
     assert parent["data"]["stages"][0]["disposition"] == "accepted"
     stored = read_artifact(CURRENT, "accepted-task-result", {"workspace_root": workspace},
                            identity="accepted-observed", state="active", bindings=BINDINGS)
-    assert stored["data"]["schema_version"] == 3
+    assert stored["data"]["schema_version"] == 4
     assert stored["data"]["accepted_at"] is not None
 
 
@@ -249,18 +250,27 @@ def test_legacy_reads_are_unchanged_and_dependency_identity_is_preserved(
     assert stored["digest"] == hashlib.sha256(before).hexdigest()
     assert path.read_bytes() == before
     # Captured from the unchanged v1/v2 byte-digest path before the v3 cutover.
-    expected = {
+    legacy_expected = {
         1: "ef3e6f74362a0fb61a5a6a891919b8f18bc67a0febc7992b04d55f287bbd734a",
         2: "45e30632999258016b158734e46c8df85ee78ccb9031f9a65fda490f6dfaa707",
     }[version]
-    assert _task_authority(workspace)["sha256"] == expected
+    current_expected = {
+        1: "1e239c481a5fee167b069a958c91f6124fbbd7f98ecdbee8b4d04750b77b8466",
+        2: "703b94ef20f294142a17bffe0d8c1ea370b72f9eb79efa478df5ad334d97307e",
+    }[version]
+    assert review_runtime.task_authority_identity_is_current(
+        workspace, "plan-stage5", "task-stage5", {"id": "task-stage5", "sha256": legacy_expected}
+    )
+    assert _task_authority(workspace)["sha256"] == current_expected
 
 
 def test_successor_timing_only_changes_exact_reference_not_dependency_authority(workspace: Path) -> None:
     _write_stage5_plan_tree(workspace)
     _write_peer_task(workspace)
     _set_primary_dependencies(workspace, ["task-peer"])
-    accepted = {**_dependency_record(3), "started_at": START, "accepted_at": ACCEPT}
+    accepted = {**_dependency_record(4), "started_at": START, "accepted_at": ACCEPT}
+    accepted.pop("product_sha256", None)
+    accepted.pop("knowledge_action", None)
     bindings = {"plan": "plan-stage5", "task": "task-peer"}
     first = write_artifact(CURRENT, "accepted-task-result", {"workspace_root": workspace},
                            accepted, state="active", bindings=bindings)

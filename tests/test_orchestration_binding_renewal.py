@@ -105,25 +105,46 @@ def case(tmp_path, monkeypatch):
     anchors = {"workspace_root": root}
     today = "2026-10-09"
     write_artifact(CATALOG, "specification", anchors, {
-        "artifact_type": "specification", "schema_version": 1, "id": "spec-stage4",
+        "artifact_type": "specification", "schema_version": 3, "id": "spec-stage4",
         "title": "Renew task", "project": "test", "status": "verified",
         "purpose": "Renew a released task", "component": "orchestration", "version": "1",
         "date_created": today, "last_updated": today, "source_knowledge": [],
         "related_handoffs": [], "tags": [],
         "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
-    }, state="active", body="# Renewal\n\n- **REQ-001A:** Renew an affected task.\n- **AC-001:** Fresh execution succeeds.\n")
+        "initial_user_purpose": "Renew a released task.",
+        "requirement_breakdown": ["Renew an affected task", "Fresh execution succeeds"],
+        "truth_basis": {
+            "purpose": "Renew a released task", "as_is_evidence": ["Fixture"],
+            "decision_authority": ["none-relevant"], "expected_delta": ["Renewed"],
+            "conflict_status": "clear",
+        },
+        "scope": {"read": ["repo-main/src/"], "write": ["repo-main/src/"], "effects": ["Fixture"]},
+        "obligations": [
+            {"id": "REQ-001A", "kind": "requirement", "text": "Preserve exact specification authority in the compiled task."},
+            {"id": "AC-001", "kind": "acceptance", "text": "The canonical YAML task compiles from structured plan authority."},
+        ],
+        "business_flow": {
+            "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+            "nodes": [{"id": "bf-stage4", "title": "Stage 4", "summary": "Stage 4", "repository_ids": []}],
+        },
+        "implementation_flow": {
+            "nodes": [{"id": "if-stage4", "title": "Stage 4 impl", "summary": "Stage 4 impl", "repository_ids": [], "business_target_ids": ["bf-stage4"]}],
+        },
+        "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+    }, state="active", body=None)
     write_artifact(CATALOG, "root-plan", anchors, {
         **_plan_semantics(), "artifact_type": "root-plan", "schema_version": 1,
         "id": PLAN, "source_spec_id": "spec-stage4", "status": "verified",
         "goal": "Renew task", "purpose": "Renew released ownership", "component": "orchestration",
         "version": "1", "date_created": today, "last_updated": today,
     }, state="active", bindings={"source_spec": "spec-stage4"})
-    phase = {**_phase_semantics(), "artifact_type": "phase", "schema_version": 1,
+    phase = {**_phase_semantics(), "artifact_type": "phase", "schema_version": 3,
              "id": PHASE, "plan_id": PLAN, "name": "Renewal", "status": "planned",
              "date_created": today, "last_updated": today}
     phase["task_index"].append({"id": "task-sibling", "order": 2})
     write_artifact(CATALOG, "phase", anchors, phase, state="active", bindings={"plan": PLAN})
-    task = {**_task_semantics(), "artifact_type": "task", "schema_version": 3,
+    task = {**_task_semantics(), "artifact_type": "task", "schema_version": 5,
             "id": TASK, "plan_id": PLAN, "phase_id": PHASE, "name": "Affected task",
             "status": "planned", "date_created": today, "last_updated": today,
             "source_files": SCOPE, "target_files": SCOPE}
@@ -380,13 +401,13 @@ def test_cleaned_released_task_renews_and_executes_with_bounded_retry(case):
     sibling_binding_bytes = sibling_binding_path.read_bytes()
     sibling_authority = canonical_task_authority_identity(case["root"], PLAN, "task-sibling")
     accepted = write_artifact(CATALOG, "accepted-task-result", {"workspace_root": case["root"]}, {
-        "artifact_type": "accepted-task-result", "schema_version": 2, "id": "accepted-sibling",
+        "artifact_type": "accepted-task-result", "schema_version": 4, "id": "accepted-sibling",
         "plan_id": PLAN, "task_id": "task-sibling", "authority_identity": sibling_authority,
-        "product_identity": {"kind": "commit", "sha256": "1" * 64}, "product_sha256": "1" * 64,
+        "product_identity": {"kind": "commit", "sha256": "1" * 64},
         "executor_result": {"id": "result-sibling", "sha256": "2" * 64}, "implementation_review": None,
         "validation_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "Earlier sibling observation."}],
         "unresolved_material_defects": [], "knowledge_disposition": {"action": "none", "reason": "No durable delta."},
-        "knowledge_action": "none", "date_created": "2026-10-09", "last_updated": "2026-10-09",
+        "date_created": "2026-10-09", "last_updated": "2026-10-09",
     }, state="active", bindings={"plan": PLAN, "task": "task-sibling"})
     accepted_path = Path(accepted["path"])
     accepted_bytes = accepted_path.read_bytes()
@@ -566,17 +587,17 @@ def serial_successor(case):
 
 def accept_serial_predecessor(case, **changes):
     data = {
-        'artifact_type': 'accepted-task-result', 'schema_version': 3, 'id': 'accepted-predecessor',
+        'artifact_type': 'accepted-task-result', 'schema_version': 4, 'id': 'accepted-predecessor',
         'plan_id': PLAN, 'task_id': TASK,
         'authority_identity': canonical_task_authority_identity(case['root'], PLAN, TASK),
         'started_at': ec.task_binding_started_at(case['root'], PLAN, TASK),
         'accepted_at': cp._now_text(),
-        'product_identity': {'kind': 'worktree', 'sha256': '1' * 64}, 'product_sha256': '1' * 64,
+        'product_identity': {'kind': 'worktree', 'sha256': '1' * 64},
         'executor_result': {'id': 'result-predecessor', 'sha256': '2' * 64},
         'implementation_review': None,
         'validation_outcomes': [{'id': 'VAL-001', 'result': 'passed', 'summary': 'Prior task accepted.'}],
         'unresolved_material_defects': [],
-        'knowledge_disposition': {'action': 'none', 'reason': 'No durable delta.'}, 'knowledge_action': 'none',
+        'knowledge_disposition': {'action': 'none', 'reason': 'No durable delta.'},
         'date_created': '2026-10-24', 'last_updated': '2026-10-24', **changes,
     }
     return write_artifact(CATALOG, 'accepted-task-result', {'workspace_root': case['root']}, data,

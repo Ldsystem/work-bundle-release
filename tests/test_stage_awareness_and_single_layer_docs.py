@@ -118,7 +118,7 @@ def test_two_flowchart_carrier_philosophy_and_path_proportionality_in_rules() ->
     for token in (
         "business_flow",
         "implementation_flow",
-        "outline-specification-v3",
+        "outline-specification-v4",
         "--outline-id",
         "--stage-id",
         "project.yaml",
@@ -165,7 +165,7 @@ def test_all_six_orch_skills_and_dev_create_task_plan_single_layer_alignment() -
         "build-task-brief",
     ):
         assert token in arch, f"orch-design-architecture/SKILL.md missing {token!r}"
-    assert "never duplicate outline fields onto `specification-v3`" in arch.lower()
+    assert "never duplicate outline fields onto `specification-v4`" in arch.lower()
     for dup_token in ("transitional-compromise", "convenience-tradeoff"):
         assert dup_token not in arch
         assert dup_token not in guide
@@ -183,7 +183,7 @@ def test_all_six_orch_skills_and_dev_create_task_plan_single_layer_alignment() -
     for token in (
         "business_flow",
         "implementation_flow",
-        "outline-specification-v3",
+        "outline-specification-v4",
         "--outline-id",
         "--stage-id",
         "business_flow_seeds",

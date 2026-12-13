@@ -29,24 +29,44 @@ from test_orchestration_stage5_current_path import _write_finalization_case, wor
 
 def _lightweight_spec(root):
     specification = {
-        "artifact_type": "specification", "schema_version": 1, "id": "spec-light",
+        "artifact_type": "specification", "schema_version": 3, "id": "spec-light",
         "title": "Bounded stage", "project": "test", "status": "verified",
         "date_created": "2026-10-10", "last_updated": "2026-10-10",
         "purpose": "A bounded observable change", "component": "test", "version": "1",
         "source_knowledge": [], "related_handoffs": [], "tags": [],
         "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+        "initial_user_purpose": "A bounded observable change",
+        "requirement_breakdown": ["Deliver bounded change"],
+        "truth_basis": {
+            "purpose": "A bounded observable change",
+            "as_is_evidence": ["Fixture"],
+            "decision_authority": ["none-relevant"],
+            "expected_delta": ["Bounded change delivered"],
+            "conflict_status": "clear",
+        },
+        "scope": {"read": ["src/"], "write": ["src/"], "effects": ["Fixture"]},
+        "obligations": [{"id": "REQ-001", "kind": "requirement", "text": "Deliver bounded change."}],
+        "business_flow": {
+            "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+            "nodes": [{"id": "bf-light", "title": "Entry", "summary": "Entry", "repository_ids": []}],
+        },
+        "implementation_flow": {
+            "nodes": [{"id": "if-light", "title": "Impl", "summary": "Impl", "repository_ids": [], "business_target_ids": ["bf-light"]}],
+        },
+        "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
     }
     store.write_artifact(outlines.CATALOG_PATH, "specification", {"workspace_root": root},
-                         specification, state="active", body="# Bounded stage\n")
+                         specification, state="active", body=None)
 
 
 def _lightweight_group(root):
-    data = outline(schema_version=2, status="verified")
+    data = outline(schema_version=4, status="verified")
     data["stages"][0].update(specification_id="spec-light", disposition="selected",
                              execution_path="lightweight")
     _lightweight_spec(root)
     store.write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": root},
-                         data, state="active", body="# Program\n")
+                         data, state="active", body=None)
     return outlines._located_record(root, outlines.FAMILY, data["id"])
 
 
@@ -90,11 +110,10 @@ def test_lightweight_stage_settlement_is_inline_and_retryable(workspace, monkeyp
     _settle_lightweight(workspace, monkeypatch)
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "settled-retained"
-    data, body = store.read_markdown_artifact(Path(record["path"]))
+    data = store.read_yaml_mapping(Path(record["path"]))
     assert data["status"] == "verified"
     assert data["stages"][0]["disposition"] == "accepted"
     assert data["stages"][0]["closure"] == _lightweight_input()["closure"]
-    assert body == "# Program\n"
     assert not list(workspace.rglob("*.plan.yaml"))
     assert not list(workspace.rglob("*.implementation-review.yaml"))
     assert not list(workspace.rglob("*.final-workflow-review.yaml"))
@@ -111,12 +130,12 @@ def test_lightweight_stage_settlement_is_inline_and_retryable(workspace, monkeyp
 def test_v2_outline_scaffold_is_explicit_and_v1_payload_stays_supported(workspace, monkeypatch):
     monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda args: workspace)
     parser = dispatcher.build_parser()
-    old = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification-v1"]))
-    new = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification-v2"]))
-    assert "schema_version" not in old["invocation_inputs"]
-    assert new["invocation_inputs"]["schema_version"] == 2
-    assert new["writer_command"] == old["writer_command"] == "write-outline"
-    assert old["semantic_input"] == new["semantic_input"]
+    alias = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification"]))
+    explicit = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification-v4"]))
+    assert "schema_version" not in alias["invocation_inputs"]
+    assert "schema_version" not in explicit["invocation_inputs"]
+    assert explicit["writer_command"] == alias["writer_command"] == "write-outline"
+    assert alias["semantic_input"] == explicit["semantic_input"]
     write(workspace, outline())
     assert outlines._located_record(workspace, outlines.FAMILY, "outline-program")["data"]["schema_version"] == 1
 
@@ -148,7 +167,7 @@ def test_lightweight_stopping_and_reopening_preserve_other_rows(workspace, monke
               "specification_id": None, "execution_path": None}
     data["stages"].append(future)
     store.write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
-                         data, state="active", body=record["body"])
+                         data, state="active", body=None)
     semantic = _lightweight_input()
     semantic.update(outcome="stopped", reason="Current outcome cannot be completed")
     semantic["closure"]["delivery"] = None
@@ -161,7 +180,7 @@ def test_lightweight_stopping_and_reopening_preserve_other_rows(workspace, monke
     reopened = copy.deepcopy(current["data"])
     reopened["stages"][0].update(disposition="selected", closure=None, reason=None)
     store.write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
-                         reopened, state="active", body=current["body"])
+                         reopened, state="active", body=None)
     _settle_lightweight(workspace, monkeypatch)
     assert outlines._located_record(workspace, outlines.FAMILY, "outline-program")["data"]["stages"][1] == future
 
@@ -171,7 +190,7 @@ def test_lightweight_acceptance_records_failed_optional_observation(workspace, m
     semantic = _lightweight_input()
     semantic["closure"]["validation_outcomes"][1].update(result="failed", summary="Optional diagnostic failed")
     _settle_lightweight(workspace, monkeypatch, semantic)
-    assert store.read_markdown_artifact(Path(record["path"]))[0]["stages"][0]["disposition"] == "accepted"
+    assert store.read_yaml_mapping(Path(record["path"]))["stages"][0]["disposition"] == "accepted"
 
 
 def test_lightweight_settlement_checks_live_full_ownership(workspace, monkeypatch):
@@ -204,10 +223,12 @@ def test_lightweight_settlement_reports_applied_target_and_stale_index(workspace
     outcome = json.loads(capsys.readouterr().out)
     assert outcome["write_effect"] == "applied"
     assert outcome["index_effect"] == "stale"
-    assert store.read_markdown_artifact(Path(record["path"]))[0]["stages"][0]["disposition"] == "accepted"
+    assert store.read_yaml_mapping(Path(record["path"]))["stages"][0]["disposition"] == "accepted"
 
-CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v8.yaml"
-OLD_CATALOG = CATALOG.with_name("artifact-family-catalog-v7.yaml")
+CONTRACT_DIR = ROOT / "references/assets/orchestration/contract"
+LEGACY_DIR = CONTRACT_DIR / "legacy"
+CATALOG = LEGACY_DIR / "artifact-family-catalog-v8.yaml"
+OLD_CATALOG = LEGACY_DIR / "artifact-family-catalog-v7.yaml"
 
 
 @pytest.fixture(autouse=True)
@@ -298,27 +319,23 @@ def test_invalid_outline_rejected_before_mutation(tmp_path, damage):
     assert not list(tmp_path.rglob("*.outline.md"))
 
 
-@pytest.mark.parametrize("version", [1, 2])
-def test_verified_outline_retains_missing_future_reservation(workspace, version):
+def test_verified_outline_retains_missing_future_reservation(workspace):
     def write_current(data):
         return store.write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
-                                    data, state="active", body="# Program\n")
+                                    data, state="active", body=None)
 
     fixture_tree(workspace)
-    data = outline(schema_version=version, status="verified")
+    data = outline(schema_version=4, status="verified")
     data["stages"][0]["disposition"] = "selected"
+    data["stages"][0]["execution_path"] = "full"
     future = {**data["stages"][0], "id": "stage-future", "specification_id": "spec-future",
-              "disposition": "proposed"}
-    if version == 2:
-        data["stages"][0]["execution_path"] = "full"
-        future["execution_path"] = None
+              "disposition": "proposed", "execution_path": None}
     data["stages"].append(future)
     written = write_current(data)
     before = Path(written["path"]).read_bytes()
     assert outlines.specification_association(workspace, "spec-future")["stage"]["disposition"] == "proposed"
     future["disposition"] = "selected"
-    if version == 2:
-        future["execution_path"] = "full"
+    future["execution_path"] = "full"
     with pytest.raises(SystemExit, match="does not resolve"):
         write_current(data)
     assert Path(written["path"]).read_bytes() == before
@@ -378,7 +395,7 @@ def test_schema_future_final_v2_preserves_v1_and_requires_stage_delivery(tmp_pat
     fixture_tree(tmp_path)
     path = next(tmp_path.rglob("*.final-workflow-review.yaml"))
     v1 = store.read_yaml_mapping(path)
-    schema = json.loads(CATALOG.with_name("final-workflow-review-v2.schema.json").read_text())
+    schema = json.loads((CONTRACT_DIR / "final-workflow-review-v2.schema.json").read_text())
     validator = jsonschema.Draft202012Validator(schema)
     validator.validate(v1)
     v2 = {**v1, "schema_version": 2, "stage_binding": None, "stage_outcome": None, "delivery": None}
@@ -400,13 +417,14 @@ def test_schema_future_final_v2_preserves_v1_and_requires_stage_delivery(tmp_pat
 def test_outline_scaffold_and_public_routes_are_read_only(tmp_path, monkeypatch):
     monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda args: tmp_path)
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    args = dispatcher.build_parser().parse_args(["scaffold", "--family", "outline-specification-v1",
+    args = dispatcher.build_parser().parse_args(["scaffold", "--family", "outline-specification-v4",
                                                 "--id", "outline-program", "--title", "Program",
                                                 "--purpose", "Outcome", "--status", "draft"])
     shell = scaffolds.build_scaffold(args)
     assert shell["writer_command"] == "write-outline"
     assert set(shell["semantic_input"]) == {"project", "source_knowledge", "outcomes", "boundaries", "stages", "completion"}
-    assert "semantic_body" in shell
+    assert shell["semantic_format"] == "yaml"
+    assert "semantic_body" not in shell
     assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     for command in ("list-outlines", "index-outlines", "read-outline", "set-outline-status"):
         argv = [command] + (["--id", "outline-program"] if command in {"read-outline", "set-outline-status"} else [])
@@ -493,23 +511,24 @@ def test_outline_writer_status_repair_and_stale_index(tmp_path, monkeypatch, cap
     monkeypatch.setattr(outlines, "rel", lambda path, args: Path(path).relative_to(tmp_path).as_posix())
     monkeypatch.setattr(specs, "resolve_workspace_root", lambda args: tmp_path)
     monkeypatch.setattr(specs, "resolve_working_workspace", lambda root: None)
-    content = tmp_path / "outline-input.md"
-    data = outline(); data["stages"][0]["specification_id"] = None
+    content = tmp_path / "outline-input.yaml"
+    data = outline(schema_version=4)
+    data["stages"][0].update(specification_id=None, execution_path=None)
     semantic = {k: v for k, v in data.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
-    content.write_bytes(store.serialize_markdown_mapping(semantic, "# Rationale\n"))
+    content.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
     args = dispatcher.build_parser().parse_args(["write-outline", "--id", data["id"], "--title", data["title"],
         "--purpose", data["purpose"], "--content-file", str(content)])
     outlines.cmd_write_outline(args)
-    path = tmp_path / ".work-bundle/orchestration/outline/active/outline-program.outline.md"
+    path = tmp_path / ".work-bundle/orchestration/outline/active/outline-program.outline.yaml"
     created = outlines.read_outline(args)["data"]["date_created"]
     outlines.cmd_set_outline_status(argparse.Namespace(id=data["id"], status="verified"))
     outlines.cmd_write_outline(args)
     assert outlines.read_outline(args)["data"]["status"] == "draft"
-    path.write_text("---\n[invalid\n---\n", encoding="utf-8")
+    path.write_text("[invalid\n", encoding="utf-8")
     outlines.cmd_write_outline(args)
     assert outlines.read_outline(args)["data"]["date_created"] == created
-    sibling = path.with_name("outline-broken.outline.md")
-    sibling.write_text("---\nid: outline-broken\n---\n", encoding="utf-8")
+    sibling = path.with_name("outline-broken.outline.yaml")
+    sibling.write_text("id: outline-broken\n", encoding="utf-8")
     outlines.cmd_write_outline(args)
     output = capsys.readouterr().err
     assert '"write_effect": "applied"' in output and '"index_effect": "stale"' in output
@@ -748,10 +767,12 @@ def _outline_v3_semantic(**overrides) -> dict:
 
 
 def test_catalog_v16_preserves_v15_policies_and_adds_outline_v3_with_v2_read_variant():
-    v15 = store.load_catalog(ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v15.yaml")
-    v16 = store.load_catalog(ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v16.yaml")
+    v15 = store.load_catalog(LEGACY_DIR / "artifact-family-catalog-v15.yaml")
+    v16 = store.load_catalog(LEGACY_DIR / "artifact-family-catalog-v16.yaml")
+    v17 = store.load_catalog(outlines.CATALOG_PATH)
     assert v16["catalog_id"] == "artifact-family-catalog-v16"
-    assert outlines.CATALOG_PATH.name == "artifact-family-catalog-v16.yaml"
+    assert v17["catalog_id"] == "artifact-family-catalog-v17"
+    assert outlines.CATALOG_PATH.name == "artifact-family-catalog-v17.yaml"
     for policy in v15["families"]:
         name = policy["name"]
         if name in {"artifact-family-catalog", "outline-specification"}:
@@ -759,6 +780,7 @@ def test_catalog_v16_preserves_v15_policies_and_adds_outline_v3_with_v2_read_var
         assert store.family_policy(v16, name) == policy
     outline_v15 = store.family_policy(v15, "outline-specification")
     outline_v16 = store.family_policy(v16, "outline-specification")
+    outline_v17 = store.family_policy(v17, "outline-specification")
     assert outline_v16["schema"] == {"id": "outline-specification-v3", "path": "outline-specification-v3.schema.json"}
     assert outline_v16["representation"] == "yaml"
     assert outline_v16["locator"]["template"] == ".work-bundle/orchestration/outline/{state}/{id}.outline.yaml"
@@ -767,6 +789,11 @@ def test_catalog_v16_preserves_v15_policies_and_adds_outline_v3_with_v2_read_var
     assert variant["schema"] == {"id": "outline-specification-v2", "path": "outline-specification-v2.schema.json"}
     assert variant["representation"] == "markdown-front-matter"
     assert variant["locator"]["template"] == ".work-bundle/orchestration/outline/{state}/{id}.outline.md"
+    assert outline_v17["schema"] == {"id": "outline-specification-v4", "path": "outline-specification-v4.schema.json"}
+    assert [v["schema"]["id"] for v in outline_v17["read_variants"]] == [
+        "outline-specification-v3",
+        "outline-specification-v2",
+    ]
 
 
 def test_outline_v3_pure_yaml_round_trip_typed_architecture_and_settlement(tmp_path_factory, monkeypatch, capsys):
@@ -791,9 +818,9 @@ def test_outline_v3_pure_yaml_round_trip_typed_architecture_and_settlement(tmp_p
     assert not list(workspace.rglob("*.outline.md"))
 
     record = outlines.read_outline(argparse.Namespace(id="outline-program"))
-    assert record["schema"] == "outline-specification-v3"
+    assert record["schema"] == "outline-specification-v4"
     assert record["representation"] == "yaml"
-    assert record["data"]["schema_version"] == 3
+    assert record["data"]["schema_version"] == 4
     assert record["data"]["contracts"][0]["id"] == "CTR-001"
 
     # Qualify v3 outline
@@ -936,46 +963,33 @@ def test_outline_v1_v2_markdown_compat_update_status_settle_archive_without_fals
     monkeypatch.setattr(outlines, "rel", lambda path, args: Path(path).relative_to(workspace).as_posix())
     parser = dispatcher.build_parser()
 
-    v2_data = outline(schema_version=2, status="draft")
-    v2_data["stages"][0].update(specification_id="spec-light", disposition="selected", execution_path="lightweight")
-    v2_semantic = {k: v for k, v in v2_data.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
-    md_file = workspace / "outline-v2.md"
-    md_file.write_bytes(store.serialize_markdown_mapping(v2_semantic, "# Legacy V2\n"))
+    v2_data = outline(schema_version=2, status="verified")
+    v2_data["stages"][0].update(
+        specification_id="spec-light", disposition="accepted", execution_path="lightweight",
+        closure=_lightweight_input()["closure"],
+    )
+    v2_data["completion"] = {"state": "completed", "summary": "Legacy done"}
+    legacy_policy = store.family_policy(store.load_catalog(LEGACY_DIR / "artifact-family-catalog-v16.yaml"), "outline-specification")
+    legacy_md = next(v for v in store.family_variants(legacy_policy) if v["representation"] == "markdown-front-matter")
+    md_canonical = store.canonical_artifact_path(legacy_md, {"workspace_root": workspace}, identity="outline-program", state="active")
+    store.atomic_write_bytes(md_canonical, store.serialize_artifact(legacy_md, v2_data, "# Legacy V2\n"))
 
-    # Create v2 .outline.md
-    args_create = parser.parse_args([
-        "write-outline", "--id", "outline-program", "--title", "Program V2",
-        "--purpose", "Legacy compat", "--schema-version", "2", "--content-file", str(md_file),
-    ])
-    outlines.cmd_write_outline(args_create)
-    created_rel = capsys.readouterr().out.strip()
-    assert created_rel == ".work-bundle/orchestration/outline/active/outline-program.outline.md"
-
-    # Update v2 .outline.md omitting --schema-version: must preserve v2 & NOT hit outline.association-duplicate
-    args_update = parser.parse_args([
-        "write-outline", "--id", "outline-program", "--title", "Program V2 Updated",
-        "--purpose", "Legacy compat updated", "--content-file", str(md_file),
-    ])
-    outlines.cmd_write_outline(args_update)
-    capsys.readouterr()
+    # Read legacy v2 .outline.md under Catalog v17
     assert outlines.read_outline(argparse.Namespace(id="outline-program"))["data"]["schema_version"] == 2
 
-    # Qualify v2 .outline.md without false duplicate association
-    outlines.cmd_set_outline_status(argparse.Namespace(id="outline-program", status="verified"))
-    capsys.readouterr()
+    # In-place write / status mutation / settlement refuse with artifact.markdown-retired
+    md_file = workspace / "outline-v2.md"
+    md_semantic = {k: v for k, v in v2_data.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
+    md_file.write_bytes(store.serialize_markdown_mapping(md_semantic, "# Legacy V2\n"))
+    with pytest.raises(SystemExit, match="retired"):
+        outlines.cmd_write_outline(parser.parse_args([
+            "write-outline", "--id", "outline-program", "--title", "Program V2 Updated",
+            "--purpose", "Legacy compat updated", "--content-file", str(md_file),
+        ]))
+    with pytest.raises(SystemExit, match="cannot be mutated in place"):
+        outlines.cmd_set_outline_status(argparse.Namespace(id="outline-program", status="draft"))
 
-    # Settle lightweight stage on v2 .outline.md
-    _settle_lightweight(workspace, monkeypatch, stage_id="stage-first")
-    settled = json.loads(capsys.readouterr().out)
-    assert settled["status"] == "settled-retained"
-
-    # Close and archive v2 .outline.md
-    closed = outlines.read_outline(argparse.Namespace(id="outline-program"))["data"]
-    closed["completion"] = {"state": "completed", "summary": "Legacy done"}
-    closed_semantic = {k: v for k, v in closed.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
-    md_file.write_bytes(store.serialize_markdown_mapping(closed_semantic, "# Legacy V2\n"))
-    outlines.cmd_write_outline(args_update)
-    capsys.readouterr()
+    # Closed legacy v2 .outline.md still archives cleanly via finalize-outline
     outlines.cmd_finalize_outline(argparse.Namespace(id="outline-program"))
     archived = json.loads(capsys.readouterr().out)
     assert archived["status"] == "archived"
@@ -999,42 +1013,26 @@ def test_write_outline_format_aware_dispatch_mismatch_downgrade_and_same_id_coll
     yaml_file = workspace / "input.yaml"
     yaml_file.write_text(yaml.safe_dump(yaml_semantic, sort_keys=False), encoding="utf-8")
 
-    md_v1_data = outline(schema_version=1)
-    md_v1_data["stages"][0]["specification_id"] = None
-    md_v1_semantic = {k: v for k, v in md_v1_data.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
-    md_v1_file = workspace / "input-v1.md"
-    md_v1_file.write_bytes(store.serialize_markdown_mapping(md_v1_semantic, "# Legacy\n"))
-
     md_v2_data = outline(schema_version=2)
     md_v2_data["stages"][0].update(specification_id=None, execution_path=None)
     md_v2_semantic = {k: v for k, v in md_v2_data.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
     md_v2_file = workspace / "input-v2.md"
     md_v2_file.write_bytes(store.serialize_markdown_mapping(md_v2_semantic, "# Legacy V2\n"))
 
-    # Format/version mismatches refuse before mutation
-    for bad_argv in (
-        ["write-outline", "--id", "outline-mismatch", "--title", "T", "--purpose", "P", "--schema-version", "1", "--content-file", str(yaml_file)],
-        ["write-outline", "--id", "outline-mismatch", "--title", "T", "--purpose", "P", "--schema-version", "2", "--content-file", str(yaml_file)],
-        ["write-outline", "--id", "outline-mismatch", "--title", "T", "--purpose", "P", "--schema-version", "3", "--content-file", str(md_v2_file)],
-    ):
-        with pytest.raises(SystemExit):
-            outlines.cmd_write_outline(parser.parse_args(bad_argv))
+    # Markdown write input refuses before mutation under Catalog v17
+    with pytest.raises(SystemExit, match="retired"):
+        outlines.cmd_write_outline(parser.parse_args([
+            "write-outline", "--id", "outline-mismatch", "--title", "T", "--purpose", "P", "--content-file", str(md_v2_file),
+        ]))
     assert not list(workspace.rglob("*.outline.*"))
 
-    # Create v2 .outline.md; refuse downgrade to v1 AND refuse silent same-ID YAML collision
-    outlines.cmd_write_outline(parser.parse_args([
-        "write-outline", "--id", "outline-md", "--title", "MD", "--purpose", "P",
-        "--schema-version", "2", "--content-file", str(md_v2_file),
-    ]))
-    capsys.readouterr()
-    md_path = workspace / ".work-bundle/orchestration/outline/active/outline-md.outline.md"
+    # Seed legacy v2 .outline.md; refuse silent same-ID YAML collision
+    legacy_policy = store.family_policy(store.load_catalog(LEGACY_DIR / "artifact-family-catalog-v16.yaml"), "outline-specification")
+    legacy_md = next(v for v in store.family_variants(legacy_policy) if v["representation"] == "markdown-front-matter")
+    md_path = store.canonical_artifact_path(legacy_md, {"workspace_root": workspace}, identity="outline-md", state="active")
+    store.atomic_write_bytes(md_path, store.serialize_artifact(legacy_md, {**md_v2_data, "id": "outline-md"}, "# Legacy V2\n"))
     md_before = md_path.read_bytes()
-    with pytest.raises(SystemExit, match="downgraded"):
-        outlines.cmd_write_outline(parser.parse_args([
-            "write-outline", "--id", "outline-md", "--title", "MD", "--purpose", "P",
-            "--schema-version", "1", "--content-file", str(md_v1_file),
-        ]))
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="cannot be mutated in place"):
         outlines.cmd_write_outline(parser.parse_args([
             "write-outline", "--id", "outline-md", "--title", "YAML", "--purpose", "P",
             "--content-file", str(yaml_file),
@@ -1042,18 +1040,18 @@ def test_write_outline_format_aware_dispatch_mismatch_downgrade_and_same_id_coll
     assert md_path.read_bytes() == md_before
     assert not (workspace / ".work-bundle/orchestration/outline/active/outline-md.outline.yaml").exists()
 
-    # Create v3 .outline.yaml with explicit --schema-version 3; refuse same-ID Markdown collision
+    # Create canonical v4 .outline.yaml; refuse Markdown overwrite
     outlines.cmd_write_outline(parser.parse_args([
         "write-outline", "--id", "outline-yaml", "--title", "YAML", "--purpose", "P",
-        "--schema-version", "3", "--content-file", str(yaml_file),
+        "--content-file", str(yaml_file),
     ]))
     capsys.readouterr()
     yaml_path = workspace / ".work-bundle/orchestration/outline/active/outline-yaml.outline.yaml"
     yaml_before = yaml_path.read_bytes()
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="retired"):
         outlines.cmd_write_outline(parser.parse_args([
             "write-outline", "--id", "outline-yaml", "--title", "MD", "--purpose", "P",
-            "--schema-version", "2", "--content-file", str(md_v2_file),
+            "--content-file", str(md_v2_file),
         ]))
     assert yaml_path.read_bytes() == yaml_before
     assert not (workspace / ".work-bundle/orchestration/outline/active/outline-yaml.outline.md").exists()
@@ -1062,8 +1060,8 @@ def test_write_outline_format_aware_dispatch_mismatch_downgrade_and_same_id_coll
 def test_outline_v3_scaffold_emits_yaml_without_body(workspace, monkeypatch):
     monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda args: workspace)
     parser = dispatcher.build_parser()
-    shell = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification-v3"]))
-    assert shell["artifact_family"] == "outline-specification-v3"
+    shell = scaffolds.build_scaffold(parser.parse_args(["scaffold", "--family", "outline-specification-v4"]))
+    assert shell["artifact_family"] == "outline-specification-v4"
     assert shell["writer_command"] == "write-outline"
     assert shell["semantic_format"] == "yaml"
     assert "semantic_body" not in shell
@@ -1071,10 +1069,7 @@ def test_outline_v3_scaffold_emits_yaml_without_body(workspace, monkeypatch):
     assert "modules" in shell["optional_semantic_fields"]
     assert "contracts" in shell["optional_semantic_fields"]
     assert "open_questions" in shell["optional_semantic_fields"]
-    assert scaffolds.reader_schemas("outline-specification-v2") == {
-        "outline-specification-v2",
-        "outline-specification-v3",
-    }
+    assert scaffolds.reader_schemas("outline-specification-v4") == {"outline-specification-v4"}
 
 
 def test_outline_v3_open_questions_round_trip_with_typed_option_tendencies(tmp_path_factory, monkeypatch, capsys):

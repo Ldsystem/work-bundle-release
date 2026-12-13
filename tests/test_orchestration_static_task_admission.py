@@ -218,17 +218,34 @@ def test_static_task_fields_still_reject_unsupported_extensions(
 def test_compiler_uses_task_source_obligations_not_specification_body_syntax(
     workspace: Path, tmp_path: Path,
 ) -> None:
-    plan, _phase, _task = _create_tree(workspace, tmp_path)
-    specification = (
-        workspace
-        / ".work-bundle/orchestration/spec/active/spec-stage4.spec.md"
-    )
-    text = specification.read_text(encoding="utf-8")
-    end = text.find("\n---\n", 4)
-    assert end > 0
-    specification.write_text(
-        text[: end + 5]
-        + "# Prose only\n\nThe body deliberately contains no source-ID headings, bullets, or tables.\n",
+    plan, _phase, task_path = _create_tree(workspace, tmp_path)
+    task_data = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    task_data.pop("source_node_ids", None)
+    task_path.write_text(yaml.safe_dump(task_data, sort_keys=False), encoding="utf-8")
+    yaml_spec = workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml"
+    spec_data = yaml.safe_load(yaml_spec.read_text(encoding="utf-8"))
+    yaml_spec.unlink()
+    legacy_md = workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.md"
+    legacy_front = {
+        "artifact_type": "specification",
+        "schema_version": 1,
+        "id": spec_data["id"],
+        "title": spec_data["title"],
+        "project": spec_data["project"],
+        "status": spec_data["status"],
+        "date_created": spec_data["date_created"],
+        "last_updated": spec_data["last_updated"],
+        "purpose": spec_data["purpose"],
+        "component": spec_data["component"],
+        "version": spec_data["version"],
+        "source_knowledge": spec_data["source_knowledge"],
+        "related_handoffs": spec_data["related_handoffs"],
+        "tags": spec_data["tags"],
+        "execution_workspace": spec_data["execution_workspace"],
+    }
+    legacy_md.write_text(
+        "---\n" + yaml.safe_dump(legacy_front, sort_keys=False) + "---\n"
+        "# Prose only\n\nThe body deliberately contains no source-ID headings, bullets, or tables.\n",
         encoding="utf-8",
     )
 

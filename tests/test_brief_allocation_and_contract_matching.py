@@ -516,7 +516,7 @@ def test_brief_inherits_outline_root_stage_phase_task_allocations_and_outline_co
 
     outline_doc = {
         "artifact_type": "outline-specification",
-        "schema_version": 3,
+        "schema_version": 4,
         "id": "outline-focus",
         "title": "Focus Outline",
         "purpose": "Verify outline inheritance into compiled v2 briefs.",
@@ -745,19 +745,17 @@ def test_brief_exact_pinned_accepted_dependencies_and_graceful_fallback(
             CATALOG, "accepted-task-result", {"workspace_root": workspace},
             {
                 "artifact_type": "accepted-task-result",
-                "schema_version": 3,
+                "schema_version": 4,
                 "id": acc_id,
                 "plan_id": "plan-stage4",
                 "task_id": tid,
                 "authority_identity": {"id": tid, "sha256": "1" * 64},
                 "product_identity": {"kind": "commit", "sha256": "2" * 64},
-                "product_sha256": "2" * 64,
                 "executor_result": {"id": exec_id, "sha256": exec_sha},
                 "implementation_review": None,
                 "validation_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "Verified"}],
                 "unresolved_material_defects": [],
                 "knowledge_disposition": {"action": "none", "reason": "No delta"},
-                "knowledge_action": "none",
                 "accepted_at": "2026-12-12T10:00:00Z",
                 "date_created": "2026-12-12",
                 "last_updated": "2026-12-12",
@@ -922,17 +920,15 @@ def test_brief_blocks_credential_values_across_all_projected_v2_fields(
         write_artifact(
             CATALOG, "accepted-task-result", {"workspace_root": workspace},
             {
-                "artifact_type": "accepted-task-result", "schema_version": 3, "id": "accepted-dep",
+                "artifact_type": "accepted-task-result", "schema_version": 4, "id": "accepted-dep",
                 "plan_id": "plan-stage4", "task_id": "task-dep",
                 "authority_identity": {"id": "task-dep", "sha256": "1" * 64},
                 "product_identity": {"kind": "commit", "sha256": "2" * 64},
-                "product_sha256": "2" * 64,
                 "executor_result": {"id": "result-dep", "sha256": exec_rec["digest"]},
                 "implementation_review": None,
                 "validation_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "ok"}],
                 "unresolved_material_defects": [],
                 "knowledge_disposition": {"action": "none", "reason": "none"},
-                "knowledge_action": "none",
                 "date_created": "2026-12-12", "last_updated": "2026-12-12",
             },
             state="active", bindings={"plan": "plan-stage4", "task": "task-dep"},
@@ -965,7 +961,7 @@ def test_brief_blocks_credential_values_across_all_projected_v2_fields(
             write_artifact(
                 CATALOG, "outline-specification", {"workspace_root": workspace},
                 {
-                    "artifact_type": "outline-specification", "schema_version": 3, "id": "outline-leak",
+                    "artifact_type": "outline-specification", "schema_version": 4, "id": "outline-leak",
                     "title": "Leak Outline", "purpose": "Test credential guard", "project": "demo",
                     "status": "verified", "date_created": "2026-12-12", "last_updated": "2026-12-12",
                     "source_knowledge": [],
@@ -1039,7 +1035,7 @@ def test_brief_forbidden_handles_distinct_repo_id_and_member_name_aliases(
         {"workspace_root": workspace},
         {
             "artifact_type": "outline-specification",
-            "schema_version": 3,
+            "schema_version": 4,
             "id": "outline-alias",
             "title": "Alias Outline",
             "purpose": "Verify repo-id vs member-name alias fencing.",

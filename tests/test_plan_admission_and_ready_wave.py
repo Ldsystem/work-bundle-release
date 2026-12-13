@@ -695,7 +695,7 @@ def test_contract_tokens_cross_phase_coherence_barriers_and_dependency_graph(
     outlines.cmd_write_outline(parser.parse_args([
         "write-outline", "--id", "outline-ctr", "--title", "Outline",
         "--purpose", "Contract tests", "--status", "verified",
-        "--schema-version", "3", "--content-file", str(of),
+        "--content-file", str(of),
     ]))
     _cli_write_plan(
         parser, ws, "plan-ctr", "spec-ctr",
@@ -715,7 +715,7 @@ def test_contract_tokens_cross_phase_coherence_barriers_and_dependency_graph(
             depends_on=[],
             barriers=[
                 {"id": "bar-dangling", "participants": ["task-p1", "task-missing"], "after_phases": ["phase-missing"]},
-                {"id": "bar-freeform", "custom_condition": "manual check"},
+                {"id": "bar-typed", "condition": "manual check"},
             ],
         ),
     )
@@ -762,11 +762,10 @@ def test_contract_tokens_cross_phase_coherence_barriers_and_dependency_graph(
     obs_codes = {o["code"] for o in rep["observations"]}
     assert {
         "contract.unmatched-advisory-token",
-        "barrier.unrecognized-shape",
         "dependency_graph.unrecognized-shape",
     } <= obs_codes
 
-    # Fix all hard errors while keeping prose unmatched IFACE-999 + free-form barrier/graph shapes -> valid=True!
+    # Fix all hard errors while keeping prose unmatched IFACE-999 + typed barrier + free-form graph shapes -> valid=True!
     _cli_write_plan(
         parser, ws, "plan-ctr", "spec-ctr",
         _plan_payload(
@@ -784,7 +783,7 @@ def test_contract_tokens_cross_phase_coherence_barriers_and_dependency_graph(
             order=1, depends_on=[],
             barriers=[
                 {"id": "bar-valid", "participants": ["task-p1"], "convergence_owner": "task-p2"},
-                {"id": "bar-freeform", "custom_condition": "manual check"},
+                {"id": "bar-typed", "condition": "manual check"},
             ],
         ),
     )
@@ -805,7 +804,7 @@ def test_contract_tokens_cross_phase_coherence_barriers_and_dependency_graph(
     ok_rep = plans.validate_plan(ws, "plan-ctr")
     assert ok_rep["valid"] is True, ok_rep["errors"]
     assert ok_rep["errors"] == []
-    assert {"contract.unmatched-advisory-token", "barrier.unrecognized-shape", "dependency_graph.unrecognized-shape"} <= {
+    assert {"contract.unmatched-advisory-token", "dependency_graph.unrecognized-shape"} <= {
         o["code"] for o in ok_rep["observations"]
     }
 

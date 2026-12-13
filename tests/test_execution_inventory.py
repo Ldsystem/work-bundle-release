@@ -19,6 +19,7 @@ from artifact_store import write_artifact
 
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGACY_V12 = ROOT / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v12.yaml"
 
 
 def reader():
@@ -48,7 +49,7 @@ def owner_chain(data):
     return record["owner_chains"]["items"][0]
 
 
-def write_acceptance(case, *, version=3, kind="commit", accepted_at=None):
+def write_acceptance(case, *, version=4, kind="commit", accepted_at=None):
     """Persist synthetic history through the existing artifact writer."""
     anchors, scope = {"workspace_root": case["root"]}, {"plan": PLAN, "task": TASK}
     today = "2026-10-09"
@@ -65,9 +66,9 @@ def write_acceptance(case, *, version=3, kind="commit", accepted_at=None):
     authority = {"id": TASK, "sha256": "e" * 64}
     review = {
         **_review_semantics(target, authority_identity=authority),
-        "artifact_type": "implementation-review", "schema_version": 3,
+        "artifact_type": "implementation-review", "schema_version": 4,
         "id": "review-inventory", "plan_id": PLAN, "task_id": TASK,
-        "specification_id": "spec-stage4", "target_sha256": target["sha256"],
+        "specification_id": "spec-stage4",
         "date_created": today, "last_updated": today,
     }
     written_review = write_artifact(CATALOG, "implementation-review", anchors, review,
@@ -76,24 +77,28 @@ def write_acceptance(case, *, version=3, kind="commit", accepted_at=None):
         "artifact_type": "accepted-task-result", "schema_version": version,
         "id": "accepted-inventory", "plan_id": PLAN, "task_id": TASK,
         "product_identity": {"kind": kind, "sha256": target["sha256"]},
-        "product_sha256": target["sha256"],
         "executor_result": {"id": executor["id"], "sha256": written_executor["digest"]},
         "implementation_review": {"id": review["id"], "sha256": written_review["digest"]},
         "validation_outcomes": [], "unresolved_material_defects": [],
         "knowledge_disposition": {"action": "none", "reason": "Synthetic stored history."},
-        "knowledge_action": "none", "date_created": today, "last_updated": today,
+        "date_created": today, "last_updated": today,
     }
+    if version < 4:
+        accepted["product_sha256"] = target["sha256"]
+        accepted["knowledge_action"] = "none"
     if version >= 2:
         accepted["authority_identity"] = authority
-    if version == 3:
+    if version >= 3:
         accepted.update(started_at=None, accepted_at=accepted_at)
-    write_artifact(CATALOG, "accepted-task-result", anchors, accepted, state="active", bindings=scope)
+    catalog = CATALOG if version >= 4 else LEGACY_V12
+    write_artifact(catalog, "accepted-task-result", anchors, accepted, state="active", bindings=scope)
     return {"accepted": accepted, "executor": written_executor,
             "review": written_review, "review_data": review}
 
 
 def rewrite_acceptance(case, accepted):
-    return write_artifact(CATALOG, "accepted-task-result", {"workspace_root": case["root"]},
+    catalog = CATALOG if accepted.get("schema_version", 4) >= 4 else LEGACY_V12
+    return write_artifact(catalog, "accepted-task-result", {"workspace_root": case["root"]},
                           accepted, state="active", bindings={"plan": PLAN, "task": TASK})
 
 
@@ -383,7 +388,9 @@ def test_incomplete_or_mismatched_history_cannot_supply_acceptance_commit(case, 
     elif damage == "product-kind":
         accepted["product_identity"]["kind"] = "worktree"
     else:
-        accepted["product_identity"]["sha256"] = accepted["product_sha256"] = "f" * 64
+        accepted["product_identity"]["sha256"] = "f" * 64
+        if "product_sha256" in accepted:
+            accepted["product_sha256"] = "f" * 64
     rewrite_acceptance(case, accepted)
     data = observe(case, detail="owners")
     validate(data)

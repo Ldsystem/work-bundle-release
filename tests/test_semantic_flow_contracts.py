@@ -15,7 +15,10 @@ from referencing import Registry, Resource
 ASSETS = Path(__file__).resolve().parents[1] / "references/assets"
 CONTRACT = ASSETS / "orchestration/contract"
 NEW_SCHEMAS = (
-    "artifact-family-catalog-v2", "specification-v3", "task-plan-v3", "task-v5",
+    "artifact-family-catalog-v2", "specification-v3", "specification-v4",
+    "task-plan-v3", "task-plan-v4", "task-v5", "task-v6", "phase-v4",
+    "outline-specification-v4", "implementation-review-v4",
+    "accepted-task-result-v4", "final-workflow-review-v3", "task-plan-migration-v2",
     "semantic-model-v1", "semantic-flow-v1", "semantic-projection-v1",
     "semantic-model-v2", "semantic-partition-v1", "semantic-projection-v2",
 )
@@ -54,16 +57,18 @@ def test_new_schemas_are_well_formed(name):
 
 
 def test_catalog_selects_new_forms_and_preserves_historical_variants():
-    catalog = yaml.safe_load((CONTRACT / "artifact-family-catalog-v16.yaml").read_text())
+    catalog = yaml.safe_load((CONTRACT / "artifact-family-catalog-v17.yaml").read_text())
     validate("artifact-family-catalog-v2", catalog)
     families = {family["name"]: family for family in catalog["families"]}
     for name, suffix in (("specification", "spec"), ("task-plan", "task-plan"), ("outline-specification", "outline")):
         policy = families[name]
         assert policy["representation"] == "yaml"
         assert policy["locator"]["template"].endswith(f".{suffix}.yaml")
-        historical, = policy["read_variants"]
-        assert historical["representation"] == "markdown-front-matter"
-        assert historical["locator"]["template"].endswith(f".{suffix}.md")
+        variants = policy["read_variants"]
+        assert any(v["representation"] == "yaml" and v["locator"]["template"].endswith(f".{suffix}.yaml") for v in variants)
+        historical = [v for v in variants if v["representation"] == "markdown-front-matter"]
+        assert len(historical) == 1
+        assert historical[0]["locator"]["template"].endswith(f".{suffix}.md")
     model = families["semantic-model"]
     assert model["anchor"] == "workspace_root"
     assert model["locator"]["template"] == ".work-bundle/semantic/models/{id}.semantic.yaml"

@@ -38,7 +38,7 @@ from specs import CATALOG_PATH as SPEC_CATALOG, _archive_specification, index_sp
 
 RUNTIME_CATALOG = (
     REPO_ROOT
-    / "references/assets/orchestration/contract/artifact-family-catalog-v1.yaml"
+    / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v1.yaml"
 )
 
 
@@ -178,7 +178,7 @@ def test_runtime_catalog_is_valid_and_registers_only_itself() -> None:
     assert policy["locator"]["template"] == (
         "references/assets/orchestration/contract/artifact-family-catalog-v1.yaml"
     )
-    schema = RUNTIME_CATALOG.with_name("artifact-family-catalog-v1.schema.json")
+    schema = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v1.schema.json"
     relative_schema = schema.relative_to(REPO_ROOT).as_posix()
     git_root = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "rev-parse", "--show-toplevel"],
@@ -479,16 +479,39 @@ def _spec_args(root: Path) -> argparse.Namespace:
 
 def _canonical_spec(root: Path, identity: str = "spec-001a") -> Path:
     data = {
-        "artifact_type": "specification", "schema_version": 1, "id": identity,
+        "artifact_type": "specification", "schema_version": 3, "id": identity,
         "title": "Exact", "status": "draft", "date_created": "2099-01-01",
         "last_updated": "2099-01-01", "purpose": "Foundation regression",
         "component": "orchestration", "version": "1.0", "project": "demo",
         "source_knowledge": [], "related_handoffs": [], "tags": ["test"],
         "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+        "initial_user_purpose": "Verify canonical specification storage.",
+        "requirement_breakdown": ["Verify storage round-trip"],
+        "truth_basis": {
+            "purpose": "Foundation regression",
+            "as_is_evidence": ["Canonical spec writer uses YAML"],
+            "decision_authority": ["none-relevant"],
+            "expected_delta": ["Store canonical YAML specification"],
+            "conflict_status": "clear",
+        },
+        "scope": {"read": ["scripts/"], "write": ["scripts/"], "effects": ["Local test"]},
+        "obligations": [{"id": "REQ-001", "kind": "requirement", "text": "Store canonical YAML."}],
+        "business_flow": {
+            "source_basis": {
+                "kind": "authored", "availability": "unavailable",
+                "repository_ids": [], "summary": "Fixture basis.",
+            },
+            "nodes": [{"id": "bf-1", "title": "Entry", "summary": "Entry node", "repository_ids": []}],
+        },
+        "implementation_flow": {
+            "nodes": [{"id": "if-1", "title": "Impl", "summary": "Impl node", "repository_ids": [], "business_target_ids": ["bf-1"]}],
+        },
+        "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture only."},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture only."},
     }
     result = write_artifact(
         SPEC_CATALOG, "specification", {"workspace_root": root}, data,
-        state="active", body="# Specification\n",
+        state="active", body=None,
     )
     return Path(str(result["path"]))
 
@@ -525,8 +548,8 @@ def test_spec_archive_uses_explicit_identity_without_weakening_strict_index(tmp_
 
     archived = _archive_specification(_spec_args(tmp_path), "spec-origin")
 
-    assert archived == tmp_path / ".work-bundle/orchestration/spec/archived/spec-origin.spec.md"
-    assert archived.read_text(encoding="utf-8").endswith("# Specification\n")
+    assert archived == tmp_path / ".work-bundle/orchestration/spec/archived/spec-origin.spec.yaml"
+    assert yaml.safe_load(archived.read_text(encoding="utf-8"))["status"] == "superseded"
     assert not active.exists()
     rows = [
         json.loads(line)
@@ -570,11 +593,38 @@ def test_write_reports_index_failure_as_partial_effect(tmp_path: Path) -> None:
 
 
 def test_public_spec_dispatcher_paths_use_strict_shared_primitives(tmp_path: Path) -> None:
-    content = tmp_path / "content.md"
+    content = tmp_path / "content.yaml"
     content.write_text(
-        "---\nproject: demo\nsource_knowledge: []\nrelated_handoffs: []\ntags: [test]\n"
-        "execution_workspace: {isolation: existing, profile: default, cleanup: manual}\n"
-        "---\n# Specification\n",
+        yaml.safe_dump({
+            "project": "demo",
+            "source_knowledge": [],
+            "related_handoffs": [],
+            "tags": ["test"],
+            "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+            "initial_user_purpose": "Verify public spec dispatcher.",
+            "requirement_breakdown": ["Verify write, index, list, status"],
+            "truth_basis": {
+                "purpose": "test",
+                "as_is_evidence": ["Canonical spec writer"],
+                "decision_authority": ["none-relevant"],
+                "expected_delta": ["Write YAML spec"],
+                "conflict_status": "clear",
+            },
+            "scope": {"read": ["scripts/"], "write": ["scripts/"], "effects": ["Local test"]},
+            "obligations": [{"id": "REQ-001", "kind": "requirement", "text": "Write YAML spec."}],
+            "business_flow": {
+                "source_basis": {
+                    "kind": "authored", "availability": "unavailable",
+                    "repository_ids": [], "summary": "Fixture basis.",
+                },
+                "nodes": [{"id": "bf-1", "title": "Entry", "summary": "Entry", "repository_ids": []}],
+            },
+            "implementation_flow": {
+                "nodes": [{"id": "if-1", "title": "Impl", "summary": "Impl", "repository_ids": [], "business_target_ids": ["bf-1"]}],
+            },
+            "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture only."},
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture only."},
+        }, sort_keys=False),
         encoding="utf-8",
     )
     base = [sys.executable, str(REPO_ROOT / "scripts/orch.py")]

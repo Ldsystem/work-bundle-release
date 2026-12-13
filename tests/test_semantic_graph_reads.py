@@ -229,7 +229,7 @@ def test_selected_task_cursor_exact_resolution_and_unique_node_view(tmp_path, ex
     store(tmp_path, "root-plan", plan)
     store(tmp_path, "phase", _current_family_payload("phase"))
     task = _current_family_payload("task")
-    task.update(schema_version=4, source_node_ids=["action-dispatch"])
+    task.update(schema_version=5, source_node_ids=["action-dispatch"])
     store(tmp_path, "task", task)
     for step in light["steps"]:
         step["source_node_ids"] = ["action-dispatch"]

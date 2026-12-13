@@ -294,7 +294,7 @@ def test_validate_plan_ready_wave_and_scaffold_selectors_observed(native, monkey
         sys,
         "argv",
         [
-            "orch.py", "scaffold", "--family", "specification-v3",
+            "orch.py", "scaffold", "--family", "specification-v4",
             "--outline-id", "outline-demo", "--stage-id", "stage-1",
         ],
     )
@@ -303,7 +303,7 @@ def test_validate_plan_ready_wave_and_scaffold_selectors_observed(native, monkey
         sys,
         "argv",
         [
-            "orch.py", "scaffold", "--family", "task-v5",
+            "orch.py", "scaffold", "--family", "task-v6",
             "--plan-id", "plan-demo", "--phase-id", "phase-1", "--task-id", "task-1",
             "--source-node-id", "if-alpha", "--source-node-id", "if-beta",
         ],
@@ -313,8 +313,8 @@ def test_validate_plan_ready_wave_and_scaffold_selectors_observed(native, monkey
     assert seen == [
         ("validate-plan", "plan-demo"),
         ("ready-wave", "plan-demo"),
-        ("scaffold", ("specification-v3", "outline-demo", "stage-1", [])),
-        ("scaffold", ("task-v5", None, None, ["if-alpha", "if-beta"])),
+        ("scaffold", ("specification-v4", "outline-demo", "stage-1", [])),
+        ("scaffold", ("task-v6", None, None, ["if-alpha", "if-beta"])),
     ]
     rows = recorded(root)
     assert [row["command"] for row in rows] == ["validate-plan", "ready-wave", "scaffold", "scaffold"]

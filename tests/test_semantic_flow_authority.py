@@ -16,7 +16,7 @@ import plans
 import task_plans
 import scaffolds
 import execution_context
-from artifact_store import ArtifactError, read_artifact, write_artifact
+from artifact_store import ArtifactError, CURRENT_CATALOG_PATH, read_artifact, write_artifact
 from dispatcher import build_parser
 from flow_specs import (flow_nodes, read_source, source_records,
                         validate_graph, validate_specification)
@@ -27,7 +27,8 @@ from review_identity import (
 )
 
 CONTRACT = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract"
-CATALOG = CONTRACT / "artifact-family-catalog-v16.yaml"
+LEGACY_CATALOG_V16 = CONTRACT / "legacy/artifact-family-catalog-v16.yaml"
+CATALOG = CURRENT_CATALOG_PATH
 BRIEF_V2_SCHEMA = json.loads((CONTRACT / "compiled-task-brief-v2.schema.json").read_text(encoding="utf-8"))
 
 
@@ -37,6 +38,7 @@ def _validate_brief_v2(envelope: dict) -> None:
 
 def flow_spec() -> dict:
     data = yaml.safe_load((CONTRACT / "semantic-flow-example.yaml").read_text())["specification"]
+    data["schema_version"] = 3
     data["repository_ids"] = []
     data["semantic_model_disposition"] = {"disposition": "not-needed", "rationale": "Test fixture"}
     return data
@@ -60,7 +62,7 @@ def test_yaml_spec_round_trip_marker_qualification_and_archive(workspace, tmp_pa
     data = flow_spec()
     content = spec_input(tmp_path / "new.yaml", data, marker=marker)
     record = write_spec(workspace, content, data)
-    assert record["representation"] == "yaml" and record["data"]["schema_version"] == 2
+    assert record["representation"] == "yaml" and record["data"]["schema_version"] == 3
     assert Path(record["path"]).name == "spec-ordering.spec.yaml"
     assert read_source(content)[0]["business_flow"] == data["business_flow"]
     assert source_records(record["data"])["AUTH-007"] == data["source_knowledge"][0]["constraint"]
@@ -110,12 +112,12 @@ def test_shared_validator_allows_flow_loop_and_optional_node_payloads():
 def test_new_scaffolds_are_yaml_semantic_inputs_without_invented_nodes(workspace, monkeypatch):
     monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
     monkeypatch.setattr(task_plans, "resolve_workspace_root", lambda _args: workspace)
-    for family in ("specification-v3", "task-plan-v3"):
+    for family in ("specification-v4", "task-plan-v4"):
         args = build_parser().parse_args(["scaffold", "--family", family])
         shell = scaffolds.build_scaffold(args)
         assert shell["semantic_format"] == "yaml" and "semantic_body" not in shell
         assert set(shell["semantic_input"]).isdisjoint(shell["script_owned_fields"])
-        if family == "specification-v3":
+        if family == "specification-v4":
             assert shell["semantic_input"]["business_flow"] == "<agent-authored-business-flow>"
         else:
             assert shell["semantic_input"]["steps"] == "<agent-authored-steps>"
@@ -164,7 +166,7 @@ def _flow_tree(workspace, tmp_path):
         relation.pop("obligation_ids", None)
     for gap in data["business_flow"].get("gaps", []):
         gap.pop("obligation_ids", None)
-    (workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.md").unlink()
+    (workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml").unlink()
     write_spec(workspace, spec_input(tmp_path / "flow.yaml", data), data, status="verified")
     semantic = {key: value for key, value in old_task.items() if key not in plans.TASK_STRUCTURAL_INPUT_FIELDS}
     semantic["source_node_ids"] = ["action-contract", "behavior-check-retry"]
@@ -180,7 +182,7 @@ def test_task_scaffold_admission_brief_identity_and_forward_links(workspace, tmp
     monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
     monkeypatch.setattr(execution_context, "resolve_workspace_root", lambda _args: workspace)
     task = yaml.safe_load(task_path.read_text())
-    assert task["schema_version"] == 4
+    assert task["schema_version"] == 5
     source_path = workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml"
     before = source_path.read_bytes()
     admitted = execution_context.static_plan_task_admission(workspace, plan_path)
@@ -189,7 +191,7 @@ def test_task_scaffold_admission_brief_identity_and_forward_links(workspace, tmp
     assert isinstance(admitted[0]["source_flow_context"][0]["upstream_contracts"], list)
     assert isinstance(admitted[0]["source_flow_context"][0]["relations"], list)
     shell = scaffolds.build_scaffold(build_parser().parse_args([
-        "scaffold", "--family", "task-v5", "--plan-id", "plan-stage4", "--phase-id", "phase-stage4",
+        "scaffold", "--family", "task-v6", "--plan-id", "plan-stage4", "--phase-id", "phase-stage4",
         "--source-id", "REQ-001A", "--source-node-id", "action-contract"]))
     assert shell["semantic_input"]["source_node_ids"] == ["action-contract"]
     assert shell["resolved_context"]["source_ids"][0]["semantic"] == source_records(data)["REQ-001A"]
@@ -463,7 +465,7 @@ def test_slim_v2_brief_omits_source_flow_context_when_flow_spec_task_omits_sourc
     task["schema_version"] = 3
     task.pop("source_node_ids", None)
     write_artifact(
-        CATALOG, "task", {"workspace_root": workspace}, task,
+        LEGACY_CATALOG_V16, "task", {"workspace_root": workspace}, task,
         state="active", bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
     )
     phase_path = workspace / ".work-bundle/orchestration/plan/active/plan-stage4/phase-stage4.phase.yaml"

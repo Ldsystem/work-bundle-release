@@ -345,8 +345,10 @@ def test_exact_plan_phase_task_and_outline_stage_without_freshness_effect(tmp_pa
     root = workspace(tmp_path / "w", "wb-a")
     config = root / ".fixture-home/.work-bundle"
     _write_stage5_plan_tree(root)
+    active_outline = outline(schema_version=4)
+    active_outline["stages"][0]["execution_path"] = "full"
     artifact_store.write_artifact(planning.CATALOG, "outline-specification", {"workspace_root": root},
-                                  outline(), state="active", body="# Roadmap\n")
+                                  active_outline, state="active", body=None)
     before = {path: path.read_bytes() for path in (root / ".work-bundle/orchestration").rglob("*") if path.is_file()}
     identity = _task_authority(root)
     references = [{"type": "root-plan", "id": "plan-stage5"},
@@ -368,10 +370,10 @@ def test_exact_plan_phase_task_and_outline_stage_without_freshness_effect(tmp_pa
     assert history.list_entries(root, target=stage)["total"] == 1
     assert _task_authority(root) == identity
     assert all(path.read_bytes() == content for path, content in before.items())
-    closed = outline(completion={"state": "stopped", "summary": "Stage scope stopped"})
-    closed["stages"][0].update(disposition="omitted", specification_id=None, reason="Not selected")
+    closed = outline(schema_version=4, completion={"state": "stopped", "summary": "Stage scope stopped"})
+    closed["stages"][0].update(disposition="omitted", specification_id=None, execution_path=None, reason="Not selected")
     artifact_store.write_artifact(planning.CATALOG, "outline-specification", {"workspace_root": root},
-                                  closed, state="active", body="# Roadmap\n")
+                                  closed, state="active", body=None)
     moved = artifact_store.transition_artifact(planning.CATALOG, "outline-specification", {"workspace_root": root},
                                                identity="outline-program", current_state="active", target_state="archived", group_archive_id="outline-program")
     read = configured_cli(root, config, "list-sprint-entries")

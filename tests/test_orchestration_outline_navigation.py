@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from test_orchestration_stage5_current_path import workspace, _args, _write_finalization_case
+from test_orchestration_stage5_current_path import LEGACY_CATALOG_V12, workspace, _args, _write_finalization_case
 from test_orchestration_stage_lifecycle import _group, _settle, _close
 from artifact_store import canonical_artifact_path, family_policy, load_catalog, write_artifact
 import documents
@@ -30,7 +30,7 @@ def test_ordinary_exact_graph_is_read_only_and_survives_projection_deletion(work
     _write_finalization_case(workspace)
     # This is schema-valid but its unrelated prose contains the queried ID.
     original = outlines._located_record(workspace, "specification", "spec-stage5")
-    write_artifact(documents.CATALOG, "specification", {"workspace_root": workspace},
+    write_artifact(LEGACY_CATALOG_V12, "specification", {"workspace_root": workspace},
                    {**original["data"], "id": "spec-unrelated", "purpose": "Mentions plan-stage5 incidentally"},
                    state="active", body="# unrelated\n")
     broken = workspace / ".work-bundle/orchestration/outline/active/outline-broken.outline.md"
@@ -49,7 +49,7 @@ def test_ordinary_exact_graph_is_read_only_and_survives_projection_deletion(work
     }
     assert "spec-unrelated" not in {row["id"] for row in graph["artifacts"]}
     assert graph["unresolved"] == [] and graph["diagnostics"] == []
-    assert node(graph, "final-workflow-review", "final-stage5")["schema"] == "final-workflow-review-v1"
+    assert node(graph, "final-workflow-review", "final-stage5")["schema"] == "final-workflow-review-v2"
     for row in graph["artifacts"]:
         assert Path(row["path"]).is_absolute()
         assert row["state"] == "active" and row["grouping"] is None
@@ -91,7 +91,7 @@ def test_settled_stage_exposes_exact_state_and_never_queues_retained_tasks(works
     outlines.cmd_index_outlines(args)
     indexed = json.loads(capsys.readouterr().out)
     assert indexed["outlines"][0]["roadmap"] == outline["roadmap"]
-    assert outlines.index_outlines(args)[0]["schema"] == "outline-specification-v1"
+    assert outlines.index_outlines(args)[0]["schema"] == "outline-specification-v4"
 
 
 def test_group_archive_navigation_keeps_historical_state_after_product_changes(workspace: Path, capsys) -> None:
@@ -164,7 +164,7 @@ def test_reopened_active_stage_remains_amendable_and_not_historically_settled(wo
     data = dict(parent["data"])
     data["stages"] = [{**data["stages"][0], "disposition": "selected", "closure": None}]
     write_artifact(documents.CATALOG, "outline-specification", {"workspace_root": workspace}, data,
-                   state="active", body=parent["body"])
+                   state="active", body=None)
     graph = documents.canonical_graph(_args(workspace))
     assert node(graph, "task", "task-stage5")["lifecycle_state"] == "unsettled"
     assert node(graph, "task", "task-stage5")["grouping"]["closure"] is None

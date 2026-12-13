@@ -11,10 +11,43 @@ import yaml
 from test_orchestration_plans import workspace, _args, _write_yaml, _plan_semantics
 import plans
 import flow_migration
-from artifact_store import read_artifact, write_artifact
+from artifact_store import atomic_write_bytes, canonical_artifact_path, family_policy, family_variants, load_catalog, read_artifact, serialize_artifact, write_artifact
 from flow_specs import source_records
 
 CATALOG = flow_migration.CATALOG
+LEGACY_CATALOG_V16 = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v16.yaml"
+
+
+def _seed_legacy_markdown(root: Path, family: str, data: dict, body: str, *, state: str = "active", bindings: dict | None = None) -> dict:
+    policy = family_policy(load_catalog(LEGACY_CATALOG_V16), family)
+    variant = next(v for v in family_variants(policy) if v["representation"] == "markdown-front-matter")
+    path = canonical_artifact_path(variant, {"workspace_root": root}, identity=data["id"], state=state, bindings=bindings)
+    atomic_write_bytes(path, serialize_artifact(variant, data, body))
+    return read_artifact(CATALOG, family, {"workspace_root": root}, identity=data["id"], state=state, bindings=bindings)
+
+
+@pytest.fixture(autouse=True)
+def legacy_markdown_spec_stage4(workspace: Path) -> None:
+    yaml_path = workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml"
+    if yaml_path.exists():
+        stored = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+        yaml_path.unlink()
+        legacy = {
+            "artifact_type": "specification", "schema_version": 1, "id": stored["id"],
+            "title": stored["title"], "project": stored["project"], "status": stored["status"],
+            "date_created": stored["date_created"], "last_updated": stored["last_updated"],
+            "purpose": stored["purpose"], "component": stored["component"], "version": stored["version"],
+            "source_knowledge": stored["source_knowledge"], "related_handoffs": stored["related_handoffs"],
+            "tags": stored["tags"], "execution_workspace": stored["execution_workspace"],
+        }
+        body = (
+            "# Stage 4 source\n\n"
+            "- **REQ-001A:** Preserve exact specification authority in the compiled task.\n"
+            "- **AC-001:** The canonical YAML task compiles from structured plan authority.\n"
+        )
+        _seed_legacy_markdown(workspace, "specification", legacy, body)
+        from artifact_store import rebuild_index
+        rebuild_index(CATALOG, "specification", {"workspace_root": workspace})
 
 
 def selected_request(root: Path) -> dict:
@@ -36,6 +69,7 @@ def selected_request(root: Path) -> dict:
         "implementation_flow": {"nodes": [{"id": "action-selected", "title": "Selected solution", "summary": "Deliver the supplied behavior.",
             "repository_ids": [], "business_target_ids": ["behavior-selected"]}]},
         "knowledge_disposition": {"disposition": "not-needed", "rationale": "Existing scope is retained."},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Existing scope is retained."},
     }
     return {"items": [{"family": "specification", "id": "spec-stage4", "source_sha256": record["digest"],
                        "semantic": semantic, "obligation_mapping": {key: key for key in records}}]}
@@ -203,7 +237,7 @@ def test_standalone_light_conversion_keeps_one_compact_record(workspace):
     data = {"artifact_type": "task-plan", "schema_version": 1, "id": "task-plan-small", "project": "demo",
             "title": "Bounded work", "source_spec_id": None, "status": "draft", "date_created": "2026-11-15",
             "last_updated": "2026-11-15", "outcome": None}
-    old = write_artifact(CATALOG, "task-plan", {"workspace_root": workspace}, data, state="active", body="# Bounded work\n")
+    old = _seed_legacy_markdown(workspace, "task-plan", data, "# Bounded work\n")
     spec_path = workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.md"
     spec_before = spec_path.read_bytes()
     semantic = {"goal": "Bounded work", "truth_basis": {"purpose": "Bounded work", "as_is_evidence": ["Selected record"],

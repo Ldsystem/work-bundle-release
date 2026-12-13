@@ -18,6 +18,7 @@ from test_orchestration_stage5_current_path import (
 from test_orchestration_stage_lifecycle import _group, _semantic
 from test_semantic_flow_authority import (
     CATALOG as FLOW_CATALOG,
+    LEGACY_CATALOG_V16,
     flow_spec,
     spec_input,
     write_spec,
@@ -53,24 +54,24 @@ def test_scaffolds_expose_semantic_model_disposition_fields(workspace, monkeypat
     _write_finalization_case(workspace)
 
     spec_shell = scaffolds.build_scaffold(build_parser().parse_args([
-        "scaffold", "--family", "specification-v3",
+        "scaffold", "--family", "specification-v4",
     ]))
     assert "semantic_model_disposition" in spec_shell["semantic_input"]
 
     final_shell = scaffolds.build_scaffold(build_parser().parse_args([
-        "scaffold", "--family", "final-workflow-review-v2",
+        "scaffold", "--family", "final-workflow-review-v3",
         "--plan-id", "plan-stage5", "--id", "final-check",
     ]))
     assert "semantic_model_disposition" in final_shell["semantic_input"]
 
     light_shell = scaffolds.build_scaffold(build_parser().parse_args([
-        "scaffold", "--family", "task-plan-v3",
+        "scaffold", "--family", "task-plan-v4",
     ]))
     assert "semantic_model_disposition" not in light_shell["semantic_input"]
     assert "semantic_model_disposition" in light_shell["optional_semantic_fields"]
 
     acc_shell = scaffolds.build_scaffold(build_parser().parse_args([
-        "scaffold", "--family", "accepted-task-result-v3",
+        "scaffold", "--family", "accepted-task-result-v4",
         "--plan-id", "plan-stage5", "--task-id", "task-stage5",
     ]))
     assert "semantic_model_disposition" not in acc_shell["semantic_input"]
@@ -101,14 +102,15 @@ def test_write_spec_v3_requires_semantic_model_disposition_and_accepts_all_dispo
     md_content.write_text(
         "---\nproject: demo\nsource_knowledge: []\nrelated_handoffs: []\ntags: []\n"
         "execution_workspace:\n  isolation: existing\n  profile: default\n  cleanup: manual\n---\n"
-        "# Legacy spec\n\n- REQ-001: Keep Markdown specification-v1 working.\n",
+        "# Legacy spec\n\n- REQ-001: Retired Markdown write input.\n",
         encoding="utf-8",
     )
-    specs.cmd_write_spec(_args(
-        workspace, id="spec-legacy-md", title="Legacy Markdown", purpose="Verify v1 Markdown",
-        component="orch", version="1", status="draft", content_file=str(md_content),
-    ))
-    assert (workspace / ".work-bundle/orchestration/spec/active/spec-legacy-md.spec.md").is_file()
+    with pytest.raises(SystemExit, match="retired"):
+        specs.cmd_write_spec(_args(
+            workspace, id="spec-legacy-md", title="Legacy Markdown", purpose="Verify retired Markdown write",
+            component="orch", version="1", status="draft", content_file=str(md_content),
+        ))
+    assert not (workspace / ".work-bundle/orchestration/spec/active/spec-legacy-md.spec.md").exists()
 
 
 def test_write_final_workflow_review_requires_semantic_model_disposition(workspace, tmp_path):
@@ -142,16 +144,21 @@ def test_write_final_workflow_review_requires_semantic_model_disposition(workspa
 
 def test_historical_spec_v3_and_final_review_v2_without_disposition_stay_readable_and_finalizable(workspace):
     _write_finalization_case(workspace)
-    # Historical specification-v3 (no semantic_model_disposition) written directly as pre-guard artifact.
+    # Historical specification-v3 (no semantic_model_disposition) written directly as pre-guard artifact
+    # stays readable and archivable without silent rewrite.
     hist_spec = flow_spec()
+    hist_spec["schema_version"] = 2
     hist_spec["id"] = "spec-hist-v3"
     hist_spec.pop("semantic_model_disposition", None)
-    hist_spec["status"] = "draft"
+    hist_spec["status"] = "verified"
     hist_spec["date_created"] = "2026-11-15"
     hist_spec["last_updated"] = "2026-11-15"
-    write_artifact(FLOW_CATALOG, "specification", {"workspace_root": workspace}, hist_spec, state="active")
-    specs.cmd_set_spec_status(_args(workspace, id="spec-hist-v3", status="verified"))
+    write_artifact(LEGACY_CATALOG_V16, "specification", {"workspace_root": workspace}, hist_spec, state="active")
     assert read_artifact(FLOW_CATALOG, "specification", {"workspace_root": workspace}, identity="spec-hist-v3", state="active")["data"]["status"] == "verified"
+    specs.cmd_set_spec_status(_args(workspace, id="spec-hist-v3", status="archived"))
+    archived_spec = read_artifact(FLOW_CATALOG, "specification", {"workspace_root": workspace}, identity="spec-hist-v3", state="archived")
+    assert archived_spec["data"]["schema_version"] == 2
+    assert "semantic_model_disposition" not in archived_spec["data"]
 
     # Historical final-workflow-review-v2 (no semantic_model_disposition) remains finalizable.
     old = review_runtime._reference(_args(workspace), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})["data"]

@@ -22,7 +22,7 @@ if not sys.path or sys.path[0] != str(ORCHESTRATION):
     sys.path.insert(0, str(ORCHESTRATION))
 
 from test_orchestration_stage5_current_path import (
-    workspace, _args, _write_yaml, _write_finalization_case, _write_peer_task, _executor_semantics,
+    LEGACY_CATALOG_V12, workspace, _args, _write_yaml, _write_finalization_case, _write_peer_task, _executor_semantics,
     _plan_integrated_review_reference,
 )
 from test_orchestration_binding_renewal import case, git, renewal_args
@@ -36,10 +36,12 @@ import dispatcher
 import specs
 from completion_provenance import FailureOwnershipV1, ManagedProvenanceStore
 
+LEGACY_CATALOG_V16 = REPO_ROOT / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v16.yaml"
+
 
 def _outline(root: Path) -> dict:
     return {
-        "artifact_type": "outline-specification", "schema_version": 1,
+        "artifact_type": "outline-specification", "schema_version": 4,
         "id": "outline-program", "project": "test", "title": "Program",
         "purpose": "Deliver two useful slices", "status": "verified",
         "date_created": "2026-10-09", "last_updated": "2026-10-09",
@@ -47,22 +49,19 @@ def _outline(root: Path) -> dict:
         "boundaries": [], "stages": [{
             "id": "stage-first", "title": "First", "intended_outcome": "A useful slice",
             "source_ids": ["OUT-001"], "disposition": "selected",
-            "specification_id": "spec-stage5", "closure": None, "reason": None,
+            "specification_id": "spec-stage5", "execution_path": "full", "closure": None, "reason": None,
         }], "completion": {"state": "open", "summary": None},
     }
 
 
-def _group(root: Path, *, version: int = 1) -> dict:
+def _group(root: Path, *, version: int = 4) -> dict:
     _write_finalization_case(root)
     data = _outline(root)
-    if version == 2:
-        data["schema_version"] = 2
-        data["stages"][0]["execution_path"] = "full"
     write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": root},
-                   data, state="active", body="# Program\n")
+                   data, state="active", body=None)
     old = review_runtime._reference(_args(root), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})
     semantic = dict(old["data"])
-    for field in review_runtime.CURRENT_STRUCTURAL_FIELDS:
+    for field in review_runtime.CURRENT_STRUCTURAL_FIELDS | {"target_sha256"}:
         semantic.pop(field, None)
     semantic.update(stage_outcome="accepted", archive_ready=False,
                     semantic_model_disposition={"disposition": "not-needed", "rationale": "Test fixture"},
@@ -83,10 +82,9 @@ def outline_workspace(request: pytest.FixtureRequest, monkeypatch) -> None:
     monkeypatch.setattr(plans, "rel", lambda path, _args: str(path))
 
 
-@pytest.mark.parametrize("version", [1, 2])
-def test_stage_settlement_retains_records_and_retries_after_source_changes(workspace: Path, capsys, version: int) -> None:
-    final = _group(workspace, version=version)
-    assert final["data"]["schema_version"] == 2
+def test_stage_settlement_retains_records_and_retries_after_source_changes(workspace: Path, capsys) -> None:
+    final = _group(workspace)
+    assert final["data"]["schema_version"] == 3
     assert final["data"]["stage_binding"] == {"outline_id": "outline-program", "stage_id": "stage-first"}
     args = _args(workspace, plan_id="plan-stage5", final_review_id="final-stage5")
     plans.cmd_finalize_reviewed_plan(args)
@@ -104,7 +102,7 @@ def test_stage_settlement_retains_records_and_retries_after_source_changes(works
 
 def _semantic(final: dict) -> dict:
     data = dict(final["data"])
-    for field in review_runtime.CURRENT_STRUCTURAL_FIELDS | {"stage_binding"}:
+    for field in review_runtime.CURRENT_STRUCTURAL_FIELDS | {"stage_binding", "target_sha256"}:
         data.pop(field, None)
     return data
 
@@ -120,10 +118,9 @@ def _settle(root: Path) -> None:
     plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage5", final_review_id="final-stage5"))
 
 
-@pytest.mark.parametrize("version", [1, 2])
-def test_exact_reviewed_uncommitted_stage_settles(workspace: Path, version: int) -> None:
+def test_exact_reviewed_uncommitted_stage_settles(workspace: Path) -> None:
     (workspace / "src/current.py").write_text("print('reviewed uncommitted slice')\n")
-    final = _group(workspace, version=version)
+    final = _group(workspace)
     _binding(workspace)
     before = Path(final["path"]).read_bytes()
     _settle(workspace)
@@ -132,16 +129,15 @@ def test_exact_reviewed_uncommitted_stage_settles(workspace: Path, version: int)
     assert (workspace / "src/current.py").read_text() == "print('reviewed uncommitted slice')\n"
 
 
-@pytest.mark.parametrize("version", [1, 2])
 @pytest.mark.parametrize("dirty_source", [False, True])
 def test_multi_repository_stage_settles_exact_source_without_reviewing_clean_peer(
-    workspace: Path, tmp_path: Path, version: int, dirty_source: bool,
+    workspace: Path, tmp_path: Path, dirty_source: bool,
 ) -> None:
     peer = tmp_path / ".work-bundle/peer"
     subprocess.run(["git", "clone", "-q", str(workspace), str(peer)], check=True)
     if dirty_source:
         (workspace / "src/current.py").write_text("print('reviewed multi-repository slice')\n")
-    final = _group(workspace, version=version)
+    final = _group(workspace)
     data = _semantic(final)
     data["repository_finalization"]["repositories"].append(
         {"repository_id": "peer", "root": str(peer), "head": git(peer, "rev-parse", "HEAD")}
@@ -191,12 +187,11 @@ def test_integrated_review_requires_unambiguous_repository_basis(workspace: Path
     assert execution_context._iter_task_bindings(workspace)[0]["ownership"] == owner.to_dict()
 
 
-@pytest.mark.parametrize("version", [1, 2])
 @pytest.mark.parametrize("drift", ["candidate", "outside", "reset"])
-def test_unreviewed_stage_drift_refuses_before_settlement(workspace: Path, version: int, drift: str) -> None:
+def test_unreviewed_stage_drift_refuses_before_settlement(workspace: Path, drift: str) -> None:
     if drift == "reset":
         (workspace / "src/current.py").write_text("print('reviewed dirty candidate')\n")
-    _group(workspace, version=version)
+    _group(workspace)
     owner = _binding(workspace)
     parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
     before = Path(parent["path"]).read_bytes()
@@ -238,7 +233,7 @@ def test_mixed_outline_navigation_and_exact_group_archive(workspace, monkeypatch
          "execution_path": "full", "closure": None, "reason": None},
     ])
     write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
-                   data, state="active", body=parent["body"])
+                   data, state="active", body=None)
     (workspace / "src/current.py").write_text("a bounded later change\n")
     _settle_lightweight(workspace, monkeypatch, stage_id="stage-light")
     current = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
@@ -253,7 +248,7 @@ def test_mixed_outline_navigation_and_exact_group_archive(workspace, monkeypatch
     closed["stages"][2].update(disposition="omitted", reason="No later scope selected")
     closed["completion"] = {"state": "completed", "summary": "Current outcomes accepted"}
     write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
-                   closed, state="active", body=current["body"])
+                   closed, state="active", body=None)
     outlines.cmd_finalize_outline(_args(workspace, id="outline-program"))
     archived = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
     assert archived["state"] == "archived"
@@ -265,41 +260,36 @@ def test_mixed_outline_navigation_and_exact_group_archive(workspace, monkeypatch
 
 
 def test_explicit_v1_upgrade_preserves_full_closure_and_default_write_version(workspace, monkeypatch):
-    import artifact_store
     _group(workspace)
     _settle(workspace)
     parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
     original = copy.deepcopy(parent["data"]["stages"][0])
-    semantic = {key: value for key, value in parent["data"].items()
+    # Seed a pre-v17 YAML outline-specification-v3 on disk and upgrade via write-outline -> v4
+    v3_data = {**parent["data"], "schema_version": 3}
+    write_artifact(LEGACY_CATALOG_V16, outlines.FAMILY, {"workspace_root": workspace}, v3_data, state="active", body=None)
+    assert outlines._located_record(workspace, outlines.FAMILY, "outline-program")["data"]["schema_version"] == 3
+    semantic = {key: value for key, value in v3_data.items()
                 if key not in outlines.STRUCTURAL_INPUT_FIELDS}
-    semantic["stages"][0]["execution_path"] = "full"
-    input_path = workspace / ".work-bundle/runtime/outline-input.md"
+    input_path = workspace / ".work-bundle/runtime/outline-input.yaml"
     input_path.parent.mkdir(parents=True, exist_ok=True)
-    input_path.write_bytes(artifact_store.serialize_markdown_mapping(semantic, parent["body"]))
+    input_path.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
     argv = ["write-outline", "--id", "outline-program", "--title", parent["data"]["title"],
             "--purpose", parent["data"]["purpose"], "--content-file", str(input_path)]
     parser = dispatcher.build_parser()
-    args = parser.parse_args([*argv, "--schema-version", "2"])
     monkeypatch.setattr(outlines, "rel", lambda path, _args: str(path))
-    outlines.cmd_write_outline(args)
-    updated = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
-    assert updated["data"]["schema_version"] == 2
-    assert updated["data"]["stages"][0] == {**original, "execution_path": "full"}
     outlines.cmd_write_outline(parser.parse_args(argv))
-    assert outlines._located_record(workspace, outlines.FAMILY, "outline-program")["data"]["schema_version"] == 2
-    before = Path(parent["path"]).read_bytes()
-    with pytest.raises(SystemExit, match="downgraded"):
-        outlines.cmd_write_outline(parser.parse_args([*argv, "--schema-version", "1"]))
-    assert Path(parent["path"]).read_bytes() == before
+    updated = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
+    assert updated["data"]["schema_version"] == 4
+    assert updated["data"]["stages"][0] == original
 
 
 def test_full_final_writer_refuses_lightweight_path_before_mutation(workspace):
-    final = _group(workspace, version=2)
+    final = _group(workspace)
     parent = outlines._located_record(workspace, outlines.FAMILY, "outline-program")
     data = copy.deepcopy(parent["data"])
     data["stages"][0]["execution_path"] = "lightweight"
     write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace},
-                   data, state="active", body=parent["body"])
+                   data, state="active", body=None)
     before = Path(final["path"]).read_bytes()
     with pytest.raises(SystemExit, match="full stage path"):
         _update_final(workspace, _semantic(final))
@@ -311,7 +301,7 @@ def _close(root: Path, *, state="completed") -> None:
     data = copy.deepcopy(record["data"])
     data["completion"] = {"state": state, "summary": "Scope completed" if state == "completed" else "Remaining scope stopped explicitly"}
     write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": root}, data,
-                   state="active", body=record["body"])
+                   state="active", body=None)
 
 
 def _binding(root: Path, *, task_id="task-stage5") -> FailureOwnershipV1:
@@ -441,21 +431,21 @@ def test_group_archive_enumerates_unaccepted_superseded_and_reserved_draft_child
         write_artifact(outlines.CATALOG_PATH, "executor-result", anchors, historical,
                        state=state, bindings={"plan": "plan-stage5", "task": "task-stage5"})
     review = review_runtime._reference(_args(workspace), "implementation-review", "review-stage5", {"plan": "plan-stage5"})["data"]
-    write_artifact(outlines.CATALOG_PATH, "implementation-review", anchors, {**review, "id": "review-old"},
+    write_artifact(LEGACY_CATALOG_V12, "implementation-review", anchors, {**review, "id": "review-old"},
                    state="superseded", bindings={"plan": "plan-stage5", "task": "task-stage5"})
     # A draft reserved child can have an incomplete draft plan, with no terminal ref.
     spec = outlines._located_record(workspace, "specification", "spec-stage5")
-    write_artifact(outlines.CATALOG_PATH, "specification", anchors, {**spec["data"], "id": "spec-reserved", "status": "draft"}, state="active", body=spec["body"])
+    write_artifact(LEGACY_CATALOG_V12, "specification", anchors, {**spec["data"], "id": "spec-reserved", "status": "draft"}, state="active", body=spec["body"])
     parent = outlines._located_record(workspace, "outline-specification", "outline-program")
     data = copy.deepcopy(parent["data"])
     data["stages"].append({**data["stages"][0], "id": "stage-later", "specification_id": "spec-reserved",
                            "disposition": "omitted", "closure": None, "reason": "Controller omitted this scope"})
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, data, state="active", body=parent["body"])
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, data, state="active", body=None)
     plan = outlines._located_record(workspace, "root-plan", "plan-stage5", {"source_spec": "spec-stage5"})["data"]
     draft = {**plan, "id": "plan-draft", "source_spec_id": "spec-reserved", "status": "draft"}
     write_artifact(outlines.CATALOG_PATH, "root-plan", anchors, draft, state="active", bindings={"source_spec": "spec-reserved"})
     # Independent ordinary flow is deliberately outside the outline.
-    write_artifact(outlines.CATALOG_PATH, "specification", anchors, {**spec["data"], "id": "spec-unrelated"}, state="active", body=spec["body"])
+    write_artifact(LEGACY_CATALOG_V12, "specification", anchors, {**spec["data"], "id": "spec-unrelated"}, state="active", body=spec["body"])
     unrelated = write_artifact(outlines.CATALOG_PATH, "root-plan", anchors,
                                {**plan, "id": "plan-unrelated", "source_spec_id": "spec-unrelated"},
                                state="active", bindings={"source_spec": "spec-unrelated"})
@@ -503,7 +493,7 @@ def test_started_omission_requires_truthful_stopped_reference(workspace: Path) -
     data["stages"][0].update(disposition="omitted", closure=None, reason="Remaining work stopped")
     data["completion"] = {"state": "stopped", "summary": "Controller stopped this program"}
     write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, data,
-                   state="active", body=parent["body"])
+                   state="active", body=None)
     with pytest.raises(SystemExit, match="exact stopped final reference"):
         outlines.cmd_finalize_outline(_args(workspace, id="outline-program"))
     assert Path(final["path"]).is_file()
@@ -516,7 +506,7 @@ def test_current_final_v2_scaffold_round_trips_and_preserves_exact_v1_reads(work
     assert old["data"]["schema_version"] == 1
     monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
     shell = scaffolds.build_scaffold(dispatcher.build_parser().parse_args([
-        "scaffold", "--family", "final-workflow-review-v2", "--plan-id", "plan-stage5", "--id", "final-current",
+        "scaffold", "--family", "final-workflow-review-v3", "--plan-id", "plan-stage5", "--id", "final-current",
     ]))
     assert "stage_binding" in shell["script_owned_fields"]
     authored = _semantic(old)
@@ -529,7 +519,7 @@ def test_current_final_v2_scaffold_round_trips_and_preserves_exact_v1_reads(work
     review_runtime.write_final_workflow_review(_args(workspace, id="final-current", plan_id="plan-stage5",
         content_file=str(_write_yaml(workspace / ".work-bundle", "scaffold-final.yaml", content))))
     current = review_runtime._reference(args, "final-workflow-review", "final-current", {"plan": "plan-stage5"})
-    assert current["data"]["schema_version"] == 2
+    assert current["data"]["schema_version"] == 3
     assert current["data"]["stage_binding"] is None
     assert Path(old["path"]).read_bytes() != Path(current["path"]).read_bytes()
     assert review_runtime._reference(args, "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})["digest"] == old["digest"]
@@ -556,7 +546,7 @@ def test_grouped_plan_refuses_unselected_or_unqualified_current_authority_before
         else:
             data["status"] = "draft"
         write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, data,
-                       state="active", body=current["body"])
+                       state="active", body=None)
     args = _new_plan_args(workspace)
     before = {path: path.read_bytes() for path in (workspace / ".work-bundle/orchestration").rglob("*") if path.is_file()}
     with pytest.raises(SystemExit, match="selected.*verified.*open outline"):
@@ -574,7 +564,7 @@ def test_selected_grouped_and_detached_plan_sources_still_write(workspace: Path,
             data = copy.deepcopy(current["data"])
             data["stages"][0].update(disposition="selected", closure=None)
             write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, data,
-                           state="active", body=current["body"])
+                           state="active", body=None)
     else:
         _write_finalization_case(workspace)
     plans.cmd_write_plan(_new_plan_args(workspace))
@@ -641,13 +631,13 @@ def _write_case_final(case: dict, *, final_id="final-repair", plan_id="plan-stag
             "date_created": "2026-10-09", "last_updated": "2026-10-09",
         }, state="active", bindings={"plan": plan_id, "task": task_id})
         accepted = write_artifact(outlines.CATALOG_PATH, "accepted-task-result", anchors, {
-            "artifact_type": "accepted-task-result", "schema_version": 2, "id": f"accepted-{suffix}",
+            "artifact_type": "accepted-task-result", "schema_version": 4, "id": f"accepted-{suffix}",
             "plan_id": plan_id, "task_id": task_id,
             "authority_identity": current_authority,
-            "product_identity": {"kind": "commit", "sha256": "1" * 64}, "product_sha256": "1" * 64,
+            "product_identity": {"kind": "commit", "sha256": "1" * 64},
             "executor_result": {"id": f"result-{suffix}", "sha256": executor["digest"]}, "implementation_review": None,
             "validation_outcomes": [], "unresolved_material_defects": [],
-            "knowledge_disposition": {"action": "none", "reason": "No durable delta"}, "knowledge_action": "none",
+            "knowledge_disposition": {"action": "none", "reason": "No durable delta"},
             "date_created": "2026-10-09", "last_updated": "2026-10-09",
         }, state="active", bindings={"plan": plan_id, "task": task_id})
         refs.append({"id": f"accepted-{suffix}", "task_id": task_id, "sha256": accepted["digest"]})
@@ -680,7 +670,7 @@ def test_real_cleanup_exact_task_renewal_repair_and_later_stage_archive(case: di
     anchors = {"workspace_root": root}
     outline = _outline(root)
     outline["stages"][0]["specification_id"] = "spec-stage4"
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body="# Program\n")
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body=None)
     _adopt_case_working(case)
     final = _write_case_final(case)
     plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
@@ -698,7 +688,7 @@ def test_real_cleanup_exact_task_renewal_repair_and_later_stage_archive(case: di
     current = outlines._located_record(root, "outline-specification", "outline-program")
     repaired_outline = copy.deepcopy(current["data"])
     repaired_outline["stages"][0].update(disposition="selected", closure=None)
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, repaired_outline, state="active", body=current["body"])
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, repaired_outline, state="active", body=None)
     plans.cmd_set_plan_status(_args(root, id="plan-stage4", kind=None, status="draft"))
     semantic = {key: value for key, value in case["task"].items() if key not in plans.TASK_STRUCTURAL_INPUT_FIELDS}
     semantic["steps"] = ["Repair the affected task in a fresh workspace"]
@@ -721,11 +711,11 @@ def test_real_cleanup_exact_task_renewal_repair_and_later_stage_archive(case: di
     plans.cmd_finalize_reviewed_plan(_args(root, plan_id="plan-stage4", final_review_id="final-repair"))
     # A later ordinary stage shares the product file and moves source HEAD.
     spec = outlines._located_record(root, "specification", "spec-stage4")
-    write_artifact(outlines.CATALOG_PATH, "specification", anchors, {**spec["data"], "id": "spec-second"}, state="active", body=spec["body"])
+    write_artifact(outlines.CATALOG_PATH, "specification", anchors, {**spec["data"], "id": "spec-second"}, state="active", body=None)
     parent = outlines._located_record(root, "outline-specification", "outline-program")
     data = copy.deepcopy(parent["data"])
     data["stages"].append({**data["stages"][0], "id": "stage-second", "specification_id": "spec-second", "disposition": "selected", "closure": None})
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, data, state="active", body=parent["body"])
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, data, state="active", body=None)
     replacements = {"plan-stage4": "plan-second", "spec-stage4": "spec-second", "phase-stage4": "phase-second",
                     "task-stage4": "task-second", "task-sibling": "task-second-sibling"}
     def replace(value):
@@ -851,7 +841,7 @@ def test_native_finalization_integrates_before_release_and_cleans_after_canonica
         outline = _outline(root)
         outline['stages'][0]['specification_id'] = 'spec-stage4'
         write_artifact(outlines.CATALOG_PATH, 'outline-specification', {'workspace_root': root},
-                       outline, state='active', body='# Program\n')
+                       outline, state='active', body=None)
     execution = Path(case['binding']['execution_path'])
     (execution / 'src/current.py').write_text('accepted_feature = True\n')
     git(execution, 'add', 'src/current.py')
@@ -907,7 +897,7 @@ def test_native_grouped_partial_settlement_reports_merge_and_retries_same_commit
     outline = _outline(root)
     outline['stages'][0]['specification_id'] = 'spec-stage4'
     write_artifact(outlines.CATALOG_PATH, 'outline-specification', {'workspace_root': root}, outline,
-                   state='active', body='# Program\n')
+                   state='active', body=None)
     execution = Path(case['binding']['execution_path'])
     (execution / 'src/current.py').write_text('accepted_feature = True\n')
     git(execution, 'add', 'src/current.py')
@@ -944,7 +934,7 @@ def test_native_nested_origin_cleanup_and_retry_survive_removed_origin(case, mon
     outline = _outline(root)
     outline['stages'][0]['specification_id'] = 'spec-stage4'
     write_artifact(outlines.CATALOG_PATH, 'outline-specification', {'workspace_root': root}, outline,
-                   state='active', body='# Program\n')
+                   state='active', body=None)
     origin = Path(case['binding']['execution_path'])
     (origin / 'src/current.py').write_text('parent_feature = True\n')
     git(origin, 'add', 'src/current.py')
@@ -1189,7 +1179,7 @@ def test_multi_task_retry_and_grouped_post_merge_cleanup_preserve_auth002(case, 
     # followed by closure-present uncleaned worktree cleanup retry & idempotent empty retry.
     outline = _outline(root)
     outline["stages"][0]["specification_id"] = "spec-stage4"
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": root}, outline, state="active", body="# Program\n")
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": root}, outline, state="active", body=None)
     final_grouped = _write_case_final(case, baseline_root=source, archive_ready=False, additional_roots=[w1, w2])
     # Rewind final review's source baseline entry to pre_merge_head while target is already cleanly post-merge (T2).
     fg_data = dict(final_grouped["data"])
@@ -1280,8 +1270,8 @@ def test_stopped_stage_and_superseded_group_plan_release_active_bindings(workspa
     tk = outlines._located_record(workspace, "task", "task-stage5", {"plan": "plan-stage5", "phase": "phase-stage5"})["data"]
     anchors = {"workspace_root": workspace}
     write_artifact(outlines.CATALOG_PATH, "root-plan", anchors, {**rp, "id": "plan-old", "status": "superseded"}, state="active", bindings={"source_spec": "spec-stage5"})
-    write_artifact(outlines.CATALOG_PATH, "phase", anchors, {**ph, "plan_id": "plan-old"}, state="active", bindings={"plan": "plan-old"})
-    write_artifact(outlines.CATALOG_PATH, "task", anchors, {**tk, "plan_id": "plan-old", "task_id": "task-stage5"} if "task_id" in tk else {**tk, "plan_id": "plan-old"}, state="active", bindings={"plan": "plan-old", "phase": "phase-stage5"})
+    write_artifact(LEGACY_CATALOG_V12, "phase", anchors, {**ph, "plan_id": "plan-old"}, state="active", bindings={"plan": "plan-old"})
+    write_artifact(LEGACY_CATALOG_V12, "task", anchors, {**tk, "plan_id": "plan-old", "task_id": "task-stage5"} if "task_id" in tk else {**tk, "plan_id": "plan-old"}, state="active", bindings={"plan": "plan-old", "phase": "phase-stage5"})
     sup_owner = FailureOwnershipV1.create(
         ManagedProvenanceStore(workspace / ".work-bundle/runtime/completion-provenance"),
         "binding:plan-old:task-stage5", "local_project", "task-stage5",
@@ -1293,6 +1283,8 @@ def test_stopped_stage_and_superseded_group_plan_release_active_bindings(workspa
     by_plan = {(row["plan_id"], row["task_id"]): row["ownership"]["state"] for row in execution_context._iter_task_bindings(workspace)}
     assert by_plan[("plan-stage5", "task-peer")] == "released"
     assert by_plan[("plan-old", "task-stage5")] == "active"
+    # Grouped settled-retained settlement preserves released plan staging until finalize-outline.
+    assert (workspace / ".work-bundle/runtime/execution/plan-stage5").is_dir()
 
     # Also include a stopped lightweight stage (whose closure has no plan_id) to ensure finalize-outline handles mixed stopped stages.
     from test_orchestration_outlines import _lightweight_input, _lightweight_spec
@@ -1305,7 +1297,7 @@ def test_stopped_stage_and_superseded_group_plan_release_active_bindings(workspa
         "source_ids": ["OUT-001"], "disposition": "omitted", "specification_id": "spec-light",
         "execution_path": "lightweight", "closure": light_closure, "reason": "Light stage stopped",
     })
-    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, anchors, outline_data, state="active", body=outline_rec["body"])
+    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, anchors, outline_data, state="active", body=None)
 
     # cmd_write_plan rejects lightweight stages before writes, and set-outline-status --status archived directs callers cleanly.
     with pytest.raises(SystemExit, match="open"):
@@ -1317,8 +1309,14 @@ def test_stopped_stage_and_superseded_group_plan_release_active_bindings(workspa
     outlines.cmd_finalize_outline(_args(workspace, id="outline-program"))
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "archived"
-    by_plan_after = {(row["plan_id"], row["task_id"]): row["ownership"]["state"] for row in execution_context._iter_task_bindings(workspace)}
-    assert by_plan_after[("plan-old", "task-stage5")] == "released"
+    assert "task-stage5" in out["released_tasks"]
+    # Provenance records the superseded peer plan's binding as released and finalize-outline prunes both released staging dirs.
+    provenance_mod = execution_context._completion_provenance_module()
+    store = ManagedProvenanceStore(workspace / ".work-bundle/runtime/completion-provenance")
+    assert provenance_mod._load_failure_ownership(store, "binding:plan-old:task-stage5").state == "released"
+    assert not (workspace / ".work-bundle/runtime/execution/plan-stage5").exists()
+    assert not (workspace / ".work-bundle/runtime/execution/plan-old").exists()
+    assert execution_context._iter_task_bindings(workspace) == []
 
 
 def test_write_plan_refuses_lightweight_outline_stage(workspace: Path, tmp_path: Path) -> None:
@@ -1327,14 +1325,12 @@ def test_write_plan_refuses_lightweight_outline_stage(workspace: Path, tmp_path:
     _write_finalization_case(workspace)
     _lightweight_spec(workspace)
     outline_doc = _outline(workspace)
-    outline_doc["schema_version"] = 2
-    outline_doc["stages"][0]["execution_path"] = "full"
     outline_doc["stages"].append({
         "id": "stage-light", "title": "Light", "intended_outcome": "Light",
         "source_ids": ["OUT-001"], "disposition": "selected", "specification_id": "spec-light",
         "execution_path": "lightweight", "closure": None, "reason": None,
     })
-    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace}, outline_doc, state="active", body="# Program\n")
+    write_artifact(outlines.CATALOG_PATH, outlines.FAMILY, {"workspace_root": workspace}, outline_doc, state="active", body=None)
     content = tmp_path / "plan-light.yaml"
     content.write_text(yaml.safe_dump(_plan_semantics()), encoding="utf-8")
     with pytest.raises(SystemExit, match="selected full stage"):
@@ -1358,9 +1354,7 @@ def test_parallel_worktrees_commit_candidate_and_settled_bookkeeping_integrated_
     _write_finalization_case(workspace)
     _plan_integrated_review_reference(workspace)
     data = _outline(workspace)
-    data["schema_version"] = 2
-    data["stages"][0]["execution_path"] = "full"
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, data, state="active", body="# Program\n")
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, data, state="active", body=None)
 
     # Initial final review omits integrated review in input; auto-append adds it, with both shared-common-dir worktrees listed.
     old = review_runtime._reference(_args(workspace), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})
@@ -1398,7 +1392,7 @@ def test_commit_mode_stage_preflight_rejects_unreviewed_dirty_files(workspace: P
     )
     rev_path = next(workspace.rglob("*.implementation-review.yaml"))
     rev_data = yaml.safe_load(rev_path.read_text())
-    rev_sem = {k: v for k, v in rev_data.items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    rev_sem = {k: v for k, v in rev_data.items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS | {"target_sha256"}}
     rev_sem.update(target=cand, reviewer={"agent_id": "rev-1"}, implementor_agent_id="worker-1")
     rev_out = review_runtime.write_implementation_review(_args(
         workspace, id=rev_data["id"], plan_id="plan-stage5", task_id="task-stage5",
@@ -1406,16 +1400,16 @@ def test_commit_mode_stage_preflight_rejects_unreviewed_dirty_files(workspace: P
     ))
     acc_path = next(workspace.rglob("*.accepted-task-result.yaml"))
     acc_data = yaml.safe_load(acc_path.read_text())
-    acc_sem = {k: v for k, v in acc_data.items() if k not in (review_runtime.CURRENT_STRUCTURAL_FIELDS | review_runtime.ACCEPTED_STRUCTURAL_FIELDS)}
+    acc_sem = {k: v for k, v in acc_data.items() if k not in (review_runtime.CURRENT_STRUCTURAL_FIELDS | review_runtime.ACCEPTED_STRUCTURAL_FIELDS | {"product_sha256", "knowledge_action"})}
     acc_sem["product_identity"] = {"kind": cand["kind"], "sha256": cand["sha256"]}
     acc_sem["implementation_review"] = {"id": rev_data["id"], "sha256": rev_out["digest"]}
     acc_out = review_runtime.write_accepted_task_result(_args(
         workspace, id=acc_data["id"], plan_id="plan-stage5", task_id="task-stage5",
         content_file=str(_write_yaml(workspace / ".work-bundle", "acc-commit.yaml", acc_sem)),
     ))
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, _outline(workspace), state="active", body="# P\n")
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": workspace}, _outline(workspace), state="active", body=None)
     fin_data = review_runtime._reference(_args(workspace), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})["data"]
-    fin_sem = {k: v for k, v in fin_data.items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    fin_sem = {k: v for k, v in fin_data.items() if k not in review_runtime.CURRENT_STRUCTURAL_FIELDS | {"target_sha256"}}
     fin_sem.update(
         stage_outcome="accepted", archive_ready=False,
         semantic_model_disposition={"disposition": "not-needed", "rationale": "Test fixture"},
@@ -1444,22 +1438,21 @@ def test_grouped_settlement_requires_verified_outline_selected_stage_and_verifie
 
     # Draft outline or non-selected disposition rejects new grouped settlement.
     outline = copy.deepcopy(_outline(workspace))
-    outline.update(schema_version=2, status="draft")
-    outline["stages"][0]["execution_path"] = "full"
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body="# Program\n")
+    outline.update(status="draft")
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body=None)
     with pytest.raises(SystemExit, match="verified outline and selected stage"):
         _settle(workspace)
 
     outline["status"] = "verified"
     outline["stages"][0]["disposition"] = "proposed"
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body="# Program\n")
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body=None)
     with pytest.raises(SystemExit, match="verified outline and selected stage"):
         _settle(workspace)
 
-    # Preserve legacy v1 binding error precedence over qualification check.
-    bad_v1 = copy.deepcopy(_outline(workspace))
-    bad_v1["status"] = "draft"
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, bad_v1, state="active", body="# Program\n")
+    # Preserve binding error precedence over qualification check.
+    bad_draft = copy.deepcopy(_outline(workspace))
+    bad_draft["status"] = "draft"
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, bad_draft, state="active", body=None)
     fin_rec = review_runtime._reference(_args(workspace), "final-workflow-review", "final-stage5", {"plan": "plan-stage5"})
     fin_data = dict(fin_rec["data"])
     fin_data["stage_binding"] = {"outline_id": "outline-program", "stage_id": "stage-other"}
@@ -1471,18 +1464,18 @@ def test_grouped_settlement_requires_verified_outline_selected_stage_and_verifie
     fin_data["stage_binding"] = {"outline_id": "outline-program", "stage_id": "stage-first"}
     write_artifact(review_runtime.CURRENT_CATALOG, "final-workflow-review", anchors, fin_data, state="active", bindings={"plan": "plan-stage5"})
     outline["stages"][0]["disposition"] = "selected"
-    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body="# Program\n")
+    write_artifact(outlines.CATALOG_PATH, "outline-specification", anchors, outline, state="active", body=None)
 
     spec_rec = read_artifact(review_runtime.CURRENT_CATALOG, "specification", anchors, identity="spec-stage5", state="active")
     spec_draft = dict(spec_rec["data"])
     spec_draft["status"] = "draft"
-    write_artifact(review_runtime.CURRENT_CATALOG, "specification", anchors, spec_draft, state="active", body=str(spec_rec["body"]))
+    write_artifact(LEGACY_CATALOG_V12, "specification", anchors, spec_draft, state="active", body=str(spec_rec["body"]))
     with pytest.raises(SystemExit, match="verified source specification"):
         _settle(workspace)
 
     # Re-qualifying spec allows clean settlement; historical settled retry keeps working.
     spec_draft["status"] = "verified"
-    write_artifact(review_runtime.CURRENT_CATALOG, "specification", anchors, spec_draft, state="active", body=str(spec_rec["body"]))
+    write_artifact(LEGACY_CATALOG_V12, "specification", anchors, spec_draft, state="active", body=str(spec_rec["body"]))
     _settle(workspace)
     capsys.readouterr()
 

@@ -10,23 +10,23 @@ import yaml
 from test_orchestration_artifact_foundation import isolated_workspace_context  # noqa: F401
 from test_orchestration_task_plans import BODY, invoke, payload, specification
 from test_orchestration_plans import _plan_semantics, _phase_semantics, _task_semantics
-from artifact_store import ArtifactError, read_artifact, transition_artifact, write_artifact
+from artifact_store import ArtifactError, CURRENT_CATALOG_PATH, read_artifact, transition_artifact, write_artifact
 from review_identity import canonical_yaml_plan_value
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG = ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v14.yaml"
+CATALOG = CURRENT_CATALOG_PATH
 
 
 def test_lightweight_links_survive_native_repair_and_archive(tmp_path, capsys):
     links = [{"type": "task", "id": "task-example", "bindings": {"plan": "plan-one", "phase": "phase-one"}}]
     products = [{"repository_id": "source", "path": "src/example.ts"},
                 {"repository_id": "source", "path": "README.md", "commit": "a" * 40}]
-    source = payload(tmp_path / "input.md", repository_ids=["source"], related_artifacts=links, products=products)
+    source = payload(tmp_path / "input.yaml", repository_ids=["source"], related_artifacts=links, products=products)
     invoke(tmp_path, "write-task-plan", "--id", "task-plan-one", "--title", "Real light work",
            "--content-file", str(source))
     result = json.loads(capsys.readouterr().out)
     path = Path(result["path"])
-    assert result["schema"] == "task-plan-v2"
+    assert result["schema"] == "task-plan-v4"
     invoke(tmp_path, "read-task-plan", "--id", "task-plan-one")
     record = json.loads(capsys.readouterr().out)
     assert record["data"]["related_artifacts"] == links
@@ -44,7 +44,7 @@ def test_lightweight_links_survive_native_repair_and_archive(tmp_path, capsys):
                              identity="task-plan-one", state="archived")
     assert Path(archived["path"]).read_bytes() == before
     assert archived["data"]["products"] == products
-    assert archived["body"] == BODY
+    assert archived["data"]["goal"] == BODY
 
 
 @pytest.mark.parametrize("metadata", [
@@ -59,7 +59,7 @@ def test_lightweight_links_survive_native_repair_and_archive(tmp_path, capsys):
     {"related_artifacts": [{"type": "specification", "id": "spec-one", "bindings": {"plan": "plan-one"}}]},
 ])
 def test_invalid_metadata_refuses_before_overwriting_native_plan(tmp_path, capsys, metadata):
-    source = payload(tmp_path / "input.md")
+    source = payload(tmp_path / "input.yaml")
     options = ("write-task-plan", "--id", "task-plan-one", "--title", "Kept", "--content-file", str(source))
     invoke(tmp_path, *options)
     path = Path(json.loads(capsys.readouterr().out)["path"])
@@ -71,7 +71,7 @@ def test_invalid_metadata_refuses_before_overwriting_native_plan(tmp_path, capsy
 
 
 def test_missing_metadata_is_unknown_and_explicit_empty_clears(tmp_path, capsys):
-    source = payload(tmp_path / "input.md")
+    source = payload(tmp_path / "input.yaml")
     options = ("write-task-plan", "--id", "task-plan-one", "--title", "Kept", "--content-file", str(source))
     invoke(tmp_path, *options)
     capsys.readouterr()
@@ -88,7 +88,7 @@ def test_missing_metadata_is_unknown_and_explicit_empty_clears(tmp_path, capsys)
 
 
 def test_retained_removed_repository_label_does_not_admit_new_product(tmp_path, capsys):
-    source = payload(tmp_path / "input.md", repository_ids=["source"])
+    source = payload(tmp_path / "input.yaml", repository_ids=["source"])
     invoke(tmp_path, "write-task-plan", "--id", "task-plan-one", "--title", "Kept",
            "--content-file", str(source))
     path = Path(json.loads(capsys.readouterr().out)["path"])
@@ -99,12 +99,12 @@ def test_retained_removed_repository_label_does_not_admit_new_product(tmp_path, 
     workspace["source_repositories"][0]["id"] = "replacement"
     metadata.write_text(yaml.safe_dump(workspace))
     write_artifact(CATALOG, "task-plan", {"workspace_root": tmp_path}, record["data"],
-                   state="active", body=record["body"])
+                   state="active", body=None)
     before = path.read_bytes()
     data = {**record["data"], "products": [{"repository_id": "source", "path": "new-file.ts"}]}
     with pytest.raises(ArtifactError, match="not a declared source member"):
         write_artifact(CATALOG, "task-plan", {"workspace_root": tmp_path}, data,
-                       state="active", body=record["body"])
+                       state="active", body=None)
     assert path.read_bytes() == before
 
 
@@ -113,9 +113,9 @@ def records():
     yield "root-plan", {**_plan_semantics(), **dates, "artifact_type": "root-plan", "schema_version": 1,
         "id": "plan-stage4", "source_spec_id": "spec-known", "status": "draft", "goal": "Bounded",
         "purpose": "Purpose", "component": "Test", "version": "1"}, {"source_spec": "spec-known"}
-    yield "phase", {**_phase_semantics(), **dates, "artifact_type": "phase", "schema_version": 1,
+    yield "phase", {**_phase_semantics(), **dates, "artifact_type": "phase", "schema_version": 3,
         "id": "phase-stage4", "plan_id": "plan-stage4", "name": "Phase", "status": "planned"}, {"plan": "plan-stage4"}
-    yield "task", {**_task_semantics(), **dates, "artifact_type": "task", "schema_version": 3,
+    yield "task", {**_task_semantics(), **dates, "artifact_type": "task", "schema_version": 5,
         "id": "task-stage4", "plan_id": "plan-stage4", "phase_id": "phase-stage4", "name": "Task",
         "status": "planned"}, {"plan": "plan-stage4", "phase": "phase-stage4"}
 
@@ -141,20 +141,21 @@ def test_full_family_metadata_is_descriptive_and_prewrite_validated(tmp_path, fa
 
 def test_specification_writer_preserves_metadata_and_legacy_read(tmp_path, capsys):
     specification(tmp_path)
-    legacy = read_artifact(CATALOG, "specification", {"workspace_root": tmp_path},
+    stored = read_artifact(CATALOG, "specification", {"workspace_root": tmp_path},
                            identity="spec-known", state="active")
-    assert "repository_ids" not in legacy["data"]
-    source = tmp_path / "spec-input.md"
-    semantic = {key: legacy["data"][key] for key in
-                ("project", "source_knowledge", "related_handoffs", "tags", "execution_workspace")}
+    assert "repository_ids" not in stored["data"]
+    source = tmp_path / "spec-input.yaml"
+    structural = {"artifact_type", "schema_version", "id", "title", "status", "date_created",
+                  "last_updated", "purpose", "component", "version"}
+    semantic = {key: value for key, value in stored["data"].items() if key not in structural}
     semantic["repository_ids"] = ["source"]
-    source.write_text("---\n" + yaml.safe_dump(semantic) + "---\n# Known scope\n")
+    source.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
     options = ("write-spec", "--id", "spec-known", "--title", "Known scope", "--purpose", "Bounded scope",
                "--component", "test", "--version", "1", "--status", "draft", "--content-file", str(source))
     invoke(tmp_path, *options)
     capsys.readouterr()
     del semantic["repository_ids"]
-    source.write_text("---\n" + yaml.safe_dump(semantic) + "---\n# Known scope\n")
+    source.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
     invoke(tmp_path, *options)
     capsys.readouterr()
     assert read_artifact(CATALOG, "specification", {"workspace_root": tmp_path},

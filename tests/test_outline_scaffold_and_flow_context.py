@@ -293,8 +293,8 @@ def test_spec_v3_scaffold_hydrates_outline_stage_seeds_and_preserves_non_outline
     ]))
     capsys.readouterr()
 
-    # Non-outline specification-v3 scaffold remains 100% byte-compatible (test_semantic_flow_authority.py:109)
-    plain_args = dispatcher.build_parser().parse_args(["scaffold", "--family", "specification-v3"])
+    # Non-outline specification-v4 scaffold remains 100% byte-compatible (test_semantic_flow_authority.py:109)
+    plain_args = dispatcher.build_parser().parse_args(["scaffold", "--family", "specification-v4"])
     plain_shell = scaffolds.build_scaffold(plain_args)
     assert "outline_stage" not in plain_shell["resolved_context"]
     assert "outline_id" not in plain_shell["invocation_inputs"]
@@ -302,10 +302,10 @@ def test_spec_v3_scaffold_hydrates_outline_stage_seeds_and_preserves_non_outline
     assert plain_shell["semantic_input"]["business_flow"] == "<agent-authored-business-flow>"
     assert plain_shell["semantic_input"]["implementation_flow"] == "<agent-authored-implementation-flow>"
 
-    # Hydrated specification-v3 scaffold with outline_id + stage_id
+    # Hydrated specification-v4 scaffold with outline_id + stage_id
     before = {p: p.read_bytes() for p in ws.rglob("*") if p.is_file()}
     hydrated_args = argparse.Namespace(
-        family="specification-v3",
+        family="specification-v4",
         workspace_root=str(ws),
         project_root=None,
         outline_id="outline-seeds",
@@ -341,14 +341,14 @@ def test_spec_v3_scaffold_hydrates_outline_stage_seeds_and_preserves_non_outline
 
     # Partial/blank flags, wrong family, and mismatched spec ID refuse before output
     with pytest.raises(SystemExit, match="both --outline-id and --stage-id"):
-        scaffolds.build_scaffold(argparse.Namespace(family="specification-v3", outline_id="outline-seeds"))
+        scaffolds.build_scaffold(argparse.Namespace(family="specification-v4", outline_id="outline-seeds"))
     with pytest.raises(SystemExit, match="both --outline-id and --stage-id"):
-        scaffolds.build_scaffold(argparse.Namespace(family="specification-v3", outline_id="", stage_id="stage-first"))
+        scaffolds.build_scaffold(argparse.Namespace(family="specification-v4", outline_id="", stage_id="stage-first"))
     with pytest.raises(SystemExit, match="Unsupported scaffold invocation binding"):
-        scaffolds.build_scaffold(argparse.Namespace(family="specification-v1", outline_id="outline-seeds", stage_id="stage-first"))
+        scaffolds.build_scaffold(argparse.Namespace(family="plan-v2", outline_id="outline-seeds", stage_id="stage-first"))
     with pytest.raises(SystemExit, match="contradicts"):
         scaffolds.build_scaffold(argparse.Namespace(
-            family="specification-v3", id="spec-different", outline_id="outline-seeds", stage_id="stage-first",
+            family="specification-v4", id="spec-different", outline_id="outline-seeds", stage_id="stage-first",
         ))
 
 
@@ -361,14 +361,14 @@ def test_task_v5_scaffold_hydrates_derived_sources_interfaces_repos_and_targets_
     spec["project"] = "demo"
     spec["repository_ids"] = []
     spec["semantic_model_disposition"] = {"disposition": "not-needed", "rationale": "Test fixture"}
-    (workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.md").unlink()
+    (workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml").unlink()
     write_spec(workspace, spec_input(tmp_path / "rich.yaml", spec), spec, status="verified")
     monkeypatch.setattr(scaffolds, "resolve_workspace_root", lambda _args: workspace)
 
     # Single implementation_flow node without --source-id derives source_ids, source_obligations,
     # interfaces.{consumes,produces}, repository_ids, and resolved_context summaries/targets/gaps
     args = dispatcher.build_parser().parse_args([
-        "scaffold", "--family", "task-v5", "--plan-id", "plan-stage4", "--phase-id", "phase-stage4",
+        "scaffold", "--family", "task-v6", "--plan-id", "plan-stage4", "--phase-id", "phase-stage4",
         "--source-node-id", "action-contract",
     ])
     shell = scaffolds.build_scaffold(args)
@@ -389,7 +389,7 @@ def test_task_v5_scaffold_hydrates_derived_sources_interfaces_repos_and_targets_
 
     # Multi-node selection excludes intra-task edges from consumes and preserves explicit --source-id override
     multi_args = dispatcher.build_parser().parse_args([
-        "scaffold", "--family", "task-v5", "--plan-id", "plan-stage4", "--phase-id", "phase-stage4",
+        "scaffold", "--family", "task-v6", "--plan-id", "plan-stage4", "--phase-id", "phase-stage4",
         "--source-id", "REQ-001",
         "--source-node-id", "action-contract",
         "--source-node-id", "action-dispatch",
@@ -521,7 +521,7 @@ def _setup_carrier_plan_tree(workspace: Path, tmp_path: Path, monkeypatch: pytes
     spec["semantic_model_disposition"] = {"disposition": "not-needed", "rationale": "Test fixture"}
     # Preserve plan-stage4 source_coverage IDs (REQ-001A, AC-001) alongside REQ-001 and IF-001
     spec["obligations"].append({"id": "REQ-001A", "kind": "requirement", "text": "Retry stays observable."})
-    (workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.md").unlink()
+    (workspace / ".work-bundle/orchestration/spec/active/spec-stage4.spec.yaml").unlink()
     write_spec(workspace, spec_input(tmp_path / "carrier-spec.yaml", spec), spec, status="verified")
 
     # Write a task-v5 bound to action-contract with REQ-001A, AC-001, REQ-001, and IF-001

@@ -35,7 +35,7 @@ def semantic_file(path, record, owned):
 
 
 def test_public_cli_composes_new_spec_linked_light_and_independent_model(tmp_path, example):
-    for family in ("specification-v3", "task-plan-v3"):
+    for family in ("specification-v4", "task-plan-v4"):
         shell = json.loads(cli(tmp_path, "scaffold", "--family", family))
         assert shell["semantic_format"] == "yaml" and "semantic_body" not in shell
     spec = {
@@ -89,9 +89,10 @@ def test_public_standalone_light_needs_no_spec_model_or_full_tree(tmp_path, exam
 def test_guidance_structure_links_and_ci_selection_match_current_parser(tmp_path):
     from dispatcher import build_parser
     import scaffolds
+    versioned_families = {name for name in scaffolds.SUPPORTED_FAMILIES if re.search(r"-v[1-9][0-9]*$", name)}
     for document in ("scripts/orchestration/README.md", "references/assets/orchestration/workflow.md"):
         text = (REPO / document).read_text()
-        assert set(scaffolds.SUPPORTED_FAMILIES) <= set(re.findall(r"[a-z][a-z-]*-v[1-9][0-9]*", text))
+        assert versioned_families <= set(re.findall(r"[a-z][a-z-]*-v[1-9][0-9]*", text))
         for target in re.findall(r"\]\(([^)]+)\)", text):
             if not target.startswith(("http:", "https:", "#")):
                 assert (REPO / document).parent.joinpath(target).resolve().exists(), target

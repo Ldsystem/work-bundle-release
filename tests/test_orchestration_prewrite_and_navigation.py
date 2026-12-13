@@ -75,8 +75,8 @@ def test_invalid_specification_and_plan_inputs_do_not_mutate_clean_workspace(
     workspace.mkdir()
     _bind_clean_workspace(monkeypatch, workspace, core, specs, plans)
 
-    invalid_spec = tmp_path / "invalid-spec.md"
-    invalid_spec.write_text("---\nid: caller-owned\n---\nBody\n", encoding="utf-8")
+    invalid_spec = tmp_path / "invalid-spec.yaml"
+    invalid_spec.write_text("id: caller-owned\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="structural field override"):
         specs.cmd_write_spec(
             _args(workspace, id="spec-prewrite", content_file=str(invalid_spec))
@@ -126,12 +126,31 @@ def test_current_specification_and_plan_writes_create_only_canonical_stores(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     _bind_clean_workspace(monkeypatch, workspace, core, specs, plans)
-    spec_input = tmp_path / "spec.md"
+    spec_input = tmp_path / "spec.yaml"
     spec_input.write_text(
-        "---\nproject: demo\nsource_knowledge: []\nrelated_handoffs: []\n"
-        "tags: [current]\nexecution_workspace: "
-        "{isolation: existing, profile: default, cleanup: manual}\n---\n"
-        "# Current specification\n",
+        yaml.safe_dump({
+            "project": "demo", "source_knowledge": [], "related_handoffs": [],
+            "tags": ["current"],
+            "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+            "initial_user_purpose": "Current specification",
+            "requirement_breakdown": ["REQ-001"],
+            "truth_basis": {
+                "purpose": "Current specification", "as_is_evidence": ["Fixture"],
+                "decision_authority": ["none-relevant"], "expected_delta": ["Stored"],
+                "conflict_status": "clear",
+            },
+            "scope": {"read": ["scripts/"], "write": ["scripts/"], "effects": ["Fixture"]},
+            "obligations": [{"id": "REQ-001", "kind": "requirement", "text": "Store current plan."}],
+            "business_flow": {
+                "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+                "nodes": [{"id": "bf-pre", "title": "Pre", "summary": "Pre", "repository_ids": []}],
+            },
+            "implementation_flow": {
+                "nodes": [{"id": "if-pre", "title": "Impl", "summary": "Impl", "repository_ids": [], "business_target_ids": ["bf-pre"]}],
+            },
+            "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        }, sort_keys=False),
         encoding="utf-8",
     )
     specs.cmd_write_spec(
@@ -175,7 +194,7 @@ def test_current_specification_and_plan_writes_create_only_canonical_stores(
     plans.cmd_write_plan(_args(workspace, content_file=str(plan_input)))
 
     root = workspace / ".work-bundle/orchestration"
-    assert (root / "spec/active/spec-prewrite.spec.md").is_file()
+    assert (root / "spec/active/spec-prewrite.spec.yaml").is_file()
     assert (root / "plan/active/plan-prewrite.plan.yaml").is_file()
 
 

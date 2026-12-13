@@ -15,12 +15,34 @@ from test_knowledge_transactions import modules, local_projections, note_request
 REPO = Path(__file__).resolve().parents[1]
 
 
-def create_artifact(refs, workspace, family="specification", plan="plan-one", *, outline_version=1, source_spec_id=None):
+def create_artifact(refs, workspace, family="specification", plan="plan-one", *, outline_version=4, source_spec_id=None):
+    legacy_md = False
     if family == "specification":
-        data = {"artifact_type": family, "schema_version": 1, "id": "spec-one", "title": "One",
-                "status": "verified", "project": "fixture", "date_created": "2026-10-13", "last_updated": "2026-10-13",
-                "purpose": "Reference behavior", "component": "fixture", "version": "1", "source_knowledge": [],
-                "related_handoffs": [], "tags": [], "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"}}
+        data = {
+            "artifact_type": family, "schema_version": 3, "id": "spec-one", "title": "One",
+            "status": "verified", "project": "fixture", "date_created": "2026-10-13", "last_updated": "2026-10-13",
+            "purpose": "Reference behavior", "component": "fixture", "version": "1", "source_knowledge": [],
+            "related_handoffs": [], "tags": [],
+            "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+            "initial_user_purpose": "Verify reference behavior.",
+            "requirement_breakdown": ["Verify reference resolution"],
+            "truth_basis": {
+                "purpose": "Reference behavior", "as_is_evidence": ["Fixture"],
+                "decision_authority": ["none-relevant"], "expected_delta": ["Resolve reference"],
+                "conflict_status": "clear",
+            },
+            "scope": {"read": ["src/"], "write": ["src/"], "effects": ["Fixture"]},
+            "obligations": [{"id": "REQ-001", "kind": "requirement", "text": "Reference behavior"}],
+            "business_flow": {
+                "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+                "nodes": [{"id": "bf-1", "title": "Entry", "summary": "Entry", "repository_ids": []}],
+            },
+            "implementation_flow": {
+                "nodes": [{"id": "if-1", "title": "Impl", "summary": "Impl", "repository_ids": [], "business_target_ids": ["bf-1"]}],
+            },
+            "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        }
         bindings = {}
     elif family == "outline-specification":
         data = {"artifact_type": family, "schema_version": outline_version, "id": "outline-one", "project": "fixture",
@@ -31,23 +53,32 @@ def create_artifact(refs, workspace, family="specification", plan="plan-one", *,
                             "source_ids": ["OUT-001"], "disposition": "proposed", "specification_id": None,
                             "closure": None, "reason": None}], "completion": {"state": "open", "summary": None}}
         bindings = {}
-        if outline_version in {2, 3}:
+        if outline_version in {1, 2}:
+            legacy_md = True
+        if outline_version in {2, 3, 4}:
             data["stages"][0]["execution_path"] = None
-        if outline_version == 3:
+        if outline_version in {3, 4}:
             data["contracts"] = [{
                 "id": "CTR-001", "kind": "schema", "owner_stage_id": "stage-one",
                 "statement": "Pure-YAML outline reference contract", "source_ids": ["OUT-001"],
             }]
             data["stages"][0]["produces_contract_ids"] = ["CTR-001"]
     elif family == "task-plan":
-        data = {"artifact_type": family, "schema_version": 1, "id": "task-plan-one", "project": "fixture",
-                "title": "Retained light plan", "source_spec_id": source_spec_id, "status": "stopped",
-                "date_created": "2026-10-26", "last_updated": "2026-10-26",
-                "outcome": {"summary": "Actual stopped work", "validation_outcomes": [],
-                            "controller_assessment": "Stopped", "knowledge_disposition": "none"}}
+        data = {
+            "artifact_type": family, "schema_version": 3, "id": "task-plan-one", "project": "fixture",
+            "title": "Retained light plan", "source_spec_id": source_spec_id, "status": "stopped",
+            "date_created": "2026-10-26", "last_updated": "2026-10-26",
+            "outcome": {"summary": "Actual stopped work", "validation_outcomes": [],
+                        "controller_assessment": "Stopped", "knowledge_disposition": "none"},
+            "goal": "Retained lightweight work",
+            "methodology": {"method": "direct", "capabilities": ["source-editing"]},
+            "scope": {"read": ["src/"], "write": ["src/"], "effects": ["Fixture"]},
+            "steps": [{"id": "step-1", "summary": "Fixture step"}],
+            "essential_checks": ["Check fixture"],
+        }
         bindings = {"source_spec": source_spec_id} if source_spec_id else {}
     else:
-        data = {"artifact_type": "task", "schema_version": 3, "id": "task-one", "plan_id": plan, "phase_id": "phase-one",
+        data = {"artifact_type": "task", "schema_version": 5, "id": "task-one", "plan_id": plan, "phase_id": "phase-one",
                 "name": "One", "status": "planned", "order": 1, "task_type": "implementation", "date_created": "2026-10-13",
                 "last_updated": "2026-10-13", "source_ids": ["REQ-001"],
                 "source_obligations": [{"source_id": "REQ-001", "semantic": "Exact reference"}],
@@ -62,9 +93,19 @@ def create_artifact(refs, workspace, family="specification", plan="plan-one", *,
                 "executor_profile": {"capability": "judgment", "context_mode": "compiled-brief", "review_capability": "judgment"},
                 "acceptance_review": {"required": True}, "allocated_rules": [], "allocated_skills": [], "handoff_contract": "executor-result-v2"}
         bindings = {"plan": plan, "phase": "phase-one"}
-    code = "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from artifact_store import write_artifact;print(json.dumps(write_artifact(Path(sys.argv[2]),sys.argv[3],{'workspace_root':Path(sys.argv[4])},json.loads(sys.argv[5]),state='active',bindings=json.loads(sys.argv[6]),body='Reference fixture',rebuild=False)))"
-    if family == "task" or (family == "outline-specification" and outline_version == 3):
-        code = code.replace("body='Reference fixture'", "body=None")
+    if legacy_md:
+        # Seed historical Markdown read-variant directly on disk to verify read-only legacy compatibility.
+        code = (
+            "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);"
+            "from artifact_store import canonical_artifact_path,family_policy,load_catalog,select_artifact_policy,serialize_artifact;"
+            "cat=Path(sys.argv[2]);pol=select_artifact_policy(family_policy(load_catalog(cat),sys.argv[3]),json.loads(sys.argv[5]),catalog_path=cat);"
+            "data=json.loads(sys.argv[5]);bindings=json.loads(sys.argv[6]);"
+            "p=canonical_artifact_path(pol,{'workspace_root':Path(sys.argv[4])},identity=data[pol['identity']['field']],state='active',bindings=bindings);"
+            "p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(serialize_artifact(pol,data,'Reference fixture'));"
+            "print(json.dumps({'path':str(p)}))"
+        )
+    else:
+        code = "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from artifact_store import write_artifact;print(json.dumps(write_artifact(Path(sys.argv[2]),sys.argv[3],{'workspace_root':Path(sys.argv[4])},json.loads(sys.argv[5]),state='active',bindings=json.loads(sys.argv[6]),body=None,rebuild=False)))"
     observed = subprocess.run([sys.executable, "-c", code, str(REPO / "scripts/orchestration"), str(refs.CATALOG_PATH), family,
                                str(workspace), json.dumps(data), json.dumps(bindings)], check=True, capture_output=True, text=True)
     return json.loads(observed.stdout)
@@ -127,10 +168,10 @@ def test_public_ks_outline_reference_without_import_path_injection(modules, tmp_
 
 def test_ks_outline_v3_yaml_reference_resolution_and_invalid_detection(modules, tmp_path):
     refs = modules["references"]
-    assert refs.CATALOG_PATH.name == "artifact-family-catalog-v16.yaml"
+    assert refs.CATALOG_PATH.name == "artifact-family-catalog-v17.yaml"
     workspace = tmp_path / "workspace-v3"
     knowledge = workspace / ".work-bundle/knowledge"
-    artifact = create_artifact(refs, workspace, "outline-specification", outline_version=3)
+    artifact = create_artifact(refs, workspace, "outline-specification", outline_version=4)
     assert artifact["path"].endswith(".outline.yaml")
     reference = {"type": "outline-specification", "id": "outline-one", "relation": "confirms"}
     resolved = refs.resolve_reference(knowledge, reference)

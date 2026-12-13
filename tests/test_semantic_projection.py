@@ -131,9 +131,20 @@ def test_absence_legacy_and_captured_codegraph_are_honest(tmp_path, example, cap
     reader = ProjectionReader()
     absent = projection(reader, tmp_path, identity="model-absent")
     assert absent["basis"]["availability"] == "unavailable" and not absent["nodes"]
-    legacy = _current_family_payload("specification")
-    legacy["source_knowledge"] = [{"path": ".work-bundle/knowledge/notes/note-old.md", "constraint": "Retain old authority."}]
-    store(tmp_path, "specification", legacy, body="# Existing prose\n## Requirements\nREQ-001: Old prose.\n")
+    legacy_catalog = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v16.yaml"
+    legacy = {
+        "artifact_type": "specification", "schema_version": 1, "id": "spec-stage4",
+        "title": "Legacy prose", "project": "demo", "status": "verified",
+        "date_created": "2026-10-01", "last_updated": "2026-10-01",
+        "purpose": "Legacy prose spec", "component": "demo", "version": "1",
+        "source_knowledge": [{"path": ".work-bundle/knowledge/notes/note-old.md", "constraint": "Retain old authority."}],
+        "related_handoffs": [], "tags": [],
+        "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+    }
+    from artifact_store import atomic_write_bytes, canonical_artifact_path, family_variants, serialize_artifact
+    legacy_spec_variant = next(v for v in family_variants(family_policy(load_catalog(legacy_catalog), "specification")) if v["representation"] == "markdown-front-matter")
+    legacy_spec_path = canonical_artifact_path(legacy_spec_variant, {"workspace_root": tmp_path}, identity=legacy["id"], state="active")
+    atomic_write_bytes(legacy_spec_path, serialize_artifact(legacy_spec_variant, legacy, "# Existing prose\n## Requirements\nREQ-001: Old prose.\n"))
     value = projection(reader, tmp_path, "specification", legacy["id"], view="business")
     assert value["nodes"] == [] and value["basis"]["availability"] == "unavailable"
     assert value["global_authority"][0]["constraint"] == "Retain old authority."
@@ -245,7 +256,7 @@ def test_selected_task_links_reused_until_inputs_change_and_roots_leave_unloaded
     store(tmp_path, "root-plan", plan)
     store(tmp_path, "phase", _current_family_payload("phase"))
     task = _current_family_payload("task")
-    task.update(schema_version=4, source_node_ids=["behavior-check-first", "action-contract"])
+    task.update(schema_version=5, source_node_ids=["behavior-check-first", "action-contract"])
     store(tmp_path, "task", task)
     store(tmp_path, "task-plan", example["light_plan"])
     unrelated = copy.deepcopy(plan)
@@ -306,7 +317,12 @@ def test_legacy_lightweight_mapping_is_unknown_without_invented_steps(tmp_path, 
     legacy = {key: copy.deepcopy(value) for key, value in example["light_plan"].items()
               if key in {"artifact_type", "schema_version", "id", "project", "title", "source_spec_id", "status", "date_created", "last_updated", "outcome"}}
     legacy["schema_version"] = 1
-    store(tmp_path, "task-plan", legacy, body="# Repair\n- Existing prose step\n")
+    legacy_catalog = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v16.yaml"
+    from artifact_store import atomic_write_bytes, canonical_artifact_path, family_variants, rebuild_index, serialize_artifact
+    legacy_tp_variant = next(v for v in family_variants(family_policy(load_catalog(legacy_catalog), "task-plan")) if v["representation"] == "markdown-front-matter")
+    legacy_tp_path = canonical_artifact_path(legacy_tp_variant, {"workspace_root": tmp_path}, identity=legacy["id"], state="active")
+    atomic_write_bytes(legacy_tp_path, serialize_artifact(legacy_tp_variant, legacy, "# Repair\n- Existing prose step\n"))
+    rebuild_index(CATALOG, "task-plan", {"workspace_root": tmp_path})
     result = projection(ProjectionReader(), tmp_path, "specification", spec["id"], view="implementation", operation="task-links", node_id="action-dispatch")
     assert result["coverage"]["tasks"] == "partial"
     assert not result["task_links"]["entries"]

@@ -95,15 +95,25 @@ def batch(fleet, *, resolved=False):
                 "classification": classification, "reason": "Controller supplied fixture classification"}
         if classification == "lightweight":
             item["original_content"] = text
-            item["plan"] = {"id": "task-plan-" + path.stem, "title": "Retained " + path.stem,
-                            "source_spec_id": None, "status": "stopped", "state": "active",
-                            "body": "# Retained execution account\n\n" + text + "\nEnd of original account.\n",
-                            "outcome": {"summary": "Actual stopped attempt", "validation_outcomes": ["Failed original check"],
-                                        "controller_assessment": "Stopped scope", "knowledge_disposition": "none: no conclusion"}}
+            item["plan"] = {
+                "id": "task-plan-" + path.stem, "title": "Retained " + path.stem,
+                "source_spec_id": None, "status": "stopped", "state": "active",
+                "outcome": {
+                    "summary": "Actual stopped attempt", "validation_outcomes": ["Failed original check"],
+                    "controller_assessment": "Stopped scope", "knowledge_disposition": "none: no conclusion",
+                },
+                "semantic": {
+                    "goal": "# Retained execution account\n\n" + text + "\nEnd of original account.\n",
+                    "methodology": {"method": "direct", "capabilities": ["source-editing"]},
+                    "scope": {"read": ["source/"], "write": ["source/"], "effects": ["Migrated legacy plan"]},
+                    "steps": [{"id": "step-migrated", "summary": "Preserve historical lightweight plan."}],
+                    "essential_checks": ["Confirm original content preserved"],
+                },
+            }
             if path.parent.name == "archived":
                 item["plan"]["state"] = "archived"
         items.append(item)
-    return {"schema_version": 1, "items": items}
+    return {"schema_version": 2, "items": items}
 
 
 def input_file(fleet, request):
@@ -114,9 +124,11 @@ def input_file(fleet, request):
 
 def existing_target(config, item, *, changed=False):
     plan = item["plan"]
-    semantic = config.parent / "existing.md"
-    semantic.write_text("---\n" + json.dumps({"outcome": plan["outcome"]}) + "\n---\n"
-                        + plan["body"] + ("Different later ownership\n" if changed else ""), encoding="utf-8")
+    semantic_payload = {"outcome": plan["outcome"], **plan["semantic"]}
+    if changed:
+        semantic_payload["goal"] = semantic_payload["goal"] + "Different later ownership\n"
+    semantic = config.parent / "existing.yaml"
+    semantic.write_text(yaml.safe_dump(semantic_payload, sort_keys=False), encoding="utf-8")
     result = subprocess.run([sys.executable, str(REPO / "scripts/orch.py"), "--config-root", str(config),
         "--workspace-root", item["workspace_root"], "write-task-plan", "--id", plan["id"],
         "--title", plan["title"], "--status", plan["status"], "--content-file", str(semantic)],
@@ -156,8 +168,10 @@ def test_one_apply_preserves_originals_exclusions_and_exact_retry(fleet):
         if item["classification"] == "excluded":
             assert source.read_bytes() == originals[source]
         else:
-            target = root / ".work-bundle/orchestration/plan" / item["plan"]["state"] / (item["plan"]["id"] + ".task-plan.md")
-            assert item["original_content"].encode() in target.read_bytes()
+            target = root / ".work-bundle/orchestration/plan" / item["plan"]["state"] / (item["plan"]["id"] + ".task-plan.yaml")
+            data = yaml.safe_load(target.read_text(encoding="utf-8"))
+            assert item["original_content"] in data["goal"]
+            assert data["schema_version"] == 3
             assert not source.exists()
     frozen = {p: p.read_bytes() for root in roots for p in (root / ".work-bundle/orchestration").rglob("*") if p.is_file() and p.suffix != ".jsonl"}
     retried = run(config, "--apply", "--input-file", path)
@@ -201,7 +215,7 @@ def test_unsafe_planned_effect_refuses_entire_batch_before_mutation(fleet, defec
     elif defect == "unsafe":
         item["path"] = "source/do-not-read.md"
     elif defect == "content":
-        item["plan"]["body"] = "Original source omitted"
+        item["plan"]["semantic"]["goal"] = "Original source omitted"
     elif defect == "nonterminal":
         item["plan"].update(status="active", outcome=None)
     elif defect == "identity":
@@ -246,12 +260,12 @@ migration._retire = interrupted
     assert failed["applied_operations"] == ["written", "archived"]
     assert failed["failure_observation"]["source_present"] is True
     assert failed["failure_observation"]["target_state"] == "archived"
-    preserved = {p: p.read_bytes() for root in roots for p in (root / ".work-bundle/orchestration").rglob("*.task-plan.md")}
+    preserved = {p: p.read_bytes() for root in roots for p in (root / ".work-bundle/orchestration").rglob("*.task-plan.yaml")}
     retried = run(config, "--apply", "--input-file", input_file(fleet, request))
     assert retried["status"] == "complete"
     assert [r["status"] for r in retried["candidates"]].count("already-migrated") == 2
     assert all(p.read_bytes() == content for p, content in preserved.items())
-    assert len(list(roots[0].rglob("*.task-plan.md"))) == 2
+    assert len(list(roots[0].rglob("*.task-plan.yaml"))) == 2
 
 
 def test_live_owner_change_before_retirement_keeps_source_and_preserved_attempt(fleet):
@@ -268,7 +282,7 @@ migration._retire = changed
     source = Path(failed["workspace_root"]) / failed["path"]
     assert source.read_bytes().endswith(b"Live owner continuation\n")
     target = Path(failed["failure_observation"]["target_path"])
-    assert request["items"][0]["original_content"].encode() in target.read_bytes()
+    assert request["items"][0]["original_content"] in yaml.safe_load(target.read_text(encoding="utf-8"))["goal"]
     frozen = target.read_bytes()
     stale = run(fleet[0], "--apply", "--input-file", input_file(fleet, request), expected=2)
     assert stale["mutation_status"] == "refused" and target.read_bytes() == frozen
@@ -281,8 +295,8 @@ def test_archive_location_never_supplies_semantic_status_or_source_specification
     item["plan"].update(status="active", state="active", outcome=None)
     result = run(config, "--apply", "--input-file", input_file(fleet, request))
     assert result["status"] == "complete"
-    target = roots[0] / ".work-bundle/orchestration/plan/active/task-plan-retired.task-plan.md"
-    data = yaml.safe_load(target.read_text().split("---\n", 2)[1])
+    target = roots[0] / ".work-bundle/orchestration/plan/active/task-plan-retired.task-plan.yaml"
+    data = yaml.safe_load(target.read_text(encoding="utf-8"))
     assert data["status"] == "active" and data["source_spec_id"] is None and data["outcome"] is None
 
 
@@ -310,7 +324,7 @@ def test_available_control_plane_does_not_require_a_materialized_source_checkout
     result = run(config, "--apply", "--input-file", input_file(fleet, request))
     assert result["status"] == "complete"
     assert not (roots[1] / "source").exists()
-    assert (roots[1] / ".work-bundle/orchestration/plan/active/task-plan-already.task-plan.md").is_file()
+    assert (roots[1] / ".work-bundle/orchestration/plan/active/task-plan-already.task-plan.yaml").is_file()
 
 
 @pytest.mark.parametrize("project", ["one", "dtm-rpg"])
@@ -318,10 +332,30 @@ def test_available_control_plane_does_not_require_a_materialized_source_checkout
 def test_known_specification_binding_is_exact_and_does_not_rewrite_authority(fleet, project, parent_state):
     config, roots, _, _ = fleet
     request = batch(fleet, resolved=True)
-    content = config.parent / "scope.md"
-    semantic = {"project": project, "source_knowledge": [], "related_handoffs": [], "tags": [],
-                "execution_workspace": {"isolation": "existing", "profile": "fixture", "cleanup": "manual"}}
-    content.write_text("---\n" + yaml.safe_dump(semantic) + "---\n# Exact scope\n\n- REQ-001: Retain actual account.\n", encoding="utf-8")
+    content = config.parent / "scope.yaml"
+    semantic = {
+        "project": project, "source_knowledge": [], "related_handoffs": [], "tags": [],
+        "execution_workspace": {"isolation": "existing", "profile": "fixture", "cleanup": "manual"},
+        "initial_user_purpose": "Retain actual account.",
+        "requirement_breakdown": ["Retain actual account"],
+        "truth_basis": {
+            "purpose": "Bounded fixture", "as_is_evidence": ["Fixture"],
+            "decision_authority": ["none-relevant"], "expected_delta": ["Retain actual account"],
+            "conflict_status": "clear",
+        },
+        "scope": {"read": ["source/"], "write": ["source/"], "effects": ["Fixture"]},
+        "obligations": [{"id": "REQ-001", "kind": "requirement", "text": "Retain actual account."}],
+        "business_flow": {
+            "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+            "nodes": [{"id": "bf-1", "title": "Entry", "summary": "Entry", "repository_ids": []}],
+        },
+        "implementation_flow": {
+            "nodes": [{"id": "if-1", "title": "Impl", "summary": "Impl", "repository_ids": [], "business_target_ids": ["bf-1"]}],
+        },
+        "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+    }
+    content.write_text(yaml.safe_dump(semantic, sort_keys=False), encoding="utf-8")
     created = subprocess.run([sys.executable, str(REPO / "scripts/orch.py"), "--config-root", str(config),
         "--workspace-root", str(roots[0]), "write-spec", "--id", "spec-known", "--title", "Known scope",
         "--purpose", "Bounded fixture", "--component", "test", "--content-file", str(content)],
@@ -333,14 +367,14 @@ def test_known_specification_binding_is_exact_and_does_not_rewrite_authority(fle
                 "--workspace-root", str(roots[0]), "set-spec-status", "--id", "spec-known", "--status", status],
                 cwd=REPO, capture_output=True, text=True)
             assert changed.returncode == 0, changed.stdout + changed.stderr
-    specification = roots[0] / f".work-bundle/orchestration/spec/{parent_state}/spec-known.spec.md"
+    specification = roots[0] / f".work-bundle/orchestration/spec/{parent_state}/spec-known.spec.yaml"
     original = specification.read_bytes()
     request["items"][0]["plan"]["source_spec_id"] = "spec-known"
     request["items"][0]["plan"]["state"] = "archived"
     result = run(config, "--apply", "--input-file", input_file(fleet, request))
     assert result["status"] == "complete" and specification.read_bytes() == original
-    target = roots[0] / ".work-bundle/orchestration/plan/archived/task-plan-active.task-plan.md"
-    data = yaml.safe_load(target.read_text().split("---\n", 2)[1])
+    target = roots[0] / ".work-bundle/orchestration/plan/archived/task-plan-active.task-plan.yaml"
+    data = yaml.safe_load(target.read_text(encoding="utf-8"))
     assert data["source_spec_id"] == "spec-known" and data["project"] == project
     frozen = target.read_bytes()
     assert run(config, "--apply", "--input-file", input_file(fleet, request))["status"] == "complete"
@@ -403,9 +437,9 @@ def test_native_text_normalization_preserves_crlf_and_bare_cr_accounts(fleet, ne
     assert preview["status"] == "complete" and source.read_bytes() == raw
     applied = run(config, "--apply", "--input-file", path)
     assert applied["status"] == "complete" and not source.exists()
-    target = roots[0] / ".work-bundle/orchestration/plan/active/task-plan-active.task-plan.md"
+    target = roots[0] / ".work-bundle/orchestration/plan/active/task-plan-active.task-plan.yaml"
     normalized = raw.decode().replace("\r\n", "\n").replace("\r", "\n")
-    assert normalized.encode() in target.read_bytes()
+    assert normalized in yaml.safe_load(target.read_text(encoding="utf-8"))["goal"]
     original = target.read_bytes()
     assert run(config, "--apply", "--input-file", path)["status"] == "complete"
     assert target.read_bytes() == original

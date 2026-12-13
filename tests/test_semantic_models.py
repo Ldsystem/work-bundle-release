@@ -34,6 +34,12 @@ def example(tmp_path, isolated_workspace_context):
     metadata_path.write_text(yaml.safe_dump(metadata))
     registry_path.write_text(yaml.safe_dump(registry))
     value["model"]["workspace_id"] = metadata["workspace"]["id"]
+    value["specification"]["schema_version"] = 3
+    value["specification"]["semantic_model_disposition"] = {
+        "disposition": "not-needed",
+        "rationale": "Example fixture does not change durable model.",
+    }
+    value["light_plan"]["schema_version"] = 3
     return value
 
 

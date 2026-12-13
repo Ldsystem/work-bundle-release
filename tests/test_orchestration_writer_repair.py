@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from test_orchestration_stage5_current_path import (
-    CATALOG, _args, _write_finalization_case, workspace,
+    LEGACY_CATALOG_V12, _args, _write_finalization_case, workspace,
 )
 from test_orchestration_plans import (
     _args as planning_args, _create_tree, workspace as planning_workspace,
@@ -19,6 +19,51 @@ import handoffs
 import plans
 import review_runtime
 import specs
+
+CATALOG = artifact_store.CURRENT_CATALOG_PATH
+
+
+def _canonical_spec_v4(legacy: dict) -> dict:
+    return {
+        "artifact_type": "specification",
+        "schema_version": 3,
+        "id": legacy["id"],
+        "title": legacy["title"],
+        "project": legacy["project"],
+        "status": legacy["status"],
+        "date_created": legacy["date_created"],
+        "last_updated": legacy["last_updated"],
+        "purpose": legacy["purpose"],
+        "component": legacy["component"],
+        "version": legacy["version"],
+        "source_knowledge": legacy.get("source_knowledge", []),
+        "related_handoffs": legacy.get("related_handoffs", []),
+        "tags": legacy.get("tags", []),
+        "execution_workspace": legacy["execution_workspace"],
+        "initial_user_purpose": "Verify finalization.",
+        "requirement_breakdown": ["Complete Stage 5 finalization", "Implement peer behavior"],
+        "truth_basis": {
+            "purpose": "Verify finalization",
+            "as_is_evidence": ["Fixture"],
+            "decision_authority": ["none-relevant"],
+            "expected_delta": ["Finalized"],
+            "conflict_status": "clear",
+        },
+        "scope": {"read": ["src/"], "write": ["src/"], "effects": ["Fixture"]},
+        "obligations": [
+            {"id": "REQ-009", "kind": "requirement", "text": "Complete Stage 5 finalization."},
+            {"id": "REQ-010", "kind": "requirement", "text": "Implement peer behavior."},
+        ],
+        "business_flow": {
+            "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+            "nodes": [{"id": "bf-stage5", "title": "Stage 5", "summary": "Stage 5", "repository_ids": []}],
+        },
+        "implementation_flow": {
+            "nodes": [{"id": "if-stage5", "title": "Stage 5 impl", "summary": "Stage 5 impl", "repository_ids": [], "business_target_ids": ["bf-stage5"]}],
+        },
+        "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+    }
 
 
 FAMILIES = ("specification", "root-plan", "phase", "task", "executor-result",
@@ -32,9 +77,19 @@ def _case(workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fami
     for module in (specs, plans):
         monkeypatch.setattr(module, "rel", lambda path, _args: Path(path).relative_to(workspace).as_posix())
     policy = artifact_store.family_policy(artifact_store.load_catalog(CATALOG), family)
-    path = next(workspace.glob(artifact_store._candidate_pattern(policy, "active")))
-    document, body = (artifact_store.read_markdown_artifact(path) if family == "specification"
-                      else (artifact_store.read_yaml_mapping(path), ""))
+    if family == "specification":
+        legacy_md = workspace / ".work-bundle/orchestration/spec/active/spec-stage5.spec.md"
+        legacy_doc, _ = artifact_store.read_markdown_artifact(legacy_md)
+        legacy_md.unlink()
+        written_spec = artifact_store.write_artifact(
+            CATALOG, "specification", {"workspace_root": workspace},
+            _canonical_spec_v4(legacy_doc), state="active", body=None,
+        )
+        path = Path(str(written_spec["path"]))
+        document, body = artifact_store.read_yaml_mapping(path), ""
+    else:
+        path = next(workspace.glob(artifact_store._candidate_pattern(policy, "active")))
+        document, body = artifact_store.read_yaml_mapping(path), ""
     if family in {"phase", "task"}:
         plan_path = next(workspace.rglob("*.plan.yaml"))
         plan = artifact_store.read_yaml_mapping(plan_path)
@@ -49,13 +104,19 @@ def _case(workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fami
         "executor-result": handoffs.STRUCTURAL_FIELDS,
     }.get(family, review_runtime.CURRENT_STRUCTURAL_FIELDS)
     semantic = {key: value for key, value in document.items() if key not in structural}
-    if family == "accepted-task-result":
+    if family == "implementation-review":
+        semantic.pop("target_sha256", None)
+    elif family == "accepted-task-result":
         semantic.pop("authority_identity", None)
+        semantic.pop("product_sha256", None)
+        semantic.pop("knowledge_action", None)
     elif family == "final-workflow-review":
+        semantic.pop("target_sha256", None)
         semantic.setdefault("semantic_model_disposition", {"disposition": "not-needed", "rationale": "Test fixture"})
-    content = tmp_path / "writer-repair-input.txt"
-    content.write_bytes(artifact_store.serialize_markdown_mapping(semantic, body)
-                        if family == "specification" else yaml.safe_dump(semantic).encode())
+        semantic.setdefault("stage_outcome", None)
+        semantic.setdefault("delivery", None)
+    content = tmp_path / "writer-repair-input.yaml"
+    content.write_bytes(yaml.safe_dump(semantic, sort_keys=False).encode("utf-8"))
     args = argparse.Namespace(
         workspace_root=str(workspace), project_root=None, id=document["id"],
         plan_id="plan-stage5", phase_id="phase-stage5", task_id="task-stage5",
@@ -79,8 +140,7 @@ def _case(workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fami
 
 def _store(path: Path, family: str, document: dict, body: str = "") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(artifact_store.serialize_markdown_mapping(document, body)
-                     if family == "specification" else yaml.safe_dump(document).encode())
+    path.write_bytes(yaml.safe_dump(document, sort_keys=False).encode("utf-8"))
 
 
 def _list(args: argparse.Namespace, family: str) -> list[dict]:
@@ -102,7 +162,7 @@ def test_all_canonical_writers_create_and_repair_active_targets(
     if damage == "missing":
         path.unlink()
     elif damage == "parse":
-        path.write_text("---\n[invalid\n---\n" if family == "specification" else "[invalid\n")
+        path.write_text("[invalid\n")
     elif damage == "invalid-date":
         _store(path, family, {**document, "date_created": "invalid-date"}, body)
     else:
@@ -330,6 +390,7 @@ def _review_case(workspace: Path, tmp_path: Path):
     document = yaml.safe_load(path.read_text())
     semantic = {key: value for key, value in document.items()
                 if key not in review_runtime.CURRENT_STRUCTURAL_FIELDS}
+    semantic.pop("target_sha256", None)
     content = tmp_path / "review-repair-input.yaml"
     content.write_text(yaml.safe_dump(semantic))
     args = _args(workspace, id="review-stage5", plan_id="plan-stage5",

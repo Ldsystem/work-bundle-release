@@ -16,7 +16,7 @@ from test_orchestration_plans import _plan_semantics, _phase_semantics, _task_se
 from test_orchestration_stage5_current_path import _executor_semantics, _review_semantics
 
 
-CURRENT_CATALOG = Path(__file__).resolve().parents[1] / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
+CURRENT_CATALOG = artifact_store.CURRENT_CATALOG_PATH
 
 
 @pytest.mark.parametrize("family", ["phase", "task"])
@@ -76,40 +76,68 @@ def _current_family_payload(family: str) -> dict:
               "date_created": "2099-01-01", "last_updated": "2099-01-01"}
     payloads = {
         "specification": {
+            "schema_version": 3,
             "id": "spec-test", "title": "Storage", "status": "draft", "project": "test",
             "purpose": "Storage boundary", "component": "orchestration", "version": "1",
             "source_knowledge": [], "related_handoffs": [], "tags": [],
             "execution_workspace": {"isolation": "existing", "profile": "test", "cleanup": "manual"},
+            "initial_user_purpose": "Storage boundary fixture.",
+            "requirement_breakdown": ["Verify storage boundary"],
+            "truth_basis": {
+                "purpose": "Storage boundary",
+                "as_is_evidence": ["Fixture evidence"],
+                "decision_authority": ["none-relevant"],
+                "expected_delta": ["Store canonical specification"],
+                "conflict_status": "clear",
+            },
+            "scope": {"read": ["src/"], "write": ["src/"], "effects": ["Fixture"]},
+            "obligations": [{"id": "REQ-001", "kind": "requirement", "text": "Store canonical specification."}],
+            "business_flow": {
+                "source_basis": {
+                    "kind": "authored", "availability": "unavailable",
+                    "repository_ids": [], "summary": "Fixture basis.",
+                },
+                "nodes": [{"id": "bf-1", "title": "Entry", "summary": "Entry", "repository_ids": []}],
+            },
+            "implementation_flow": {
+                "nodes": [{"id": "if-1", "title": "Impl", "summary": "Impl", "repository_ids": [], "business_target_ids": ["bf-1"]}],
+            },
+            "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture only."},
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture only."},
         },
         "root-plan": {**_plan_semantics(), "id": "plan-stage4", "source_spec_id": "spec-stage4",
                       "goal": "Storage", "purpose": "Storage boundary", "component": "orchestration",
                       "version": "1", "status": "draft"},
         "phase": {**_phase_semantics(), "id": "phase-stage4", "plan_id": "plan-stage4",
-                  "name": "Storage", "status": "planned", "schema_version": 1},
+                  "name": "Storage", "status": "planned", "schema_version": 3},
         "task": {**_task_semantics(), "id": "task-stage4", "plan_id": "plan-stage4",
-                 "phase_id": "phase-stage4", "name": "Storage", "status": "planned", "schema_version": 3},
+                 "phase_id": "phase-stage4", "name": "Storage", "status": "planned", "schema_version": 5},
         "executor-result": {**_executor_semantics(), "id": "result-test", "plan_id": "plan-stage5",
                             "phase_id": "phase-stage5", "task_id": "task-stage5", "schema_version": 2},
         "implementation-review": {
             **_review_semantics({**candidate, "base_commit": "1" * 40, "manifest": []}),
             "id": "review-test", "plan_id": "plan-stage5", "task_id": "task-stage5",
-            "target_sha256": "1" * 64, "schema_version": 3,
+            "schema_version": 4,
         },
         "accepted-task-result": {
-            "id": "accepted-test", "plan_id": "plan-stage5", "task_id": "task-stage5", "schema_version": 2,
-            "authority_identity": reference, "product_identity": candidate, "product_sha256": "1" * 64,
+            "id": "accepted-test", "plan_id": "plan-stage5", "task_id": "task-stage5", "schema_version": 4,
+            "authority_identity": reference, "product_identity": candidate,
             "executor_result": {"id": "result-test", "sha256": "1" * 64}, "implementation_review": None,
             "validation_outcomes": [], "unresolved_material_defects": [],
-            "knowledge_disposition": knowledge, "knowledge_action": "none",
+            "knowledge_disposition": knowledge,
         },
         "final-workflow-review": {
+            "schema_version": 3,
             "id": "final-test", "plan_id": "plan-stage5", "specification_id": "spec-stage5",
             "plan_identity": {"id": "plan-stage5", "sha256": "1" * 64}, "candidate_identity": candidate,
-            "target_sha256": "1" * 64, "coverage": {"planned": 0, "accepted": 0, "missing": []},
+            "coverage": {"planned": 0, "accepted": 0, "missing": []},
             "accepted_results": [], "accepted_reviews": [], "test_outcomes": [], "unresolved_material_defects": [],
-            "knowledge_disposition": knowledge, "knowledge_return": {"status": "not-needed", "reference": None},
+            "knowledge_disposition": knowledge,
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture only."},
+            "knowledge_return": {"status": "not-needed", "reference": None},
             "repository_finalization": {"repositories": [{"repository_id": "source", "root": "fixture", "head": "1" * 40}]},
             "verdict": "accept", "archive_ready": True, "reasons": ["Agent-authored fixture."],
+            "stage_binding": None, "stage_outcome": None, "delivery": None,
         },
     }
     return {**common, **payloads[family]}

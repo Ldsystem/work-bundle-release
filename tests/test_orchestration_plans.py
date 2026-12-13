@@ -15,13 +15,14 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 ORCHESTRATION = REPO_ROOT / "scripts" / "orchestration"
 sys.path.insert(0, str(ORCHESTRATION))
 
-from artifact_store import family_policy, load_catalog, read_artifact, write_artifact  # noqa: E402
+from artifact_store import CURRENT_CATALOG_PATH, family_policy, load_catalog, read_artifact, serialize_artifact, select_artifact_policy, canonical_artifact_path, write_artifact  # noqa: E402
 import plans  # noqa: E402
 import specs  # noqa: E402
 import bounded_closure  # noqa: E402
 
 
-CATALOG = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v7.yaml"
+LEGACY_CATALOG_V7 = REPO_ROOT / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v7.yaml"
+CATALOG = CURRENT_CATALOG_PATH
 
 
 def _args(root: Path, **overrides: object) -> argparse.Namespace:
@@ -73,12 +74,38 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             "rel",
             lambda path, _args: Path(path).resolve().relative_to(tmp_path.resolve()).as_posix(),
         )
-    spec_input = tmp_path / "spec-input.md"
+    spec_input = tmp_path / "spec-input.yaml"
     spec_input.write_text(
-        "---\nproject: demo\nsource_knowledge: []\nrelated_handoffs: []\ntags: [orchestration]\n"
-        "execution_workspace: {isolation: existing, profile: default, cleanup: manual}\n---\n"
-        "# Specification\n\n- **REQ-001A:** Preserve the exact suffixed source identifier.\n"
-        "- **AC-001:** Compile the canonical task.\n",
+        yaml.safe_dump({
+            "project": "demo",
+            "source_knowledge": [],
+            "related_handoffs": [],
+            "tags": ["orchestration"],
+            "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+            "initial_user_purpose": "Preserve exact suffixed source identifier and compile canonical task.",
+            "requirement_breakdown": ["Preserve REQ-001A", "Compile canonical task"],
+            "truth_basis": {
+                "purpose": "Drive Stage 4",
+                "as_is_evidence": ["Canonical plan tree"],
+                "decision_authority": ["none-relevant"],
+                "expected_delta": ["Compile canonical task"],
+                "conflict_status": "clear",
+            },
+            "scope": {"read": ["scripts/"], "write": ["scripts/"], "effects": ["Fixture"]},
+            "obligations": [
+                {"id": "REQ-001A", "kind": "requirement", "text": "Preserve exact specification authority in the compiled task."},
+                {"id": "AC-001", "kind": "acceptance", "text": "The canonical YAML task compiles from structured plan authority."},
+            ],
+            "business_flow": {
+                "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+                "nodes": [{"id": "bf-stage4", "title": "Stage 4", "summary": "Stage 4 entry", "repository_ids": []}],
+            },
+            "implementation_flow": {
+                "nodes": [{"id": "if-stage4", "title": "Stage 4 impl", "summary": "Stage 4 impl", "repository_ids": [], "business_target_ids": ["bf-stage4"]}],
+            },
+            "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        }, sort_keys=False),
         encoding="utf-8",
     )
     specs.cmd_write_spec(
@@ -159,7 +186,7 @@ def test_phase_writer_round_trips_dependency_and_validation_authority(
         CATALOG, "phase", {"workspace_root": workspace}, identity="phase-stage4",
         state="active", bindings={"plan": "plan-stage4"},
     )["data"]
-    assert stored["schema_version"] == 1
+    assert stored["schema_version"] == 3
     assert {key: stored[key] for key in semantic} == semantic
 
 
@@ -168,6 +195,7 @@ def _task_semantics() -> dict[str, object]:
         "order": 1,
         "task_type": "implementation",
         "source_ids": ["REQ-001A", "AC-001"],
+        "source_node_ids": ["if-stage4"],
         "source_obligations": [
             {
                 "source_id": "REQ-001A",
@@ -377,8 +405,8 @@ def test_reverse_overlap_rejects_invalid_peer_ancestry_before_mutation(
 
 
 def test_catalog_v7_registers_planning_families() -> None:
-    assert load_catalog(CATALOG)["catalog_id"] == "artifact-family-catalog-v7"
-    catalog = load_catalog(CATALOG)
+    assert load_catalog(LEGACY_CATALOG_V7)["catalog_id"] == "artifact-family-catalog-v7"
+    catalog = load_catalog(LEGACY_CATALOG_V7)
     for family, suffix in (
         ("root-plan", ".plan.yaml"),
         ("phase", ".phase.yaml"),
@@ -401,8 +429,8 @@ def test_current_phase_and_task_writers_emit_validation_contracts(
     phase = yaml.safe_load(phase_path.read_text(encoding="utf-8"))
     task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
 
-    assert phase["schema_version"] == 1
-    assert task["schema_version"] == 3
+    assert phase["schema_version"] == 3
+    assert task["schema_version"] == 5
     assert task["validation"][0]["id"] == "VAL-001"
     assert task["validation"][0]["process"]["timeout_seconds"] > 0
     assert "command" not in task["validation"][0]
@@ -444,26 +472,27 @@ def test_catalog_v7_reads_legacy_phase_and_task_without_rewriting(
     phase = yaml.safe_load(phase_path.read_text(encoding="utf-8"))
     phase["schema_version"] = 1
     write_artifact(
-        CATALOG, "phase", anchors, phase, state="active",
+        LEGACY_CATALOG_V7, "phase", anchors, phase, state="active",
         bindings={"plan": "plan-stage4"},
     )
     task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
     task["schema_version"] = 2
+    task.pop("source_node_ids", None)
     task["handoff_contract"] = "executor-result-v1"
     task["validation"][0]["command"] = "pytest -q"
     task["validation"][0].pop("process")
     write_artifact(
-        CATALOG, "task", anchors, task, state="active",
+        LEGACY_CATALOG_V7, "task", anchors, task, state="active",
         bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
     )
     phase_before, task_before = phase_path.read_bytes(), task_path.read_bytes()
 
     assert read_artifact(
-        CATALOG, "phase", anchors, identity="phase-stage4", state="active",
+        LEGACY_CATALOG_V7, "phase", anchors, identity="phase-stage4", state="active",
         bindings={"plan": "plan-stage4"},
     )["data"]["schema_version"] == 1
     assert read_artifact(
-        CATALOG, "task", anchors, identity="task-stage4", state="active",
+        LEGACY_CATALOG_V7, "task", anchors, identity="task-stage4", state="active",
         bindings={"plan": "plan-stage4", "phase": "phase-stage4"},
     )["data"]["schema_version"] == 2
     assert phase_path.read_bytes() == phase_before
@@ -953,11 +982,36 @@ def test_public_entrypoint_writes_and_lists_canonical_plan_tree(tmp_path: Path) 
         "        observed_at: '2099-01-01T00:00:00Z'\n        git_common_dir: ''\n",
         encoding="utf-8",
     )
-    spec_input = tmp_path / "spec.md"
+    spec_input = tmp_path / "spec.yaml"
     spec_input.write_text(
-        "---\nproject: demo\nsource_knowledge: []\nrelated_handoffs: []\ntags: [stage4]\n"
-        "execution_workspace: {isolation: existing, profile: default, cleanup: manual}\n---\n"
-        "# Specification\n\n- **REQ-001A:** Preserve the exact ID.\n",
+        yaml.safe_dump({
+            "project": "demo",
+            "source_knowledge": [],
+            "related_handoffs": [],
+            "tags": ["stage4"],
+            "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+            "initial_user_purpose": "Preserve the exact ID.",
+            "requirement_breakdown": ["Preserve REQ-001A"],
+            "truth_basis": {
+                "purpose": "Stage 4", "as_is_evidence": ["Fixture"],
+                "decision_authority": ["none-relevant"], "expected_delta": ["Write plan tree"],
+                "conflict_status": "clear",
+            },
+            "scope": {"read": ["source/"], "write": ["source/"], "effects": ["Fixture"]},
+            "obligations": [
+                {"id": "REQ-001A", "kind": "requirement", "text": "Preserve exact specification authority in the compiled task."},
+                {"id": "AC-001", "kind": "acceptance", "text": "The canonical YAML task compiles from structured plan authority."},
+            ],
+            "business_flow": {
+                "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+                "nodes": [{"id": "bf-stage4", "title": "Entry", "summary": "Entry", "repository_ids": []}],
+            },
+            "implementation_flow": {
+                "nodes": [{"id": "if-stage4", "title": "Impl", "summary": "Impl", "repository_ids": [], "business_target_ids": ["bf-stage4"]}],
+            },
+            "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+            "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        }, sort_keys=False),
         encoding="utf-8",
     )
     plan_input = _write_yaml(tmp_path / "plan.yaml", _plan_semantics())

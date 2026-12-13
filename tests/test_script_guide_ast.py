@@ -27,14 +27,11 @@ EXPECTED_CATEGORIES = {
         "rules-and-audit",
         "credentials-and-defects",
         "perspectives",
-        "skill-registry",
-        "diagnostics-and-events",
     ),
     "orch": (
         "specifications-and-outlines",
         "plans-and-tasks",
         "execution-and-review",
-        "semantic-flows",
         "planning-and-sprints",
         "diagnostics-and-state",
     ),
@@ -42,13 +39,10 @@ EXPECTED_CATEGORIES = {
         "knowledge-retrieval",
         "knowledge-mutation",
         "knowledge-maintenance",
-        "knowledge-registry",
     ),
     "remote": (
-        "machines",
-        "repositories",
-        "execution",
-        "jobs-and-tunnels",
+        "setup-and-targets",
+        "execution-and-jobs",
         "lifecycle",
     ),
 }
@@ -261,16 +255,16 @@ def test_level2_alias_and_retired_resolution():
 @pytest.mark.parametrize(
     "command,expected_schema,expected_caller_keys,expected_script_owned",
     [
-        ("write-spec", "specification-v3", {"truth_basis", "scope", "business_flow", "implementation_flow", "knowledge_disposition"}, {"artifact_type", "id", "title", "status"}),
+        ("write-spec", "specification-v4", {"truth_basis", "scope", "business_flow", "implementation_flow", "knowledge_disposition", "semantic_model_disposition"}, {"artifact_type", "id", "title", "status"}),
         ("write-plan", "plan-v2", {"source_coverage", "strategy", "phase_index", "completion_criteria"}, {"artifact_type", "id", "source_spec_id"}),
-        ("write-phase", "phase-v3", {"order", "source_ids", "task_index", "completion_criteria"}, {"artifact_type", "id", "plan_id"}),
-        ("write-task", "task-v5", {"order", "task_type", "truth_basis", "source_obligations", "steps", "completion_criteria"}, {"artifact_type", "id", "plan_id", "phase_id"}),
-        ("write-task-plan", "task-plan-v3", {"goal", "truth_basis", "methodology", "scope", "steps", "knowledge_disposition"}, {"artifact_type", "id", "title"}),
+        ("write-phase", "phase-v4", {"order", "source_ids", "task_index", "completion_criteria"}, {"artifact_type", "id", "plan_id"}),
+        ("write-task", "task-v6", {"order", "task_type", "truth_basis", "source_obligations", "steps", "completion_criteria"}, {"artifact_type", "id", "plan_id", "phase_id"}),
+        ("write-task-plan", "task-plan-v4", {"goal", "methodology", "scope", "steps", "essential_checks"}, {"artifact_type", "id", "title"}),
         ("write-executor-result", "executor-result-v2", {"result_state", "summary", "changes", "validation_observations"}, {"artifact_type", "id", "plan_id", "task_id"}),
-        ("write-implementation-review", "implementation-review-v3", {"scope", "target", "verdict", "findings"}, {"artifact_type", "id", "plan_id"}),
-        ("write-accepted-task-result", "accepted-task-result-v3", {"product_identity", "executor_result", "implementation_review", "validation_outcomes"}, {"artifact_type", "id", "plan_id", "task_id", "authority_identity"}),
-        ("write-final-workflow-review", "final-workflow-review-v2", {"specification_id", "plan_identity", "verdict", "archive_ready"}, {"artifact_type", "id", "plan_id", "stage_binding"}),
-        ("write-outline", "outline-specification-v3", {"project", "outcomes", "boundaries", "stages", "completion", "business_flow_outline", "modules", "contracts"}, {"artifact_type", "id", "title"}),
+        ("write-implementation-review", "implementation-review-v4", {"scope", "target", "verdict", "findings"}, {"artifact_type", "id", "plan_id"}),
+        ("write-accepted-task-result", "accepted-task-result-v4", {"product_identity", "executor_result", "implementation_review", "validation_outcomes"}, {"artifact_type", "id", "plan_id", "task_id", "authority_identity"}),
+        ("write-final-workflow-review", "final-workflow-review-v3", {"specification_id", "plan_identity", "verdict", "archive_ready", "semantic_model_disposition"}, {"artifact_type", "id", "plan_id", "stage_binding"}),
+        ("write-outline", "outline-specification-v4", {"project", "outcomes", "boundaries", "stages", "completion", "business_flow_outline", "modules", "contracts"}, {"artifact_type", "id", "title"}),
         ("write-agenda", "agenda-v1", {"title", "kind", "status", "description"}, {"artifact_type", "id", "workspace_id"}),
         ("write-sprint", "sprint-v1", {"title", "goal", "status", "members"}, {"artifact_type", "id", "workspace_id"}),
         ("write-semantic-model", "semantic-model-v2", {"title", "summary", "partitions", "relations_present"}, {"artifact_type", "schema_version", "id", "workspace_id"}),
@@ -293,21 +287,21 @@ def test_orchestration_catalog_v15_ast_compilation(command, expected_schema, exp
 
 
 def test_orchestration_reader_schemas_and_cross_file_ref_resolution():
-    # plan-v1 -> plan-v2 and phase-v1 -> phase-v3 reader_schemas mappings
+    # Catalog v17 primary + read_variants schemas exposed in reader_compatible_schemas
     plan_ast = script_guide.build_level2("orch", "write-plan")
-    assert {"plan-v1", "plan-v2"} <= set(plan_ast["payload_contract"]["reader_compatible_schemas"])
+    assert set(plan_ast["payload_contract"]["reader_compatible_schemas"]) == {"plan-v2"}
 
     phase_ast = script_guide.build_level2("orch", "write-phase")
-    assert {"phase-v1", "phase-v2", "phase-v3"} <= set(phase_ast["payload_contract"]["reader_compatible_schemas"])
-    assert phase_ast["payload_contract"]["schema_id"] == "phase-v3"
+    assert {"phase-v3", "phase-v4"} <= set(phase_ast["payload_contract"]["reader_compatible_schemas"])
+    assert phase_ast["payload_contract"]["schema_id"] == "phase-v4"
     assert "delivery" not in phase_ast["payload_contract"]["caller_fields"]
     assert "delivery" not in (phase_ast["minimal_example"].get("payload") or {})
     rendered_phase = script_guide.render_compact(phase_ast)
     assert "delivery:" not in rendered_phase
 
-    # Cross-file $ref resolution in specification-v3 (specification-v2 + task-v3 + semantic-flow-v1)
+    # Cross-file $ref resolution in specification-v4 (specification-v2 + task-v3 + semantic-flow-v1)
     outline_ast = script_guide.build_level2("orch", "write-outline")
-    assert {"outline-specification-v2", "outline-specification-v3"} <= set(outline_ast["payload_contract"]["reader_compatible_schemas"])
+    assert {"outline-specification-v2", "outline-specification-v3", "outline-specification-v4"} <= set(outline_ast["payload_contract"]["reader_compatible_schemas"])
     spec_ast = script_guide.build_level2("orch", "write-spec")
     cf = spec_ast["payload_contract"]["caller_fields"]
     assert "fields" in cf["truth_basis"]
@@ -383,9 +377,9 @@ def test_standalone_orchestration_request_schemas():
     assert wp["payload_contract"]["schema_id"] == "watchpoint-migration-request-v1"
     assert {"schema_version", "watchpoints", "references"} <= set(wp["payload_contract"]["caller_fields"].keys())
 
-    # task-plan-migration-v1
+    # task-plan-migration-v2
     tpm = script_guide.build_level2("orch", "migrate-task-plans")
-    assert tpm["payload_contract"]["schema_id"] == "task-plan-migration-v1"
+    assert tpm["payload_contract"]["schema_id"] == "task-plan-migration-v2"
     assert {"schema_version", "items"} <= set(tpm["payload_contract"]["caller_fields"].keys())
     item_fields = tpm["payload_contract"]["caller_fields"]["items"]["items"]["fields"]
     assert "classification" in item_fields and "plan" in item_fields
@@ -482,7 +476,7 @@ def test_live_cli_guide_commands_compact_and_json(tmp_path: Path):
     res_spec, _ = run_cli(tmp_path, "orch.py", ["guide", "write-spec", "--format", "json"])
     assert res_spec.returncode == 0, res_spec.stderr
     spec_ast = json.loads(res_spec.stdout)
-    assert spec_ast["command"] == "write-spec" and spec_ast["payload_contract"]["schema_id"] == "specification-v3"
+    assert spec_ast["command"] == "write-spec" and spec_ast["payload_contract"]["schema_id"] == "specification-v4"
 
     # ks.py guide write-note --format compact
     res_note, _ = run_cli(tmp_path, "ks.py", ["guide", "write-note", "--format", "compact"])
@@ -597,7 +591,9 @@ def test_all_payload_accepting_minimal_examples_validate_against_json_schemas():
                 }
                 if pc["schema_id"] in ("implementation-review-v3", "accepted-task-result-v3"):
                     injected["schema_version"] = 3
-                if pc["schema_id"] == "task-plan-v3":
+                if pc["schema_id"] in ("implementation-review-v4", "accepted-task-result-v4"):
+                    injected["schema_version"] = 4
+                if pc["schema_id"] in ("task-plan-v3", "task-plan-v4"):
                     injected["source_spec_id"] = None
                 full_doc = {**injected, **ex}
             validator = jsonschema.Draft202012Validator(doc_with_base, registry=registry)
@@ -630,7 +626,7 @@ def test_read_and_index_commands_label_referenced_schema_not_caller_fields():
 
 def test_compact_renderer_preserves_full_choices_cardinality_variants_and_read_spec_flow_cli():
     scaffold_compact = script_guide.render_compact(script_guide.build_level2("orch", "scaffold"))
-    for family in ("agenda-v1", "plan-v2", "phase-v3", "task-v5", "final-workflow-review-v2"):
+    for family in ("agenda-v1", "plan-v2", "phase-v4", "task-v6", "final-workflow-review-v3"):
         assert family in scaffold_compact
 
     spec_compact = script_guide.render_compact(script_guide.build_level2("orch", "write-spec"))

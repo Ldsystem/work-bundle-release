@@ -29,7 +29,8 @@ import review_identity  # noqa: E402
 import specs  # noqa: E402
 
 CONTRACT = ROOT / "references/assets/orchestration/contract"
-CATALOG = CONTRACT / "artifact-family-catalog-v16.yaml"
+LEGACY_CATALOG_V16 = CONTRACT / "legacy/artifact-family-catalog-v16.yaml"
+CATALOG = store.CURRENT_CATALOG_PATH
 
 
 def _init_canonical_workspace(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
@@ -67,7 +68,7 @@ def _init_canonical_workspace(tmp_path_factory: pytest.TempPathFactory, name: st
 def _write_lightweight_spec(root: Path, spec_id: str, *, project: str = "closure") -> None:
     data = {
         "artifact_type": "specification",
-        "schema_version": 1,
+        "schema_version": 3,
         "id": spec_id,
         "title": f"Stage {spec_id}",
         "project": project,
@@ -81,8 +82,28 @@ def _write_lightweight_spec(root: Path, spec_id: str, *, project: str = "closure
         "related_handoffs": [],
         "tags": [],
         "execution_workspace": {"isolation": "existing", "profile": "default", "cleanup": "manual"},
+        "initial_user_purpose": f"Bounded scope for {spec_id}",
+        "requirement_breakdown": [f"Deliver {spec_id}"],
+        "truth_basis": {
+            "purpose": f"Bounded scope for {spec_id}",
+            "as_is_evidence": ["Fixture"],
+            "decision_authority": ["none-relevant"],
+            "expected_delta": [f"Deliver {spec_id}"],
+            "conflict_status": "clear",
+        },
+        "scope": {"read": ["src/"], "write": ["src/"], "effects": ["Fixture"]},
+        "obligations": [{"id": "REQ-001", "kind": "requirement", "text": f"Deliver {spec_id}."}],
+        "business_flow": {
+            "source_basis": {"kind": "authored", "availability": "unavailable", "repository_ids": [], "summary": "Fixture"},
+            "nodes": [{"id": "bf-1", "title": "Entry", "summary": "Entry", "repository_ids": []}],
+        },
+        "implementation_flow": {
+            "nodes": [{"id": "if-1", "title": "Impl", "summary": "Impl", "repository_ids": [], "business_target_ids": ["bf-1"]}],
+        },
+        "knowledge_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Fixture"},
     }
-    store.write_artifact(CATALOG, "specification", {"workspace_root": root}, data, state="active", body=f"# {spec_id}\n")
+    store.write_artifact(CATALOG, "specification", {"workspace_root": root}, data, state="active", body=None)
 
 
 def _lightweight_settlement_file(root: Path, filename: str) -> Path:
@@ -673,9 +694,17 @@ def test_legacy_outline_md_and_v3_outline_yaml_coexist_across_update_settle_inde
     monkeypatch.setattr(outlines, "rel", lambda path, _args: Path(path).relative_to(ws).as_posix())
     parser = dispatcher.build_parser()
 
-    # Legacy v2 Markdown outline
-    v2_semantic = {
+    # Legacy v2 Markdown outline (seeded read-only via historical catalog; settled & closed)
+    v2_data = {
+        "artifact_type": "outline-specification",
+        "schema_version": 2,
+        "id": "outline-legacy",
+        "title": "Legacy V2",
         "project": "closure",
+        "status": "verified",
+        "date_created": "2026-12-03",
+        "last_updated": "2026-12-03",
+        "purpose": "Preserve read-only legacy markdown outline compatibility",
         "source_knowledge": [],
         "outcomes": [{"id": "OUT-001", "statement": "Legacy markdown outcome"}],
         "boundaries": [],
@@ -684,30 +713,29 @@ def test_legacy_outline_md_and_v3_outline_yaml_coexist_across_update_settle_inde
             "title": "Legacy Stage",
             "intended_outcome": "Legacy delivery",
             "source_ids": ["OUT-001"],
-            "disposition": "selected",
+            "disposition": "accepted",
             "specification_id": "spec-legacy-light",
-            "closure": None,
+            "closure": yaml.safe_load(_lightweight_settlement_file(ws, "seed-legacy.yaml").read_text(encoding="utf-8"))["closure"],
             "reason": None,
             "execution_path": "lightweight",
         }],
-        "completion": {"state": "open", "summary": None},
+        "completion": {"state": "completed", "summary": "Completed outline-legacy"},
     }
+    legacy_policy = store.family_policy(store.load_catalog(LEGACY_CATALOG_V16), "outline-specification")
+    legacy_md_variant = next(v for v in store.family_variants(legacy_policy) if v["representation"] == "markdown-front-matter")
+    legacy_path = store.canonical_artifact_path(legacy_md_variant, {"workspace_root": ws}, identity="outline-legacy", state="active")
+    store.atomic_write_bytes(legacy_path, store.serialize_artifact(legacy_md_variant, v2_data, "# Legacy Notes\n"))
+
+    # Active Markdown outline refuses in-place write mutation under Catalog v17
     md_file = ws / "legacy-v2.md"
-    md_file.write_bytes(store.serialize_markdown_mapping(v2_semantic, "# Legacy Notes\n"))
-    outlines.cmd_write_outline(parser.parse_args([
-        "write-outline", "--id", "outline-legacy", "--title", "Legacy V2",
-        "--purpose", "Preserve markdown workflow", "--schema-version", "2", "--content-file", str(md_file),
-    ]))
-    assert capsys.readouterr().out.strip() == ".work-bundle/orchestration/outline/active/outline-legacy.outline.md"
+    md_file.write_bytes(store.serialize_markdown_mapping({"project": "closure"}, "# Legacy Notes\n"))
+    with pytest.raises(SystemExit, match="retired"):
+        outlines.cmd_write_outline(parser.parse_args([
+            "write-outline", "--id", "outline-legacy", "--title", "Legacy V2 Updated",
+            "--purpose", "Preserve markdown workflow", "--content-file", str(md_file),
+        ]))
 
-    # Update legacy v2 in place without --schema-version (no false outline.association-duplicate)
-    outlines.cmd_write_outline(parser.parse_args([
-        "write-outline", "--id", "outline-legacy", "--title", "Legacy V2 Updated",
-        "--purpose", "Preserve markdown workflow", "--content-file", str(md_file),
-    ]))
-    capsys.readouterr()
-
-    # Pure-YAML v3 outline in the same workspace
+    # Pure-YAML v4 outline in the same workspace
     v3_semantic = {
         "project": "closure",
         "repository_ids": ["core-svc"],
@@ -718,7 +746,7 @@ def test_legacy_outline_md_and_v3_outline_yaml_coexist_across_update_settle_inde
             "id": "CTR-001",
             "kind": "schema",
             "owner_stage_id": "stage-v3",
-            "statement": "Coexisting v3 contract",
+            "statement": "Coexisting v4 contract",
             "source_ids": ["OUT-001"],
         }],
         "stages": [{
@@ -743,35 +771,31 @@ def test_legacy_outline_md_and_v3_outline_yaml_coexist_across_update_settle_inde
     ]))
     assert capsys.readouterr().out.strip() == ".work-bundle/orchestration/outline/active/outline-v3.outline.yaml"
 
-    # Qualify, settle lightweight stages, index, close, and archive BOTH outlines
-    for oid, stage_id in (("outline-legacy", "stage-legacy"), ("outline-v3", "stage-v3")):
-        outlines.cmd_set_outline_status(parser.parse_args(["set-outline-status", "--id", oid, "--status", "verified"]))
-        capsys.readouterr()
-        settle_file = _lightweight_settlement_file(ws, f"settle-{oid}.yaml")
-        outlines.cmd_settle_lightweight_stage(parser.parse_args([
-            "settle-lightweight-stage", "--outline-id", oid, "--stage-id", stage_id,
-            "--content-file", str(settle_file),
-        ]))
-        assert json.loads(capsys.readouterr().out)["status"] == "settled-retained"
+    # Qualify and settle canonical YAML outline while legacy Markdown outline coexists read-only
+    outlines.cmd_set_outline_status(parser.parse_args(["set-outline-status", "--id", "outline-v3", "--status", "verified"]))
+    capsys.readouterr()
+    settle_file = _lightweight_settlement_file(ws, "settle-outline-v3.yaml")
+    outlines.cmd_settle_lightweight_stage(parser.parse_args([
+        "settle-lightweight-stage", "--outline-id", "outline-v3", "--stage-id", "stage-v3",
+        "--content-file", str(settle_file),
+    ]))
+    assert json.loads(capsys.readouterr().out)["status"] == "settled-retained"
 
     indexed = outlines.index_outlines(argparse.Namespace(workspace_root=str(ws), project_root=None))
     assert sorted(row["id"] for row in indexed) == ["outline-legacy", "outline-v3"]
 
-    # Close and archive both
-    for oid, content_path, is_md in (("outline-legacy", md_file, True), ("outline-v3", yaml_file, False)):
-        rec = outlines.read_outline(argparse.Namespace(id=oid))
-        closed = copy.deepcopy(rec["data"])
-        closed["completion"] = {"state": "completed", "summary": f"Completed {oid}"}
-        sem = {k: v for k, v in closed.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
-        if is_md:
-            content_path.write_bytes(store.serialize_markdown_mapping(sem, "# Legacy Notes\n"))
-        else:
-            content_path.write_text(yaml.safe_dump(sem, sort_keys=False), encoding="utf-8")
-        outlines.cmd_write_outline(parser.parse_args([
-            "write-outline", "--id", oid, "--title", closed["title"],
-            "--purpose", closed["purpose"], "--content-file", str(content_path),
-        ]))
-        capsys.readouterr()
+    # Close canonical YAML outline, then archive BOTH (legacy closed Markdown + closed canonical YAML)
+    rec = outlines.read_outline(argparse.Namespace(id="outline-v3"))
+    closed = copy.deepcopy(rec["data"])
+    closed["completion"] = {"state": "completed", "summary": "Completed outline-v3"}
+    sem = {k: v for k, v in closed.items() if k not in outlines.STRUCTURAL_INPUT_FIELDS}
+    yaml_file.write_text(yaml.safe_dump(sem, sort_keys=False), encoding="utf-8")
+    outlines.cmd_write_outline(parser.parse_args([
+        "write-outline", "--id", "outline-v3", "--title", closed["title"],
+        "--purpose", closed["purpose"], "--content-file", str(yaml_file),
+    ]))
+    capsys.readouterr()
+    for oid in ("outline-legacy", "outline-v3"):
         outlines.cmd_finalize_outline(parser.parse_args(["finalize-outline", "--id", oid]))
         assert json.loads(capsys.readouterr().out)["status"] == "archived"
 

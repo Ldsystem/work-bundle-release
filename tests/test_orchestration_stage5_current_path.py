@@ -24,12 +24,14 @@ import dispatcher  # noqa: E402
 import artifact_store  # noqa: E402
 import execution_context  # noqa: E402
 import handoffs  # noqa: E402
+import plan_finalization  # noqa: E402
 import plans  # noqa: E402
 import review_identity  # noqa: E402
 import review_runtime  # noqa: E402
 
 
-CATALOG = REPO_ROOT / "references/assets/orchestration/contract/artifact-family-catalog-v12.yaml"
+LEGACY_CATALOG_V12 = REPO_ROOT / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v12.yaml"
+CATALOG = LEGACY_CATALOG_V12
 
 
 def _args(root: Path, **overrides: object) -> argparse.Namespace:
@@ -274,8 +276,10 @@ def _set_primary_dependencies(workspace: Path, dependencies: list[str]) -> None:
 
 
 def test_current_catalog_registers_exact_stage5_families_and_policies() -> None:
-    catalog = load_catalog(CATALOG)
-    assert catalog["catalog_id"] == "artifact-family-catalog-v12"
+    legacy = load_catalog(LEGACY_CATALOG_V12)
+    assert legacy["catalog_id"] == "artifact-family-catalog-v12"
+    catalog = load_catalog(artifact_store.CURRENT_CATALOG_PATH)
+    assert catalog["catalog_id"] == "artifact-family-catalog-v17"
     for family in (
         "executor-result",
         "implementation-review",
@@ -294,12 +298,16 @@ def test_current_catalog_registers_exact_stage5_families_and_policies() -> None:
     )
     assert executor["lifecycle"]["transitions"]["active"] == ["reviewed", "superseded", "archived"]
     assert family_policy(catalog, "implementation-review")["schema"] == {
-        "id": "implementation-review-v3",
-        "path": "implementation-review-v3.schema.json",
+        "id": "implementation-review-v4",
+        "path": "implementation-review-v4.schema.json",
     }
     assert family_policy(catalog, "accepted-task-result")["schema"] == {
-        "id": "accepted-task-result-v3",
-        "path": "accepted-task-result-v3.schema.json",
+        "id": "accepted-task-result-v4",
+        "path": "accepted-task-result-v4.schema.json",
+    }
+    assert family_policy(catalog, "final-workflow-review")["schema"] == {
+        "id": "final-workflow-review-v3",
+        "path": "final-workflow-review-v3.schema.json",
     }
 
 
@@ -477,7 +485,9 @@ def test_review_accepted_result_and_final_review_form_compact_current_chain(
     accepted_path = next(workspace.rglob("*.accepted-task-result.yaml"))
     accepted_digest = hashlib.sha256(accepted_path.read_bytes()).hexdigest()
     accepted_stored = yaml.safe_load(accepted_path.read_text(encoding="utf-8"))
-    assert accepted_stored["schema_version"] == 3
+    assert accepted_stored["schema_version"] == 4
+    assert "product_sha256" not in accepted_stored
+    assert "knowledge_action" not in accepted_stored
     assert accepted_stored["authority_identity"] == _task_authority(workspace)
 
     final_input = _write_yaml(
@@ -1450,21 +1460,26 @@ def test_finalizer_keeps_spec_consumed_by_another_active_plan(workspace: Path) -
 @pytest.mark.parametrize("status", ["completed", "active"])
 def test_full_finalizer_respects_light_consumer_disposition(workspace: Path, monkeypatch, status) -> None:
     _write_finalization_case(workspace)
-    data = {"artifact_type": "task-plan", "schema_version": 1, "id": "task-plan-peer",
+    data = {"artifact_type": "task-plan", "schema_version": 3, "id": "task-plan-peer",
             "project": "test", "title": "Light peer", "source_spec_id": "spec-stage5", "status": status,
             "date_created": "2026-10-26", "last_updated": "2026-10-26",
+            "goal": "Light peer bounded check",
+            "methodology": {"method": "direct", "capabilities": []},
+            "scope": {"read": ["src/"], "write": ["src/"], "effects": ["Fixture"]},
+            "steps": [{"id": "step-1", "summary": "Execute light peer"}],
+            "essential_checks": ["pytest -q"],
             "outcome": ({"summary": "Observed result", "validation_outcomes": [],
                          "controller_assessment": "Completed", "knowledge_disposition": "none"}
                         if status == "completed" else None)}
     light = write_artifact(plans.CATALOG_PATH, "task-plan", {"workspace_root": workspace}, data,
-                           state="active", body="# Light peer\n", bindings={"source_spec": "spec-stage5"})
+                           state="active", body=None, bindings={"source_spec": "spec-stage5"})
     original = Path(light["path"]).read_bytes()
     native = artifact_store.transition_artifact
     moved = []
     def transition(*args, **kwargs):
         moved.append(args[1])
         return native(*args, **kwargs)
-    monkeypatch.setattr(artifact_store, "transition_artifact", transition)
+    monkeypatch.setattr(plan_finalization, "transition_artifact", transition)
     plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
     root = workspace / ".work-bundle/orchestration"
     assert (root / "plan/archived/plan-stage5.plan.yaml").is_file()
@@ -1474,7 +1489,7 @@ def test_full_finalizer_respects_light_consumer_disposition(workspace: Path, mon
         assert "specification" not in moved and "task-plan" not in moved
     else:
         assert moved[-2:] == ["task-plan", "specification"]
-        assert (root / "plan/archived/task-plan-peer.task-plan.md").read_bytes() == original
+        assert (root / "plan/archived/task-plan-peer.task-plan.yaml").read_bytes() == original
         assert (root / "spec/archived/spec-stage5.spec.md").is_file()
 
 
@@ -1579,8 +1594,8 @@ def test_superseded_archive_preserves_group_retention(workspace: Path) -> None:
     from test_orchestration_stage_lifecycle import _outline
     _write_finalization_case(workspace)
     _supersede_for_archive(workspace)
-    write_artifact(CATALOG, 'outline-specification', {'workspace_root': workspace},
-                   _outline(workspace), state='active', body='# Program\n')
+    write_artifact(artifact_store.CURRENT_CATALOG_PATH, 'outline-specification', {'workspace_root': workspace},
+                   _outline(workspace), state='active', body=None)
     root = workspace / '.work-bundle/orchestration'
     before = {path: path.read_bytes() for path in root.rglob('*')
               if path.is_file() and path.suffix != '.jsonl'}
@@ -1621,11 +1636,11 @@ def test_superseded_archive_retries_remaining_members_after_partial_move(workspa
             raise OSError('Injected filesystem failure')
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(artifact_store, 'transition_artifact', fail_second)
+    monkeypatch.setattr(plan_finalization, 'transition_artifact', fail_second)
     with pytest.raises(SystemExit) as failure:
         _archive_superseded(workspace)
     assert json.loads(str(failure.value))['code'] == 'WB_FINALIZATION_PARTIAL_EFFECT'
-    monkeypatch.setattr(artifact_store, 'transition_artifact', original)
+    monkeypatch.setattr(plan_finalization, 'transition_artifact', original)
     _archive_superseded(workspace)
     for path, content in before.items():
         target = root / path if path.name == 'spec-stage5.spec.md' else root.joinpath(
@@ -1660,8 +1675,8 @@ def test_archived_finalizer_retry_does_not_requalify_later_source_or_spec(worksp
 
     # A later owner may group the still-active spec; historical closure stays put.
     from test_orchestration_stage_lifecycle import _outline
-    write_artifact(CATALOG, 'outline-specification', anchors, _outline(workspace),
-                   state='active', body='# Later program\n')
+    write_artifact(artifact_store.CURRENT_CATALOG_PATH, 'outline-specification', anchors, _outline(workspace),
+                   state='active', body=None)
     import outlines
     monkeypatch.setattr(outlines, 'resolve_workspace_root', lambda _args: workspace)
     plans.cmd_finalize_reviewed_plan(args)
@@ -1673,13 +1688,18 @@ def test_archived_finalizer_retry_does_not_requalify_later_source_or_spec(worksp
 def test_archive_task_plan_moves_without_rewriting_and_refuses_collision(workspace: Path, monkeypatch) -> None:
     import task_plans
     monkeypatch.setattr(task_plans, "resolve_workspace_root", lambda _args: workspace)
-    data = {"artifact_type": "task-plan", "schema_version": 1, "id": "task-plan-bounded",
+    data = {"artifact_type": "task-plan", "schema_version": 3, "id": "task-plan-bounded",
             "project": "test", "title": "Settled work", "source_spec_id": None, "status": "stopped",
             "date_created": "2026-10-26", "last_updated": "2026-10-26",
+            "goal": "Settled work",
+            "methodology": {"method": "direct", "capabilities": []},
+            "scope": {"read": ["src/"], "write": ["src/"], "effects": ["Fixture"]},
+            "steps": [{"id": "step-1", "summary": "Observed result"}],
+            "essential_checks": ["pytest -q"],
             "outcome": {"summary": "Observed result", "validation_outcomes": [],
                         "controller_assessment": "Stopped", "knowledge_disposition": "none"}}
     created = write_artifact(plans.CATALOG_PATH, "task-plan", {"workspace_root": workspace}, data,
-                             state="active", body="# Settled work\n\nObserved result.\n")
+                             state="active", body=None)
     source = Path(created["path"])
     content = source.read_bytes()
     args = dispatcher.build_parser().parse_args(["archive-task-plan", "--id", data["id"]])
@@ -1757,6 +1777,7 @@ def _plan_integrated_review_reference(
     if stale == "authority":
         review["authority_identity"] = {"id": "plan-stage5", "sha256": "0" * 64}
     elif stale == "candidate":
+        review["target"]["sha256"] = "0" * 64
         review["target_sha256"] = "0" * 64
     stored = write_artifact(
         CATALOG, "implementation-review", anchors, review, state="active",
@@ -1867,7 +1888,7 @@ def test_plan_bound_integrated_review_is_archived_with_task_review_optional(
         content_file=str(_final_input_with_integrated_review(workspace, None)),
     ))
     final = read_artifact(
-        CATALOG, "final-workflow-review", {"workspace_root": workspace},
+        review_runtime.CURRENT_CATALOG, "final-workflow-review", {"workspace_root": workspace},
         identity="final-stage5", state="active", bindings={"plan": "plan-stage5"},
     )["data"]
     assert reference in final["accepted_reviews"]
@@ -1960,7 +1981,7 @@ def test_finalizer_reports_later_binding_release_partial_effects(
     monkeypatch.setattr(plans, "_iter_task_bindings", lambda _root: bindings)
     monkeypatch.setattr(plans, "_persist_binding", lambda _binding, _root: None)
     monkeypatch.setattr(
-        plans,
+        plan_finalization,
         "validate_execution_binding_ownership",
         lambda _root, ownership: ownership,
     )
@@ -2012,7 +2033,7 @@ def test_finalizer_reports_transition_partial_effects(
             raise RuntimeError("injected later transition failure")
         return real_transition(*args, **kwargs)
 
-    monkeypatch.setattr(artifact_store, "transition_artifact", transition)
+    monkeypatch.setattr(plan_finalization, "transition_artifact", transition)
 
     with pytest.raises(SystemExit) as captured:
         plans.cmd_finalize_reviewed_plan(
@@ -2045,7 +2066,7 @@ def test_finalizer_reports_index_rebuild_partial_effects(
             raise RuntimeError("injected index rebuild failure")
         return real_rebuild(*args, **kwargs)
 
-    monkeypatch.setattr(artifact_store, "transition_artifact", transition)
+    monkeypatch.setattr(plan_finalization, "transition_artifact", transition)
     monkeypatch.setattr(plans, "rebuild_index", rebuild)
 
     with pytest.raises(SystemExit) as captured:
@@ -2869,17 +2890,17 @@ def test_execution_status_reviews_by_task_prefers_active_over_archived(workspace
         review_runtime.CURRENT_CATALOG, "implementation-review", {"workspace_root": workspace},
         {
             **_review_semantics(cand, authority_identity=_task_authority(workspace), verdict="accept"),
-            "artifact_type": "implementation-review", "schema_version": 3,
+            "artifact_type": "implementation-review", "schema_version": 4,
             "id": "review-stage5", "plan_id": "plan-stage5", "task_id": "task-stage5",
-            "target_sha256": cand["sha256"], "date_created": "2026-09-20", "last_updated": "2026-09-20",
+            "date_created": "2026-09-20", "last_updated": "2026-09-20",
         },
         state="active", bindings={"plan": "plan-stage5"},
     )
     archived_repair = {
         **_review_semantics(cand, authority_identity=_task_authority(workspace), verdict="repair"),
-        "artifact_type": "implementation-review", "schema_version": 3,
+        "artifact_type": "implementation-review", "schema_version": 4,
         "id": "review-zzz-old", "plan_id": "plan-stage5", "task_id": "task-stage5",
-        "target_sha256": cand["sha256"], "date_created": "2026-09-20", "last_updated": "2026-09-20",
+        "date_created": "2026-09-20", "last_updated": "2026-09-20",
     }
     write_artifact(
         review_runtime.CURRENT_CATALOG, "implementation-review", {"workspace_root": workspace},

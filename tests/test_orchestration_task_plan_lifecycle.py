@@ -15,7 +15,7 @@ from test_orchestration_outlines import outline, _lightweight_input
 
 
 def create_plan(root: Path, capsys, *, identity="task-plan-one", status="completed", linked=True):
-    source = payload(root / (identity + "-input.md"), outcome=outcome() if status in {"completed", "stopped", "superseded"} else None)
+    source = payload(root / (identity + "-input.yaml"), outcome=outcome() if status in {"completed", "stopped", "superseded"} else None)
     options = ["--source-spec-id", "spec-known"] if linked else []
     invoke(root, "write-task-plan", "--id", identity, "--title", "Bounded work",
            "--status", status, "--content-file", str(source), *options)
@@ -38,7 +38,7 @@ def test_id_archive_preserves_bytes_and_retries_without_runtime(tmp_path: Path, 
     assert retried["state"] == "archived" and target.read_bytes() == original
     invoke(tmp_path, "read-task-plan", "--id", "task-plan-one")
     record = json.loads(capsys.readouterr().out)
-    assert record["data"]["status"] == "completed" and record["body"] == BODY
+    assert record["data"]["status"] == "completed" and record["data"]["goal"] == BODY
     index = tmp_path / ".work-bundle/orchestration/plan/task-plan-index.jsonl"
     index.unlink()
     invoke(tmp_path, "list-task-plans", "--state", "archived")
@@ -47,19 +47,19 @@ def test_id_archive_preserves_bytes_and_retries_without_runtime(tmp_path: Path, 
     graph = json.loads(capsys.readouterr().out)
     assert {row["family"] for row in graph["artifacts"]} == {"task-plan", "specification"}
     assert graph["relationships"] == [{"source": str(target),
-                                       "target": str(tmp_path / ".work-bundle/orchestration/spec/active/spec-known.spec.md"),
+                                       "target": str(tmp_path / ".work-bundle/orchestration/spec/active/spec-known.spec.yaml"),
                                        "field": "source_spec_id"}]
 
 
 def test_pending_light_consumer_prevents_spec_archive_before_any_effect(tmp_path: Path, capsys):
     specification(tmp_path)
     create_plan(tmp_path, capsys, status="active")
-    source = tmp_path / ".work-bundle/orchestration/spec/active/spec-known.spec.md"
+    source = tmp_path / ".work-bundle/orchestration/spec/active/spec-known.spec.yaml"
     original = source.read_bytes()
     with pytest.raises(SystemExit):
         invoke(tmp_path, "set-spec-status", "--id", "spec-known", "--status", "archived")
     assert source.read_bytes() == original
-    assert not (tmp_path / ".work-bundle/orchestration/spec/archived/spec-known.spec.md").exists()
+    assert not (tmp_path / ".work-bundle/orchestration/spec/archived/spec-known.spec.yaml").exists()
 
 
 @pytest.mark.parametrize("status", ["stopped", "superseded"])
@@ -94,7 +94,7 @@ def test_standalone_spec_archives_all_terminal_lights_before_itself(tmp_path, ca
     native = specs.transition_artifact
     def move(*args, **kwargs):
         if args[1] == "specification":
-            assert all((tmp_path / (".work-bundle/orchestration/plan/archived/" + identity + ".task-plan.md")).is_file()
+            assert all((tmp_path / (".work-bundle/orchestration/plan/archived/" + identity + ".task-plan.yaml")).is_file()
                        for identity in originals)
         transitioned.append(args[1])
         return native(*args, **kwargs)
@@ -103,8 +103,8 @@ def test_standalone_spec_archives_all_terminal_lights_before_itself(tmp_path, ca
     capsys.readouterr()
     assert transitioned == ["specification"]
     for identity, content in originals.items():
-        assert (tmp_path / (".work-bundle/orchestration/plan/archived/" + identity + ".task-plan.md")).read_bytes() == content
-    assert (tmp_path / ".work-bundle/orchestration/spec/archived/spec-known.spec.md").is_file()
+        assert (tmp_path / (".work-bundle/orchestration/plan/archived/" + identity + ".task-plan.yaml")).read_bytes() == content
+    assert (tmp_path / ".work-bundle/orchestration/spec/archived/spec-known.spec.yaml").is_file()
     # Retrying the old closure never reopens a plan or consults a product HEAD.
     invoke(tmp_path, "set-spec-status", "--id", "spec-known", "--status", "archived")
 
@@ -120,14 +120,14 @@ def test_complete_preflight_preserves_terminal_peer_when_another_consumer_is_pen
 
 
 def light_group(root, *, closed=False):
-    data = outline(schema_version=2, status="verified")
+    data = outline(schema_version=4, status="verified")
     data["project"] = "artifact-foundation"
     data["stages"][0].update(specification_id="spec-known", execution_path="lightweight",
                               disposition="accepted", closure=_lightweight_input()["closure"])
     if closed:
         data["completion"] = {"state": "completed", "summary": "Controller supplied group closure"}
     return write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": root},
-                          data, state="active", body="# Group\n")
+                          data, state="active", body=None)
 
 
 def test_group_retains_light_plan_until_exact_finalizer_and_keeps_inline_acceptance(tmp_path, capsys):
@@ -145,7 +145,7 @@ def test_group_retains_light_plan_until_exact_finalizer_and_keeps_inline_accepta
     invoke(tmp_path, "finalize-outline", "--id", "outline-program")
     result = json.loads(capsys.readouterr().out)
     assert result["archived"] == 3
-    archived = tmp_path / ".work-bundle/orchestration/plan/archived/task-plan-one.task-plan.md"
+    archived = tmp_path / ".work-bundle/orchestration/plan/archived/task-plan-one.task-plan.yaml"
     assert archived.read_bytes() == before
     invoke(tmp_path, "read-task-plan", "--id", "task-plan-one")
     read = json.loads(capsys.readouterr().out)
@@ -171,7 +171,7 @@ def test_closed_group_preflights_nonterminal_light_before_moving_any_member(tmp_
 def test_missing_explicit_spec_remains_unresolved_without_fake_full_nodes(tmp_path, capsys):
     specification(tmp_path)
     create_plan(tmp_path, capsys)
-    (tmp_path / ".work-bundle/orchestration/spec/active/spec-known.spec.md").unlink()
+    (tmp_path / ".work-bundle/orchestration/spec/active/spec-known.spec.yaml").unlink()
     invoke(tmp_path, "read-task-plan", "--id", "task-plan-one")
     assert json.loads(capsys.readouterr().out)["navigation"]["relationship_state"] == "unresolved"
     invoke(tmp_path, "related", "--family", "task-plan", "--id", "task-plan-one")
@@ -200,7 +200,7 @@ def test_group_partial_io_reports_applied_items_and_retry_preserves_history(tmp_
     monkeypatch.setattr(outlines, "transition_artifact", native)
     invoke(tmp_path, "finalize-outline", "--id", "outline-program")
     assert json.loads(capsys.readouterr().out)["archived"] == 2
-    assert (tmp_path / ".work-bundle/orchestration/plan/archived/task-plan-one.task-plan.md").read_bytes() == original
+    assert (tmp_path / ".work-bundle/orchestration/plan/archived/task-plan-one.task-plan.yaml").read_bytes() == original
 
 
 def test_task_plan_blocks_superseded_edits_archived_nonterminal_and_full_or_archived_outlines(
@@ -208,37 +208,37 @@ def test_task_plan_blocks_superseded_edits_archived_nonterminal_and_full_or_arch
 ) -> None:
     specification(tmp_path)
     create_plan(tmp_path, capsys, identity="task-plan-sup", status="superseded")
-    source = payload(tmp_path / "sup-edit.md", outcome=outcome())
+    source = payload(tmp_path / "sup-edit.yaml", outcome=outcome())
     with pytest.raises(SystemExit, match="Superseded task plan"):
         invoke(tmp_path, "write-task-plan", "--id", "task-plan-sup", "--title", "Edit superseded",
                "--status", "active", "--source-spec-id", "spec-known", "--content-file", str(source))
 
     # Full outline stage rejects lightweight task-plan binding.
-    full_outline = outline(schema_version=2, status="verified")
+    full_outline = outline(schema_version=4, status="verified")
     full_outline["project"] = "artifact-foundation"
     full_outline["stages"][0].update(specification_id="spec-known", execution_path="full", disposition="selected")
     write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": tmp_path},
-                   full_outline, state="active", body="# Full Group\n")
+                   full_outline, state="active", body=None)
     with pytest.raises(SystemExit, match="full outline stage"):
         create_plan(tmp_path, capsys, identity="task-plan-full-leak", status="draft")
 
     # Archived outline rejects new task-plan binding (even with terminal disposition).
     specification(tmp_path, identity="spec-arch-out")
-    arch_outline = outline(schema_version=2, status="verified", id="outline-arch")
+    arch_outline = outline(schema_version=4, status="verified", id="outline-arch")
     arch_outline["project"] = "artifact-foundation"
     arch_outline["stages"][0].update(specification_id="spec-arch-out", execution_path="lightweight", disposition="omitted", reason="Closed")
     arch_outline["completion"] = {"state": "stopped", "summary": "Closed"}
     write_artifact(outlines.CATALOG_PATH, "outline-specification", {"workspace_root": tmp_path},
-                   arch_outline, state="active", body="# Archived Group\n")
+                   arch_outline, state="active", body=None)
     invoke(tmp_path, "finalize-outline", "--id", "outline-arch")
-    term_source = payload(tmp_path / "term-arch-out.md", outcome=outcome())
+    term_source = payload(tmp_path / "term-arch-out.yaml", outcome=outcome())
     with pytest.raises(SystemExit, match="archived outline"):
         invoke(tmp_path, "write-task-plan", "--id", "task-plan-arch-out", "--title", "Terminal",
                "--source-spec-id", "spec-arch-out", "--status", "stopped", "--content-file", str(term_source))
 
     # Non-terminal write against archived standalone spec is rejected.
     specification(tmp_path, identity="spec-arch", state="archived")
-    nonterm = payload(tmp_path / "nonterm.md")
+    nonterm = payload(tmp_path / "nonterm.yaml")
     with pytest.raises(SystemExit, match="archived specification"):
         invoke(tmp_path, "write-task-plan", "--id", "task-plan-arch-spec", "--title", "Non-terminal",
                "--source-spec-id", "spec-arch", "--status", "active", "--content-file", str(nonterm))
