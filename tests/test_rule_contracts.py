@@ -1066,3 +1066,126 @@ def test_builtin_ssh_and_architecture_skills_rejected_from_external_registry(tmp
         validated = run_wb("validate-registry-entry", str(entry))
         assert validated.returncode == 1
         assert "built-in-work-bundle-skill-forbidden" in validated.stdout
+
+
+def test_migrate_rules_preserves_inline_yaml_comment_and_rewrites_advisory_headings(tmp_path: Path) -> None:
+    root = tmp_path / "rules"
+    root.mkdir()
+    (root / "commented.md").write_text(
+        "---\n"
+        "id: commented-advisory\n"
+        "applies_when:\n"
+        "  - a commented advisory task runs\n"
+        "enforcement: should  # soft guidance\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Commented Advisory\n\n"
+        "## Purpose\n\nPreserve inline comment on migration.\n\n"
+        "## Must\n\n- Prefer clarity.\n\n"
+        "## Must Not\n\n- Avoid noise.\n",
+        encoding="utf-8",
+    )
+
+    applied = run_wb("migrate-rules", str(root), "--apply")
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    data = json.loads(applied.stdout)
+    assert data["status"] == "passed"
+    assert data["changed_count"] == 1
+    assert data["index_updated"] is True
+
+    migrated_text = (root / "commented.md").read_text(encoding="utf-8")
+    assert "enforcement: advisory  # soft guidance\n" in migrated_text
+    assert "## Advisory\n" in migrated_text
+    assert "## Avoid\n" in migrated_text
+    assert "## Must\n" not in migrated_text
+    assert "## Must Not\n" not in migrated_text
+
+    validated = run_wb("validate-rules", str(root))
+    assert validated.returncode == 0, validated.stdout + validated.stderr
+    val_payload = json.loads(validated.stdout)
+    assert val_payload["failures"] == []
+    assert val_payload["warnings"] == []
+
+
+def test_migrate_rules_fails_closed_on_unrewritable_legacy_front_matter_without_mutation(tmp_path: Path) -> None:
+    root = tmp_path / "rules"
+    root.mkdir()
+    normal_legacy = valid_rule_md("normal-legacy").replace("enforcement: mandatory", "enforcement: must")
+    multiline_legacy = (
+        "---\n"
+        "id: multiline-legacy\n"
+        "applies_when:\n"
+        "  - a multiline scalar legacy rule runs\n"
+        "enforcement: >-\n"
+        "  should\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Multiline Legacy\n\n"
+        "## Purpose\n\nBlock unrewritable scalar.\n\n"
+        "## Must\n\n- advise\n\n"
+        "## Must Not\n\n- avoid\n"
+    )
+    (root / "normal-legacy.md").write_text(normal_legacy, encoding="utf-8")
+    (root / "multiline-legacy.md").write_text(multiline_legacy, encoding="utf-8")
+
+    before = {p.name: p.read_bytes() for p in root.iterdir()}
+    result = run_wb("migrate-rules", str(root), "--apply")
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "issues-found"
+    assert "multiline-legacy.md:unrewritable_legacy_enforcement" in payload["failures"]
+    # Fail closed: neither file nor index.yaml is written or modified.
+    assert not (root / "index.yaml").exists()
+    assert {p.name: p.read_bytes() for p in root.iterdir()} == before
+
+
+def test_nested_and_mismatched_code_fences_preserve_fenced_example_headings(tmp_path: Path) -> None:
+    root = tmp_path / "rules"
+    root.mkdir()
+    fenced_legacy = (
+        "---\n"
+        "id: nested-fence-advisory\n"
+        "applies_when:\n"
+        "  - authoring rule examples with nested code fences\n"
+        "enforcement: should\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Nested Fence Advisory\n\n"
+        "## Purpose\n\nVerify CommonMark fence matching.\n\n"
+        "## Must\n\n"
+        "- Show nested fence examples without breaking heading detection:\n\n"
+        "```markdown\n"
+        "~~~\n"
+        "## Must\n"
+        "## Must Not\n"
+        "~~~\n"
+        "```\n\n"
+        "````markdown\n"
+        "```yaml\n"
+        "example: true\n"
+        "```\n"
+        "## Must\n"
+        "## Must Not\n"
+        "````\n\n"
+        "## Must Not\n\n- Avoid leaking fenced examples as real headings.\n"
+    )
+    (root / "nested-fence-advisory.md").write_text(fenced_legacy, encoding="utf-8")
+
+    applied = run_wb("migrate-rules", str(root), "--apply")
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    after = (root / "nested-fence-advisory.md").read_text(encoding="utf-8")
+    assert "enforcement: advisory\n" in after
+    assert "## Advisory\n" in after
+    assert "## Avoid\n" in after
+    assert "```markdown\n~~~\n## Must\n## Must Not\n~~~\n```" in after
+    assert "````markdown\n```yaml\nexample: true\n```\n## Must\n## Must Not\n````" in after
+
+    # Canonical advisory validation must also ignore fenced ## Must / ## Must Not inside nested fences.
+    validated = run_wb("validate-rules", str(root))
+    assert validated.returncode == 0, validated.stdout + validated.stderr
+    val_payload = json.loads(validated.stdout)
+    assert val_payload["failures"] == []
+    assert val_payload["warnings"] == []

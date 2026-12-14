@@ -54,10 +54,12 @@ WARNING_LEGACY_ENFORCEMENT = "WB_RULES_LEGACY_ENFORCEMENT"
 WARNING_LEGACY_HEADINGS = "WB_RULES_LEGACY_HEADINGS"
 
 _FRONT_MATTER_ENFORCEMENT_RE = re.compile(
-    r'^(enforcement\s*:\s*)(?:"(must|should)"|\'(must|should)\'|(must|should))(\s*)$'
+    r'^(enforcement\s*:\s*)(?:"(must|should)"|\'(must|should)\'|(must|should))(\s*(?:#.*)?)$'
 )
 _ADVISORY_POSITIVE_H2_RE = re.compile(r"^## (Must|Should)[ \t]*$")
 _ADVISORY_NEGATIVE_H2_RE = re.compile(r"^## (Must Not|Should Not)[ \t]*$")
+_FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*$")
 
 _VALIDATION_MANIFEST_CACHE: dict[str, object] | None = None
 INDEX_FIELDS = ("id", "path", "applies_when", "enforcement", "load", "requires")
@@ -831,15 +833,39 @@ def cmd_create_rules(args: list[str]) -> int:
     return 0
 
 
+def _update_fence_state(
+    line: str,
+    active_fence: tuple[str, int] | None,
+) -> tuple[tuple[str, int] | None, bool]:
+    """Track CommonMark fenced code block state across lines.
+
+    Returns ``(next_fence, is_fenced_line)`` where ``active_fence`` stores
+    ``(fence_char, opening_len)``.
+    """
+    if active_fence is not None:
+        open_char, open_len = active_fence
+        close_match = _FENCE_CLOSE_RE.match(line)
+        if close_match:
+            run = close_match.group(1)
+            if run[0] == open_char and len(run) >= open_len:
+                return None, True
+        return active_fence, True
+
+    open_match = _FENCE_OPEN_RE.match(line)
+    if open_match:
+        run, info = open_match.group(1), open_match.group(2)
+        if run[0] == "`" and "`" in info:
+            return None, False
+        return (run[0], len(run)), True
+    return None, False
+
+
 def _body_h2_headings(body: str) -> list[str]:
     headings: list[str] = []
-    in_fence = False
+    active_fence: tuple[str, int] | None = None
     for line in body.splitlines():
-        stripped = line.lstrip()
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            in_fence = not in_fence
-            continue
-        if in_fence:
+        active_fence, is_fenced = _update_fence_state(line, active_fence)
+        if is_fenced:
             continue
         if line.startswith("## ") and not line.startswith("###"):
             headings.append(line[3:].strip())
@@ -863,31 +889,40 @@ def _migrate_rule_markdown(text: str) -> tuple[str, dict[str, object] | None]:
         return text, None
     target_enforcement = _LEGACY_ENFORCEMENT_MAP[raw_enforcement]
 
+    rewritten_front = False
     new_front_lines: list[str] = []
     for line in front_text.splitlines():
         match = _FRONT_MATTER_ENFORCEMENT_RE.match(line)
-        if match:
+        if match and not rewritten_front:
             new_front_lines.append(f"{match.group(1)}{target_enforcement}{match.group(5)}")
+            rewritten_front = True
         else:
             new_front_lines.append(line)
+    if not rewritten_front:
+        raise ValueError("unrewritable_legacy_enforcement")
     new_front_text = "\n".join(new_front_lines)
+    try:
+        reparsed_front = load_rule_yaml(new_front_text)
+    except ValueError as exc:
+        raise ValueError("unrewritable_legacy_enforcement") from exc
+    if not isinstance(reparsed_front, dict) or reparsed_front.get("enforcement") != target_enforcement:
+        raise ValueError("unrewritable_legacy_enforcement")
 
     heading_rewrites: list[dict[str, str]] = []
     new_body_text = body_text
     if target_enforcement == "advisory":
         body_lines = body_text.splitlines()
         rewritten_lines: list[str] = []
-        in_fence = False
+        active_fence: tuple[str, int] | None = None
         for line in body_lines:
-            stripped = line.lstrip()
-            if stripped.startswith("```") or stripped.startswith("~~~"):
-                in_fence = not in_fence
+            active_fence, is_fenced = _update_fence_state(line, active_fence)
+            if is_fenced:
                 rewritten_lines.append(line)
                 continue
-            if not in_fence and _ADVISORY_POSITIVE_H2_RE.match(line):
+            if _ADVISORY_POSITIVE_H2_RE.match(line):
                 heading_rewrites.append({"from": line.strip(), "to": "## Advisory"})
                 rewritten_lines.append("## Advisory")
-            elif not in_fence and _ADVISORY_NEGATIVE_H2_RE.match(line):
+            elif _ADVISORY_NEGATIVE_H2_RE.match(line):
                 heading_rewrites.append({"from": line.strip(), "to": "## Avoid"})
                 rewritten_lines.append("## Avoid")
             else:
@@ -947,7 +982,11 @@ def cmd_migrate_rules(args: list[str]) -> int:
             failures.append(f"{rel}:invalid_enforcement")
             continue
 
-        new_text, delta = _migrate_rule_markdown(text)
+        try:
+            new_text, delta = _migrate_rule_markdown(text)
+        except ValueError as exc:
+            failures.append(f"{rel}:{exc}")
+            continue
         effective_enforcement = str(raw_enforcement)
         if delta is not None:
             effective_enforcement = str(delta["to_enforcement"])
