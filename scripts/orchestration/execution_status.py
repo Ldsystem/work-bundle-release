@@ -21,6 +21,7 @@ from platform_runtime import atomic_replace_bytes, contains_link_like_component
 from review_identity import (
     _canonical_specification_record,
     load_canonical_plan_tree,
+    plan_tree_identity_is_current,
     task_authority_identity_is_current,
 )
 
@@ -485,6 +486,150 @@ def _read_plan_task_progress(
     return out
 
 
+def _review_target_sha256(review_data: dict[str, Any]) -> Any:
+    target = review_data.get("target")
+    if isinstance(target, dict) and target.get("sha256") is not None:
+        return target.get("sha256")
+    return review_data.get("target_sha256")
+
+
+def _collect_outline_settled_plan_ids(ctx: ReadContext, catalog: dict[str, Any]) -> set[str]:
+    settled: set[str] = set()
+    outlines = _scan_family(ctx, catalog, "outline-specification", ("active", "archived"), [])
+    for row in outlines:
+        rid = row["id"]
+        state = row["state"]
+        if row.get("path") not in {
+            f".work-bundle/orchestration/outline/{state}/{rid}.outline.yaml",
+            f".work-bundle/orchestration/outline/{state}/{rid}.outline.md",
+        }:
+            continue
+        stages = row["data"].get("stages")
+        if not isinstance(stages, list):
+            continue
+        for stage in stages:
+            if not isinstance(stage, dict) or stage.get("disposition") not in {"accepted", "omitted"}:
+                continue
+            closure = stage.get("closure")
+            if isinstance(closure, dict):
+                closed_pid = _nullable_id(closure.get("plan_id"))
+                if closed_pid is not None:
+                    settled.add(closed_pid)
+    return settled
+
+
+def _is_integrated_converged(
+    root: Path,
+    pid: str,
+    spec_id: str,
+    plan_state: str,
+    plan_finals: list[dict[str, Any]],
+    plan_reviews: list[dict[str, Any]],
+    accepted_by_task: dict[str, dict[str, Any]],
+    task_ids: set[str],
+    cached_plan_tree: dict[str, Any],
+    cached_spec_record: dict[str, Any],
+) -> bool:
+    if not task_ids or len(accepted_by_task) != len(task_ids):
+        return False
+    active_reviews_by_id = {
+        r["id"]: r
+        for r in plan_reviews
+        if r.get("state") == "active"
+        and r.get("path") == f".work-bundle/orchestration/review/implementation/active/{pid}/{r['id']}.implementation-review.yaml"
+    }
+    for final in plan_finals:
+        if final.get("state") != "active":
+            continue
+        if final.get("path") != f".work-bundle/orchestration/review/final/active/{pid}/{final['id']}.final-workflow-review.yaml":
+            continue
+        fdata = final["data"]
+        if fdata.get("verdict") != "accept" or fdata.get("specification_id") != spec_id:
+            continue
+        plan_identity = fdata.get("plan_identity")
+        candidate = fdata.get("candidate_identity")
+        candidate_sha = candidate.get("sha256") if isinstance(candidate, dict) else None
+        if not isinstance(plan_identity, dict) or not isinstance(candidate_sha, str) or not candidate_sha:
+            continue
+        raw_accepted = fdata.get("accepted_results")
+        if not isinstance(raw_accepted, list) or len(raw_accepted) != len(task_ids):
+            continue
+        seen_tasks: set[str] = set()
+        accepted_match = True
+        for ref in raw_accepted:
+            if not isinstance(ref, dict):
+                accepted_match = False
+                break
+            tid = _nullable_id(ref.get("task_id"))
+            rid = _nullable_id(ref.get("id"))
+            sha = ref.get("sha256")
+            if tid is None or rid is None or not isinstance(sha, str) or tid in seen_tasks:
+                accepted_match = False
+                break
+            acc = accepted_by_task.get(tid)
+            if acc is None or acc["id"] != rid or acc["digest"] != sha:
+                accepted_match = False
+                break
+            seen_tasks.add(tid)
+        if not accepted_match or seen_tasks != task_ids:
+            continue
+        raw_reviews = fdata.get("accepted_reviews")
+        if not isinstance(raw_reviews, list) or not raw_reviews:
+            continue
+        try:
+            if not plan_tree_identity_is_current(
+                root,
+                pid,
+                plan_identity,
+                state=plan_state,
+                plan_tree=cached_plan_tree,
+                specification_record=cached_spec_record,
+            ):
+                continue
+        except (SystemExit, OSError, ValueError, TypeError, KeyError):
+            continue
+        integrated_count = 0
+        reviews_valid = True
+        for ref in raw_reviews:
+            if not isinstance(ref, dict):
+                reviews_valid = False
+                break
+            rid = _nullable_id(ref.get("id"))
+            rsha = ref.get("sha256")
+            rev = active_reviews_by_id.get(rid) if rid is not None else None
+            if rev is None or not isinstance(rsha, str) or rev["digest"] != rsha:
+                reviews_valid = False
+                break
+            rdata = rev["data"]
+            if rdata.get("scope") != "integrated":
+                continue
+            rev_auth = rdata.get("authority_identity")
+            try:
+                rev_current = (
+                    rdata.get("task_id") is None
+                    and rdata.get("specification_id") == spec_id
+                    and _review_target_sha256(rdata) == candidate_sha
+                    and isinstance(rev_auth, dict)
+                    and plan_tree_identity_is_current(
+                        root,
+                        pid,
+                        rev_auth,
+                        state=plan_state,
+                        plan_tree=cached_plan_tree,
+                        specification_record=cached_spec_record,
+                    )
+                )
+            except (SystemExit, OSError, ValueError, TypeError, KeyError):
+                rev_current = False
+            if not rev_current:
+                reviews_valid = False
+                break
+            integrated_count += 1
+        if reviews_valid and integrated_count > 0:
+            return True
+    return False
+
+
 def collect_plan_execution_status(
     workspace_root: Path,
     *,
@@ -534,6 +679,7 @@ def collect_plan_execution_status(
     if plan_id:
         plans = [p for p in plans if p["id"] == plan_id]
 
+    outline_settled_plan_ids: set[str] | None = None
     plan_entries: list[dict[str, Any]] = []
     for plan in sorted(plans, key=lambda r: (0 if r["state"] == "active" else 1, r["id"])):
         pid = plan["id"]
@@ -620,7 +766,6 @@ def collect_plan_execution_status(
         ]
 
         accepted_by_task: dict[str, dict[str, Any]] = {}
-        plan_accepted_refs: list[dict[str, Any]] = []
         diverged = False
         authority_unavailable = False
 
@@ -649,7 +794,6 @@ def collect_plan_execution_status(
                         authority_unavailable = True
                         continue
                     seen_final_tasks.add(tid)
-                    plan_accepted_refs.append({"id": rid, "task_id": tid, "sha256": sha})
                     matches = [
                         r for r in plan_accepted
                         if r["id"] == rid and r["data"].get("task_id") == tid and r["digest"] == sha
@@ -673,10 +817,6 @@ def collect_plan_execution_status(
                         authority_unavailable = True
             else:
                 accepted_by_task = _latest_by(plan_accepted, lambda r: r["data"].get("task_id"), prefer_active=True)
-                plan_accepted_refs = [
-                    {"id": row["id"], "task_id": tid, "sha256": row["digest"]}
-                    for tid, row in accepted_by_task.items()
-                ]
 
             active_plan_dir = root / ".work-bundle/orchestration/plan/active" / pid
             if active_plan_dir.exists() or active_plan_dir.is_symlink():
@@ -716,6 +856,13 @@ def collect_plan_execution_status(
             )
         )
 
+        is_outline_settled = False
+        if not is_archived_plan and accepted_by_task and authority_paths_safe:
+            if outline_settled_plan_ids is None:
+                outline_settled_plan_ids = _collect_outline_settled_plan_ids(ctx, catalog)
+            is_outline_settled = pid in outline_settled_plan_ids
+        skip_live_authority = is_archived_plan or is_outline_settled
+
         cached_plan_tree: dict[str, Any] | None = None
         cached_spec_record: dict[str, Any] | None = None
         authority_load_failed = False
@@ -740,14 +887,14 @@ def collect_plan_execution_status(
                             "path": acc["path"],
                         })
                         authority_unavailable = True
-                    else:
+                    elif not skip_live_authority:
                         try:
                             if cached_plan_tree is None:
                                 cached_plan_tree = load_canonical_plan_tree(
                                     root,
                                     pid,
                                     state=plan["state"],
-                                    finalization=is_archived_plan,
+                                    finalization=False,
                                 )
                             if cached_spec_record is None:
                                 cached_spec_record = _canonical_specification_record(root, spec_id)
@@ -757,8 +904,8 @@ def collect_plan_execution_status(
                                 tid,
                                 auth,
                                 state=plan["state"],
-                                finalization=is_archived_plan,
-                                accepted_results=plan_accepted_refs if is_archived_plan else None,
+                                finalization=False,
+                                accepted_results=None,
                                 plan_tree=cached_plan_tree,
                                 specification_record=cached_spec_record,
                             )
@@ -816,6 +963,28 @@ def collect_plan_execution_status(
                 if bind_owner is not None:
                     state_entry["owner"] = bind_owner
             task_states[tid] = state_entry
+
+        if (
+            diverged
+            and not skip_live_authority
+            and authority_paths_safe
+            and not authority_unavailable
+            and cached_plan_tree is not None
+            and cached_spec_record is not None
+            and _is_integrated_converged(
+                root,
+                pid,
+                spec_id,
+                plan["state"],
+                plan_finals,
+                plan_reviews,
+                accepted_by_task,
+                task_ids,
+                cached_plan_tree,
+                cached_spec_record,
+            )
+        ):
+            diverged = False
 
         amendment_divergence: bool | None = (
             True if diverged else (None if (counts["accepted"] == 0 or authority_unavailable) else False)

@@ -1100,9 +1100,9 @@ def test_plan_execution_status_per_plan_authority_caching_clear_diverged_unavail
     assert clear_cached["plans"] == clear_uncached["plans"]
     assert clear_cached["diagnostics"] == clear_uncached["diagnostics"] == []
     assert [p["amendment_divergence"] for p in clear_cached["plans"]] == [False, None, False]
-    assert tree_calls == ["plan-multi", "plan-arch-multi"]
-    assert spec_calls == ["spec-multi", "spec-arch-multi"]
-    assert len(check_calls) == 5
+    assert tree_calls == ["plan-multi"]
+    assert spec_calls == ["spec-multi"]
+    assert len(check_calls) == 3
     assert all(has_tree and has_spec for _, _, has_tree, has_spec in check_calls)
 
     # 2. Diverged when one accepted task is semantically mutated
@@ -2044,3 +2044,232 @@ def test_plan_execution_status_projects_optional_binding_phase_id_and_tolerates_
         d["code"] == "WB_PLAN_STATUS_BINDING_INVALID" and "task-bad-phase" in str(d.get("path"))
         for d in payload["diagnostics"]
     )
+
+
+def test_l3_suppresses_false_divergence_for_archived_outline_settled_and_integrated_converged(
+    tmp_path: Path, monkeypatch,
+):
+    # 1. Archived plan with stale/historical accepted authority emits False (not True), and None when 0 accepted.
+    ws_arch, _ = _setup_workspace(tmp_path, "wb-l3-arch", "l3-arch")
+    _write_canonical_plan_tree(
+        ws_arch,
+        spec_id="spec-l3-arch",
+        plan_id="plan-l3-arch",
+        phase_id="phase-1",
+        tasks=[{"id": "task-a"}],
+        state="archived",
+    )
+    _write_accepted_task_result(
+        ws_arch,
+        accepted_id="accepted-a",
+        plan_id="plan-l3-arch",
+        task_id="task-a",
+        authority_identity={"id": "task-a", "sha256": "0" * 64},
+        state="archived",
+    )
+    _write_canonical_plan_tree(
+        ws_arch,
+        spec_id="spec-l3-arch-empty",
+        plan_id="plan-l3-arch-empty",
+        phase_id="phase-1",
+        tasks=[{"id": "task-a"}],
+        state="archived",
+    )
+    arch_status = execution_status.collect_plan_execution_status(ws_arch)
+    _validate(arch_status)
+    assert arch_status["diagnostics"] == []
+    by_arch_pid = {p["plan_id"]: p for p in arch_status["plans"]}
+    assert by_arch_pid["plan-l3-arch"]["amendment_divergence"] is False
+    assert by_arch_pid["plan-l3-arch-empty"]["amendment_divergence"] is None
+
+    # 2. Outline-settled stage (accepted & omitted) suppresses false divergence, while reopening restores drift and symlink fails closed.
+    ws_out, _ = _setup_workspace(tmp_path, "wb-l3-out", "l3-out")
+    _write_canonical_plan_tree(
+        ws_out,
+        spec_id="spec-l3-out",
+        plan_id="plan-l3-out",
+        phase_id="phase-1",
+        tasks=[{"id": "task-a"}, {"id": "task-b"}],
+    )
+    _write_accepted_task_result(
+        ws_out,
+        accepted_id="accepted-a",
+        plan_id="plan-l3-out",
+        task_id="task-a",
+        authority_identity={"id": "task-a", "sha256": "0" * 64},
+    )
+    unsettled = execution_status.collect_plan_execution_status(ws_out, plan_id="plan-l3-out")
+    _validate(unsettled)
+    assert unsettled["plans"][0]["amendment_divergence"] is True
+
+    outline_path = ws_out / ".work-bundle/orchestration/outline/active/outline-l3.outline.yaml"
+
+    def _write_outline(disposition: str, closure: dict | None) -> None:
+        _write_yaml(outline_path, {
+            "artifact_type": "outline-specification",
+            "schema_version": 4,
+            "id": "outline-l3",
+            "project": "status-test",
+            "title": "L3 outline",
+            "purpose": "Test settled stage divergence suppression",
+            "status": "verified",
+            "date_created": "2026-11-21",
+            "last_updated": "2026-11-21",
+            "source_knowledge": [],
+            "outcomes": [{"id": "OUT-1", "statement": "Outcome"}],
+            "boundaries": [],
+            "stages": [{
+                "id": "stage-1",
+                "title": "Stage 1",
+                "intended_outcome": "Deliver stage 1",
+                "source_ids": ["OUT-1"],
+                "disposition": disposition,
+                "specification_id": "spec-l3-out",
+                "closure": closure,
+                "reason": "Omitted in fixture" if disposition == "omitted" else None,
+                "execution_path": "full",
+            }],
+            "completion": {"state": "open", "summary": None},
+        })
+
+    stage_closure = {"plan_id": "plan-l3-out", "final_review": {"id": "final-l3", "sha256": "a" * 64}}
+    for settled_disposition in ("accepted", "omitted"):
+        _write_outline(settled_disposition, stage_closure)
+        settled_status = execution_status.collect_plan_execution_status(ws_out, plan_id="plan-l3-out")
+        _validate(settled_status)
+        assert settled_status["diagnostics"] == []
+        assert settled_status["plans"][0]["amendment_divergence"] is False
+
+    _write_outline("selected", None)
+    reopened_status = execution_status.collect_plan_execution_status(ws_out, plan_id="plan-l3-out")
+    _validate(reopened_status)
+    assert reopened_status["plans"][0]["amendment_divergence"] is True
+
+    _write_outline("accepted", stage_closure)
+    task_b_path = ws_out / ".work-bundle/orchestration/plan/active/plan-l3-out/phase-1/task-b.task.yaml"
+    ext_task = tmp_path / "ext-l3-task.yaml"
+    ext_task.write_text(task_b_path.read_text(encoding="utf-8"), encoding="utf-8")
+    task_b_path.unlink()
+    task_b_path.symlink_to(ext_task)
+    symlink_settled = execution_status.collect_plan_execution_status(ws_out, plan_id="plan-l3-out")
+    _validate(symlink_settled)
+    assert symlink_settled["plans"][0]["amendment_divergence"] is None
+    assert any(
+        d["code"] == "WB_PLAN_STATUS_AUTHORITY_UNAVAILABLE" and d.get("plan_id") == "plan-l3-out"
+        for d in symlink_settled["diagnostics"]
+    )
+
+    # 3. Active plan converged by accepted final-workflow-review + current scope: integrated review (reusing cached tree/spec).
+    ws_conv, _ = _setup_workspace(tmp_path, "wb-l3-conv", "l3-conv")
+    _write_canonical_plan_tree(
+        ws_conv,
+        spec_id="spec-l3-conv",
+        plan_id="plan-l3-conv",
+        phase_id="phase-1",
+        tasks=[{"id": "task-a"}, {"id": "task-b", "depends_on": ["task-a"]}],
+    )
+    dig_a = _write_accepted_task_result(
+        ws_conv,
+        accepted_id="accepted-a",
+        plan_id="plan-l3-conv",
+        task_id="task-a",
+        authority_identity={"id": "task-a", "sha256": "0" * 64},
+    )
+    dig_b = _write_accepted_task_result(
+        ws_conv,
+        accepted_id="accepted-b",
+        plan_id="plan-l3-conv",
+        task_id="task-b",
+        authority_identity=review_identity.canonical_task_authority_identity(ws_conv, "plan-l3-conv", "task-b"),
+    )
+    assert execution_status.collect_plan_execution_status(ws_conv, plan_id="plan-l3-conv")["plans"][0]["amendment_divergence"] is True
+
+    plan_id_narrowed = review_identity.canonical_plan_tree_identity(ws_conv, "plan-l3-conv")
+    cand_sha = "c" * 64
+    integ_path = ws_conv / ".work-bundle/orchestration/review/implementation/active/plan-l3-conv/review-integrated.implementation-review.yaml"
+    integ_dig = _write_yaml(integ_path, {
+        "artifact_type": "implementation-review",
+        "schema_version": 4,
+        "id": "review-integrated",
+        "plan_id": "plan-l3-conv",
+        "task_id": None,
+        "scope": "integrated",
+        "specification_id": "spec-l3-conv",
+        "authority_identity": plan_id_narrowed,
+        "target": {"kind": "commit", "base_commit": "a" * 40, "manifest": [], "sha256": cand_sha},
+        "verdict": "repair",
+        "date_created": "2026-11-21",
+        "last_updated": "2026-11-21",
+    })
+    final_path = ws_conv / ".work-bundle/orchestration/review/final/active/plan-l3-conv/final-conv.final-workflow-review.yaml"
+    final_doc = {
+        "artifact_type": "final-workflow-review",
+        "schema_version": 3,
+        "id": "final-conv",
+        "plan_id": "plan-l3-conv",
+        "specification_id": "spec-l3-conv",
+        "plan_identity": plan_id_narrowed,
+        "candidate_identity": {"kind": "commit", "sha256": cand_sha},
+        "accepted_results": [
+            {"id": "accepted-a", "task_id": "task-a", "sha256": dig_a},
+            {"id": "accepted-b", "task_id": "task-b", "sha256": dig_b},
+        ],
+        "accepted_reviews": [{"id": "review-integrated", "sha256": integ_dig}],
+        "verdict": "accept",
+        "date_created": "2026-11-21",
+        "last_updated": "2026-11-21",
+    }
+    _write_yaml(final_path, final_doc)
+
+    tree_loads: list[str] = []
+    spec_loads: list[str] = []
+    orig_tree = execution_status.load_canonical_plan_tree
+    orig_spec = execution_status._canonical_specification_record
+    with monkeypatch.context() as mp:
+        mp.setattr(execution_status, "load_canonical_plan_tree", lambda r, p, **kw: (tree_loads.append(p), orig_tree(r, p, **kw))[1])
+        mp.setattr(execution_status, "_canonical_specification_record", lambda r, s: (spec_loads.append(s), orig_spec(r, s))[1])
+        converged = execution_status.collect_plan_execution_status(ws_conv, plan_id="plan-l3-conv")
+    _validate(converged)
+    assert converged["diagnostics"] == []
+    assert converged["plans"][0]["amendment_divergence"] is False
+    assert tree_loads == ["plan-l3-conv"]
+    assert spec_loads == ["spec-l3-conv"]
+
+    # Closure bookkeeping edits on YAML flow spec and root plan keep integrated convergence current.
+    spec_conv_path = ws_conv / ".work-bundle/orchestration/spec/active/spec-l3-conv.spec.yaml"
+    spec_conv_doc = yaml.safe_load(spec_conv_path.read_text(encoding="utf-8"))
+    spec_conv_doc["knowledge_disposition"] = {"disposition": "required", "rationale": "Closure bookkeeping update."}
+    spec_conv_doc["semantic_model_disposition"] = {"disposition": "amended", "rationale": "Model reconciled at closure."}
+    _write_yaml(spec_conv_path, spec_conv_doc)
+    plan_conv_path = ws_conv / ".work-bundle/orchestration/plan/active/plan-l3-conv.plan.yaml"
+    plan_conv_doc = yaml.safe_load(plan_conv_path.read_text(encoding="utf-8"))
+    plan_conv_doc["risks"] = [{"risk": "Closure bookkeeping note"}]
+    plan_conv_doc["knowledge_base_update"] = {"action": "update", "reason": "Bookkeeping update."}
+    _write_yaml(plan_conv_path, plan_conv_doc)
+    after_bookkeeping = execution_status.collect_plan_execution_status(ws_conv, plan_id="plan-l3-conv")
+    _validate(after_bookkeeping)
+    assert after_bookkeeping["diagnostics"] == []
+    assert after_bookkeeping["plans"][0]["amendment_divergence"] is False
+
+    # Non-accept final verdict or missing integrated review does not suppress drift.
+    _write_yaml(final_path, {**final_doc, "verdict": "repair"})
+    assert execution_status.collect_plan_execution_status(ws_conv, plan_id="plan-l3-conv")["plans"][0]["amendment_divergence"] is True
+    _write_yaml(final_path, {**final_doc, "accepted_reviews": []})
+    assert execution_status.collect_plan_execution_status(ws_conv, plan_id="plan-l3-conv")["plans"][0]["amendment_divergence"] is True
+
+    # Semantic mutation after integrated convergence restores amendment_divergence: True.
+    _write_yaml(final_path, final_doc)
+    _write_yaml(
+        ws_conv / ".work-bundle/orchestration/plan/active/plan-l3-conv/phase-1/task-b.task.yaml",
+        _task_payload(
+            spec_id="spec-l3-conv",
+            plan_id="plan-l3-conv",
+            phase_id="phase-1",
+            task_id="task-b",
+            order=2,
+            depends_on=["task-a"],
+            steps=["Mutated after integrated convergence."],
+        ),
+    )
+    assert execution_status.collect_plan_execution_status(ws_conv, plan_id="plan-l3-conv")["plans"][0]["amendment_divergence"] is True
+

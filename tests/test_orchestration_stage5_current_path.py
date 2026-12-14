@@ -3051,3 +3051,239 @@ def test_stage5_and_standalone_finalization_require_qualified_plan_and_spec(
             plans.cmd_finalize_reviewed_plan(_args(workspace, plan_id="plan-stage5", final_review_id="final-stage5"))
         capsys.readouterr()
 
+
+def test_l2_plan_tree_runtime_keeps_bookkeeping_and_historical_plan_identity_valid(
+    workspace: Path, tmp_path: Path,
+) -> None:
+    _write_finalization_case(workspace)
+    anchors = {"workspace_root": workspace}
+    accepted_rec = read_artifact(
+        CATALOG, "accepted-task-result", anchors, identity="accepted-stage5",
+        state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )
+    accepted_v3 = {
+        **accepted_rec["data"],
+        "schema_version": 3,
+        "authority_identity": _task_authority(workspace),
+    }
+    accepted_v3_rec = write_artifact(
+        CATALOG, "accepted-task-result", anchors, accepted_v3,
+        state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )
+    current_narrowed, prior_full_tree = review_identity.canonical_plan_tree_identities(
+        workspace, "plan-stage5"
+    )
+    assert current_narrowed != prior_full_tree
+
+    # Historical full-tree integrated review is discovered and accepted alongside a current narrowed final review.
+    candidate = _candidate(workspace)
+    hist_integrated = {
+        **_review_semantics(candidate, authority_identity=prior_full_tree, verdict="repair"),
+        "artifact_type": "implementation-review", "schema_version": 4,
+        "id": "review-integrated-hist", "plan_id": "plan-stage5", "task_id": None,
+        "scope": "integrated", "date_created": "2026-09-20", "last_updated": "2026-09-20",
+    }
+    hist_integrated_rec = write_artifact(
+        review_runtime.CURRENT_CATALOG, "implementation-review", anchors, hist_integrated,
+        state="active", bindings={"plan": "plan-stage5"},
+    )
+    final_base = dict(read_artifact(
+        CATALOG, "final-workflow-review", anchors,
+        identity="final-stage5", state="active", bindings={"plan": "plan-stage5"},
+    )["data"])
+    final_base["accepted_results"] = [
+        {"id": "accepted-stage5", "task_id": "task-stage5", "sha256": accepted_v3_rec["digest"]}
+    ]
+    final_narrowed = {
+        **final_base,
+        "plan_identity": current_narrowed,
+        "accepted_reviews": [
+            *final_base["accepted_reviews"],
+            {"id": "review-integrated-hist", "sha256": hist_integrated_rec["digest"]},
+        ],
+    }
+    discovered = review_runtime._current_plan_integrated_review_refs(
+        _args(workspace, plan_id="plan-stage5"), final_narrowed, anchors=anchors,
+    )
+    assert {"id": "review-integrated-hist", "sha256": hist_integrated_rec["digest"]} in discovered
+    review_runtime.validate_final_workflow_chain(
+        _args(workspace, plan_id="plan-stage5"), final_narrowed, anchors=anchors,
+    )
+    review_runtime.validate_final_workflow_chain(
+        _args(workspace, plan_id="plan-stage5"),
+        {**final_narrowed, "plan_identity": prior_full_tree},
+        finalization=True,
+        anchors=anchors,
+    )
+
+    # Current narrowed integrated + final reviews survive closure bookkeeping, editorial, and unrelated shared-spec edits.
+    narrowed_integrated = {
+        **hist_integrated,
+        "id": "review-integrated-narrowed",
+        "authority_identity": current_narrowed,
+    }
+    narrowed_integrated_rec = write_artifact(
+        review_runtime.CURRENT_CATALOG, "implementation-review", anchors, narrowed_integrated,
+        state="active", bindings={"plan": "plan-stage5"},
+    )
+    plan_rec = read_artifact(
+        CATALOG, "root-plan", anchors, identity="plan-stage5", state="active",
+        bindings={"source_spec": "spec-stage5"},
+    )
+    edited_plan = dict(plan_rec["data"])
+    edited_plan["goal"] = "Reworded editorial plan goal"
+    edited_plan["risks"] = [{"risk": "bookkeeping note"}]
+    edited_plan["knowledge_base_update"] = {"action": "update", "reason": "Closure bookkeeping."}
+    write_artifact(
+        CATALOG, "root-plan", anchors, edited_plan, state="active",
+        bindings={"source_spec": "spec-stage5"},
+    )
+    spec_rec = read_artifact(CATALOG, "specification", anchors, identity="spec-stage5", state="active")
+    write_artifact(
+        CATALOG, "specification", anchors, spec_rec["data"], state="active",
+        body=str(spec_rec["body"]) + "\n- **REQ-099:** Unrelated shared-spec obligation.\n",
+    )
+
+    final_after_bookkeeping = {
+        **final_base,
+        "plan_identity": current_narrowed,
+        "accepted_reviews": [
+            *final_base["accepted_reviews"],
+            {"id": "review-integrated-narrowed", "sha256": narrowed_integrated_rec["digest"]},
+        ],
+    }
+    discovered_after = review_runtime._current_plan_integrated_review_refs(
+        _args(workspace, plan_id="plan-stage5"), final_after_bookkeeping, anchors=anchors,
+    )
+    assert {"id": "review-integrated-narrowed", "sha256": narrowed_integrated_rec["digest"]} in discovered_after
+    assert {"id": "review-integrated-hist", "sha256": hist_integrated_rec["digest"]} not in discovered_after
+    review_runtime.validate_final_workflow_chain(
+        _args(workspace, plan_id="plan-stage5"), final_after_bookkeeping, anchors=anchors,
+    )
+
+    # Mutating an allocated obligation still invalidates both final and integrated authority.
+    spec_after = read_artifact(CATALOG, "specification", anchors, identity="spec-stage5", state="active")
+    write_artifact(
+        CATALOG, "specification", anchors, spec_after["data"], state="active",
+        body=str(spec_after["body"]).replace(
+            "Complete Stage 5 finalization.",
+            "Complete Stage 5 finalization with changed contract.",
+        ),
+    )
+    assert review_runtime._current_plan_integrated_review_refs(
+        _args(workspace, plan_id="plan-stage5"), final_after_bookkeeping, anchors=anchors,
+    ) == []
+    with pytest.raises(SystemExit, match="plan/specification identity is stale"):
+        review_runtime.validate_final_workflow_chain(
+            _args(workspace, plan_id="plan-stage5"), final_after_bookkeeping, anchors=anchors,
+        )
+    final_updated_plan_id = {
+        **final_after_bookkeeping,
+        "plan_identity": review_identity.canonical_plan_tree_identity(workspace, "plan-stage5"),
+    }
+    with pytest.raises(SystemExit, match="integrated review authority is stale"):
+        review_runtime.validate_final_workflow_chain(
+            _args(workspace, plan_id="plan-stage5"), final_updated_plan_id, anchors=anchors,
+        )
+
+
+def test_l7_write_accepted_task_result_accepts_historical_projection_and_preserves_chain_consistency(
+    workspace: Path, tmp_path: Path,
+) -> None:
+    _write_stage5_plan_tree(workspace)
+    anchors = {"workspace_root": workspace}
+    current_id, historical_id, *_ = review_identity._task_authority_identities(
+        workspace, "plan-stage5", "task-stage5"
+    )
+    assert current_id != historical_id
+
+    exec_input = _write_yaml(tmp_path, "exec-l7.yaml", _executor_semantics())
+    exec_rec = handoffs.write_executor_result(
+        _args(
+            workspace, id="result-stage5", plan_id="plan-stage5",
+            task_id="task-stage5", content_file=str(exec_input),
+        )
+    )
+    candidate = _candidate(workspace)
+    hist_review = {
+        **_review_semantics(candidate, authority_identity=historical_id, verdict="accept"),
+        "artifact_type": "implementation-review", "schema_version": 4,
+        "id": "review-stage5", "plan_id": "plan-stage5", "task_id": "task-stage5",
+        "date_created": "2026-09-20", "last_updated": "2026-09-20",
+    }
+    review_rec = write_artifact(
+        review_runtime.CURRENT_CATALOG, "implementation-review", anchors, hist_review,
+        state="active", bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )
+    accepted_input = _write_yaml(
+        tmp_path,
+        "accepted-l7.yaml",
+        {
+            "product_identity": {"kind": "worktree", "sha256": candidate["sha256"]},
+            "executor_result": {"id": "result-stage5", "sha256": exec_rec["digest"]},
+            "implementation_review": {"id": "review-stage5", "sha256": review_rec["digest"]},
+            "validation_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "Focused pass."}],
+            "unresolved_material_defects": [],
+            "knowledge_disposition": {"action": "none", "reason": "No durable update."},
+        },
+    )
+    written_acc = review_runtime.write_accepted_task_result(
+        _args(
+            workspace, id="accepted-stage5", plan_id="plan-stage5",
+            task_id="task-stage5", content_file=str(accepted_input),
+        )
+    )
+    stored_acc = read_artifact(
+        review_runtime.CURRENT_CATALOG, "accepted-task-result", anchors,
+        identity="accepted-stage5", state="active",
+        bindings={"plan": "plan-stage5", "task": "task-stage5"},
+    )["data"]
+    assert stored_acc["authority_identity"] == historical_id
+
+    head = subprocess.run(
+        ["git", "-C", str(workspace), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    final_data = {
+        "specification_id": "spec-stage5",
+        "plan_identity": review_identity.canonical_plan_tree_identity(workspace, "plan-stage5"),
+        "candidate_identity": {"kind": "worktree", "sha256": candidate["sha256"]},
+        "coverage": {"planned": 1, "accepted": 1, "missing": []},
+        "accepted_results": [
+            {"id": "accepted-stage5", "task_id": "task-stage5", "sha256": written_acc["digest"]}
+        ],
+        "accepted_reviews": [{"id": "review-stage5", "sha256": review_rec["digest"]}],
+        "test_outcomes": [{"id": "VAL-001", "result": "passed", "summary": "Focused pass."}],
+        "unresolved_material_defects": [],
+        "knowledge_disposition": {"action": "none", "reason": "No durable update."},
+        "semantic_model_disposition": {"disposition": "not-needed", "rationale": "Test fixture"},
+        "knowledge_return": {"status": "not-needed", "reference": None},
+        "repository_finalization": {"repositories": [{"repository_id": "source", "root": str(workspace), "head": head}]},
+        "verdict": "accept",
+        "archive_ready": True,
+        "reasons": ["Historical projection acceptance remains consistent."],
+    }
+    review_runtime.validate_final_workflow_chain(
+        _args(workspace, plan_id="plan-stage5"), final_data, anchors=anchors,
+    )
+
+    # Genuine semantic mutation after review still rejects write_accepted_task_result.
+    task_rec = read_artifact(
+        CATALOG, "task", anchors, identity="task-stage5", state="active",
+        bindings={"plan": "plan-stage5", "phase": "phase-stage5"},
+    )
+    mutated_task = dict(task_rec["data"])
+    mutated_task["steps"] = [*mutated_task["steps"], "mutated after historical review"]
+    write_artifact(
+        CATALOG, "task", anchors, mutated_task, state="active",
+        bindings={"plan": "plan-stage5", "phase": "phase-stage5"},
+    )
+    with pytest.raises(SystemExit, match="implementation review authority is stale"):
+        review_runtime.write_accepted_task_result(
+            _args(
+                workspace, id="accepted-stage5-stale", plan_id="plan-stage5",
+                task_id="task-stage5", content_file=str(accepted_input),
+            )
+        )
+
+

@@ -23,6 +23,7 @@ from review_identity import (
     canonical_task_authority_identity,
     canonical_task_data,
     load_canonical_plan_tree,
+    plan_tree_identity_is_current,
     require_qualified_plan_and_spec,
     task_authority_identity_is_current,
 )
@@ -216,14 +217,16 @@ def _validate_plan_authority(
     anchors: Mapping[str, Path] | None = None,
 ) -> dict[str, Any]:
     anchors = _anchors(args) if anchors is None else anchors
+    root = anchors["workspace_root"]
     plan_id = str(args.plan_id)
-    current = canonical_plan_tree_identity(anchors["workspace_root"], plan_id, finalization=finalization)
+    tree = load_canonical_plan_tree(root, plan_id, finalization=finalization)
     supplied = data.get("plan_identity")
-    tree = load_canonical_plan_tree(anchors["workspace_root"], plan_id, finalization=finalization)
     if (
         not isinstance(supplied, dict)
-        or supplied != current
         or data.get("specification_id") != tree["root"].get("source_spec_id")
+        or not plan_tree_identity_is_current(
+            root, plan_id, supplied, finalization=finalization, plan_tree=tree,
+        )
     ):
         raise SystemExit("plan/specification identity is stale")
     return tree
@@ -332,41 +335,47 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     if not all(isinstance(value, dict) for value in (product, executor, knowledge)):
         raise SystemExit("Accepted task result requires canonical product, executor, and knowledge facts")
     root = _workspace(args)
-    require_qualified_plan_and_spec(root, str(args.plan_id))
-    task = canonical_task_data(root, str(args.plan_id), str(args.task_id))
+    plan_id = str(args.plan_id)
+    task_id = str(args.task_id)
+    tree = require_qualified_plan_and_spec(root, plan_id)
+    task = canonical_task_data(root, plan_id, task_id)
     acceptance_review = task.get("acceptance_review")
     required = acceptance_review.get("required") if isinstance(acceptance_review, dict) else None
     if type(required) is not bool:
         raise SystemExit("Canonical task acceptance_review.required must be boolean")
     if required and review is None:
         raise SystemExit("Canonical task requires an implementation review")
-    executor_record = _reference(args, "executor-result", str(executor.get("id")), {"plan": str(args.plan_id), "task": str(args.task_id)})
+    executor_record = _reference(args, "executor-result", str(executor.get("id")), {"plan": plan_id, "task": task_id})
     if executor_record["digest"] != executor.get("sha256"):
         raise SystemExit("Accepted task result executor digest mismatch")
     if executor_record["state"] not in {"active", "reviewed"}:
         raise SystemExit("Accepted task result executor result is not active")
+    matched_authority: dict[str, Any] | None = None
     if review is not None:
         if not isinstance(review, dict):
             raise SystemExit("Accepted task result implementation review reference is invalid")
-        reviewed = _reference(args, "implementation-review", str(review.get("id")), _bindings("implementation-review", plan_id=str(args.plan_id), task_id=str(args.task_id)))
+        reviewed = _reference(args, "implementation-review", str(review.get("id")), _bindings("implementation-review", plan_id=plan_id, task_id=task_id))
         if reviewed["digest"] != review.get("sha256"):
             raise SystemExit("Accepted task result requires the exact implementation review advice")
         if reviewed["state"] != "active":
             raise SystemExit("Accepted task result implementation review is not active")
         if _schema_version_at_least(reviewed["data"], 3):
-            current_authority = canonical_task_authority_identity(
-                root, str(args.plan_id), str(args.task_id)
-            )
-            if reviewed["data"].get("authority_identity") != current_authority:
+            review_authority = reviewed["data"].get("authority_identity")
+            if not isinstance(review_authority, dict) or not task_authority_identity_is_current(
+                root, plan_id, task_id, review_authority, plan_tree=tree,
+            ):
                 raise SystemExit("Accepted task result implementation review authority is stale")
+            matched_authority = dict(review_authority)
         if _review_target_sha256(reviewed["data"]) != product.get("sha256"):
             raise SystemExit("Accepted task result product identity does not match review target")
-    data["authority_identity"] = canonical_task_authority_identity(
-        root, str(args.plan_id), str(args.task_id)
+    data["authority_identity"] = (
+        matched_authority
+        if matched_authority is not None
+        else canonical_task_authority_identity(root, plan_id, task_id)
     )
-    written = _write(args, "accepted-task-result", data, _bindings("accepted-task-result", plan_id=str(args.plan_id), task_id=str(args.task_id)))
+    written = _write(args, "accepted-task-result", data, _bindings("accepted-task-result", plan_id=plan_id, task_id=task_id))
     from execution_status import best_effort_clear_task_progress
-    best_effort_clear_task_progress(root, plan_id=str(args.plan_id), task_id=str(args.task_id))
+    best_effort_clear_task_progress(root, plan_id=plan_id, task_id=task_id)
     return written
 
 
@@ -505,9 +514,17 @@ def validate_final_workflow_chain(
         integrated = reviewed["data"]
         if integrated.get("scope") != "integrated" or integrated.get("task_id") is not None:
             raise SystemExit("Final workflow review integrated review scope is invalid")
+        integrated_authority = integrated.get("authority_identity")
         if (
-            integrated.get("authority_identity") != data.get("plan_identity")
+            not isinstance(integrated_authority, dict)
             or integrated.get("specification_id") != tree["root"].get("source_spec_id")
+            or not plan_tree_identity_is_current(
+                anchors["workspace_root"],
+                str(args.plan_id),
+                integrated_authority,
+                finalization=finalization,
+                plan_tree=tree,
+            )
         ):
             raise SystemExit("Final workflow review integrated review authority is stale")
         candidate = data.get("candidate_identity")
@@ -535,7 +552,9 @@ def _current_plan_integrated_review_refs(
 
     policy = _policy("implementation-review")
     anchors = _anchors(args) if anchors is None else anchors
-    bindings = {"plan": str(args.plan_id)}
+    root = anchors["workspace_root"]
+    plan_id = str(args.plan_id)
+    bindings = {"plan": plan_id}
     directory = canonical_artifact_path(
         policy, anchors, identity="review-probe", state="active",
         bindings=bindings,
@@ -545,6 +564,7 @@ def _current_plan_integrated_review_refs(
     candidate = data.get("candidate_identity")
     if not isinstance(candidate, dict):
         return []
+    plan_tree: dict[str, Any] | None = None
     refs: list[dict[str, str]] = []
     for path in sorted(directory.glob("*.implementation-review.yaml")):
         if not path.is_file() or path.is_symlink():
@@ -564,14 +584,27 @@ def _current_plan_integrated_review_refs(
         except (OSError, SystemExit, ValueError):
             continue
         content = reviewed["data"]
+        authority_identity = content.get("authority_identity")
         if (
             content.get("scope") == "integrated"
             and content.get("task_id") is None
-            and content.get("authority_identity") == data.get("plan_identity")
+            and isinstance(authority_identity, dict)
             and content.get("specification_id") == data.get("specification_id")
             and _review_target_sha256(content) == candidate.get("sha256")
         ):
-            refs.append({"id": identity, "sha256": reviewed["digest"]})
+            try:
+                if plan_tree is None:
+                    plan_tree = load_canonical_plan_tree(root, plan_id)
+                is_current = (
+                    content.get("specification_id") == plan_tree["root"].get("source_spec_id")
+                    and plan_tree_identity_is_current(
+                        root, plan_id, authority_identity, plan_tree=plan_tree,
+                    )
+                )
+            except (OSError, SystemExit, ValueError):
+                return []
+            if is_current:
+                refs.append({"id": identity, "sha256": reviewed["digest"]})
     return refs
 
 
