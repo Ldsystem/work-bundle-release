@@ -29,7 +29,7 @@ Apply `ks-persistence-and-scope` before any write: the agent settles structural 
 
 ## Skill-Aligned Flow, Scope & Security
 
-- **Author, curate & maintain**: `ks-breakdown-design` (design decomposition or custom catalog) → `ks-write-knowledge` (extraction, structural-value gate, scope guard, conflict resolution, one-record create/update/lifecycle mutations, and stale/requested index rebuilds).
+- **Author & curate**: `ks-breakdown-design` (design decomposition or custom catalog) → `ks-write-knowledge` (extraction, structural-value gate, scope guard, conflict resolution, and one-record create/update/lifecycle mutations).
 - **Discovery & packs**: `ks-what-is-helpful` (standard retrieval, orchestration gateway mode, or explicitly requested temporary context packs). Reader-facing documents belong to `orch-create-document`.
-- **Diagnostics**: `ks-doctor` (read-only store freshness, legacy reference, and skill/rule boundary diagnostics).
+- **Diagnostics & index recovery**: `ks-doctor` (read-only store/boundary diagnostics, plus explicitly requested `ks.py index` / `index-open-questions` recovery when stale or missing).
 - **Mode controls, Git & security** (`ks-persistence-and-scope`): honor user off-switches (`draft only`, paused persistence) immediately; keep knowledge Git actions scoped strictly to authorized knowledge paths; default `visibility: private`, `sensitivity: normal`; exclude `confidential`/`secret` notes and blocked statuses from embedding export; store redacted explanations instead of secrets.

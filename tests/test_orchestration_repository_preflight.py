@@ -657,3 +657,77 @@ def test_cmd_repository_preflight_auto_rebuilds_stale_knowledge_indexes_non_bloc
     assert len(calls) == 1
     assert output["knowledge_indexes"]["rebuild_effect"]["attempted"] is True
     assert output["knowledge_indexes"]["rebuild_effect"]["status"] == "failed"
+
+
+def test_empty_knowledge_dir_skips_auto_rebuild_and_config_root_propagates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = repository(workspace, "repo-main")
+    head = git(repo, "rev-parse", "HEAD")
+    write_workspace_metadata_v4(workspace)
+    registry = tmp_path / "projects.yaml"
+    write_v4_registry(registry, workspace, repo, observed_head=head)
+    use_registry(monkeypatch, registry)
+    monkeypatch.setattr(
+        preflight_module._infrastructure,
+        "load_bootstrap",
+        lambda config_root=None: {"work_bundle_root": str(REPO_ROOT)},
+    )
+    # Existing .work-bundle/knowledge directory with 0 notes -> requires_rebuild is False
+    (workspace / ".work-bundle" / "knowledge").mkdir(parents=True, exist_ok=True)
+    inspected = preflight_module.inspect_knowledge_indexes(workspace)
+    assert inspected["status"] == "missing"
+    assert inspected["note_count"] == 0
+    assert inspected["requires_rebuild"] is False
+
+    rebuild_calls: list[Path] = []
+    monkeypatch.setattr(
+        preflight_module,
+        "_auto_rebuild_knowledge_indexes",
+        lambda root, **_kwargs: rebuild_calls.append(root) or {"attempted": True, "status": "rebuilt"},
+    )
+    args = preflight_module.argparse.Namespace(
+        workspace_root=str(workspace),
+        project_root=None,
+        task_file=[],
+        reference=[],
+        repository=[],
+        accepted_baseline=None,
+    )
+    preflight_module.cmd_repository_preflight(args)
+    output = json.loads(capsys.readouterr().out)["repository_preflight"]
+    assert output["status"] == "passed"
+    assert rebuild_calls == []
+    assert output["knowledge_indexes"]["requires_rebuild"] is False
+    assert output["knowledge_indexes"]["rebuild_effect"] == {
+        "attempted": False,
+        "status": "not-needed",
+    }
+
+
+def test_auto_rebuild_knowledge_indexes_propagates_config_root_to_wb_config_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    captured_env: dict[str, str] = {}
+
+    def _fake_subprocess_run(cmd, *, env=None, **_kwargs):
+        captured_env.update(env or {})
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout=json.dumps({"index_status": {"sqlite_fts": "rebuilt"}, "vector_status": {"status": "rebuilt"}}),
+            stderr="",
+        )
+
+    monkeypatch.setattr(preflight_module.shutil, "which", lambda _name: "/usr/bin/uv")
+    monkeypatch.setattr(preflight_module.subprocess, "run", _fake_subprocess_run)
+    custom_cfg = tmp_path / "custom-wb-config"
+    effect = preflight_module._auto_rebuild_knowledge_indexes(
+        workspace, config_root=custom_cfg, triggered_by=["missing knowledge.sqlite"]
+    )
+    assert effect["status"] == "rebuilt"
+    assert captured_env["WB_CONFIG_ROOT"] == str(custom_cfg)

@@ -24,7 +24,7 @@ SCRIPTS = REPO_ROOT / "scripts"
 ORCH_SCRIPT = SCRIPTS / "orch.py"
 KS_SCRIPT = SCRIPTS / "ks.py"
 WB_SCRIPT = SCRIPTS / "wb.py"
-DEFAULT_FASTEMBED_CACHE = Path("/Users/shenglong/.work-bundle/cache/fastembed")
+DEFAULT_FASTEMBED_CACHE = Path.home() / ".work-bundle" / "cache" / "fastembed"
 
 
 def _clean_env(
@@ -423,8 +423,11 @@ def test_smoke_ks_index_query_delta_cache_exclusions_sv3_and_retired_files(tmp_p
     assert "ks-no-embed" not in chunk_ids
     assert "ks-pack-current" not in chunk_ids
 
-    # If the local English FastEmbed cache exists, prove O(delta) cache hit & partial miss
-    if idx1["vector_status"]["status"] == "rebuilt":
+    # Check directly whether the local English FastEmbed cache is present (non-self-weakening oracle)
+    resolved_cache = Path(env["FASTEMBED_CACHE_PATH"]) if "FASTEMBED_CACHE_PATH" in env else None
+    en_model_cached = bool(resolved_cache and (resolved_cache / "models--qdrant--bge-small-en-v1.5-onnx-q").is_dir())
+    if en_model_cached:
+        assert idx1["vector_status"]["status"] == "rebuilt"
         assert idx1["vector_status"]["chunks_indexed"] == 3
         # Second rebuild with no edits -> 100% cache hit, 0 embedded
         idx2 = json.loads(_run_ks(["index", "--workspace-root", str(workspace)], env=env).stdout)
@@ -449,6 +452,9 @@ def test_smoke_ks_index_query_delta_cache_exclusions_sv3_and_retired_files(tmp_p
         assert idx3["vector_status"]["status"] == "rebuilt"
         assert idx3["vector_status"]["chunks_cached"] == 2
         assert idx3["vector_status"]["chunks_embedded"] == 1
+    else:
+        assert idx1["vector_status"]["status"] == "unavailable"
+        assert idx1["vector_status"]["fallback"] == "sqlite_fts"
 
     # Query with punctuation -> no FTS syntax error, fresh trace, zero dead bfs fields
     trace, results_fresh = _parse_ks_query(

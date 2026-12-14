@@ -11,15 +11,12 @@ EXPECTED_KS_SKILLS = {
     "ks-what-is-helpful",
     "ks-write-knowledge",
 }
-RETIRED_KS_SKILLS = (
-    "ks-build-context-pack",
-    "ks-detect-structural-update",
-    "ks-extract-valuable-points",
-    "ks-guard-scope",
-    "ks-maintain-indexes",
-    "ks-manage-lifecycle",
-    "ks-resolve-conflicts",
-)
+EXPECTED_KS_RULES = {
+    "ks-persistence-and-scope",
+    "ks-retrieval-and-authority",
+}
+ALLOWED_KS_IDENTIFIERS = EXPECTED_KS_SKILLS | EXPECTED_KS_RULES
+KS_TOKEN_RE = re.compile(r"\bks-[a-z][a-z0-9-]*\b")
 
 
 def ks_skill_paths() -> list[Path]:
@@ -38,8 +35,8 @@ def runtime_rule_paths(text: str) -> list[str]:
 def test_registered_keep_summarizing_skills() -> None:
     names = {path.parent.name for path in ks_skill_paths()}
     assert names == EXPECTED_KS_SKILLS
-    for retired in RETIRED_KS_SKILLS:
-        assert not (REPO_ROOT / "skills" / retired).exists(), f"retired skill directory still exists: {retired}"
+    all_ks_dirs = {path.name for path in (REPO_ROOT / "skills").glob("ks-*")}
+    assert all_ks_dirs == EXPECTED_KS_SKILLS
 
 
 def test_runtime_rules_paths_exist() -> None:
@@ -49,9 +46,9 @@ def test_runtime_rules_paths_exist() -> None:
             assert target.is_file(), f"{path.name} cites missing rule {rule_path}"
 
 
-def test_consolidated_ks_skills_have_no_retired_references_and_use_note_contract_v3() -> None:
+def test_consolidated_ks_skills_use_only_canonical_ks_identifiers_and_note_contract_v3() -> None:
     checked = [
-        *ks_skill_paths(),
+        *sorted((REPO_ROOT / "skills").glob("*/SKILL.md")),
         REPO_ROOT / "references" / "assets" / "keep-summarizing" / "workflow.md",
         REPO_ROOT / "references" / "evals" / "keep-summarizing" / "evals.json",
         REPO_ROOT / "references" / "evals" / "orchestration" / "evals.json",
@@ -59,8 +56,9 @@ def test_consolidated_ks_skills_have_no_retired_references_and_use_note_contract
     ]
     for path in checked:
         text = path.read_text(encoding="utf-8")
-        for retired in RETIRED_KS_SKILLS:
-            assert retired not in text, f"{path.relative_to(REPO_ROOT)} still references retired skill {retired}"
+        referenced = set(KS_TOKEN_RE.findall(text))
+        unexpected = sorted(referenced - ALLOWED_KS_IDENTIFIERS)
+        assert unexpected == [], f"{path.relative_to(REPO_ROOT)} references non-canonical ks-* identifiers: {unexpected}"
 
     for rel in (
         "references/assets/keep-summarizing/workflow.md",
