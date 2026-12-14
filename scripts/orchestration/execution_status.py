@@ -195,9 +195,13 @@ def _nullable_id(value: Any) -> str | None:
 def _iter_spec_questions(spec_data: dict[str, Any]) -> list[Any]:
     collected: list[Any] = []
     ctx = spec_data.get("context")
-    root_questions = ctx.get("questions") if isinstance(ctx, dict) else spec_data.get("open_questions")
-    if isinstance(root_questions, list):
-        collected.extend(root_questions)
+    if isinstance(ctx, dict):
+        ctx_questions = ctx.get("questions")
+        if isinstance(ctx_questions, list):
+            collected.extend(ctx_questions)
+    open_questions = spec_data.get("open_questions")
+    if isinstance(open_questions, list):
+        collected.extend(open_questions)
     for view in ("business_flow", "implementation_flow"):
         flow = spec_data.get(view)
         if not isinstance(flow, dict):
@@ -227,7 +231,7 @@ def _blocking_open_questions(spec_data: dict[str, Any]) -> int:
         if isinstance(item, dict):
             raw_id = item.get("id")
             if isinstance(raw_id, str) and raw_id.strip():
-                qid = raw_id.strip()
+                qid = raw_id.strip().upper()
                 if qid in seen_ids:
                     continue
                 seen_ids.add(qid)

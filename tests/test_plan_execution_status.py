@@ -1893,6 +1893,110 @@ def test_blocking_open_questions_scans_root_and_flowchart_nodes_deduplicated_by_
     assert payload["plans"][0]["lifecycle_stage"] == "blocked"
 
 
+def test_blocking_open_questions_case_insensitive_dedup_and_root_union(tmp_path: Path):
+    base = {
+        "uncertainty": "Confirm contract detail",
+        "scope": "stage-1",
+        "source": "spec",
+        "blocking": True,
+        "required_resolution": "Confirm choice",
+        "advised_options": ["Option A"],
+    }
+
+    # (a) Mixed-case duplicate IDs across root and flowchart nodes count once with first-occurrence precedence.
+    mixed_case_spec = {
+        "context": {
+            "questions": [
+                {"id": "OQ-SHARED", **base, "status": "open"},
+                {"id": "OQ-FIRST-RESOLVED", **base, "status": "resolved"},
+            ]
+        },
+        "business_flow": {
+            "nodes": [
+                {
+                    "id": "bf-1",
+                    "context": {
+                        "questions": [
+                            {"id": "oq-shared", **base, "status": "open"},
+                            {"id": "oq-first-resolved", **base, "status": "open"},
+                        ]
+                    },
+                }
+            ]
+        },
+        "implementation_flow": {
+            "nodes": [
+                {
+                    "id": "if-1",
+                    "context": {
+                        "questions": [
+                            {"id": "Oq-Shared", **base, "status": "resolved"},
+                            {"id": "OQ-UNIQUE-NODE", **base, "status": "open"},
+                        ]
+                    },
+                }
+            ]
+        },
+    }
+    assert execution_status._blocking_open_questions(mixed_case_spec) == 2
+
+    # (b) Empty context dict alongside open_questions still counts blocking open_questions,
+    # and when both context.questions and open_questions exist, context.questions takes first-occurrence precedence.
+    empty_ctx_spec = {
+        "context": {},
+        "open_questions": [
+            {"id": "OQ-LEGACY-1", **base, "status": "open"},
+            {"id": "oq-legacy-1", **base, "status": "open"},
+            {"id": "OQ-LEGACY-RESOLVED", **base, "status": "resolved"},
+            {"id": "OQ-LEGACY-2", **base, "status": "open"},
+        ],
+    }
+    assert execution_status._blocking_open_questions(empty_ctx_spec) == 2
+
+    both_roots_spec = {
+        "context": {
+            "questions": [
+                {"id": "OQ-PRECEDENCE", **base, "status": "resolved"},
+                {"id": "OQ-CTX-ONLY", **base, "status": "open"},
+            ]
+        },
+        "open_questions": [
+            {"id": "oq-precedence", **base, "status": "open"},
+            {"id": "OQ-OPEN-ONLY", **base, "status": "open"},
+        ],
+    }
+    assert execution_status._blocking_open_questions(both_roots_spec) == 2
+
+    # End-to-end plan-execution-status projection with context: {} + open_questions + mixed-case node duplicate.
+    ws, _config = _setup_workspace(tmp_path, "wb-oq-parity", "oq-parity")
+    _write_canonical_plan_tree(
+        ws,
+        spec_id="spec-oq-parity",
+        plan_id="plan-oq-parity",
+        phase_id="phase-one",
+        tasks=[{"id": "task-one"}],
+        questions=[],
+    )
+    spec_path = ws / ".work-bundle/orchestration/spec/active/spec-oq-parity.spec.yaml"
+    stored_spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    stored_spec["context"] = {}
+    stored_spec["open_questions"] = [
+        {"id": "OQ-SHARED", **base, "status": "open"},
+    ]
+    stored_spec["business_flow"]["nodes"][0]["context"] = {
+        "questions": [
+            {"id": "oq-shared", **base, "status": "open"},
+        ]
+    }
+    _write_yaml(spec_path, stored_spec)
+
+    payload = execution_status.collect_plan_execution_status(ws, plan_id="plan-oq-parity")
+    _validate(payload)
+    assert payload["diagnostics"] == []
+    assert payload["plans"][0]["blocking_open_questions"] == 1
+    assert payload["plans"][0]["lifecycle_stage"] == "blocked"
+
+
 def test_plan_execution_status_projects_optional_binding_phase_id_and_tolerates_historical(tmp_path: Path):
     ws, _config = _setup_workspace(tmp_path, "wb-bind-phase", "bind-phase")
     _write_canonical_plan_tree(
