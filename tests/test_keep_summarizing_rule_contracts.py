@@ -58,10 +58,10 @@ def test_index_entries_match_ks_rule_ids_and_paths() -> None:
 
 
 def test_ks_rules_have_required_body_sections() -> None:
-    required_sections = rules_module.required_body_sections()
     for path in ks_rule_paths():
-        _front, body = rule_document(path)
-        for section in required_sections:
+        front, body = rule_document(path)
+        assert front["enforcement"] == "mandatory"
+        for section in rules_module.required_body_sections(str(front["enforcement"])):
             assert f"## {section}" in body, f"{path.name} missing {section}"
 
 

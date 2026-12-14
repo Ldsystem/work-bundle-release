@@ -3,7 +3,7 @@ id: orch-handoff-required
 applies_when:
   - a full orchestration task execution completes or is blocked
   - an executor result is created after orchestration or execution work
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

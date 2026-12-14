@@ -3,7 +3,7 @@ id: wb-skill-registry
 applies_when:
   - a user or workflow registers an external skill in the WorkBundle skill registry
   - an agent resolves available, role, or stage skills through the external skill registry
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

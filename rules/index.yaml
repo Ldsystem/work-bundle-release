@@ -5,7 +5,7 @@ rules:
       - task investigates, plans, reviews, changes, or traces programming source or source templates in a selected repository
       - task needs symbols, relationships, callers, dependencies, module boundaries, or impact context with CodeGraph extraction or capability assessment
       - task handles generated `.codegraph/` state, its Git tracking, or its presence in repository Git history
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: agent-facing-reference-maintenance
@@ -15,7 +15,7 @@ rules:
       - an agent authors, migrates, syncs, or validates Markdown runtime rules under rules/ or rules/index.yaml across toolkit, global, or project stores
       - an agent authors or changes a capability-discovery rule, companion skill, or other agent usage instructions
       - an agent creates or updates contributor AGENTS.md guidance for a project with agent-facing capabilities
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: bottom-up-composition-and-closure
@@ -24,7 +24,7 @@ rules:
       - an agent implements, integrates, or refactors code across modules, components, or contracts in orchestrated, lightweight, or standalone work
       - an agent executes an orchestration phase, task, or lightweight task plan against carried contracts and boundaries
       - an agent verifies bottom-up composition, multi-component integration, or whole-scope closure before claiming completion
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: execution-path-selection
@@ -33,7 +33,7 @@ rules:
       - a user requests implementation, a fix, a refactor, or another substantive change in a WorkBundle workspace
       - a controller starts new implementation work or materially changes its scope, dependencies, or uncertainty
       - an agent prepares to use a host-harness built-in plan mode, orchestration loop, or execution checklist for changes in a WorkBundle workspace
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires:
       - verification-evidence-before-claim
@@ -45,7 +45,7 @@ rules:
       - source content is inspected for or written to durable knowledge or projections
       - managed knowledge mutates, reports projection outcomes, or a user requests regeneration of stale, missing, or deleted derived indexes
       - a Git operation concerns managed knowledge content or projections, including in a shared control-plane repository
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires:
       - rule-work-bundle-security-exclusion
@@ -56,7 +56,7 @@ rules:
       - an unmigrated knowledge open-question record is read as watch context or explicitly selected for transfer to orchestration agendas
       - context packs are explicitly requested, refreshed, migrated, or decomposed
       - a user restricts, pauses, stops, or reauthorizes knowledge persistence, including draft-only requests
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: macos-ssh-public-key-keychain-authentication
@@ -65,7 +65,7 @@ rules:
       - an agent uses SSH public-key authentication on macOS
       - an agent uses Git over SSH on macOS and the remote requires public-key authentication
       - an SSH or Git operation on macOS fails because no public-key identity is available to the SSH agent
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: orch-artifact-authoring
@@ -74,15 +74,15 @@ rules:
       - an orchestration artifact is created or validated
       - a specification, plan, phase, task, executor result, implementation review, accepted task result, final workflow review, or orchestration document is authored or repaired
       - an outline roadmap or concrete stage specification is authored, qualified, selected, or amended
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: orch-bounded-closure
     path: orchestration/orch-bounded-closure.md
     applies_when:
-      - ordinary orchestration artifact mutation, dispatch, or reconciliation evaluates current workspace admission and blocker authority
-      - orchestration admission evaluates an active workspace blocker or exact scoped implementation exemption
-    enforcement: must
+      - a workspace has an active blocker or scoped exemption recorded in orchestration metadata before a write-*, dispatch, or reconciliation command runs
+      - an orchestration command refuses work due to a workspace blocker, or a user asks to add, apply, or retire a scoped implementation exemption
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: orch-handoff-required
@@ -90,16 +90,16 @@ rules:
     applies_when:
       - a full orchestration task execution completes or is blocked
       - an executor result is created after orchestration or execution work
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: orch-knowledge-gateway
     path: orchestration/orch-knowledge-gateway.md
     applies_when:
-      - a specification, implementation plan, or reader-facing orchestration document needs durable project knowledge for scope or drafting
-      - implementation or final workflow review needs durable project knowledge outside an accepted worker packet
-      - a factual executor result authored outside execution completion needs durable project knowledge
-    enforcement: must
+      - an agent drafts or repairs a specification, implementation plan, or orchestration document in a workspace with managed knowledge under .work-bundle/knowledge/
+      - an agent runs an implementation or final workflow review and queries managed project knowledge outside a compiled worker packet
+      - an agent authors a factual executor result outside task execution completion and queries managed project knowledge
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: orch-open-questions
@@ -107,7 +107,7 @@ rules:
     applies_when:
       - a specification is created or repaired
       - an implementation plan is created from a specification
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: orch-orchestration-boundary
@@ -116,7 +116,7 @@ rules:
       - any orchestration artifact is created, updated, validated, or reviewed
       - an orch-* skill writes or validates content under .work-bundle/orchestration/
       - outline-to-stage grouping, settled-stage navigation, or group closure is resolved
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: orch-review-completion
@@ -126,7 +126,7 @@ rules:
       - the controller assesses implementation review advice for task acceptance, repair, or dependency continuation
       - a completed or blocked implementation plan receives final workflow audit, finalization, or archive assessment
       - a grouped stage is settled or amended, or its outline is completed, stopped, or archived
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: pattern-first-composition
@@ -135,7 +135,7 @@ rules:
       - an agent drafts or refines an outline roadmap, specification, implementation plan, or task decomposition
       - an agent designs capabilities, shapes module boundaries or shared contracts, or refactors structure in orchestrated, lightweight, or standalone work
       - a user requests top-down decomposition, architecture design, or contract reconciliation before editing source files
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: rule-work-bundle-lifecycle-authority
@@ -145,7 +145,7 @@ rules:
       - accepted execution authority or its freshness binding is validated for lifecycle progression
       - an accepted grouped stage is settled, reopened for amendment, or consumed by outline archive
       - an agent finalizes or cleans up orchestration records, archive directories, or owned temporary build, package, deployment, or container resources
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: rule-work-bundle-repository-boundary
@@ -154,7 +154,7 @@ rules:
       - an orchestration task stores execution evidence or source changes in a repository or workspace control plane
       - historical source validation is bound to repository commits or trees
       - a user authorizes finalization of WorkBundle work
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: rule-work-bundle-security-exclusion
@@ -163,8 +163,8 @@ rules:
       - workspace credential registration or import is requested, or a local script accesses protected credential material
       - a user, task, plan, handoff, or script/index.yaml entry declares a credential ID, target, or requested operation
       - initialization, doctor, migration, discovery, indexing, or validation touches credential-store structure or redacted evidence
-      - an operation could expose credential material through agent-visible or tracked surfaces
-    enforcement: must
+      - an agent reads, logs, stages, commits, exports, or delegates files adjacent to credentials/credentials.yaml or .work-bundle/credential-index.yaml
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: script-stage-determinacy
@@ -172,7 +172,7 @@ rules:
     applies_when:
       - an agent considers delegating a new workflow conclusion, gate, or lifecycle transition to a WorkBundle script or reusable workspace utility
       - an agent relies on an existing script output to advance workflow progression or issue a semantic or lifecycle conclusion
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: ssh-remote-development
@@ -181,7 +181,7 @@ rules:
       - an agent executes commands, builds, tests, or local scripts on a remote Linux or Windows host over SSH
       - an agent configures or resolves repository remote_execution markers, SSH machine registries, bindings, pre-commit sync mirrors, detached remote jobs, SSH tunnels, or remote resource finalization
       - a user asks to run project workflows remotely across macOS, Linux/amd64, or Windows OpenSSH
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: verification-evidence-before-claim
@@ -190,16 +190,16 @@ rules:
       - an agent selects, runs, or repeats tests, diagnostics, or completion checks for a WorkBundle-guided task
       - an agent is about to state that code, a task, a workflow, a review, an archive, or a knowledge update is complete, fixed, passing, clean, validated, or resolved
       - an agent settles or materially changes a design decision, architectural boundary, or reusable project constraint during WorkBundle-guided work
-    enforcement: must
-    load: conditional
+    enforcement: mandatory
+    load: always
     requires: []
   - id: wb-defect-handling
     path: work-bundle/wb-defect-handling.md
     applies_when:
       - a conflict, violation, error, failed validation, contradictory workflow behavior, user interruption, or user correction occurs during WorkBundle-guided work
       - visible evidence suggests a WorkBundle skill, rule, script, specification, plan, handoff, contract, or toolkit surface caused or contributed to a problem
-      - a WorkBundle-guided task must classify an observed problem or consider recording first-observed defect evidence
-    enforcement: must
+      - a user or workflow invokes a defect-* command or asks to record, classify, or archive a WorkBundle defect evidence file
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: wb-project-context-preflight
@@ -209,8 +209,8 @@ rules:
       - a task resolves workspace structure, member repositories, metadata-v4 topology, device bindings, remote_execution markers, branch/commit baselines, or CodeGraph support
       - a user creates a metadata-v4 workspace, adds a member, runs historical metadata migration or legacy single conversion, or names the retired single-to-multi producer
       - an agent sends cross-task mutation instructions or imports/merges changes from another task
-    enforcement: must
-    load: conditional
+    enforcement: mandatory
+    load: always
     requires: []
   - id: wb-project-registry
     path: work-bundle/wb-project-registry.md
@@ -218,7 +218,7 @@ rules:
       - user asks to initialize, register, locate, doctor, or migrate a WorkBundle workspace
       - a workflow creates or updates a workspace slug or repository origin locator
       - a workflow resolves workspace, project, or knowledge locations through the global project registry
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: wb-script-runtime
@@ -227,7 +227,7 @@ rules:
       - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py, scripts/ks.py, or scripts/remote.py
       - a WorkBundle command reports missing Python dependencies, package hydration, or an embedding-model download
       - an agent selects Python environments or dependency/model cache paths for WorkBundle commands
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: wb-skill-registry
@@ -235,7 +235,7 @@ rules:
     applies_when:
       - a user or workflow registers an external skill in the WorkBundle skill registry
       - an agent resolves available, role, or stage skills through the external skill registry
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []
   - id: wb-truth-basis-evidence
@@ -244,14 +244,14 @@ rules:
       - a user requests investigation, design, implementation, or correction of WorkBundle-guided project or workflow behavior
       - an agent begins source, repository, knowledge, or workflow investigation for WorkBundle-guided work
       - an agent plans, debugs, reviews, repairs, refactors, or implements a WorkBundle-guided change
-    enforcement: must
-    load: conditional
+    enforcement: mandatory
+    load: always
     requires: []
   - id: workspace-owner-coordination
     path: workspace-owner-coordination.md
     applies_when:
       - an agent coordinates independently owned repositories or projects in a shared workspace
       - a workspace controller inspects another owner's progress or considers requesting reports or approval of its continuation
-    enforcement: must
+    enforcement: mandatory
     load: conditional
     requires: []

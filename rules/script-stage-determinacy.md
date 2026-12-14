@@ -3,7 +3,7 @@ id: script-stage-determinacy
 applies_when:
   - an agent considers delegating a new workflow conclusion, gate, or lifecycle transition to a WorkBundle script or reusable workspace utility
   - an agent relies on an existing script output to advance workflow progression or issue a semantic or lifecycle conclusion
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

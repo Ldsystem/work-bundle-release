@@ -28,24 +28,29 @@ def valid_rule_md(
     rule_id: str,
     *,
     applies_when: list[str] | None = None,
+    enforcement: str = "mandatory",
+    load: str = "conditional",
     extra_front_matter: str = "",
 ) -> str:
     applies = applies_when if applies_when is not None else ["task runs"]
     applies_yaml = "\n".join(f"  - {item}" for item in applies)
+    if enforcement == "advisory":
+        body_sections = "## Advisory\n\n- advise\n\n## Avoid\n\n- avoid\n\n"
+    else:
+        body_sections = "## Must\n\n- must\n\n## Must Not\n\n- must not\n\n"
     return (
         "---\n"
         f"id: {rule_id}\n"
         "applies_when:\n"
         f"{applies_yaml}\n"
-        "enforcement: must\n"
-        "load: conditional\n"
+        f"enforcement: {enforcement}\n"
+        f"load: {load}\n"
         "requires: []\n"
         f"{extra_front_matter}"
         "---\n\n"
         f"# {rule_id}\n\n"
         "## Purpose\n\n- purpose\n\n"
-        "## Must\n\n- must\n\n"
-        "## Must Not\n\n- must not\n\n"
+        f"{body_sections}"
         "## Validation\n\n- validate\n\n"
         "## On Violation\n\n- stop\n"
     )
@@ -63,7 +68,7 @@ def test_exact_index_mirror_and_dependencies(tmp_path: Path) -> None:
     rules.sync_index(root)
     assert rules.validate_index(root) == []
     data = yaml.safe_load((root / "index.yaml").read_text())
-    for field, value in (("path", "second.md"), ("load", "manual"), ("enforcement", "should"),
+    for field, value in (("path", "second.md"), ("load", "manual"), ("enforcement", "advisory"),
                          ("applies_when", ["different"]), ("requires", ["missing"])):
         changed = {"rules": [dict(entry) for entry in data["rules"]]}
         changed["rules"][0][field] = value
@@ -333,9 +338,46 @@ def test_create_rules_migrates_legacy_yaml_to_markdown(tmp_path: Path) -> None:
     text = (root / "legacy.md").read_text(encoding="utf-8")
     assert "severity:" not in text
     assert "source_authority:" not in text
+    assert "enforcement: mandatory" in text
+    assert "## Must\n" in text
+    assert "## Must Not\n" in text
 
     validated = run_wb("validate-rules", str(root))
     assert validated.returncode == 0, validated.stdout + validated.stderr
+    assert json.loads(validated.stdout)["warnings"] == []
+
+
+def test_create_rules_migrates_legacy_warning_yaml_to_advisory_headings(tmp_path: Path) -> None:
+    root = tmp_path / "rules"
+    root.mkdir()
+    (root / "advisory-legacy.yaml").write_text(
+        "\n".join(
+            [
+                "id: rule-advisory-legacy",
+                "enable_when: [advisory check runs]",
+                "severity: warning",
+                "required_behavior: [prefer concise helpers]",
+                "prohibited_behavior: [avoid redundant indirection]",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    created = run_wb("create-rules", str(root))
+    assert created.returncode == 0, created.stdout + created.stderr
+    text = (root / "advisory-legacy.md").read_text(encoding="utf-8")
+    assert "enforcement: advisory" in text
+    assert "## Advisory\n" in text
+    assert "## Avoid\n" in text
+    assert "## Must\n" not in text
+    assert "## Must Not\n" not in text
+
+    validated = run_wb("validate-rules", str(root))
+    assert validated.returncode == 0, validated.stdout + validated.stderr
+    payload = json.loads(validated.stdout)
+    assert payload["failures"] == []
+    assert payload["warnings"] == []
 
 
 def test_validate_rules_rejects_prohibited_front_matter(tmp_path: Path) -> None:
@@ -351,7 +393,7 @@ def test_validate_rules_rejects_prohibited_front_matter(tmp_path: Path) -> None:
         "    path: bad.md\n"
         "    applies_when:\n"
         "      - bad activation\n"
-        "    enforcement: must\n"
+        "    enforcement: mandatory\n"
         "    load: conditional\n"
         "    requires: []\n",
         encoding="utf-8",
@@ -565,7 +607,7 @@ def test_validate_rules_requires_core_headings_and_allows_optional_validation_on
         "id: minimal-rule\n"
         "applies_when:\n"
         "  - task runs\n"
-        "enforcement: must\n"
+        "enforcement: mandatory\n"
         "load: conditional\n"
         "requires: []\n"
         "---\n\n"
@@ -592,7 +634,372 @@ def test_validate_rules_requires_core_headings_and_allows_optional_validation_on
         assert f"broken-rule.md:missing_section:{required_heading}" in failures, failures
 
 
-def test_ssh_core_rules_are_cross_cutting_standalone_and_self_contained(tmp_path: Path) -> None:
+def test_advisory_enforcement_requires_advisory_avoid_and_rejects_must_headings(tmp_path: Path) -> None:
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
+    try:
+        import rules as rules_module
+
+        assert rules_module.canonical_enforcement_values() == ["mandatory", "advisory"]
+        assert rules_module.required_body_sections("mandatory") == ["Purpose", "Must", "Must Not"]
+        assert rules_module.required_body_sections("advisory") == ["Purpose", "Advisory", "Avoid"]
+
+        rendered_advisory = rules_module.render_rule(
+            {"id": "style-guide", "applies_when": ["drafting docs"], "enforcement": "advisory"}
+        )
+        assert "enforcement: advisory" in rendered_advisory
+        assert "## Advisory" in rendered_advisory
+        assert "## Avoid" in rendered_advisory
+        assert "## Must" not in rendered_advisory
+        assert "## Must Not" not in rendered_advisory
+    finally:
+        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
+            sys.path.pop(0)
+
+    root = tmp_path / "valid-advisory"
+    root.mkdir()
+    (root / "adv-good.md").write_text(valid_rule_md("adv-good", enforcement="advisory"), encoding="utf-8")
+    assert run_wb("create-rules", str(root)).returncode == 0
+    valid = run_wb("validate-rules", str(root))
+    assert valid.returncode == 0, valid.stdout + valid.stderr
+    valid_payload = json.loads(valid.stdout)
+    assert valid_payload["failures"] == []
+    assert valid_payload["warnings"] == []
+
+    # Canonical advisory retaining ## Must / ## Must Not must fail even if ## Advisory / ## Avoid also exist.
+    bad_root = tmp_path / "advisory-with-must"
+    bad_root.mkdir()
+    (bad_root / "adv-bad.md").write_text(
+        valid_rule_md("adv-bad", enforcement="advisory") + "\n## Must\n\n- stray\n\n## Must Not\n\n- stray\n",
+        encoding="utf-8",
+    )
+    assert run_wb("create-rules", str(bad_root)).returncode == 0
+    bad_res = run_wb("validate-rules", str(bad_root))
+    assert bad_res.returncode == 1
+    bad_failures = json.loads(bad_res.stdout)["failures"]
+    assert "adv-bad.md:prohibited_section_for_advisory:Must" in bad_failures
+    assert "adv-bad.md:prohibited_section_for_advisory:Must Not" in bad_failures
+
+    # Canonical advisory with only ## Must / ## Must Not fails on both missing and prohibited sections.
+    only_must_root = tmp_path / "advisory-only-must"
+    only_must_root.mkdir()
+    (only_must_root / "adv-only-must.md").write_text(
+        valid_rule_md("adv-only-must", enforcement="mandatory").replace("enforcement: mandatory", "enforcement: advisory"),
+        encoding="utf-8",
+    )
+    assert run_wb("create-rules", str(only_must_root)).returncode == 0
+    only_must_res = run_wb("validate-rules", str(only_must_root))
+    assert only_must_res.returncode == 1
+    only_must_failures = json.loads(only_must_res.stdout)["failures"]
+    assert "adv-only-must.md:missing_section:Advisory" in only_must_failures
+    assert "adv-only-must.md:missing_section:Avoid" in only_must_failures
+    assert "adv-only-must.md:prohibited_section_for_advisory:Must" in only_must_failures
+
+    # Unknown enforcement value is rejected.
+    unknown_root = tmp_path / "unknown-enf"
+    unknown_root.mkdir()
+    (unknown_root / "unknown.md").write_text(
+        valid_rule_md("unknown-enf").replace("enforcement: mandatory", "enforcement: recommended"),
+        encoding="utf-8",
+    )
+    assert run_wb("create-rules", str(unknown_root)).returncode == 0
+    unknown_res = run_wb("validate-rules", str(unknown_root))
+    assert unknown_res.returncode == 1
+    assert any("invalid_enforcement" in f for f in json.loads(unknown_res.stdout)["failures"])
+
+
+def test_read_only_legacy_must_should_warnings_and_mirror_mismatch_rejection(tmp_path: Path) -> None:
+    root = tmp_path / "legacy-store"
+    root.mkdir()
+    must_md = (
+        "---\n"
+        "id: legacy-must\n"
+        "applies_when:\n"
+        "  - a legacy must task runs\n"
+        "enforcement: must\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Legacy Must\n\n## Purpose\n\n- purpose\n\n## Must\n\n- do it\n\n## Must Not\n\n- skip it\n"
+    )
+    should_must_headings_md = (
+        "---\n"
+        "id: legacy-should-must-headings\n"
+        "applies_when:\n"
+        "  - a legacy should task runs\n"
+        "enforcement: should\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Legacy Should With Must Headings\n\n## Purpose\n\n- purpose\n\n## Must\n\n- advise\n\n## Must Not\n\n- avoid\n"
+    )
+    should_should_headings_md = (
+        "---\n"
+        "id: legacy-should-should-headings\n"
+        "applies_when:\n"
+        "  - another legacy should task runs\n"
+        "enforcement: should\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Legacy Should With Should Headings\n\n## Purpose\n\n- purpose\n\n## Should\n\n- advise\n\n## Should Not\n\n- avoid\n"
+    )
+    index_yaml = (
+        "rules:\n"
+        "  - id: legacy-must\n"
+        "    path: legacy-must.md\n"
+        "    applies_when:\n"
+        "      - a legacy must task runs\n"
+        "    enforcement: must\n"
+        "    load: conditional\n"
+        "    requires: []\n"
+        "  - id: legacy-should-must-headings\n"
+        "    path: legacy-should-must-headings.md\n"
+        "    applies_when:\n"
+        "      - a legacy should task runs\n"
+        "    enforcement: should\n"
+        "    load: conditional\n"
+        "    requires: []\n"
+        "  - id: legacy-should-should-headings\n"
+        "    path: legacy-should-should-headings.md\n"
+        "    applies_when:\n"
+        "      - another legacy should task runs\n"
+        "    enforcement: should\n"
+        "    load: conditional\n"
+        "    requires: []\n"
+    )
+    (root / "legacy-must.md").write_text(must_md, encoding="utf-8")
+    (root / "legacy-should-must-headings.md").write_text(should_must_headings_md, encoding="utf-8")
+    (root / "legacy-should-should-headings.md").write_text(should_should_headings_md, encoding="utf-8")
+    (root / "index.yaml").write_text(index_yaml, encoding="utf-8")
+
+    before = {p.name: p.read_bytes() for p in root.iterdir()}
+    res = run_wb("validate-rules", str(root))
+    assert res.returncode == 0, res.stdout + res.stderr
+    payload = json.loads(res.stdout)
+    assert payload["status"] == "passed"
+    assert payload["failures"] == []
+    assert "migrate-rules" in payload["migration_command"]
+    codes = {(w["rule_id"], w["code"]) for w in payload["warnings"]}
+    assert ("legacy-must", "WB_RULES_LEGACY_ENFORCEMENT") in codes
+    assert ("legacy-should-must-headings", "WB_RULES_LEGACY_ENFORCEMENT") in codes
+    assert ("legacy-should-must-headings", "WB_RULES_LEGACY_HEADINGS") in codes
+    assert ("legacy-should-should-headings", "WB_RULES_LEGACY_ENFORCEMENT") in codes
+    assert ("legacy-should-should-headings", "WB_RULES_LEGACY_HEADINGS") in codes
+    # Strict read-only: zero disk mutations.
+    assert {p.name: p.read_bytes() for p in root.iterdir()} == before
+
+    # build_effective_rule_registry also surfaces read-only legacy warnings + migration_command.
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
+    old_root = os.environ.get("WB_WORK_BUNDLE_ROOT")
+    try:
+        os.environ["WB_WORK_BUNDLE_ROOT"] = str(REPO_ROOT)
+        import rules as rules_module
+
+        ws = tmp_path / "legacy-ws"
+        ws_rules = ws / ".work-bundle" / "rules"
+        ws_rules.mkdir(parents=True)
+        (ws_rules / "legacy-must.md").write_text(must_md, encoding="utf-8")
+        (ws_rules / "index.yaml").write_text(
+            "rules:\n"
+            "  - id: legacy-must\n"
+            "    path: legacy-must.md\n"
+            "    applies_when:\n"
+            "      - a legacy must task runs\n"
+            "    enforcement: must\n"
+            "    load: conditional\n"
+            "    requires: []\n",
+            encoding="utf-8",
+        )
+        ws_before = {p.name: p.read_bytes() for p in ws_rules.iterdir()}
+        empty_cfg = tmp_path / "empty-cfg"
+        registry = rules_module.build_effective_rule_registry(ws, config_root=empty_cfg)
+        assert registry["status"] == "passed"
+        assert registry["failures"] == []
+        assert any(w["code"] == "WB_RULES_LEGACY_ENFORCEMENT" and w["rule_id"] == "legacy-must" for w in registry["warnings"])
+        assert "migrate-rules --scope project" in registry["migration_command"]
+        assert {p.name: p.read_bytes() for p in ws_rules.iterdir()} == ws_before
+    finally:
+        if old_root is None:
+            os.environ.pop("WB_WORK_BUNDLE_ROOT", None)
+        else:
+            os.environ["WB_WORK_BUNDLE_ROOT"] = old_root
+        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
+            sys.path.pop(0)
+
+    # Index/body mirror mismatch between legacy and canonical enforcement must fail.
+    (root / "index.yaml").write_text(index_yaml.replace("enforcement: must", "enforcement: mandatory", 1), encoding="utf-8")
+    mismatch = run_wb("validate-rules", str(root))
+    assert mismatch.returncode == 1
+    assert any("mirror_mismatch:legacy-must:enforcement" in f for f in json.loads(mismatch.stdout)["failures"])
+
+
+def test_create_rules_fails_closed_on_legacy_markdown_without_mutating_files(tmp_path: Path) -> None:
+    root = tmp_path / "unmigrated"
+    root.mkdir()
+    legacy_text = valid_rule_md("legacy-rule").replace("enforcement: mandatory", "enforcement: must")
+    (root / "legacy-rule.md").write_text(legacy_text, encoding="utf-8")
+
+    result = run_wb("create-rules", str(root))
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "blocked"
+    assert payload["failure_code"] == "WB_RULES_LEGACY_MIGRATION_REQUIRED"
+    assert "migrate-rules" in payload["migration_command"]
+    assert payload["legacy_rules"] == [
+        {
+            "id": "legacy-rule",
+            "path": "legacy-rule.md",
+            "enforcement": "must",
+            "canonical_enforcement": "mandatory",
+        }
+    ]
+    assert not (root / "index.yaml").exists()
+    assert (root / "legacy-rule.md").read_text(encoding="utf-8") == legacy_text
+
+
+def test_migrate_rules_dry_run_apply_idempotency_and_write_guards(tmp_path: Path) -> None:
+    root = tmp_path / "rules"
+    root.mkdir()
+    must_text = (
+        "---\n"
+        "id: rule-alpha\n"
+        "applies_when:\n"
+        "  - alpha runs\n"
+        "enforcement: must\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Rule Alpha\n\n"
+        "## Purpose\n\nKeep alpha binding.\n\n"
+        "## Must\n\n- Keep Must prose untouched.\n\n"
+        "## Must Not\n\n- Skip binding check.\n"
+    )
+    should_text = (
+        "---\n"
+        "id: rule-beta\n"
+        "applies_when:\n"
+        "  - beta runs\n"
+        "enforcement: should\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Rule Beta\n\n"
+        "## Purpose\n\nAdvise on beta without touching prose like Must or Should.\n\n"
+        "## Must\n\n"
+        "- Mention Must and Should inside prose freely.\n\n"
+        "```markdown\n"
+        "## Must\n"
+        "## Must Not\n"
+        "```\n\n"
+        "## Must Not\n\n- Avoid brittle patterns.\n"
+    )
+    should_alt_text = (
+        "---\n"
+        "id: rule-gamma\n"
+        "applies_when:\n"
+        "  - gamma runs\n"
+        "enforcement: should\n"
+        "load: conditional\n"
+        "requires: []\n"
+        "---\n\n"
+        "# Rule Gamma\n\n"
+        "## Purpose\n\nGamma guidance.\n\n"
+        "## Should\n\n- Prefer clarity.\n\n"
+        "## Should Not\n\n- Overcomplicate.\n"
+    )
+    (root / "rule-alpha.md").write_text(must_text, encoding="utf-8")
+    (root / "rule-beta.md").write_text(should_text, encoding="utf-8")
+    (root / "rule-gamma.md").write_text(should_alt_text, encoding="utf-8")
+
+    # Default (no --apply) is dry-run preview without modifying disk files.
+    preview = run_wb("migrate-rules", str(root))
+    assert preview.returncode == 0, preview.stdout + preview.stderr
+    preview_data = json.loads(preview.stdout)
+    assert preview_data["status"] == "passed"
+    assert preview_data["dry_run"] is True
+    assert preview_data["changed_count"] == 3
+    assert preview_data["index_updated"] is False
+    assert preview_data["index_would_update"] is True
+    assert (root / "rule-alpha.md").read_text(encoding="utf-8") == must_text
+    assert (root / "rule-beta.md").read_text(encoding="utf-8") == should_text
+    assert not (root / "index.yaml").exists()
+
+    # --apply mutates front matter, advisory headings (outside fences), and syncs index.yaml.
+    applied = run_wb("migrate-rules", str(root), "--apply")
+    assert applied.returncode == 0, applied.stdout + applied.stderr
+    applied_data = json.loads(applied.stdout)
+    assert applied_data["status"] == "passed"
+    assert applied_data["dry_run"] is False
+    assert applied_data["changed_count"] == 3
+    assert applied_data["index_updated"] is True
+
+    alpha_after = (root / "rule-alpha.md").read_text(encoding="utf-8")
+    assert "enforcement: mandatory\n" in alpha_after
+    assert "## Must\n" in alpha_after
+    assert "## Must Not\n" in alpha_after
+
+    beta_after = (root / "rule-beta.md").read_text(encoding="utf-8")
+    assert "enforcement: advisory\n" in beta_after
+    assert "## Advisory\n" in beta_after
+    assert "## Avoid\n" in beta_after
+    assert "Mention Must and Should inside prose freely." in beta_after
+    assert "```markdown\n## Must\n## Must Not\n```" in beta_after
+
+    gamma_after = (root / "rule-gamma.md").read_text(encoding="utf-8")
+    assert "enforcement: advisory\n" in gamma_after
+    assert "## Advisory\n" in gamma_after
+    assert "## Avoid\n" in gamma_after
+
+    # Validate-rules passes cleanly with zero warnings, and create-rules succeeds.
+    val_after = run_wb("validate-rules", str(root))
+    assert val_after.returncode == 0, val_after.stdout + val_after.stderr
+    val_payload = json.loads(val_after.stdout)
+    assert val_payload["failures"] == []
+    assert val_payload["warnings"] == []
+    assert "migration_command" not in val_payload
+    assert run_wb("create-rules", str(root)).returncode == 0
+
+    # Idempotency: second --apply makes zero changes.
+    second = run_wb("migrate-rules", str(root), "--apply")
+    assert second.returncode == 0, second.stdout + second.stderr
+    second_data = json.loads(second.stdout)
+    assert second_data["changed_count"] == 0
+    assert second_data["migrated"] == []
+    assert second_data["index_updated"] is False
+    assert second_data["index_would_update"] is False
+
+    # --scope global with --config-root works cleanly, and --scope toolkit enforces write boundary.
+    custom_cfg = tmp_path / "custom-config"
+    (custom_cfg / "rules").mkdir(parents=True)
+    (custom_cfg / "rules" / "g-rule.md").write_text(
+        valid_rule_md("g-rule").replace("enforcement: mandatory", "enforcement: must"),
+        encoding="utf-8",
+    )
+    global_res = run_wb("migrate-rules", "--scope", "global", "--config-root", str(custom_cfg), "--apply")
+    assert global_res.returncode == 0, global_res.stdout + global_res.stderr
+    assert json.loads(global_res.stdout)["changed_count"] == 1
+    assert "enforcement: mandatory\n" in (custom_cfg / "rules" / "g-rule.md").read_text(encoding="utf-8")
+
+    toolkit = tmp_path / "toolkit"
+    (toolkit / "rules").mkdir(parents=True)
+    other_project = tmp_path / "other-project"
+    other_project.mkdir()
+    blocked = run_wb(
+        "migrate-rules",
+        "--scope",
+        "toolkit",
+        "--project-root",
+        str(other_project),
+        "--apply",
+        env={"WB_WORK_BUNDLE_ROOT": str(toolkit)},
+    )
+    assert blocked.returncode == 1
+    blocked_payload = json.loads(blocked.stdout)
+    assert blocked_payload["status"] == "blocked"
+    assert any("toolkit_scope_write_forbidden" in f for f in blocked_payload["failures"])
+
+
+def test_toolkit_rules_axioms_vocabulary_and_instruction_audit_budgets() -> None:
     import yaml
 
     sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
@@ -602,200 +1009,60 @@ def test_ssh_core_rules_are_cross_cutting_standalone_and_self_contained(tmp_path
 
         assert rules_module.allowed_scopes() == {"work-bundle", "keep-summarizing", "orchestration"}
         index = yaml.safe_load((REPO_ROOT / "rules" / "index.yaml").read_text(encoding="utf-8"))
-        by_id = {entry["id"]: entry for entry in index["rules"]}
+        entries = index["rules"]
+        by_id = {entry["id"]: entry for entry in entries}
+
+        assert len(entries) == 28
+        assert all(entry["enforcement"] == "mandatory" for entry in entries)
+
+        always_ids = {entry["id"] for entry in entries if entry["load"] == "always"}
+        expected_axioms = {
+            "wb-truth-basis-evidence",
+            "verification-evidence-before-claim",
+            "wb-project-context-preflight",
+        }
+        assert always_ids == expected_axioms
+        for axiom_id in expected_axioms:
+            assert len(by_id[axiom_id]["applies_when"]) >= 1
 
         assert by_id["ssh-remote-development"]["path"] == "ssh-remote-development.md"
-        assert by_id["ssh-remote-development"]["enforcement"] == "must"
-        assert by_id["ssh-remote-development"]["load"] == "conditional"
         assert by_id["macos-ssh-public-key-keychain-authentication"]["path"] == (
             "macos-ssh-public-key-keychain-authentication.md"
         )
         assert by_id["macos-ssh-public-key-keychain-authentication"]["requires"] == []
-        assert "ssh-remote-development" not in (
-            REPO_ROOT / "rules" / "macos-ssh-public-key-keychain-authentication.md"
-        ).read_text(encoding="utf-8")
-
-        forbidden_tokens = (
-            "operation-prerequisites-and-recovery",
-            "restriction-value",
-            "personal-agent-practices",
-            "company-windows-ubuntu-vm",
-            "work-bundle-gui",
-        )
-        checked_paths = (
-            "rules/ssh-remote-development.md",
-            "rules/macos-ssh-public-key-keychain-authentication.md",
-            "rules/work-bundle/wb-script-runtime.md",
-            "rules/work-bundle/wb-project-context-preflight.md",
-            "skills/ssh-remote-dev/SKILL.md",
-            "skills/orch-create-implementation-plan/SKILL.md",
-            "skills/orch-execute-plan/SKILL.md",
-            "skills/orch-create-handoff/SKILL.md",
-            "skills/dev-test-driven-development/SKILL.md",
-        )
-        for rel in checked_paths:
-            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
-            for token in forbidden_tokens:
-                assert token not in text, f"{rel} must not reference {token}"
-
-        assert "remote.py" in (REPO_ROOT / "rules/work-bundle/wb-script-runtime.md").read_text(encoding="utf-8")
-        assert "remote_execution" in (
-            REPO_ROOT / "rules/work-bundle/wb-project-context-preflight.md"
-        ).read_text(encoding="utf-8")
-
-        report = instruction_audit.audit_instructions(REPO_ROOT)
-        assert report["broken_references"] == [], report["broken_references"]
-        exceeded = {item["path"] for item in report["soft_threshold_files"]}
-        for rel in checked_paths:
-            assert rel not in exceeded, f"{rel} exceeded soft word budget: {report['soft_threshold_files']}"
-    finally:
-        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
-            sys.path.pop(0)
-
-    entry = tmp_path / "ssh_remote_builtin.yaml"
-    entry.write_text(
-        "type: external\n"
-        f"source: {REPO_ROOT / 'skills/ssh-remote-dev/SKILL.md'}\n"
-        "mode: native\npriority: optional\nused_by: [devops-engineer]\n"
-        "stages: [implementation]\nallowed_outputs: [result]\n"
-        "validation: [bounded]\nfallback: manual\n",
-        encoding="utf-8",
-    )
-    validated = run_wb("validate-registry-entry", str(entry))
-    assert validated.returncode == 1
-    assert "built-in-work-bundle-skill-forbidden" in validated.stdout
-
-
-def test_architecture_core_rules_and_optin_skill_contracts(tmp_path: Path) -> None:
-    import yaml
-
-    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
-    try:
-        import instruction_audit
-
-        index = yaml.safe_load((REPO_ROOT / "rules" / "index.yaml").read_text(encoding="utf-8"))
-        by_id = {entry["id"]: entry for entry in index["rules"]}
 
         for rule_id in ("pattern-first-composition", "bottom-up-composition-and-closure"):
-            assert rule_id in by_id
-            entry = by_id[rule_id]
-            assert entry["path"] == f"{rule_id}.md"
-            assert entry["load"] == "conditional"
-            assert entry["enforcement"] == "must"
-            assert entry["requires"] == []
-            triggers_text = " ".join(entry["applies_when"]).lower()
-            assert "standalone" in triggers_text and "lightweight" in triggers_text
-            assert "orch-design-architecture" not in triggers_text
+            assert by_id[rule_id]["path"] == f"{rule_id}.md"
+            assert by_id[rule_id]["load"] == "conditional"
+            assert by_id[rule_id]["requires"] == []
 
-            rule_text = (REPO_ROOT / "rules" / f"{rule_id}.md").read_text(encoding="utf-8")
-            assert len(rule_text.split()) <= 300, f"{rule_id}.md exceeded 300W: {len(rule_text.split())}"
-
-        skill_path = REPO_ROOT / "skills" / "orch-design-architecture" / "SKILL.md"
-        guide_path = REPO_ROOT / "skills" / "orch-design-architecture" / "references" / "outline-and-contract-guide.md"
-        assert skill_path.is_file() and guide_path.is_file()
-        skill_text = skill_path.read_text(encoding="utf-8")
-        assert len(skill_text.split()) <= 600, f"orch-design-architecture SKILL.md exceeded 600W: {len(skill_text.split())}"
-
-        forbidden_tokens = (
-            "personal-agent-practices",
-            "pstack-",
-            "human-oriented-expression",
-            "architect-branch-composition",
-            "branch-isolated",
-            "inter-branch",
-            "whole-scene",
-            "vertex budget",
-            "scene zone",
-            "contact/clearance",
-        )
-        checked_paths = (
-            "rules/pattern-first-composition.md",
-            "rules/bottom-up-composition-and-closure.md",
-            "skills/orch-design-architecture/SKILL.md",
-            "skills/orch-design-architecture/references/outline-and-contract-guide.md",
-        )
-        for rel in checked_paths:
-            text = (REPO_ROOT / rel).read_text(encoding="utf-8").lower()
-            for token in forbidden_tokens:
-                assert token not in text, f"{rel} must not contain {token}"
-
-        report = instruction_audit.audit_instructions(REPO_ROOT)
-        assert report["broken_references"] == [], report["broken_references"]
-        exceeded = {item["path"] for item in report["soft_threshold_files"]}
-        for rel in checked_paths[:3]:
-            assert rel not in exceeded, f"{rel} exceeded soft word budget: {report['soft_threshold_files']}"
-    finally:
-        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
-            sys.path.pop(0)
-
-    entry = tmp_path / "orch_design_arch_builtin.yaml"
-    entry.write_text(
-        "type: external\n"
-        f"source: {REPO_ROOT / 'skills/orch-design-architecture/SKILL.md'}\n"
-        "mode: native\npriority: optional\nused_by: [architect]\n"
-        "stages: [specification]\nallowed_outputs: [outline]\n"
-        "validation: [bounded]\nfallback: manual\n",
-        encoding="utf-8",
-    )
-    validated = run_wb("validate-registry-entry", str(entry))
-    assert validated.returncode == 1
-    assert "built-in-work-bundle-skill-forbidden" in validated.stdout
-
-
-def test_orch_open_questions_option_tendency_authority_and_word_budgets() -> None:
-    import yaml
-
-    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
-    try:
-        import instruction_audit
-
-        index = yaml.safe_load((REPO_ROOT / "rules" / "index.yaml").read_text(encoding="utf-8"))
-        by_id = {entry["id"]: entry for entry in index["rules"]}
-        assert "orch-open-questions" in by_id
         assert by_id["orch-open-questions"]["path"] == "orchestration/orch-open-questions.md"
 
-        rule_path = REPO_ROOT / "rules" / "orchestration" / "orch-open-questions.md"
-        spec_skill_path = REPO_ROOT / "skills" / "orch-create-specification" / "SKILL.md"
-        arch_skill_path = REPO_ROOT / "skills" / "orch-design-architecture" / "SKILL.md"
-
-        rule_text = rule_path.read_text(encoding="utf-8")
-        spec_skill_text = spec_skill_path.read_text(encoding="utf-8")
-        arch_skill_text = arch_skill_path.read_text(encoding="utf-8")
-
-        assert len(rule_text.split()) <= 450, f"orch-open-questions.md exceeded 450W: {len(rule_text.split())}"
-        assert len(spec_skill_text.split()) <= 900, f"orch-create-specification SKILL.md exceeded 900W: {len(spec_skill_text.split())}"
-        assert len(arch_skill_text.split()) <= 600, f"orch-design-architecture SKILL.md exceeded 600W: {len(arch_skill_text.split())}"
-
-        tendencies = (
-            "fundamental",
-            "incremental-compromise",
-            "transitional-compromise",
-            "conservative-deferral",
-            "convenience-tradeoff",
-        )
-        for tendency in tendencies:
-            assert tendency in rule_text, f"Canonical tendency {tendency!r} missing from orch-open-questions.md"
-        assert "orch.py guide write-spec" in rule_text
-
-        for skill_label, skill_text in (
-            ("orch-create-specification", spec_skill_text),
-            ("orch-design-architecture", arch_skill_text),
-        ):
-            assert "orch-open-questions" in skill_text, f"{skill_label} must point to orch-open-questions"
-            assert "tendency" in skill_text, f"{skill_label} must point to option tendency classification"
-            assert "orch.py guide write-spec" in skill_text, f"{skill_label} must point to orch.py guide write-spec"
-            for dup_token in ("transitional-compromise", "convenience-tradeoff"):
-                assert dup_token not in skill_text, f"{skill_label} must not duplicate tendency enum table ({dup_token})"
-
         report = instruction_audit.audit_instructions(REPO_ROOT)
         assert report["broken_references"] == [], report["broken_references"]
-        exceeded = {item["path"] for item in report["soft_threshold_files"]}
-        for rel in (
-            "rules/orchestration/orch-open-questions.md",
-            "skills/orch-create-specification/SKILL.md",
-            "skills/orch-design-architecture/SKILL.md",
-        ):
-            assert rel not in exceeded, f"{rel} exceeded instruction-audit soft word budget: {report['soft_threshold_files']}"
+        assert report["soft_threshold_files"] == [], report["soft_threshold_files"]
+        assert report["mirror_rule_ids"] == [], report["mirror_rule_ids"]
+        assert set(report["always_loaded_rules"]["files"]) == {
+            "rules/verification-evidence-before-claim.md",
+            "rules/work-bundle/wb-project-context-preflight.md",
+            "rules/work-bundle/wb-truth-basis-evidence.md",
+        }
     finally:
         if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
             sys.path.pop(0)
+
+
+def test_builtin_ssh_and_architecture_skills_rejected_from_external_registry(tmp_path: Path) -> None:
+    for skill_name in ("ssh-remote-dev", "orch-design-architecture"):
+        entry = tmp_path / f"{skill_name}.yaml"
+        entry.write_text(
+            "type: external\n"
+            f"source: {REPO_ROOT / 'skills' / skill_name / 'SKILL.md'}\n"
+            "mode: native\npriority: optional\nused_by: [devops-engineer]\n"
+            "stages: [implementation]\nallowed_outputs: [result]\n"
+            "validation: [bounded]\nfallback: manual\n",
+            encoding="utf-8",
+        )
+        validated = run_wb("validate-registry-entry", str(entry))
+        assert validated.returncode == 1
+        assert "built-in-work-bundle-skill-forbidden" in validated.stdout

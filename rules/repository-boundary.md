@@ -4,7 +4,7 @@ applies_when:
   - an orchestration task stores execution evidence or source changes in a repository or workspace control plane
   - historical source validation is bound to repository commits or trees
   - a user authorizes finalization of WorkBundle work
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---
@@ -27,5 +27,5 @@ Separate durable product source from workspace execution evidence, bind historic
 
 ## Must Not
 
-- Generate `.mdc` files, include raw logs or secrets, store issue-run artifacts under product source directories (`evals/`, tests, etc.), or mutate historical accepted evidence because later files exist.
+- Include raw logs or secrets, store issue-run artifacts under product source directories (`evals/`, tests, etc.), or mutate historical accepted evidence because later files exist.
 - Treat a commit or merge as qualifying pending content or substituting for controller acceptance.

@@ -6,7 +6,7 @@ applies_when:
   - source content is inspected for or written to durable knowledge or projections
   - managed knowledge mutates, reports projection outcomes, or a user requests regeneration of stale, missing, or deleted derived indexes
   - a Git operation concerns managed knowledge content or projections, including in a shared control-plane repository
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires:
   - rule-work-bundle-security-exclusion

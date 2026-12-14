@@ -5,7 +5,7 @@ applies_when:
   - the controller assesses implementation review advice for task acceptance, repair, or dependency continuation
   - a completed or blocked implementation plan receives final workflow audit, finalization, or archive assessment
   - a grouped stage is settled or amended, or its outline is completed, stopped, or archived
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

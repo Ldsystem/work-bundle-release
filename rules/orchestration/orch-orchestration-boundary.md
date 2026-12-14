@@ -4,7 +4,7 @@ applies_when:
   - any orchestration artifact is created, updated, validated, or reviewed
   - an orch-* skill writes or validates content under .work-bundle/orchestration/
   - outline-to-stage grouping, settled-stage navigation, or group closure is resolved
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

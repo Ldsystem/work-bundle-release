@@ -4,7 +4,7 @@ applies_when:
   - a user requests implementation, a fix, a refactor, or another substantive change in a WorkBundle workspace
   - a controller starts new implementation work or materially changes its scope, dependencies, or uncertainty
   - an agent prepares to use a host-harness built-in plan mode, orchestration loop, or execution checklist for changes in a WorkBundle workspace
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires:
   - verification-evidence-before-claim

@@ -15,8 +15,7 @@ from legacy import cmd_legacy_command_removed
 from metadata_profile import cmd_domain_profile
 from bootstrap_config import cmd_migrate_work_bundle_config
 from project import cmd_cleanup_member, cmd_doctor_project, cmd_init_project, cmd_migrate_project, cmd_migrate_to_multi_repository, cmd_project, cmd_provision_member, cmd_register_project_command, cmd_show_project, cmd_validate_project
-from rules import cmd_create_rules, cmd_validate_rules
-from rule_packet import cmd_rule_packet
+from rules import cmd_create_rules, cmd_migrate_rules, cmd_validate_rules
 from skill_registry import cmd_merge_skill_hints, cmd_registry
 from stage_events import cmd_stage_events
 from defects import (
@@ -131,8 +130,8 @@ def command_routes():
         'inspect-project-initialization': lambda args: cmd_project(args, inspect_only=True, repo_model=True),
         'validate-project': cmd_validate_project,
         'create-rules': cmd_create_rules,
+        'migrate-rules': cmd_migrate_rules,
         'validate-rules': cmd_validate_rules,
-        'rule-packet': cmd_rule_packet,
         'defect-ensure-store': cmd_defect_ensure_store,
         'defect-create-evidence': cmd_defect_create_evidence,
         'defect-build-index': cmd_defect_build_index,

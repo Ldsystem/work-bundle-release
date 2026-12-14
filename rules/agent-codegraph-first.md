@@ -4,7 +4,7 @@ applies_when:
   - task investigates, plans, reviews, changes, or traces programming source or source templates in a selected repository
   - task needs symbols, relationships, callers, dependencies, module boundaries, or impact context with CodeGraph extraction or capability assessment
   - task handles generated `.codegraph/` state, its Git tracking, or its presence in repository Git history
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

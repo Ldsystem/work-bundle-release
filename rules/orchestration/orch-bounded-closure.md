@@ -1,9 +1,9 @@
 ---
 id: orch-bounded-closure
 applies_when:
-  - ordinary orchestration artifact mutation, dispatch, or reconciliation evaluates current workspace admission and blocker authority
-  - orchestration admission evaluates an active workspace blocker or exact scoped implementation exemption
-enforcement: must
+  - a workspace has an active blocker or scoped exemption recorded in orchestration metadata before a write-*, dispatch, or reconciliation command runs
+  - an orchestration command refuses work due to a workspace blocker, or a user asks to add, apply, or retire a scoped implementation exemption
+enforcement: mandatory
 load: conditional
 requires: []
 ---

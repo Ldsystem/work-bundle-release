@@ -4,7 +4,7 @@ applies_when:
   - an agent executes commands, builds, tests, or local scripts on a remote Linux or Windows host over SSH
   - an agent configures or resolves repository remote_execution markers, SSH machine registries, bindings, pre-commit sync mirrors, detached remote jobs, SSH tunnels, or remote resource finalization
   - a user asks to run project workflows remotely across macOS, Linux/amd64, or Windows OpenSSH
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

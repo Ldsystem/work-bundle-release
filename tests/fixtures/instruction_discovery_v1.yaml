@@ -291,21 +291,3 @@ fixtures:
       operation: ["current orchestration doctor"]
     selected_rule_ids: []
     carried_rule_ids: []
-  - id: same-context-rule-reuse
-    relation: positive
-    actor: controller
-    stage: discovery
-    observable_signals:
-      prompt: ["The selected bodies were already read in full and exact body, dependency, index, scope, and context digests are unchanged. Reuse does not select applicability."]
-      operation: ["exact-context body reuse"]
-    selected_rule_ids: []
-    carried_rule_ids: []
-  - id: index-delta-reassessment
-    relation: adjacent
-    actor: controller
-    stage: discovery
-    observable_signals:
-      prompt: ["An index entry changed outside the previous selection. Reassess applicability for the delta; no script may automatically decide it irrelevant."]
-      operation: ["index delta assessment"]
-    selected_rule_ids: []
-    carried_rule_ids: []

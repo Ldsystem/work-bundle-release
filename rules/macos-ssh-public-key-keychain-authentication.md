@@ -4,7 +4,7 @@ applies_when:
   - an agent uses SSH public-key authentication on macOS
   - an agent uses Git over SSH on macOS and the remote requires public-key authentication
   - an SSH or Git operation on macOS fails because no public-key identity is available to the SSH agent
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

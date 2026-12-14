@@ -5,7 +5,7 @@ applies_when:
   - an unmigrated knowledge open-question record is read as watch context or explicitly selected for transfer to orchestration agendas
   - context packs are explicitly requested, refreshed, migrated, or decomposed
   - a user restricts, pauses, stops, or reauthorizes knowledge persistence, including draft-only requests
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

@@ -3,8 +3,8 @@ id: wb-defect-handling
 applies_when:
   - a conflict, violation, error, failed validation, contradictory workflow behavior, user interruption, or user correction occurs during WorkBundle-guided work
   - visible evidence suggests a WorkBundle skill, rule, script, specification, plan, handoff, contract, or toolkit surface caused or contributed to a problem
-  - a WorkBundle-guided task must classify an observed problem or consider recording first-observed defect evidence
-enforcement: must
+  - a user or workflow invokes a defect-* command or asks to record, classify, or archive a WorkBundle defect evidence file
+enforcement: mandatory
 load: conditional
 requires: []
 ---

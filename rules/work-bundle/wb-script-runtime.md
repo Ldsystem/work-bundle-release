@@ -4,7 +4,7 @@ applies_when:
   - an agent prepares to invoke WorkBundle scripts/wb.py, scripts/orch.py, scripts/ks.py, or scripts/remote.py
   - a WorkBundle command reports missing Python dependencies, package hydration, or an embedding-model download
   - an agent selects Python environments or dependency/model cache paths for WorkBundle commands
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

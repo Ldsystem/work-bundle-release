@@ -4,8 +4,8 @@ applies_when:
   - an agent selects, runs, or repeats tests, diagnostics, or completion checks for a WorkBundle-guided task
   - an agent is about to state that code, a task, a workflow, a review, an archive, or a knowledge update is complete, fixed, passing, clean, validated, or resolved
   - an agent settles or materially changes a design decision, architectural boundary, or reusable project constraint during WorkBundle-guided work
-enforcement: must
-load: conditional
+enforcement: mandatory
+load: always
 requires: []
 ---
 

@@ -7,7 +7,7 @@ description: 'Create, edit, migrate, or validate Markdown runtime rules in a sel
 
 Primary agent authority for creating, editing, migrating, or validating Markdown runtime rules.
 
-Run `wb.py guide rules-and-audit` (or `wb.py guide create-rules` / `validate-rules`) for exact CLI flags. Mechanical catalogs live in `references/wb-create-rule-validation.yaml`.
+Run `wb.py guide rules-and-audit` (or `wb.py guide create-rules` / `migrate-rules` / `validate-rules`) for exact CLI flags. Mechanical catalogs live in `references/wb-create-rule-validation.yaml`.
 
 ## Authority & Rule Store Scopes
 
@@ -24,18 +24,17 @@ Toolkit-source contributions first follow the selected checkout's contributor `A
 
 Place scoped rules by ID prefix (`wb-` → `work-bundle/`, `ks-` → `keep-summarizing/`, `orch-` → `orchestration/`) and cross-cutting rules directly under `<rules-root>/` (never create a `global/` area directory). Never pass area subdirectories to `create-rules` or `validate-rules`.
 
-- **Required front matter**: `id`, `applies_when` (non-empty list of concrete conditions), `enforcement` (`must` | `should`), `load` (`always` | `conditional` | `manual`), `requires` (`[]` or list of rule IDs). Drop legacy fields (`scope`, `type`, `blocks`, `severity`, `status`, `source_authority`).
-- **Required body sections**: `# <Title>`, `## Purpose`, `## Must`, `## Must Not`. (`## Validation` and `## On Violation` are optional when non-additive.)
-- Keep each rule concise (target `<= 450W`, hard limit `< 500` lines), one enforceable contract per file, and no `.mdc` files or documentation-only notes. Prefer `load: conditional`.
-- `enforcement: must` blocks on violation; `enforcement: should` requires explicitly reporting material deviations.
-- Every rule must be registered in its store's `index.yaml` with metadata mirroring front matter.
+- **Required front matter**: `id`, `applies_when` (non-empty concrete conditions), `enforcement` (`mandatory` | `advisory`), `load` (`always` | `conditional` | `manual`), `requires` (`[]` or rule IDs). Drop legacy fields (`scope`, `type`, `blocks`, `severity`, `status`, `source_authority`).
+- **Required body sections**: `# <Title>`, `## Purpose`, plus `## Must` / `## Must Not` for `mandatory`, or `## Advisory` / `## Avoid` for `advisory` (never retain `## Must`/`## Must Not` on canonical `advisory`). `## Validation` and `## On Violation` are optional when non-additive.
+- Keep each rule concise (`<= 450W`, `< 500` lines), one contract per file, no `.mdc` files or doc-only notes. Prefer `load: conditional` (`load: always` is reserved for universal axioms).
+- `mandatory` blocks on violation; `advisory` requires reporting material deviations. Every rule must mirror its front matter in `index.yaml`.
 
 ## Workflow
 
 1. Resolve rule-store scope and verify authorization (including toolkit-source protection when `toolkit`).
-2. Author or migrate the rule Markdown at the canonical scoped/root path. For legacy YAML migration, map `applies_when`/`enable_when`, `enforcement`/`severity`, `required_behavior` → `## Must`, `prohibited_behavior` → `## Must Not`, drop legacy front matter, and remove the `.yaml` after verification.
-3. **Agent semantic validation (`applies_when` & Trigger Clarity)**: scripts check mechanics only; agents own semantic trigger quality. Reject vague tokens (`when relevant`, `if needed`, `as appropriate`, `when applicable`, `for general use`) and circular triggers (`before rule selection`, `when selecting rules`). Every `applies_when` entry must name a concrete user-visible or workflow-visible signal before any rule lookup/application prose.
-4. Sync the store index with `wb.py create-rules` and verify mechanics with `wb.py validate-rules` (use `--scope <toolkit|global|project>` or explicit `<rules-root>`).
+2. Author or migrate the rule Markdown at its canonical path. For legacy YAML, map `applies_when`/`enable_when`, `enforcement`/`severity` (`must` → `mandatory`, `should`/`warning` → `advisory`), `required_behavior` → `## Must`/`## Advisory`, `prohibited_behavior` → `## Must Not`/`## Avoid`, drop legacy fields, and remove the `.yaml`. For legacy `must`/`should` Markdown stores, preview with `wb.py migrate-rules --dry-run` and apply with `--apply` before `create-rules` (which blocks with `WB_RULES_LEGACY_MIGRATION_REQUIRED` on unmigrated stores).
+3. **Agent semantic validation (`applies_when` & Trigger Clarity)**: scripts check mechanics only; agents own trigger quality. Reject vague (`when relevant`, `if needed`, `as appropriate`, `when applicable`, `for general use`) or circular (`before rule selection`, `when selecting rules`) triggers; start every entry with an observable user- or workflow-visible signal.
+4. Sync `index.yaml` via `wb.py create-rules` and verify via `wb.py validate-rules` (`--scope <toolkit|global|project>` or `<rules-root>`). Read-only `validate-rules` surfaces legacy `must`/`should` rules as warnings with a `migration_command` without mutating files.
 
 ## Promotion & Graduation
 

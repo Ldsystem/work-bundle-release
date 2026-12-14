@@ -1,10 +1,10 @@
 ---
 id: orch-knowledge-gateway
 applies_when:
-  - a specification, implementation plan, or reader-facing orchestration document needs durable project knowledge for scope or drafting
-  - implementation or final workflow review needs durable project knowledge outside an accepted worker packet
-  - a factual executor result authored outside execution completion needs durable project knowledge
-enforcement: must
+  - an agent drafts or repairs a specification, implementation plan, or orchestration document in a workspace with managed knowledge under .work-bundle/knowledge/
+  - an agent runs an implementation or final workflow review and queries managed project knowledge outside a compiled worker packet
+  - an agent authors a factual executor result outside task execution completion and queries managed project knowledge
+enforcement: mandatory
 load: conditional
 requires: []
 ---

@@ -4,7 +4,7 @@ applies_when:
   - user asks to initialize, register, locate, doctor, or migrate a WorkBundle workspace
   - a workflow creates or updates a workspace slug or repository origin locator
   - a workflow resolves workspace, project, or knowledge locations through the global project registry
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---

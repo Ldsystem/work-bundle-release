@@ -197,7 +197,7 @@ CATEGORIES: tuple[CategorySpec, ...] = (
     # wb
     CategorySpec("wb", "workspace-setup", "Initialize, attach, configure, diagnose, register, and migrate workspaces and members"),
     CategorySpec("wb", "execution-workspaces", "Prepare, integrate, clean up isolated execution workspaces, evaluation identities, and stage events"),
-    CategorySpec("wb", "rules-and-audit", "Create/validate runtime rules, capture rule packets, audit instructions, and manage external skill registry"),
+    CategorySpec("wb", "rules-and-audit", "Create, migrate, and validate runtime rules, audit instructions, and manage external skill registry"),
     CategorySpec("wb", "credentials-and-defects", "Inspect/authorize workspace credential metadata and manage defect evidence stores"),
     CategorySpec("wb", "perspectives", "List, query, write, update, adopt, replace, and export perspective catalogs"),
     # orch
@@ -607,7 +607,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     # ==================== wb: rules-and-audit ====================
     CommandSpec(
         "wb", "rules-and-audit", "create-rules",
-        "Create or migrate indexed runtime rule files in toolkit, global, or project scope", "write",
+        "Create or sync indexed runtime rule files in toolkit, global, or project scope (blocks if legacy must/should rules need migration)", "write",
         ContractBinding(
             kind="none",
             anchor="selected_rule_store",
@@ -615,6 +615,23 @@ COMMANDS: tuple[CommandSpec, ...] = (
             index_effect="updates_rule_index",
             preconditions=(
                 "Pass positional <rules_root> OR --scope <toolkit|global|project> (never both)",
+                "For --scope project, pass --workspace-root or --project-root pointing to the workspace container",
+                "Migrate any legacy must/should rules with wb.py migrate-rules before syncing index.yaml",
+            ),
+            error_codes=("WB_RULES_LEGACY_MIGRATION_REQUIRED",),
+        ),
+    ),
+    CommandSpec(
+        "wb", "rules-and-audit", "migrate-rules",
+        "Preview (--dry-run) or apply (--apply) rule vocabulary migration (must/should to mandatory/advisory) and index sync", "write",
+        ContractBinding(
+            kind="none",
+            anchor="selected_rule_store",
+            write_effect="read_only_unless_apply",
+            index_effect="updates_rule_index_on_apply",
+            preconditions=(
+                "Pass positional <rules_root> OR --scope <toolkit|global|project> (never both)",
+                "Defaults to read-only --dry-run preview; pass --apply to rewrite files and sync index.yaml",
                 "For --scope project, pass --workspace-root or --project-root pointing to the workspace container",
             ),
         ),
@@ -631,11 +648,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
                 "For --scope project, pass --workspace-root or --project-root pointing to the workspace container",
             ),
         ),
-    ),
-    CommandSpec(
-        "wb", "rules-and-audit", "rule-packet",
-        "Capture or inspect disposable rule-loading observation packets", "write",
-        ContractBinding(kind="none", anchor="workspace_root", write_effect="writes_disposable_rule_packet"),
     ),
     CommandSpec(
         "wb", "rules-and-audit", "instruction-audit",
@@ -2752,7 +2764,9 @@ def _build_cli_skeleton(surface: str, command: str, cli_args: list[dict[str, Any
         return f"{script} read-spec-flow --id <id> --view business"
     if surface == "orch" and command == "build-task-brief":
         return f"{script} build-task-brief --task <path-to-task.yaml>  # or --plan-id <plan-id> --task-id <task-id>"
-    if surface == "wb" and command in ("validate-rules", "create-rules"):
+    if surface == "wb" and command in ("validate-rules", "create-rules", "migrate-rules"):
+        if command == "migrate-rules":
+            return f"{script} {command} --scope project --workspace-root <workspace-root> --dry-run"
         return f"{script} {command} --scope project --workspace-root <workspace-root>"
     if surface == "wb" and command in ("doctor", "render-doctor-report"):
         return f"{script} {command} <workspace-or-project-root>"

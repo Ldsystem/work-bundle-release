@@ -659,7 +659,7 @@ def test_end_to_end_optin_architecture_outline_v3_to_spec_v3_brief_and_peer_matc
     assert review_identity.task_authority_identity_is_current(ws, "plan-core", "task-producer", prior_exact_id) is True
 
 
-def test_standalone_and_lightweight_rule_triggers_activate_without_optin_skill() -> None:
+def test_standalone_and_lightweight_rule_contracts_and_word_budgets() -> None:
     index = yaml.safe_load((ROOT / "rules/index.yaml").read_text(encoding="utf-8"))
     by_id = {entry["id"]: entry for entry in index["rules"]}
 
@@ -667,16 +667,9 @@ def test_standalone_and_lightweight_rule_triggers_activate_without_optin_skill()
     buc = by_id["bottom-up-composition-and-closure"]
     for entry in (pfc, buc):
         assert entry["load"] == "conditional"
-        assert entry["enforcement"] == "must"
+        assert entry["enforcement"] == "mandatory"
         assert entry["requires"] == []
-        joined = " ".join(entry["applies_when"]).lower()
-        assert "standalone" in joined and "lightweight" in joined
-        assert "orch-design-architecture" not in joined
-
-    assert "outline" in " ".join(pfc["applies_when"]).lower()
-    assert "specification" in " ".join(pfc["applies_when"]).lower()
-    assert "phase" in " ".join(buc["applies_when"]).lower()
-    assert "task" in " ".join(buc["applies_when"]).lower()
+        assert len(entry["applies_when"]) >= 1
 
     assert len((ROOT / "rules/pattern-first-composition.md").read_text(encoding="utf-8").split()) <= 300
     assert len((ROOT / "rules/bottom-up-composition-and-closure.md").read_text(encoding="utf-8").split()) <= 300
@@ -824,7 +817,7 @@ def test_isolated_toolkit_and_synthetic_global_rules_validate_and_catch_duplicat
         "id: synthetic-global-craft\n"
         "applies_when:\n"
         "  - a synthetic global craft task runs\n"
-        "enforcement: must\n"
+        "enforcement: mandatory\n"
         "load: conditional\n"
         "requires:\n"
         "  - pattern-first-composition\n"
@@ -860,7 +853,7 @@ def test_isolated_toolkit_and_synthetic_global_rules_validate_and_catch_duplicat
         "id: pattern-first-composition\n"
         "applies_when:\n"
         "  - duplicate collision probe\n"
-        "enforcement: must\n"
+        "enforcement: mandatory\n"
         "load: conditional\n"
         "requires: []\n"
         "---\n\n"

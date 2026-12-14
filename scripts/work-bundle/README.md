@@ -177,6 +177,9 @@ python3 scripts/wb.py add-workspace-member <workspace-root> --repository-id <id>
 python3 scripts/wb.py create-rules --scope toolkit
 python3 scripts/wb.py create-rules --scope global
 python3 scripts/wb.py create-rules --scope project --project-root <workspace-root>
+python3 scripts/wb.py migrate-rules --scope global --dry-run
+python3 scripts/wb.py migrate-rules --scope global --apply
+python3 scripts/wb.py migrate-rules --scope project --workspace-root <workspace-root> --dry-run
 python3 scripts/wb.py validate-rules --scope toolkit
 python3 scripts/wb.py validate-rules --scope global
 python3 scripts/wb.py validate-rules --scope project --project-root <workspace-root>
@@ -263,7 +266,7 @@ offline; explicit registry/refresh refuses without provisioning dependencies.
 Private registry creation alone does not establish that catalog data has been
 pushed or is distributable; local fixture checks do not prove private delivery.
 
-Prefer `--scope` for `create-rules` and `validate-rules`: `toolkit` resolves to `$work_bundle_root/rules/`, `global` resolves to `$work_bundle_config_root/rules/`, and `project` resolves to `<workspace-root>/.work-bundle/rules/`.
+Prefer `--scope` for `create-rules`, `migrate-rules`, and `validate-rules`: `toolkit` resolves to `$work_bundle_root/rules/`, `global` resolves to `$work_bundle_config_root/rules/` (overridable via `--config-root`), and `project` resolves to `<workspace-root>/.work-bundle/rules/`. `migrate-rules` defaults to read-only `--dry-run` preview and converts legacy `must`/`should` rules to `mandatory`/`advisory` (with `## Advisory`/`## Avoid` headings on advisory rules) and syncs `index.yaml` under `--apply`. `create-rules` fails closed with `WB_RULES_LEGACY_MIGRATION_REQUIRED` when unmigrated `must`/`should` Markdown rules remain in the target store.
 
 Workspace utilities live under singular `<workspace-root>/script/` in the nonsource workspace container, separate from every source member, and are reusable only when declared in `script/index.yaml`; discovery never runs them. Their credential values stay solely in protected, ignored `<workspace-root>/credentials/credentials.yaml`. Toolkit helpers remain under plural `scripts/`, and credential values are never accepted by these command lines.
 

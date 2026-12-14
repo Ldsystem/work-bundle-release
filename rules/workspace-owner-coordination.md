@@ -3,7 +3,7 @@ id: workspace-owner-coordination
 applies_when:
   - an agent coordinates independently owned repositories or projects in a shared workspace
   - a workspace controller inspects another owner's progress or considers requesting reports or approval of its continuation
-enforcement: must
+enforcement: mandatory
 load: conditional
 requires: []
 ---
