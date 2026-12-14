@@ -19,29 +19,65 @@ ACTIVE_EMBEDDING_MODEL = 'BAAI/bge-small-en-v1.5'
 ACTIVE_FTS_TOKENIZER = 'unicode61'
 LANGUAGE_TAG_PATTERN = re.compile(r'^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$')
 
+LANGUAGE_PROFILES: dict[str, dict[str, object]] = {
+    'en': {
+        'profile': 'en',
+        'embedding_model': 'BAAI/bge-small-en-v1.5',
+        'embedding_model_version': 'v1.5',
+        'dimensions': 384,
+        'fts_tokenizer': 'unicode61',
+    },
+    'zh': {
+        'profile': 'zh',
+        'embedding_model': 'BAAI/bge-small-zh-v1.5',
+        'embedding_model_version': 'v1.5',
+        'dimensions': 512,
+        'fts_tokenizer': 'trigram',
+    },
+    'ja-ko': {
+        'profile': 'ja-ko',
+        'embedding_model': 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2',
+        'embedding_model_version': 'v2',
+        'dimensions': 384,
+        'fts_tokenizer': 'trigram',
+    },
+    'other': {
+        'profile': 'other',
+        'embedding_model': 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2',
+        'embedding_model_version': 'v2',
+        'dimensions': 384,
+        'fts_tokenizer': 'unicode61',
+    },
+}
+
 
 def is_valid_language_tag(value: object) -> bool:
     return isinstance(value, str) and bool(LANGUAGE_TAG_PATTERN.fullmatch(value))
 
 
-def index_compatibility(language: str) -> dict[str, object]:
-    primary = language.split('-', 1)[0].lower()
+def index_profile(language: str) -> dict[str, object]:
+    primary = (language or DEFAULT_KNOWLEDGE_LANGUAGE).split('-', 1)[0].lower()
     if primary == 'en':
-        return {
-            'status': 'compatible',
-            'embedding_model': ACTIVE_EMBEDDING_MODEL,
-            'fts_tokenizer': ACTIVE_FTS_TOKENIZER,
-            'warning': None,
-        }
+        key = 'en'
+    elif primary == 'zh':
+        key = 'zh'
+    elif primary in {'ja', 'ko'}:
+        key = 'ja-ko'
+    else:
+        key = 'other'
+    return dict(LANGUAGE_PROFILES[key])
+
+
+def index_compatibility(language: str) -> dict[str, object]:
+    profile = index_profile(language)
     return {
-        'status': 'degraded',
-        'embedding_model': ACTIVE_EMBEDDING_MODEL,
-        'fts_tokenizer': ACTIVE_FTS_TOKENIZER,
-        'warning': (
-            f"Configured knowledge language '{language}' is non-English while the active "
-            f"FTS5 ({ACTIVE_FTS_TOKENIZER}) and vector ({ACTIVE_EMBEDDING_MODEL}) backend "
-            'is English-optimized; lexical and semantic recall may degrade.'
-        ),
+        'status': 'compatible',
+        'profile': profile['profile'],
+        'embedding_model': profile['embedding_model'],
+        'embedding_model_version': profile['embedding_model_version'],
+        'dimensions': profile['dimensions'],
+        'fts_tokenizer': profile['fts_tokenizer'],
+        'warning': None,
     }
 
 

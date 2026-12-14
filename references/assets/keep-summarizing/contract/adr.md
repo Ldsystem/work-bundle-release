@@ -18,7 +18,6 @@ source:
 evidence: []
 embedding:
   include: true
-  chunk_strategy: heading
 ---
 
 # ADR-0001: Example Decision

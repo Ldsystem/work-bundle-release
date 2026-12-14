@@ -45,6 +45,15 @@ def load_ks_entrypoint() -> object:
 
 indexes, query = load_keep_summarizing_modules()
 
+
+@pytest.fixture(scope="module", autouse=True)
+def _release_fastembed_module_state():
+    had_fastembed = "fastembed" in sys.modules
+    yield
+    indexes.embedding_model.cache_clear()
+    if not had_fastembed:
+        sys.modules.pop("fastembed", None)
+
 LIFECYCLE_FIXTURES = [
     ("tender", "confirmed"),
     ("investigation", "proposed"),
@@ -271,12 +280,17 @@ def test_neutral_candidate_discovery_spans_every_lifecycle_without_stage_gate(
             "valid": True,
             "index_compatibility": {
                 "status": "compatible",
+                "profile": "en",
                 "embedding_model": "BAAI/bge-small-en-v1.5",
+                "embedding_model_version": "v1.5",
+                "dimensions": 384,
                 "fts_tokenizer": "unicode61",
                 "warning": None,
             },
         },
-        "sources": {"fts": "queried", "vector": "unavailable", "bfs": "not_configured"},
+        "index_status": "stale",
+        "stale_reason": "missing embedding-manifest.json",
+        "sources": {"fts": "queried", "vector": "unavailable"},
         "source_details": {"vector": {"reason": "missing vector index status"}},
     }
     assert {candidate["lifecycle_stage"] for candidate in candidates} == {
@@ -327,21 +341,17 @@ def test_candidate_records_use_hybrid_mechanical_shape(
         "trace",
         "policy_hint",
     } <= candidate.keys()
-    assert candidate["mechanical_sources"] == {"fts": True, "vector": False, "bfs": False}
+    assert candidate["mechanical_sources"] == {"fts": True, "vector": False}
     assert set(candidate["mechanical_scores"]) == {
         "fts_rank",
         "vector_distance",
         "fusion_rank",
-        "bfs_depth",
     }
     assert isinstance(candidate["mechanical_scores"]["fts_rank"], float)
     assert candidate["mechanical_scores"]["vector_distance"] is None
     assert candidate["mechanical_scores"]["fusion_rank"] == 1
-    assert candidate["mechanical_scores"]["bfs_depth"] is None
     assert candidate["trace"] == {
         "query_anchors": ["shared", "discovery", "fixture"],
-        "seed_candidate_id": None,
-        "expansion_path": [],
     }
 
 
@@ -540,7 +550,7 @@ Confidential discovery material.
     proposed_candidate = candidate_by_id(candidates, "note-proposed-paraphrase")
     assert vector_trace_status(trace) == "queried"
     assert proposed_candidate["status"] == "proposed"
-    assert proposed_candidate["mechanical_sources"] == {"fts": False, "vector": True, "bfs": False}
+    assert proposed_candidate["mechanical_sources"] == {"fts": False, "vector": True}
 
 
 def test_query_output_omits_forbidden_semantic_fields(
@@ -574,7 +584,7 @@ def test_hybrid_retrieval_contract_paraphrase_has_vector_provenance_without_lexi
 
     paraphrase = candidate_by_id(candidates, "note-paraphrase")
     assert vector_trace_status(trace) == "queried"
-    assert paraphrase["mechanical_sources"] == {"fts": False, "vector": True, "bfs": False}
+    assert paraphrase["mechanical_sources"] == {"fts": False, "vector": True}
     assert isinstance(paraphrase["mechanical_scores"]["vector_distance"], float)
 
 
@@ -588,7 +598,7 @@ def test_hybrid_retrieval_contract_deduplicates_both_sources_and_is_deterministi
     assert vector_trace_status(first_trace) == vector_trace_status(second_trace) == "queried"
     assert [candidate["id"] for candidate in first] == [candidate["id"] for candidate in second]
     assert len({candidate["id"] for candidate in first}) == len(first)
-    assert hybrid["mechanical_sources"] == {"fts": True, "vector": True, "bfs": False}
+    assert hybrid["mechanical_sources"] == {"fts": True, "vector": True}
     assert [candidate["mechanical_scores"]["fusion_rank"] for candidate in first] == list(
         range(1, len(first) + 1)
     )
@@ -636,7 +646,12 @@ def test_hybrid_retrieval_contract_uses_reciprocal_rank_fusion_not_source_append
             return b"fixture-vector"
 
     write_vector_status(hybrid_retrieval_root)
-    monkeypatch.setattr(query.sqlite3, "connect", lambda _path: FakeHybridConnection())
+    real_connect = query.sqlite3.connect
+    monkeypatch.setattr(
+        query.sqlite3,
+        "connect",
+        lambda path, *args, **kwargs: real_connect(path, *args, **kwargs) if kwargs.get("uri") else FakeHybridConnection(),
+    )
     monkeypatch.setattr(query, "load_sqlite_vec", lambda _connection: (FakeSqliteVec(), None))
     monkeypatch.setattr(query, "local_text_vector", lambda _text, query: [0.0] * indexes.VECTOR_DIMENSIONS)
 
@@ -647,7 +662,6 @@ def test_hybrid_retrieval_contract_uses_reciprocal_rank_fusion_not_source_append
     assert candidate_by_id(candidates, "both")["mechanical_sources"] == {
         "fts": True,
         "vector": True,
-        "bfs": False,
     }
 
 

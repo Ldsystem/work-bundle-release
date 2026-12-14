@@ -112,10 +112,8 @@ def test_custom_catalog_note_question_doctor_query_and_offline_attach_seam(tmp_p
     # An unconverted legacy record is fixture input, not a supported new writer.
     write_existing(knowledge, question)
     modules["indexes"].build_open_question_index(knowledge, "fixture")
-    # Real note/FTS/question projections run. Isolate vector backend availability
-    # and installed-link/device checks already covered by their owning suites.
-    for name in ("vector-index-status.json", "vector-index.jsonl"):
-        (knowledge / "indexes" / name).write_text("{}\n")
+    # Real note/FTS/question projections run. Isolate installed-link/device checks
+    # already covered by their owning suites.
     monkeypatch.setattr(modules["doctor"], "skill_root", lambda: tmp_path)
     monkeypatch.setattr(modules["doctor"], "_anchor_context", lambda **_: None)
     doctor = parser.parse_args(["doctor", "--project", "fixture", "--workspace-root", str(workspace)])

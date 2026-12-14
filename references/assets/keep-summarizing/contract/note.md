@@ -1,5 +1,5 @@
 ---
-schema_version: 2
+schema_version: 3
 id: ks-perspective-title
 title: Note Title
 lifecycle_stage: development_design
@@ -22,7 +22,6 @@ supersedes: []
 superseded_by: []
 embedding:
   include: true
-  chunk_strategy: heading
 ---
 
 # Note Title
@@ -42,7 +41,7 @@ Write the durable point in one short paragraph.
 ## Evidence Notes
 
 - Keep status-changing evidence in front matter. Body evidence may explain rationale only.
-- Use the current `note-contract-v2.md` reference contract; archival does not require rewriting typed evidence.
+- Use the current `note-contract-v3.md` reference contract; archival does not require rewriting typed evidence.
 
 ## Related Notes
 

@@ -1474,19 +1474,19 @@ COMMANDS: tuple[CommandSpec, ...] = (
     # ==================== ks: knowledge-mutation ====================
     CommandSpec(
         "ks", "knowledge-mutation", "write-note",
-        "Apply one declared durable note create/update/lifecycle request file (note-contract-v2)", "write",
+        "Apply one declared durable note create/update/lifecycle request file (note-contract-v3)", "write",
         ContractBinding(
             kind="ks-mutation",
-            family="note-contract-v2",
-            schema_id="note-contract-v2",
-            schema_relpath="references/assets/keep-summarizing/contract/note-contract-v2.schema.json",
+            family="note-contract-v3",
+            schema_id="note-contract-v3",
+            schema_relpath="references/assets/keep-summarizing/contract/note-contract-v3.schema.json",
             anchor="knowledge_root",
             write_effect="mutates_canonical_knowledge_note",
             index_effect="rebuilds_knowledge_indexes_and_vectors",
             preconditions=(
                 "--request-file must be YAML/JSON containing exact REQUEST_FIELDS",
                 "expected_digest must be null for effect=create, or sha256:<hex> of canonical bytes otherwise",
-                "record must satisfy note-contract-v2 with schema_version=2",
+                "record must satisfy note-contract-v3 with schema_version=3",
             ),
             error_codes=(
                 "KS_INVALID_REQUEST", "KS_INVALID_PATH", "KS_INVALID_RECORD",
@@ -1497,19 +1497,19 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "ks", "knowledge-mutation", "mutate-knowledge",
-        "Execute one declared knowledge record transaction from --request-file (note-contract-v2)", "write",
+        "Execute one declared knowledge record transaction from --request-file (note-contract-v3)", "write",
         ContractBinding(
             kind="ks-mutation",
-            family="note-contract-v2",
-            schema_id="note-contract-v2",
-            schema_relpath="references/assets/keep-summarizing/contract/note-contract-v2.schema.json",
+            family="note-contract-v3",
+            schema_id="note-contract-v3",
+            schema_relpath="references/assets/keep-summarizing/contract/note-contract-v3.schema.json",
             anchor="knowledge_root",
             write_effect="mutates_canonical_knowledge_note",
             index_effect="rebuilds_knowledge_indexes_and_vectors",
             preconditions=(
                 "--request-file must be YAML/JSON containing exact REQUEST_FIELDS",
                 "expected_digest must be null for effect=create, or sha256:<hex> of canonical bytes otherwise",
-                "record must satisfy note-contract-v2 with schema_version=2",
+                "record must satisfy note-contract-v3 with schema_version=3",
             ),
             error_codes=(
                 "KS_INVALID_REQUEST", "KS_INVALID_PATH", "KS_INVALID_RECORD",
@@ -1520,17 +1520,23 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "ks", "knowledge-mutation", "migrate-references",
-        "Convert legacy evidence references in one explicitly selected canonical note to v2", "lifecycle",
+        "Convert legacy evidence references in explicitly selected canonical note(s) to v3", "lifecycle",
         ContractBinding(
             kind="ks-mutation",
-            family="note-contract-v2",
-            schema_id="note-contract-v2",
-            schema_relpath="references/assets/keep-summarizing/contract/note-contract-v2.schema.json",
+            family="note-contract-v3",
+            schema_id="note-contract-v3",
+            schema_relpath="references/assets/keep-summarizing/contract/note-contract-v3.schema.json",
             anchor="knowledge_root",
-            write_effect="migrates_note_references_to_v2",
+            write_effect="migrates_note_references_to_v3",
             index_effect="rebuilds_knowledge_indexes_and_vectors",
-            preconditions=("Requires --expected-digest matching current canonical note bytes",),
-            error_codes=("KS_INVALID_PATH", "KS_STALE_DIGEST", "KS_INVALID_RECORD", "KS_REFERENCE_SHAPE"),
+            preconditions=(
+                "Select one note with --note <path> --expected-digest <sha256>, or batch via --notes <path>... or --all",
+                "Strict fail-closed per note by default; pass --allow-partial to convert resolvable entries while reporting unresolved diagnostics",
+            ),
+            error_codes=(
+                "KS_INVALID_PATH", "KS_STALE_DIGEST", "KS_INVALID_RECORD",
+                "KS_REFERENCE_SHAPE", "KS_REFERENCE_EXTERNAL_URL", "KS_REFERENCE_UNRESOLVED",
+            ),
         ),
     ),
     CommandSpec(
@@ -3002,7 +3008,7 @@ def _compile_payload_contract(
         payload_example = None
         if accepts_payload and spec.command in ("write-note", "mutate-knowledge"):
             rec_example = synthesize_example_from_ast({"type": "object", "fields": record_fields})
-            rec_example["schema_version"] = 2
+            rec_example["schema_version"] = 3
             rec_example["perspective"] = "<leaf-perspective>"
             rec_example["status"] = "draft"
             payload_example = {

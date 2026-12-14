@@ -7,13 +7,20 @@ reasoning or acceptance fields are inputs. Semantic decisions remain with caller
 
 from __future__ import annotations
 
-import tempfile
 import copy
+import tempfile
 from urllib.parse import urlsplit
 
 from core import *
-from indexes import open_question_files, rebuild_indexes, v3_note_issues
-from references import validate_note_schema, validate_new_reference, convert_legacy_reference, protected_file, workspace_root
+from indexes import note_markdown_files, open_question_files, rebuild_indexes, v3_note_issues
+from references import (
+    convert_legacy_reference,
+    protected_file,
+    requires_reference_migration,
+    validate_new_reference,
+    validate_note_schema,
+    workspace_root,
+)
 
 EFFECTS = {"create", "update", "transition", "supersede", "deprecate"}
 REQUEST_FIELDS = {"effect", "kind", "path", "expected_digest", "record", "body"}
@@ -26,6 +33,7 @@ QUESTION_FIELDS = {
     "id", "title", "perspective", "status", "created_at", "updated_at", "source_note_ids",
     "trigger_terms", "resolved_at", "resolved_by_note_id", "resolution_summary",
 }
+BACKFILL_EMPTY_LIST_FIELDS = ("tags", "evidence", "related_notes", "supersedes", "superseded_by")
 
 
 class KnowledgeError(ValueError):
@@ -89,8 +97,9 @@ def validate_record(root: Path, path: Path, kind: str, record: dict, body: str, 
         require(isinstance(record[key], list) and all(isinstance(item, str) and item.strip() for item in record[key]),
                 "KS_INVALID_RECORD", f"{key} must be a list of strings")
     if kind == "note":
+        sv = record.get("schema_version", 1)
         try:
-            if record.get("schema_version", 1) == 2:
+            if type(sv) is int and sv in {2, 3}:
                 validate_note_schema(record)
         except ValueError as exc:
             raise KnowledgeError("KS_INVALID_RECORD", str(exc)) from exc
@@ -102,9 +111,25 @@ def validate_record(root: Path, path: Path, kind: str, record: dict, body: str, 
                 "KS_INVALID_RECORD", "invalid owner, visibility, or sensitivity")
         require(isinstance(record["summary"], str), "KS_INVALID_RECORD", "summary must be a string")
         embedding = record["embedding"]
-        require(isinstance(embedding, dict) and set(embedding) == {"include", "chunk_strategy"}
-                and isinstance(embedding["include"], bool) and embedding["chunk_strategy"] == "heading",
-                "KS_INVALID_RECORD", "embedding must use the heading contract")
+        if sv == 3:
+            require(
+                isinstance(embedding, dict)
+                and set(embedding) == {"include"}
+                and isinstance(embedding["include"], bool),
+                "KS_INVALID_RECORD",
+                "embedding must contain only boolean include for schema_version 3",
+            )
+        else:
+            require(
+                isinstance(embedding, dict)
+                and isinstance(embedding.get("include"), bool)
+                and (
+                    set(embedding) == {"include"}
+                    or (set(embedding) == {"include", "chunk_strategy"} and embedding["chunk_strategy"] == "heading")
+                ),
+                "KS_INVALID_RECORD",
+                "embedding must use the supported embedding contract",
+            )
         require(isinstance(record["evidence"], list), "KS_INVALID_RECORD", "evidence must be a list")
         if "source" in record:
             source = record["source"]
@@ -130,7 +155,7 @@ def validate_record(root: Path, path: Path, kind: str, record: dict, body: str, 
 
 def canonical_catalog(root: Path) -> dict[str, list[Path]]:
     catalog: dict[str, list[Path]] = {}
-    paths = sorted((root / "notes").glob("**/*.md")) + open_question_files(root)
+    paths = note_markdown_files(root) + open_question_files(root)
     for path in paths:
         require(is_relative_to(path, root) and not path.is_symlink(), "KS_INVALID_PATH", "record candidate escapes canonical store")
         record, _ = read_front_matter(path)
@@ -142,6 +167,7 @@ def canonical_catalog(root: Path) -> dict[str, list[Path]]:
 def validate_links(root: Path, path: Path, kind: str, record: dict, body: str, catalog: dict, old: dict | None = None,
                    *, future=None, affected=None, reference_validator=None) -> None:
     future = future or {}
+
     def note_reference(value: str) -> None:
         if affected is not None and (not isinstance(value, str) or not value.startswith("notes/")
                                      or (root / value).resolve() not in affected):
@@ -225,7 +251,7 @@ def validate_effect(effect: str, kind: str, old: dict | None, record: dict) -> N
     if kind == "note":
         if status != old_status and status in AUTHORITY_STATUSES:
             require(bool(record["evidence"]), "KS_INVALID_TRANSITION", "promotion requires front matter evidence")
-        if effect in {"supersede", "deprecate"}:
+        if effect == "supersede":
             require(bool(record["superseded_by"]), "KS_INVALID_LINK", "replacement reference is required")
 
 
@@ -233,7 +259,60 @@ def rebuild_projections(root: Path, project: str) -> dict:
     return rebuild_indexes(root, project)
 
 
-def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = False) -> dict:
+def _stage_and_replace(path: Path, rendered: str, record: dict, body: str, old_bytes: bytes | None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sibling = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as staged:
+            sibling = Path(staged.name)
+            staged.write(rendered)
+            staged.flush()
+            os.fsync(staged.fileno())
+        require(
+            parse_front_matter(sibling.read_bytes().decode("utf-8")) == (record, body),
+            "KS_INVALID_RECORD",
+            "staged sibling does not round-trip",
+        )
+        current = path.read_bytes() if path.is_file() else None
+        require(
+            current == old_bytes and (old_bytes is not None or not path.exists()),
+            "KS_STALE_DIGEST",
+            "canonical bytes changed while staging",
+        )
+        os.replace(sibling, path)
+    except OSError as exc:
+        raise KnowledgeError("KS_WRITE_FAILED", str(exc)) from exc
+    finally:
+        if sibling is not None:
+            sibling.unlink(missing_ok=True)
+
+
+def _apply_projection_rebuild(result: dict, root: Path, project: str) -> None:
+    try:
+        projections = rebuild_projections(root, project)
+        result["projections"] = projections
+        vector = projections.get("vector_status", {})
+        if vector.get("status") != "rebuilt":
+            raise RuntimeError(vector.get("reason") or "vector projection was not rebuilt")
+        result["projection_status"] = "rebuilt"
+    except Exception as exc:
+        result.update(
+            projection_status="stale",
+            code="KS_PROJECTION_STALE",
+            projection_error=str(exc),
+            rebuild_command=["scripts/ks.py", "index", "--project", project, "--knowledge-root", str(root)],
+        )
+
+
+def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = False, rebuild: bool = True) -> dict:
     root = root.resolve()
     require(isinstance(request, dict) and set(request) == REQUEST_FIELDS,
             "KS_INVALID_REQUEST", "request must contain only effect, kind, path, expected_digest, record, body")
@@ -250,13 +329,13 @@ def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = Fa
         require(request["expected_digest"] == content_digest(old_bytes), "KS_STALE_DIGEST", "expected digest differs from canonical bytes")
     if kind == "note":
         old_version = (old or {}).get("schema_version", 1)
-        require(type(old_version) is int and old_version in {1, 2},
+        require(type(old_version) is int and old_version in {1, 2, 3},
                 "KS_INVALID_RECORD", "unsupported existing note schema version")
-        supplied_version = record.get("schema_version", 2)
-        require(type(supplied_version) is int and supplied_version == 2,
-                "KS_INVALID_RECORD", "current writes require schema_version 2")
+        supplied_version = record.get("schema_version", 3)
+        require(type(supplied_version) is int and supplied_version == 3,
+                "KS_INVALID_RECORD", "current writes require schema_version 3")
         record = copy.deepcopy(record)
-        record["schema_version"] = 2
+        record["schema_version"] = 3
     validate_record(root, path, kind, record, body, old=old)
     validate_effect(effect, kind, old, record)
     catalog = canonical_catalog(root)
@@ -276,36 +355,12 @@ def mutate_record(root: Path, project: str, request: dict, *, dry_run: bool = Fa
     }
     if dry_run:
         return result
-    path.parent.mkdir(parents=True, exist_ok=True)
-    sibling = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as staged:
-            sibling = Path(staged.name)
-            staged.write(rendered)
-            staged.flush()
-            os.fsync(staged.fileno())
-        require(parse_front_matter(sibling.read_bytes().decode("utf-8")) == (record, body),
-                "KS_INVALID_RECORD", "staged sibling does not round-trip")
-        current = path.read_bytes() if path.is_file() else None
-        require(current == old_bytes and (old_bytes is not None or not path.exists()),
-                "KS_STALE_DIGEST", "canonical bytes changed while staging")
-        os.replace(sibling, path)
-        result["canonical_status"] = "replaced"
-    except OSError as exc:
-        raise KnowledgeError("KS_WRITE_FAILED", str(exc)) from exc
-    finally:
-        if sibling is not None:
-            sibling.unlink(missing_ok=True)
-    try:
-        projections = rebuild_projections(root, project)
-        result["projections"] = projections
-        vector = projections.get("vector_status", {})
-        if vector.get("status") != "rebuilt":
-            raise RuntimeError(vector.get("reason") or "vector projection was not rebuilt")
-        result["projection_status"] = "rebuilt"
-    except Exception as exc:
-        result.update(projection_status="stale", code="KS_PROJECTION_STALE", projection_error=str(exc),
-                      rebuild_command=["scripts/ks.py", "index", "--project", project, "--knowledge-root", str(root)])
+    _stage_and_replace(path, rendered, record, body, old_bytes)
+    result["canonical_status"] = "replaced"
+    if rebuild:
+        _apply_projection_rebuild(result, root, project)
+    else:
+        result["projection_status"] = "deferred"
     return result
 
 
@@ -338,47 +393,301 @@ def cmd_mutate_knowledge(args: argparse.Namespace, *, kind: str | None = None, e
         raise SystemExit(1)
 
 
-def migrate_note_references(root: Path, project: str, relative: str, expected_digest: str, *, dry_run: bool = False) -> dict:
-    """A selected note is fully convertible or entirely unchanged."""
+def _prepare_v3_record_for_migration(record: dict, evidence: list) -> dict:
+    updated = copy.deepcopy(record)
+    updated["schema_version"] = 3
+    updated["evidence"] = evidence
+    for key in BACKFILL_EMPTY_LIST_FIELDS:
+        if key not in updated:
+            updated[key] = []
+    embedding = updated.get("embedding")
+    if isinstance(embedding, dict):
+        include_val = embedding.get("include", True)
+        updated["embedding"] = {"include": bool(include_val)}
+    else:
+        updated["embedding"] = {"include": True}
+    return updated
+
+
+def migrate_note_references(
+    root: Path,
+    project: str,
+    relative: str,
+    expected_digest: str,
+    *,
+    dry_run: bool = False,
+    allow_partial: bool = False,
+    rebuild: bool = True,
+) -> dict:
+    """Convert legacy evidence references in one selected note.
+
+    Strict fail-closed by default (all-or-unchanged). When allow_partial=True,
+    resolvable entries are converted while unconvertible entries are preserved
+    verbatim and reported in unresolved diagnostics.
+    """
     root = root.resolve()
+    require(
+        isinstance(relative, str)
+        and relative.startswith("notes/")
+        and Path(relative).suffix == ".md"
+        and protected_file(root, relative) is not None,
+        "KS_INVALID_PATH",
+        "invalid selected note path",
+    )
     target = root / relative
-    require(isinstance(relative, str) and relative.startswith("notes/") and Path(relative).suffix == ".md"
-            and protected_file(root, relative) is not None, "KS_INVALID_PATH", "invalid selected note path")
+    require(target.is_file(), "KS_RECORD_NOT_FOUND", "selected note does not exist")
     original = target.read_bytes()
     require(content_digest(original) == expected_digest, "KS_STALE_DIGEST", "expected digest differs from canonical bytes")
     record, body = parse_front_matter(original.decode("utf-8"))
     require(record_path(root, "note", relative, record) == target, "KS_INVALID_PATH", "selected note is noncanonical")
-    require(type(record.get("schema_version", 1)) is int and record.get("schema_version", 1) in {1, 2},
-            "KS_INVALID_RECORD", "unsupported note version")
-    converted, unresolved, candidates = [], [], []
-    for index, evidence in enumerate(record.get("evidence", [])):
+    old_version = record.get("schema_version", 1)
+    require(type(old_version) is int and old_version in {1, 2, 3}, "KS_INVALID_RECORD", "unsupported note version")
+
+    raw_evidence = record.get("evidence", [])
+    require(isinstance(raw_evidence, list), "KS_INVALID_RECORD", "evidence must be a list")
+
+    resulting_evidence: list[object] = []
+    unresolved: list[dict[str, object]] = []
+    candidates: list[dict[str, object]] = []
+    for index, evidence in enumerate(raw_evidence):
         try:
             reference, code = convert_legacy_reference(root, evidence)
         except (KeyError, TypeError, ValueError):
             reference, code = None, "KS_REFERENCE_SHAPE"
         if code:
             unresolved.append({"index": index, "code": code})
+            resulting_evidence.append(evidence)
         else:
-            converted.append(reference)
+            resulting_evidence.append(reference)
             if reference != evidence:
                 candidates.append({"index": index, "reference": reference})
-    if unresolved:
-        return {"path": relative, "canonical_status": "unchanged", "projection_status": "not-run",
-                "dry_run": dry_run, "convertible": candidates[:20], "unresolved": unresolved[:20],
-                "unresolved_count": len(unresolved)}
-    record = copy.deepcopy(record)
-    record.update(schema_version=2, evidence=converted)
-    outcome = mutate_record(root, project, {"effect": "update", "kind": "note", "path": relative,
-                            "expected_digest": expected_digest, "record": record, "body": body}, dry_run=dry_run)
-    outcome.update(convertible=candidates[:20], unresolved=[], unresolved_count=0)
+
+    if unresolved and not allow_partial:
+        return {
+            "path": relative,
+            "canonical_status": "unchanged",
+            "projection_status": "not-run",
+            "dry_run": dry_run,
+            "allow_partial": False,
+            "convertible": candidates[:20],
+            "unresolved": unresolved[:20],
+            "unresolved_count": len(unresolved),
+        }
+
+    if unresolved and allow_partial:
+        if not candidates:
+            return {
+                "path": relative,
+                "canonical_status": "unchanged",
+                "projection_status": "not-run",
+                "dry_run": dry_run,
+                "allow_partial": True,
+                "partial": True,
+                "convertible": [],
+                "unresolved": unresolved[:20],
+                "unresolved_count": len(unresolved),
+            }
+        v3_candidate = _prepare_v3_record_for_migration(record, resulting_evidence)
+        can_upgrade_v3 = True
+        try:
+            validate_note_schema(v3_candidate)
+        except ValueError:
+            can_upgrade_v3 = False
+
+        if can_upgrade_v3:
+            outcome = mutate_record(
+                root,
+                project,
+                {
+                    "effect": "update",
+                    "kind": "note",
+                    "path": relative,
+                    "expected_digest": expected_digest,
+                    "record": v3_candidate,
+                    "body": body,
+                },
+                dry_run=dry_run,
+                rebuild=rebuild,
+            )
+        else:
+            # Preserve existing legacy schema_version when non-v3 unresolved entries remain
+            # so canonical notes never claim schema_version=3 while holding legacy evidence shapes.
+            partial_record = copy.deepcopy(record)
+            partial_record["evidence"] = resulting_evidence
+            catalog = canonical_catalog(root)
+            validate_links(root, target, "note", partial_record, body, catalog, record)
+            rendered = "---\n" + yaml.safe_dump(partial_record, sort_keys=False, allow_unicode=True) + "---\n" + body
+            require(parse_front_matter(rendered) == (partial_record, body), "KS_INVALID_RECORD", "rendered record does not round-trip")
+            outcome = {
+                "effect": "update",
+                "kind": "note",
+                "path": relative,
+                "id": partial_record.get("id", ""),
+                "old_status": record.get("status"),
+                "status": partial_record.get("status"),
+                "digest": content_digest(rendered.encode("utf-8")),
+                "canonical_status": "unchanged",
+                "projection_status": "not-run",
+                "dry_run": dry_run,
+                "knowledge_language": redacted_knowledge_language(root),
+            }
+            if not dry_run:
+                _stage_and_replace(target, rendered, partial_record, body, original)
+                outcome["canonical_status"] = "replaced"
+                if rebuild:
+                    _apply_projection_rebuild(outcome, root, project)
+                else:
+                    outcome["projection_status"] = "deferred"
+        outcome.update(
+            allow_partial=True,
+            partial=True,
+            convertible=candidates[:20],
+            unresolved=unresolved[:20],
+            unresolved_count=len(unresolved),
+        )
+        return outcome
+
+    v3_record = _prepare_v3_record_for_migration(record, resulting_evidence)
+    outcome = mutate_record(
+        root,
+        project,
+        {
+            "effect": "update",
+            "kind": "note",
+            "path": relative,
+            "expected_digest": expected_digest,
+            "record": v3_record,
+            "body": body,
+        },
+        dry_run=dry_run,
+        rebuild=rebuild,
+    )
+    outcome.update(
+        allow_partial=allow_partial,
+        convertible=candidates[:20],
+        unresolved=[],
+        unresolved_count=0,
+    )
     return outcome
+
+
+def migrate_references(
+    root: Path,
+    project: str,
+    *,
+    note: str | None = None,
+    expected_digest: str | None = None,
+    notes: list[str] | None = None,
+    select_all: bool = False,
+    allow_partial: bool = False,
+    dry_run: bool = False,
+) -> dict:
+    """Unified single-note and batch reference migration with single batch index rebuild."""
+    root = root.resolve()
+    selectors = int(note is not None) + int(bool(notes)) + int(bool(select_all))
+    require(selectors == 1, "KS_INVALID_REQUEST", "specify exactly one of --note, --notes, or --all")
+
+    if note is not None:
+        require(isinstance(expected_digest, str) and bool(expected_digest), "KS_INVALID_REQUEST", "--expected-digest is required with --note")
+        return migrate_note_references(
+            root,
+            project,
+            note,
+            expected_digest,
+            dry_run=dry_run,
+            allow_partial=allow_partial,
+            rebuild=True,
+        )
+
+    require(expected_digest is None, "KS_INVALID_REQUEST", "--expected-digest is only supported with single --note")
+    if select_all:
+        selected_paths: list[str] = []
+        for path in note_markdown_files(root):
+            rel = path.relative_to(root).as_posix()
+            if protected_file(root, rel) is None:
+                continue
+            try:
+                fm, _ = read_front_matter(path)
+            except (OSError, ValueError, yaml.YAMLError):
+                continue
+            if not isinstance(fm, dict) or not fm:
+                continue
+            try:
+                if record_path(root, "note", rel, fm) != path:
+                    continue
+            except KnowledgeError:
+                continue
+            evidence = fm.get("evidence", [])
+            if isinstance(evidence, list) and any(requires_reference_migration(ev, root) for ev in evidence):
+                selected_paths.append(rel)
+    else:
+        selected_paths = list(notes or [])
+        require(len(selected_paths) == len(set(selected_paths)), "KS_COLLISION", "duplicate note paths in batch selection")
+        for rel in selected_paths:
+            require(
+                isinstance(rel, str)
+                and rel.startswith("notes/")
+                and Path(rel).suffix == ".md"
+                and protected_file(root, rel) is not None,
+                "KS_INVALID_PATH",
+                f"invalid selected note path: {rel}",
+            )
+
+    results: list[dict] = []
+    notes_migrated = 0
+    notes_unchanged = 0
+    total_unresolved = 0
+    for rel in selected_paths:
+        target = root / rel
+        require(target.is_file(), "KS_RECORD_NOT_FOUND", f"selected note does not exist: {rel}")
+        current_digest = content_digest(target.read_bytes())
+        outcome = migrate_note_references(
+            root,
+            project,
+            rel,
+            current_digest,
+            dry_run=dry_run,
+            allow_partial=allow_partial,
+            rebuild=False,
+        )
+        results.append(outcome)
+        if outcome.get("canonical_status") == "replaced":
+            notes_migrated += 1
+        else:
+            notes_unchanged += 1
+        total_unresolved += int(outcome.get("unresolved_count") or 0)
+
+    batch: dict[str, object] = {
+        "mode": "batch",
+        "dry_run": dry_run,
+        "allow_partial": allow_partial,
+        "canonical_status": "replaced" if notes_migrated > 0 else "unchanged",
+        "projection_status": "not-run",
+        "notes_selected": len(selected_paths),
+        "notes_migrated": notes_migrated,
+        "notes_unchanged": notes_unchanged,
+        "unresolved_count": total_unresolved,
+        "results": results,
+    }
+    if notes_migrated > 0 and not dry_run:
+        _apply_projection_rebuild(batch, root, project)
+    return batch
 
 
 def cmd_migrate_references(args: argparse.Namespace) -> None:
     try:
         slug, root = resolve_project_and_dir(args)
-        result = migrate_note_references(root, slug, args.note,
-                                        args.expected_digest, dry_run=args.dry_run)
+        allow_partial = bool(getattr(args, "allow_partial", False))
+        result = migrate_references(
+            root,
+            slug,
+            note=getattr(args, "note", None),
+            expected_digest=getattr(args, "expected_digest", None),
+            notes=getattr(args, "notes", None),
+            select_all=bool(getattr(args, "select_all", False)),
+            allow_partial=allow_partial,
+            dry_run=bool(args.dry_run),
+        )
     except (KnowledgeError, PerspectiveCatalogError, yaml.YAMLError, ValueError, OSError) as exc:
         code = getattr(exc, "code", "KS_INVALID_REQUEST")
         _report_safe_ks_code(code)
@@ -386,9 +695,9 @@ def cmd_migrate_references(args: argparse.Namespace) -> None:
                           **({"details": exc.details} if isinstance(exc, PerspectiveCatalogError) else {})}))
         raise SystemExit(2) from exc
     print(json.dumps(result, ensure_ascii=False))
-    if result.get("unresolved_count"):
+    if result.get("unresolved_count") and not allow_partial:
         _report_safe_ks_code("KS_REFERENCE_UNRESOLVED")
         raise SystemExit(1)
-    if result["projection_status"] == "stale":
+    if result.get("projection_status") == "stale":
         _report_safe_ks_code(result.get("code", "KS_PROJECTION_STALE"))
         raise SystemExit(1)

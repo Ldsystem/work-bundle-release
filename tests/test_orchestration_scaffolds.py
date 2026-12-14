@@ -314,6 +314,8 @@ def test_ordinary_phase_scaffold_preserves_released_phase_v2_reads(
     shell = scaffolds.build_scaffold(dispatcher.build_parser().parse_args(_argv("phase-v4")))
 
     assert shell["writer_command"] == "write-phase"
+    assert shell["optional_semantic_fields"] == ["repository_ids"]
+    assert "delivery" not in shell["optional_semantic_fields"]
     assert load_canonical_plan_tree(workspace, "plan-stage5")["phases"]["phase-stage5"] == historical
     assert Path(stored["path"]).read_bytes() == before
 

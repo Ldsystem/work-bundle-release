@@ -14,6 +14,13 @@ from contextlib import contextmanager
 import pytest
 import yaml
 
+_ORCHESTRATION = Path(__file__).resolve().parents[1] / "scripts/orchestration"
+_loaded_core = sys.modules.get("core")
+_loaded_core_path = Path(getattr(_loaded_core, "__file__", "")) if _loaded_core is not None else None
+if _loaded_core_path is not None and _ORCHESTRATION not in _loaded_core_path.parents:
+    sys.modules.pop("core", None)
+    sys.modules.pop("dispatcher", None)
+
 from test_orchestration_planning import ROOT, workspace, cli, input_file
 from test_knowledge_transactions import question_request, note_request, write_existing, snapshot
 import planning

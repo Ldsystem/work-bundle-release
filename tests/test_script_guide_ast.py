@@ -396,7 +396,7 @@ def test_standalone_orchestration_request_schemas():
 def test_ks_note_contract_and_request_envelope_ast_and_valid_example(command: str):
     ast = script_guide.build_level2("ks", command)
     pc = ast["payload_contract"]
-    assert pc["schema_id"] == "note-contract-v2"
+    assert pc["schema_id"] == "note-contract-v3"
     envelope = pc["request_envelope"]
     assert set(envelope["required_fields"]) == {"effect", "kind", "path", "expected_digest", "record", "body"}
     assert set(envelope["effects"]) == {"create", "update", "transition", "supersede", "deprecate"}
@@ -406,10 +406,10 @@ def test_ks_note_contract_and_request_envelope_ast_and_valid_example(command: st
     assert evidence_items["combinator"] == "oneOf"
     assert len(evidence_items["variants"]) == 2
 
-    # First-attempt valid authoring check: minimal_example["payload"]["record"] validates directly against note-contract-v2.schema.json!
+    # First-attempt valid authoring check: minimal_example["payload"]["record"] validates directly against note-contract-v3.schema.json!
     payload = ast["minimal_example"]["payload"]
     assert set(payload.keys()) == {"effect", "kind", "path", "expected_digest", "record", "body"}
-    schema = json.loads((ROOT / "references/assets/keep-summarizing/contract/note-contract-v2.schema.json").read_text(encoding="utf-8"))
+    schema = json.loads((ROOT / "references/assets/keep-summarizing/contract/note-contract-v3.schema.json").read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(schema).validate(payload["record"])
 
 
@@ -481,7 +481,7 @@ def test_live_cli_guide_commands_compact_and_json(tmp_path: Path):
     # ks.py guide write-note --format compact
     res_note, _ = run_cli(tmp_path, "ks.py", ["guide", "write-note", "--format", "compact"])
     assert res_note.returncode == 0, res_note.stderr
-    assert "note-contract-v2" in res_note.stdout and "expected_digest" in res_note.stdout
+    assert "note-contract-v3" in res_note.stdout and "expected_digest" in res_note.stdout
 
     # remote.py guide repo-mark --format json
     res_remote, _ = run_cli(tmp_path, "remote.py", ["guide", "repo-mark", "--format", "json"])

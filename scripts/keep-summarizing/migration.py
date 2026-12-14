@@ -3,8 +3,17 @@ from __future__ import annotations
 
 from core import *
 from core import _infrastructure, _perspectives
-from transactions import (KnowledgeError, require, content_digest, record_path,
-                          validate_record, canonical_catalog, validate_links, rebuild_projections)
+from transactions import (
+    BACKFILL_EMPTY_LIST_FIELDS,
+    KnowledgeError,
+    canonical_catalog,
+    content_digest,
+    rebuild_projections,
+    record_path,
+    require,
+    validate_links,
+    validate_record,
+)
 from references import convert_legacy_reference
 
 
@@ -12,6 +21,33 @@ def _same_prose(before, after):
     # Reference destinations may change, not the surrounding knowledge content.
     pattern = r"(\[[^\]]+\]\()([^)]*)(\))"
     return re.sub(pattern, r"\1<reference>\3", before).strip() == re.sub(pattern, r"\1<reference>\3", after).strip()
+
+
+def _safe_relocation_source(root: Path, kind: str, relative: object) -> Path:
+    require(isinstance(relative, str) and bool(relative), "KS_INVALID_PATH", "source must be a knowledge-relative path")
+    rel = Path(relative)
+    category = "notes" if kind == "note" else "open-questions"
+    require(
+        not rel.is_absolute()
+        and ".." not in rel.parts
+        and rel.as_posix() == relative
+        and len(rel.parts) >= 2
+        and rel.parts[0] == category
+        and rel.suffix == ".md"
+        and rel.name != "index.md",
+        "KS_INVALID_PATH",
+        "source must be an existing record inside its knowledge category",
+    )
+    source = _perspectives._contained(root, relative)
+    require(
+        source.is_file()
+        and not source.is_symlink()
+        and is_relative_to(source, root / category)
+        and not any(parent.is_symlink() for parent in [source, *source.parents] if parent != root),
+        "KS_INVALID_PATH",
+        "source must be an existing non-symlink record",
+    )
+    return source
 
 
 def relocate_records(root: Path, project: str, request: dict, *, config_root=None, dry_run=False):
@@ -37,6 +73,7 @@ def relocate_records(root: Path, project: str, request: dict, *, config_root=Non
         writes, observed = _perspectives.selection_writes(workspace, selection, toolkit_root=skill_root())
     identities = canonical_catalog(root)
     future, removals, selected, changes = {}, [], set(), []
+    backfill_keys = set(BACKFILL_EMPTY_LIST_FIELDS)
     for moving, items in ((True, request["moves"]), (False, request["references"])):
         for item in items:
             fields = {"kind", "source", "path", "expected_digest", "record", "body"} if moving else {
@@ -46,15 +83,17 @@ def relocate_records(root: Path, project: str, request: dict, *, config_root=Non
                     and isinstance(item["record"], dict) and isinstance(item["body"], str),
                     "KS_INVALID_REQUEST", "invalid complete relocation entry")
             relative = item["source"] if moving else item["path"]
-            # Resolve only one existing canonical record, never a document intake.
-            source = _perspectives._contained(root, relative)
-            require(isinstance(relative, str) and not Path(relative).is_absolute() and ".." not in Path(relative).parts
-                    and source.is_file() and not source.is_symlink() and is_relative_to(source, root),
-                    "KS_INVALID_PATH", "source must be an existing canonical record")
+            # Resolve only one existing record in its category, never a document intake.
+            source = _safe_relocation_source(root, item["kind"], relative)
             old_bytes = source.read_bytes()
             old, body = parse_front_matter(old_bytes.decode("utf-8"))
-            require(isinstance(old, dict) and isinstance(old.get("id"), str), "KS_INVALID_RECORD", "source needs managed identity")
-            require(record_path(root, item["kind"], relative, old) == source, "KS_INVALID_PATH", "source is not canonical")
+            require(isinstance(old, dict) and isinstance(old.get("id"), str) and bool(old["id"].strip()),
+                    "KS_INVALID_RECORD", "source needs managed identity")
+            # Companion reference edits do not move, so their source must already be canonical.
+            # Moving records may originate from a misplaced path under notes/ or open-questions/
+            # and are strictly validated at their canonical destination below.
+            if not moving:
+                require(record_path(root, item["kind"], relative, old) == source, "KS_INVALID_PATH", "source is not canonical")
             require(item["expected_digest"] == content_digest(old_bytes), "KS_STALE_DIGEST", "source bytes differ")
             require(source not in selected, "KS_COLLISION", "source selected twice")
             selected.add(source)
@@ -63,19 +102,27 @@ def relocate_records(root: Path, project: str, request: dict, *, config_root=Non
             allowed = {"perspective", "lifecycle_stage", "updated_at", "evidence"} if moving else {
                 "related_notes", "supersedes", "superseded_by", "source_note_ids", "resolved_by_note_id", "updated_at", "evidence"}
             if old.get("evidence") != record.get("evidence"):
-                before, after = old.get("evidence"), record.get("evidence")
-                require(isinstance(before, list) and isinstance(after, list) and len(before) == len(after),
-                        "KS_IDENTITY_CONFLICT", "relocation preserves evidence; only equivalent path-to-ID edits are allowed")
-                for retained, proposed in zip(before, after):
-                    if retained == proposed:
-                        continue
-                    require(isinstance(retained, dict) and isinstance(proposed, dict)
-                            and "path" in retained, "KS_IDENTITY_CONFLICT", "evidence edit must retain its target")
-                    converted, issue = convert_legacy_reference(root, retained)
-                    require(issue is None and converted == proposed, "KS_IDENTITY_CONFLICT", "evidence edit must retain its target")
-            require({k: v for k, v in old.items() if k not in allowed}
-                    == {k: v for k, v in record.items() if k not in allowed}
-                    and _same_prose(body, new_body), "KS_IDENTITY_CONFLICT",
+                if moving and "evidence" not in old and record.get("evidence") == []:
+                    pass  # Permit legacy empty-list backfill during relocation.
+                else:
+                    before, after = old.get("evidence"), record.get("evidence")
+                    require(isinstance(before, list) and isinstance(after, list) and len(before) == len(after),
+                            "KS_IDENTITY_CONFLICT", "relocation preserves evidence; only equivalent path-to-ID edits are allowed")
+                    for retained, proposed in zip(before, after):
+                        if retained == proposed:
+                            continue
+                        require(isinstance(retained, dict) and isinstance(proposed, dict)
+                                and "path" in retained, "KS_IDENTITY_CONFLICT", "evidence edit must retain its target")
+                        converted, issue = convert_legacy_reference(root, retained)
+                        require(issue is None and converted == proposed, "KS_IDENTITY_CONFLICT", "evidence edit must retain its target")
+            old_preserved = {k: v for k, v in old.items() if k not in allowed}
+            new_preserved = {k: v for k, v in record.items() if k not in allowed}
+            if moving:
+                # Permit backfilling absent legacy empty-list fields during relocation.
+                for key in backfill_keys - allowed:
+                    if key not in old_preserved and new_preserved.get(key) == []:
+                        old_preserved[key] = []
+            require(old_preserved == new_preserved and _same_prose(body, new_body), "KS_IDENTITY_CONFLICT",
                     "relocation preserves identity, state, evidence and prose except declared link destinations")
             destination = record_path(root, item["kind"], item["path"], record)
             _perspectives._contained(root, item["path"])
