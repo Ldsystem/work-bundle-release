@@ -45,12 +45,12 @@ _SCHEMA_VERSIONS_CACHE: dict[
     tuple[dict[Path, tuple[int, int]], frozenset[int] | None],
 ] = {}
 _STORED_PARSE_CACHE: dict[
-    tuple[Path, str, tuple[int, int, int, int]],
-    tuple[dict[str, Any], str],
+    tuple[Path, str],
+    tuple[tuple[int, int, int, int], dict[str, Any], str],
 ] = {}
 _STORED_SCHEMA_VALID_CACHE: dict[
-    tuple[Path, tuple[int, int, int, int], str, str, Path, bool, Path],
-    tuple[tuple[Path, tuple[int, int]], ...],
+    tuple[Path, str, str, Path, bool, Path],
+    tuple[tuple[int, int, int, int], tuple[tuple[Path, tuple[int, int]], ...]],
 ] = {}
 _INDEX_FIELD_CANONICAL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     "target_sha256": (("target", "sha256"), ("candidate_identity", "sha256")),
@@ -1076,10 +1076,10 @@ def _stored_candidates(
         if rep not in seen_reps:
             seen_reps.append(rep)
     for representation in seen_reps:
-        parse_key = (resolved_path, representation, file_id) if file_id is not None else None
+        parse_key = (resolved_path, representation) if file_id is not None else None
         cached_parsed = _STORED_PARSE_CACHE.get(parse_key) if parse_key is not None else None
-        if cached_parsed is not None:
-            parsed_data, parsed_body = copy.deepcopy(cached_parsed[0]), cached_parsed[1]
+        if cached_parsed is not None and cached_parsed[0] == file_id:
+            parsed_data, parsed_body = copy.deepcopy(cached_parsed[1]), cached_parsed[2]
             parsed[representation] = (parsed_data, parsed_body)
             if observed["data"] is None:
                 observed["data"] = parsed_data
@@ -1092,8 +1092,8 @@ def _stored_candidates(
                 if representation == "yaml"
                 else parse_markdown_artifact(text, source=str(path))
             )
-            if parse_key is not None:
-                _STORED_PARSE_CACHE[parse_key] = (copy.deepcopy(parsed_data), parsed_body)
+            if parse_key is not None and file_id is not None:
+                _STORED_PARSE_CACHE[parse_key] = (file_id, copy.deepcopy(parsed_data), parsed_body)
             parsed[representation] = (parsed_data, parsed_body)
             if observed["data"] is None:
                 observed["data"] = parsed_data
@@ -1114,15 +1114,19 @@ def _stored_candidates(
                 schema_path = _schema_path(resolved_catalog, selected)
                 use_format_checker = selected["name"] in {"outline-specification", "agenda", "sprint"}
                 valid_key = (
-                    (resolved_path, file_id, representation, str(selected["name"]), schema_path, use_format_checker, assets_root)
+                    (resolved_path, representation, str(selected["name"]), schema_path, use_format_checker, assets_root)
                     if file_id is not None
                     else None
                 )
-                saved_deps = _STORED_SCHEMA_VALID_CACHE.get(valid_key) if valid_key is not None else None
-                if saved_deps is None or not all(_stat_pair(dep_path) == sig for dep_path, sig in saved_deps):
+                cached_valid = _STORED_SCHEMA_VALID_CACHE.get(valid_key) if valid_key is not None else None
+                if (
+                    cached_valid is None
+                    or cached_valid[0] != file_id
+                    or not all(_stat_pair(dep_path) == sig for dep_path, sig in cached_valid[1])
+                ):
                     deps = _validate_artifact_schema_and_structure(selected, data, catalog_path=catalog_path)
-                    if valid_key is not None and deps is not None:
-                        _STORED_SCHEMA_VALID_CACHE[valid_key] = deps
+                    if valid_key is not None and file_id is not None and deps is not None:
+                        _STORED_SCHEMA_VALID_CACHE[valid_key] = (file_id, deps)
                 validated = _validated_bindings(
                     selected, data, bindings, derive_from_data=derive_bindings
                 )

@@ -303,7 +303,7 @@ def test_load_workspace_metadata_caches_layout_and_invalidates_on_mutations(
     assert len(git_calls) > first_call_count
     after_yaml_calls = len(git_calls)
 
-    # GIT_DIR environment change forces revalidation.
+    # GIT_* environment changes (including GIT_CEILING_DIRECTORIES) invalidate the cache.
     monkeypatch.setenv("GIT_DIR", str(ws / ".work-bundle/.git"))
     with pytest.raises(infrastructure.InfrastructureError) as env_err:
         infrastructure.load_workspace_metadata(ws)
@@ -311,11 +311,40 @@ def test_load_workspace_metadata_caches_layout_and_invalidates_on_mutations(
     assert len(git_calls) > after_yaml_calls
     monkeypatch.delenv("GIT_DIR")
 
+    # GIT_CEILING_DIRECTORIES change forces revalidation when an ancestor .git exists.
+    parent_git_root = tmp_path / "parent-git"
+    _git_init(parent_git_root)
+    nested_ws = _create_v4_workspace(parent_git_root / "nested-ws")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(parent_git_root))
+    assert infrastructure.load_workspace_metadata(nested_ws)["workspace"]["slug"] == "cache-test"
+    monkeypatch.delenv("GIT_CEILING_DIRECTORIES")
+    with pytest.raises(infrastructure.InfrastructureError) as ceiling_err:
+        infrastructure.load_workspace_metadata(nested_ws)
+    assert ceiling_err.value.code == "WB_WORKSPACE_LAYOUT_NONCANONICAL"
+
+    # Replacing a gitfile target directory with a symlink to control plane's .git invalidates cache.
+    wt_ws = _create_v4_workspace(tmp_path / "gitfile-ws")
+    external_gitdir = tmp_path / "external-gitdir"
+    _git_init(external_gitdir)
+    real_gitdir = external_gitdir / ".git"
+    member_a = wt_ws / "repo-a"
+    import shutil
+    shutil.rmtree(member_a / ".git")
+    (member_a / ".git").write_text(f"gitdir: {real_gitdir}\n", encoding="utf-8")
+    assert infrastructure.load_workspace_metadata(wt_ws)["workspace"]["slug"] == "cache-test"
+    shutil.rmtree(real_gitdir)
+    try:
+        real_gitdir.symlink_to(wt_ws / ".work-bundle/.git", target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlink check requires filesystem symlink capability")
+    with pytest.raises(infrastructure.InfrastructureError) as gitdir_err:
+        infrastructure.load_workspace_metadata(wt_ws)
+    assert gitdir_err.value.code == "WB_WORKSPACE_LAYOUT_NONCANONICAL"
+
     # Replacing a member directory with a symlink immediately invalidates and refuses.
     external = tmp_path / "external-repo"
     _git_init(external)
     repo_b = ws / "repo-b"
-    import shutil
     shutil.rmtree(repo_b)
     try:
         repo_b.symlink_to(external, target_is_directory=True)
@@ -548,10 +577,82 @@ def test_review_identity_repair_successor_preserves_cross_repo_and_upstream_prod
     assert review_identity.task_authority_identity_is_current(ws, "plan-narrow", "task-4", before_t4) is True
     assert review_identity.task_authority_identity_is_current(ws, "plan-narrow", "task-5", before_t5) is True
 
-    # Historical pre-fix shared_records identity remains accepted for backward compatibility.
-    t5_identities = review_identity._task_authority_identities(ws, "plan-narrow", "task-5")
-    assert len(t5_identities) >= 2
-    assert review_identity.task_authority_identity_is_current(ws, "plan-narrow", "task-5", t5_identities[1]) is True
+    # Independent pre-fix untagged v1 legacy hash check: capture the untagged pre-repair
+    # identity on a single-task plan (empty shared_authority_records, no shared_authority_scope),
+    # prove it is distinct from owner-scoped canonical_task_authority_identity, stays accepted
+    # when governing inputs are unchanged, and becomes stale when governing task steps change.
+    ws_legacy = tmp_path / "ws-legacy"
+    solo = [{
+        "id": "task-1",
+        "target_files": ["work-bundle-main/scripts/orchestration/artifact_store.py"],
+        "interfaces": {"consumes": [], "produces": ["CTR-001: catalog-v17"], "external_targets": []},
+    }]
+    _seed_plan_with_tasks(ws_legacy, plan_id="plan-legacy", task_rows=solo)
+    tree = review_identity.load_canonical_plan_tree(ws_legacy, "plan-legacy")
+    spec_rec = review_identity._canonical_specification_record(ws_legacy, "spec-plan-legacy")
+    import flow_specs
+    import hashlib
+    spec_sources = flow_specs.source_records(spec_rec["data"], str(spec_rec.get("body") or ""))
+    legacy_payload = {
+        "projection_schema": review_identity.CANONICAL_TASK_AUTHORITY_PROJECTION_SCHEMA,
+        "members": [
+            {
+                "family": "specification",
+                "id": "spec-plan-legacy",
+                "sources": [{
+                    "source_id": "REQ-001",
+                    "semantic": spec_sources["REQ-001"],
+                }],
+            },
+            {
+                "family": "root-plan",
+                "id": "plan-legacy",
+                "value": review_identity._root_authority_projection(
+                    tree["root"],
+                    source_ids={"REQ-001"},
+                    task_ids={"task-1"},
+                    phase_ids={"phase-1"},
+                    validation_ids={"VAL-001"},
+                ),
+            },
+            {
+                "family": "phase",
+                "id": "phase-1",
+                "value": review_identity._phase_authority_projection(
+                    tree["phases"]["phase-1"],
+                    source_ids={"REQ-001"},
+                    task_ids={"task-1"},
+                    validation_ids={"VAL-001"},
+                ),
+            },
+            {
+                "family": "task",
+                "id": "task-1",
+                "value": review_identity.canonical_yaml_plan_value(tree["tasks"]["task-1"]),
+            },
+        ],
+        "accepted_dependencies": [],
+        "shared_authority_records": [],
+    }
+    independent_legacy_id = {
+        "id": "task-1",
+        "sha256": hashlib.sha256(
+            json.dumps(legacy_payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+    }
+    scoped_id = review_identity.canonical_task_authority_identity(ws_legacy, "plan-legacy", "task-1")
+    assert scoped_id != independent_legacy_id
+    assert review_identity.task_authority_identity_is_current(ws_legacy, "plan-legacy", "task-1", independent_legacy_id) is True
+
+    # Governing mutation invalidates BOTH owner-scoped and independent legacy hashes.
+    mutated = copy.deepcopy(tree["tasks"]["task-1"])
+    mutated["steps"].append("Materially altered obligation step.")
+    artifact_store.write_artifact(
+        CATALOG, "task", {"workspace_root": ws_legacy}, mutated,
+        state="active", bindings={"plan": "plan-legacy", "phase": "phase-1"},
+    )
+    assert review_identity.task_authority_identity_is_current(ws_legacy, "plan-legacy", "task-1", scoped_id) is False
+    assert review_identity.task_authority_identity_is_current(ws_legacy, "plan-legacy", "task-1", independent_legacy_id) is False
 
 
 def test_review_identity_invalidates_on_unserialized_overlap_and_competing_producer(tmp_path: Path) -> None:
@@ -576,7 +677,7 @@ def test_review_identity_invalidates_on_unserialized_overlap_and_competing_produ
             "id": "task-5",
             "depends_on": ["task-1"],
             "target_files": ["work-bundle-gui/src/server/registry.ts"],
-            "interfaces": {"consumes": ["Consumes CTR-001"], "produces": [], "external_targets": []},
+            "interfaces": {"consumes": ["Reads CTR-001 in GUI"], "produces": [], "external_targets": []},
         },
     ]
     _seed_plan_with_tasks(ws, plan_id="plan-conflict", task_rows=base_tasks)
@@ -584,7 +685,8 @@ def test_review_identity_invalidates_on_unserialized_overlap_and_competing_produ
     before_t4 = review_identity.canonical_task_authority_identity(ws, "plan-conflict", "task-4")
     before_t5 = review_identity.canonical_task_authority_identity(ws, "plan-conflict", "task-5")
 
-    # 1. Unserialized concurrent write overlapping task-1 invalidates task-1, task-4, and task-5.
+    # 1. Unserialized concurrent write overlapping task-1 invalidates task-1, task-4, and task-5
+    # via the real runtime oracle task_authority_identity_is_current.
     rogue_write = {
         "id": "task-rogue",
         "depends_on": [],
@@ -595,8 +697,12 @@ def test_review_identity_invalidates_on_unserialized_overlap_and_competing_produ
     assert review_identity.canonical_task_authority_identity(ws, "plan-conflict", "task-1") != before_t1
     assert review_identity.canonical_task_authority_identity(ws, "plan-conflict", "task-4") != before_t4
     assert review_identity.canonical_task_authority_identity(ws, "plan-conflict", "task-5") != before_t5
+    assert review_identity.task_authority_identity_is_current(ws, "plan-conflict", "task-1", before_t1) is False
+    assert review_identity.task_authority_identity_is_current(ws, "plan-conflict", "task-4", before_t4) is False
+    assert review_identity.task_authority_identity_is_current(ws, "plan-conflict", "task-5", before_t5) is False
 
-    # 2. Competing producer of CTR-001 (even serialized downstream) invalidates task-1, task-4, and task-5.
+    # 2. Competing producer of CTR-001 (even serialized downstream and with non-exact prose)
+    # invalidates task-1, task-4, and task-5 via task_authority_identity_is_current (no collision with exact_shared_records).
     ws2 = tmp_path / "ws2"
     _seed_plan_with_tasks(ws2, plan_id="plan-competing", task_rows=base_tasks)
     b1 = review_identity.canonical_task_authority_identity(ws2, "plan-competing", "task-1")
@@ -612,8 +718,12 @@ def test_review_identity_invalidates_on_unserialized_overlap_and_competing_produ
     assert review_identity.canonical_task_authority_identity(ws2, "plan-competing", "task-1") != b1
     assert review_identity.canonical_task_authority_identity(ws2, "plan-competing", "task-4") != b4
     assert review_identity.canonical_task_authority_identity(ws2, "plan-competing", "task-5") != b5
+    assert review_identity.task_authority_identity_is_current(ws2, "plan-competing", "task-1", b1) is False
+    assert review_identity.task_authority_identity_is_current(ws2, "plan-competing", "task-4", b4) is False
+    assert review_identity.task_authority_identity_is_current(ws2, "plan-competing", "task-5", b5) is False
 
-    # 3. Unserialized concurrent consumer of CTR-002 still invalidates task-4.
+    # 3. Unserialized concurrent consumer of CTR-002 (with non-exact prose) invalidates task-4
+    # via task_authority_identity_is_current.
     ws3 = tmp_path / "ws3"
     _seed_plan_with_tasks(ws3, plan_id="plan-concurrent-consumer", task_rows=base_tasks)
     b4_cc = review_identity.canonical_task_authority_identity(ws3, "plan-concurrent-consumer", "task-4")
@@ -621,7 +731,8 @@ def test_review_identity_invalidates_on_unserialized_overlap_and_competing_produ
         "id": "task-concurrent",
         "depends_on": [],
         "target_files": ["work-bundle-main/scripts/orchestration/consumer.py"],
-        "interfaces": {"consumes": ["Consumes CTR-002"], "produces": [], "external_targets": []},
+        "interfaces": {"consumes": ["Uses CTR-002 concurrently"], "produces": [], "external_targets": []},
     }
     _seed_plan_with_tasks(ws3, plan_id="plan-concurrent-consumer", task_rows=[*base_tasks, concurrent_consumer])
     assert review_identity.canonical_task_authority_identity(ws3, "plan-concurrent-consumer", "task-4") != b4_cc
+    assert review_identity.task_authority_identity_is_current(ws3, "plan-concurrent-consumer", "task-4", b4_cc) is False

@@ -1102,6 +1102,7 @@ def _task_authority_identities(
         records: list[dict[str, object]],
         *,
         include_carrier: bool = False,
+        scope_mode: str | None = None,
     ) -> dict[str, str]:
         payload: dict[str, object] = {
             "projection_schema": CANONICAL_TASK_AUTHORITY_PROJECTION_SCHEMA,
@@ -1111,14 +1112,20 @@ def _task_authority_identities(
         }
         if include_carrier:
             payload["carrier_authority"] = carrier_authority
+        if scope_mode is not None:
+            payload["shared_authority_scope"] = scope_mode
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         return {"id": task_id, "sha256": hashlib.sha256(encoded).hexdigest()}
 
     identities: list[dict[str, str]] = []
+    for candidate_records in (scoped_shared_records, scoped_historical_shared_records):
+        candidate_id = _encode_authority(
+            candidate_records, include_carrier=True, scope_mode="owner-scoped",
+        )
+        if candidate_id not in identities:
+            identities.append(candidate_id)
     for include_carrier in (True, False):
         for candidate_records in (
-            scoped_shared_records,
-            scoped_historical_shared_records,
             shared_records,
             historical_shared_records,
             exact_shared_records,

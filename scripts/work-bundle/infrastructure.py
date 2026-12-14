@@ -298,7 +298,7 @@ def _lstat_sig(path: Path) -> tuple[int, int, int, int, int] | None:
     return (st.st_mode, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
 
 
-def _gitdir_pointer_target_sig(dot_git: Path) -> tuple[int, int, int, int, int] | None:
+def _gitdir_pointer_target_sig(dot_git: Path) -> tuple[Any, ...] | None:
     try:
         if not dot_git.is_file() or dot_git.is_symlink():
             return None
@@ -316,7 +316,12 @@ def _gitdir_pointer_target_sig(dot_git: Path) -> tuple[int, int, int, int, int] 
     target = Path(raw_target)
     if not target.is_absolute():
         target = dot_git.parent / target
-    return _lstat_sig(target / "commondir")
+    return (
+        _lstat_sig(target),
+        _file_sig(target),
+        _lstat_sig(target / "commondir"),
+        _file_sig(target / "commondir"),
+    )
 
 
 def _workspace_metadata_fingerprint(
@@ -332,6 +337,9 @@ def _workspace_metadata_fingerprint(
     schema_sigs = (
         _file_sig(catalog_path),
         _file_sig(_schema_descriptor_path("workspace-project-metadata", toolkit_root=resolved_toolkit)),
+        _file_sig(_schema_descriptor_path("perspective-selection", toolkit_root=resolved_toolkit)),
+        _file_sig(_schema_descriptor_path("repository-branch-policy", toolkit_root=resolved_toolkit)),
+        _file_sig(_schema_descriptor_path("repository-remote-execution", toolkit_root=resolved_toolkit)),
     )
     base: tuple[Any, ...] = (
         _lstat_sig(project_yaml),
@@ -340,17 +348,15 @@ def _workspace_metadata_fingerprint(
     )
     if historical:
         return base
-    git_env = (
-        os.environ.get("GIT_DIR"),
-        os.environ.get("GIT_WORK_TREE"),
-        os.environ.get("GIT_COMMON_DIR"),
-    )
+    git_env = tuple(sorted((key, value) for key, value in os.environ.items() if key.startswith("GIT_")))
     control = resolved_root / ".work-bundle"
     ancestor_git = tuple(_lstat_sig(parent / ".git") for parent in (resolved_root, *resolved_root.parents))
     control_sig = (
         _lstat_sig(control),
         _lstat_sig(control / ".git"),
+        _file_sig(control / ".git"),
         _lstat_sig(control / ".git/commondir"),
+        _file_sig(control / ".git/commondir"),
         _gitdir_pointer_target_sig(control / ".git"),
     )
     member_sigs = tuple(
@@ -358,7 +364,9 @@ def _workspace_metadata_fingerprint(
             segment,
             _lstat_sig(resolved_root / segment),
             _lstat_sig(resolved_root / segment / ".git"),
+            _file_sig(resolved_root / segment / ".git"),
             _lstat_sig(resolved_root / segment / ".git/commondir"),
+            _file_sig(resolved_root / segment / ".git/commondir"),
             _gitdir_pointer_target_sig(resolved_root / segment / ".git"),
         )
         for segment in member_segments
