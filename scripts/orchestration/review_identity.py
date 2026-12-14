@@ -783,9 +783,27 @@ def _task_authority_identities(
         right = right.removesuffix("/**").rstrip("/")
         return left == right or left.startswith(right + "/") or right.startswith(left + "/")
 
+    def _downstream_successors(seed_id: str) -> set[str]:
+        found = {seed_id}
+        while True:
+            expanded = found | {
+                identifier for identifier, value in tasks.items()
+                if any(str(dependency) in found for dependency in value.get("depends_on", []))
+            }
+            if expanded == found:
+                break
+            found = expanded
+        return found
+
     closure_seed_ids = {task_id, *dependencies}
+    owner_write_paths = {
+        owner_id: write_paths(tasks[owner_id]) for owner_id in closure_seed_ids
+    }
+    successors_by_owner = {
+        owner_id: _downstream_successors(owner_id) for owner_id in closure_seed_ids
+    }
     closure_paths = [
-        path for current_id in closure_seed_ids for path in write_paths(tasks[current_id])
+        path for current_id in closure_seed_ids for path in owner_write_paths[current_id]
     ]
     closure_interface_values = {
         str(value)
@@ -798,19 +816,23 @@ def _task_authority_identities(
         for value in values
     }
     closure_contract_tokens: set[str] = set()
+    owner_produces_values: dict[str, set[str]] = {}
+    owner_produces_tokens: dict[str, set[str]] = {}
     for current_id in closure_seed_ids:
-        closure_contract_tokens.update(interface_contract_tokens(tasks[current_id].get("interfaces")))
-    # Successor implementation allocation consumes this task; it is not
-    # authority over this task. Shared interface declarations still apply.
-    successors = {task_id}
-    while True:
-        expanded = successors | {
-            identifier for identifier, value in tasks.items()
-            if any(str(dependency) in successors for dependency in value.get("depends_on", []))
-        }
-        if expanded == successors:
-            break
-        successors = expanded
+        current_interfaces = tasks[current_id].get("interfaces")
+        closure_contract_tokens.update(interface_contract_tokens(current_interfaces))
+        produces = current_interfaces.get("produces") if isinstance(current_interfaces, Mapping) else None
+        if isinstance(produces, list):
+            owner_produces_values[current_id] = {str(v) for v in produces}
+            owner_produces_tokens[current_id] = interface_contract_tokens({"produces": produces})
+        else:
+            owner_produces_values[current_id] = set()
+            owner_produces_tokens[current_id] = set()
+    # Successor implementation allocation consumes its predecessor; it is not
+    # authority over its predecessor or over unrelated sibling consumers.
+    successors = successors_by_owner[task_id]
+    scoped_shared_records: list[dict[str, object]] = []
+    scoped_historical_shared_records: list[dict[str, object]] = []
     shared_records: list[dict[str, object]] = []
     historical_shared_records: list[dict[str, object]] = []
     exact_shared_records: list[dict[str, object]] = []
@@ -825,6 +847,14 @@ def _task_authority_identities(
             if any(overlaps(path, owned) for owned in closure_paths)
         ]
         shared_paths = [] if peer_id in successors else connected_paths
+        scoped_shared_paths = [
+            path for path in peer_paths
+            if any(
+                peer_id not in successors_by_owner[owner_id]
+                and any(overlaps(path, owned) for owned in owner_write_paths[owner_id])
+                for owner_id in closure_seed_ids
+            )
+        ]
         exact_shared_interfaces = {
             key: [value for value in values if str(value) in closure_interface_values]
             for key, values in peer_interfaces.items()
@@ -846,6 +876,48 @@ def _task_authority_identities(
             ]
             if matched:
                 shared_interfaces[key] = matched
+        scoped_shared_interfaces: dict[str, list[Any]] = {}
+        scoped_historical_interfaces: dict[str, list[Any]] = {}
+        for key, matched in shared_interfaces.items():
+            if key != "consumes":
+                scoped_shared_interfaces[key] = matched
+                scoped_historical_interfaces[key] = matched
+                continue
+            producer_matched = [
+                value for value in matched
+                if any(
+                    str(value) in owner_produces_values[owner_id]
+                    or (
+                        isinstance(value, str)
+                        and bool(extract_interface_contract_tokens(value) & owner_produces_tokens[owner_id])
+                    )
+                    for owner_id in closure_seed_ids
+                )
+            ]
+            if producer_matched:
+                scoped_historical_interfaces[key] = producer_matched
+            unserialized_consumes = [
+                value for value in matched
+                if any(
+                    peer_id not in successors_by_owner[owner_id]
+                    and (
+                        str(value) in owner_produces_values[owner_id]
+                        or (
+                            isinstance(value, str)
+                            and bool(extract_interface_contract_tokens(value) & owner_produces_tokens[owner_id])
+                        )
+                    )
+                    for owner_id in closure_seed_ids
+                )
+            ]
+            if unserialized_consumes:
+                scoped_shared_interfaces[key] = unserialized_consumes
+        if scoped_shared_paths or scoped_shared_interfaces:
+            scoped_shared_records.append({"id": peer_id, "write_paths": scoped_shared_paths,
+                                          "interfaces": scoped_shared_interfaces})
+        if connected_paths or scoped_historical_interfaces:
+            scoped_historical_shared_records.append({"id": peer_id, "write_paths": connected_paths,
+                                                     "interfaces": scoped_historical_interfaces})
         if connected_paths or shared_interfaces:
             historical_shared_records.append({"id": peer_id, "write_paths": connected_paths,
                                               "interfaces": shared_interfaces})
@@ -1045,6 +1117,8 @@ def _task_authority_identities(
     identities: list[dict[str, str]] = []
     for include_carrier in (True, False):
         for candidate_records in (
+            scoped_shared_records,
+            scoped_historical_shared_records,
             shared_records,
             historical_shared_records,
             exact_shared_records,

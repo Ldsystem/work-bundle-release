@@ -17,7 +17,10 @@ from pathlib import Path
 import yaml
 
 
-class KnowledgeLoader(yaml.SafeLoader):
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class KnowledgeLoader(_YAML_SAFE_LOADER):
     """Keep contract dates as strings and reject ambiguous duplicate keys."""
 
     def construct_mapping(self, node, deep=False):

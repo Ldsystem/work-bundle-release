@@ -18,7 +18,7 @@ import string
 import sys
 import tempfile
 from typing import Any, Mapping
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from urllib.request import url2pathname
 
 import jsonschema
@@ -36,12 +36,21 @@ _JSON_MAPPING_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
 _CATALOG_META_VALIDATOR_CACHE: dict[Path, tuple[tuple[int, int], jsonschema.Draft202012Validator]] = {}
 _CATALOG_CACHE: dict[Path, tuple[tuple[tuple[Path, int, int], ...], dict[str, Any]]] = {}
 _ARTIFACT_VALIDATOR_CACHE: dict[
-    tuple[Path, bool],
+    tuple[Path, bool, Path],
     tuple[dict[Path, tuple[int, int]], jsonschema.Draft202012Validator],
 ] = {}
+_SCHEMA_FILENAME_RE = re.compile(r"[a-z0-9-]+\.schema\.json")
 _SCHEMA_VERSIONS_CACHE: dict[
     Path,
     tuple[dict[Path, tuple[int, int]], frozenset[int] | None],
+] = {}
+_STORED_PARSE_CACHE: dict[
+    tuple[Path, str, tuple[int, int, int, int]],
+    tuple[dict[str, Any], str],
+] = {}
+_STORED_SCHEMA_VALID_CACHE: dict[
+    tuple[Path, tuple[int, int, int, int], str, str, Path, bool, Path],
+    tuple[tuple[Path, tuple[int, int]], ...],
 ] = {}
 _INDEX_FIELD_CANONICAL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     "target_sha256": (("target", "sha256"), ("candidate_identity", "sha256")),
@@ -56,6 +65,14 @@ def _stat_pair(path: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return (st.st_mtime_ns, st.st_size)
+
+
+def _file_identity(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
 
 DIAGNOSTIC_LIMIT = 20
 ALTERNATIVE_LIMIT = 3
@@ -591,6 +608,26 @@ def _validated_bindings(
     return result
 
 
+def _validate_artifact_schema_and_structure(
+    policy: Mapping[str, Any],
+    data: Mapping[str, Any],
+    *,
+    catalog_path: Path,
+) -> tuple[tuple[Path, tuple[int, int]], ...] | None:
+    _raise_schema(policy, _artifact_validator(catalog_path, policy).iter_errors(dict(data)))
+    if policy["name"] == "outline-specification":
+        with _outline_owner() as owner:
+            owner._structure(data)
+    elif policy["name"] in {"agenda", "sprint"}:
+        _planning_owner().validate_structure(data)
+    schema_path = _schema_path(catalog_path.resolve(), policy)
+    use_format_checker = policy["name"] in {"outline-specification", "agenda", "sprint"}
+    cached = _ARTIFACT_VALIDATOR_CACHE.get((schema_path, use_format_checker, _ASSETS_ROOT.resolve()))
+    if cached is None:
+        return None
+    return tuple(cached[0].items())
+
+
 def validate_artifact(
     policy: Mapping[str, Any],
     data: Mapping[str, Any],
@@ -600,21 +637,36 @@ def validate_artifact(
     derive_bindings: bool = False,
 ) -> dict[str, str]:
     policy = select_artifact_policy(policy, data, catalog_path=catalog_path)
-    _raise_schema(policy, _artifact_validator(catalog_path, policy).iter_errors(dict(data)))
-    if policy["name"] == "outline-specification":
-        with _outline_owner() as owner:
-            owner._structure(data)
-    elif policy["name"] in {"agenda", "sprint"}:
-        _planning_owner().validate_structure(data)
+    _validate_artifact_schema_and_structure(policy, data, catalog_path=catalog_path)
     return _validated_bindings(
         policy, data, bindings, derive_from_data=derive_bindings
     )
 
 
+def _iter_schema_ref_targets(root: Any) -> list[str]:
+    refs: list[str] = []
+    stack: list[Any] = [root]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            ref = current.get("$ref")
+            if isinstance(ref, str) and ref and not ref.startswith("#"):
+                refs.append(ref)
+            for key, value in current.items():
+                if key != "$ref" and isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(current, list):
+            for item in current:
+                if isinstance(item, (dict, list)):
+                    stack.append(item)
+    return refs
+
+
 def _artifact_validator(catalog_path: Path, policy: Mapping[str, Any]) -> jsonschema.Draft202012Validator:
     schema_path = _schema_path(catalog_path.resolve(), policy)
     use_format_checker = policy["name"] in {"outline-specification", "agenda", "sprint"}
-    cache_key = (schema_path, use_format_checker)
+    assets_root = _ASSETS_ROOT.resolve()
+    cache_key = (schema_path, use_format_checker, assets_root)
     cached_entry = _ARTIFACT_VALIDATOR_CACHE.get(cache_key)
     if cached_entry is not None:
         dep_stats, cached_validator = cached_entry
@@ -625,7 +677,7 @@ def _artifact_validator(catalog_path: Path, policy: Mapping[str, Any]) -> jsonsc
     root_sig = _stat_pair(schema_path)
     if root_sig is not None:
         dep_stats[schema_path] = root_sig
-    resource = Resource.from_contents(_json_mapping(schema_path))
+    root_schema = _json_mapping(schema_path)
 
     def retrieve(uri: str) -> Resource:
         # Resolve from the actual schema file, bounded to maintained toolkit assets.
@@ -633,8 +685,8 @@ def _artifact_validator(catalog_path: Path, policy: Mapping[str, Any]) -> jsonsc
         if parsed.scheme != "file" or parsed.netloc or parsed.query:
             _fail("Artifact schema reference must name a toolkit-local contract", code="schema.reference")
         path = Path(url2pathname(parsed.path)).resolve()
-        if (not path.is_relative_to(_ASSETS_ROOT.resolve())
-                or re.fullmatch(r"[a-z0-9-]+\.schema\.json", path.name) is None):
+        if (not path.is_relative_to(assets_root)
+                or _SCHEMA_FILENAME_RE.fullmatch(path.name) is None):
             _fail("Artifact schema reference escapes toolkit assets", code="schema.reference")
         dep_sig = _stat_pair(path)
         if dep_sig is not None:
@@ -642,7 +694,45 @@ def _artifact_validator(catalog_path: Path, policy: Mapping[str, Any]) -> jsonsc
         return Resource.from_contents(_json_mapping(path))
 
     uri = schema_path.as_uri()
-    registry = Registry(retrieve=retrieve).with_resource(uri, resource)
+    resources: list[tuple[str, Resource]] = [(uri, Resource.from_contents(root_schema))]
+    registered_uris: set[str] = {uri}
+    visited_paths: set[Path] = {schema_path}
+    pending: list[tuple[Path, str, dict[str, Any]]] = [(schema_path, uri, root_schema)]
+    while pending:
+        current_path, current_uri, current_schema = pending.pop()
+        for ref in _iter_schema_ref_targets(current_schema):
+            file_part, _sep, _frag = ref.partition("#")
+            if not file_part:
+                continue
+            joined_uri = urljoin(current_uri, file_part)
+            parsed = urlsplit(joined_uri)
+            if parsed.scheme != "file" or parsed.netloc or parsed.query:
+                continue
+            target_path = Path(url2pathname(parsed.path)).resolve()
+            if (not target_path.is_relative_to(assets_root)
+                    or _SCHEMA_FILENAME_RE.fullmatch(target_path.name) is None
+                    or not target_path.is_file()):
+                continue
+            if target_path not in visited_paths:
+                visited_paths.add(target_path)
+                target_sig = _stat_pair(target_path)
+                if target_sig is not None:
+                    dep_stats[target_path] = target_sig
+                target_schema = _json_mapping(target_path)
+                target_resource = Resource.from_contents(target_schema)
+                target_uri = target_path.as_uri()
+                if target_uri not in registered_uris:
+                    registered_uris.add(target_uri)
+                    resources.append((target_uri, target_resource))
+                if joined_uri not in registered_uris:
+                    registered_uris.add(joined_uri)
+                    resources.append((joined_uri, target_resource))
+                pending.append((target_path, target_uri, target_schema))
+            elif joined_uri not in registered_uris:
+                registered_uris.add(joined_uri)
+                resources.append((joined_uri, Resource.from_contents(_json_mapping(target_path))))
+
+    registry = Registry(retrieve=retrieve).with_resources(resources).crawl()
     checker = jsonschema.FormatChecker() if use_format_checker else None
     validator = jsonschema.Draft202012Validator(
         {"$schema": "https://json-schema.org/draft/2020-12/schema", "$ref": uri},
@@ -973,7 +1063,9 @@ def _stored_candidates(
     catalog_path: Path, policy: Mapping[str, Any], path: Path, *,
     bindings: Mapping[str, str] | None, derive_bindings: bool = False,
 ) -> dict[str, Any]:
-    text = _read_text(path)
+    resolved_path = path.resolve()
+    file_id = _file_identity(resolved_path)
+    text: str | None = None
     observed: dict[str, Any] = {"data": None, "matches": [], "errors": []}
     variants = family_variants(policy)
     parsed: dict[str, tuple[dict[str, Any], str]] = {}
@@ -984,28 +1076,55 @@ def _stored_candidates(
         if rep not in seen_reps:
             seen_reps.append(rep)
     for representation in seen_reps:
+        parse_key = (resolved_path, representation, file_id) if file_id is not None else None
+        cached_parsed = _STORED_PARSE_CACHE.get(parse_key) if parse_key is not None else None
+        if cached_parsed is not None:
+            parsed_data, parsed_body = copy.deepcopy(cached_parsed[0]), cached_parsed[1]
+            parsed[representation] = (parsed_data, parsed_body)
+            if observed["data"] is None:
+                observed["data"] = parsed_data
+            continue
         try:
-            parsed[representation] = (
+            if text is None:
+                text = _read_text(path)
+            parsed_data, parsed_body = (
                 (parse_yaml_mapping(text, source=str(path)), "")
                 if representation == "yaml"
                 else parse_markdown_artifact(text, source=str(path))
             )
+            if parse_key is not None:
+                _STORED_PARSE_CACHE[parse_key] = (copy.deepcopy(parsed_data), parsed_body)
+            parsed[representation] = (parsed_data, parsed_body)
             if observed["data"] is None:
-                observed["data"] = parsed[representation][0]
+                observed["data"] = parsed_data
         except (OSError, SystemExit) as exc:
             parse_errors.append(exc)
     if not parsed:
         observed["errors"].extend(parse_errors)
         return observed
+    resolved_catalog = catalog_path.resolve()
+    assets_root = _ASSETS_ROOT.resolve()
     for representation, (data, body) in parsed.items():
         candidates = _narrow_variants(
             variants, data, catalog_path=catalog_path, representation=representation
         )
         for variant in candidates:
             try:
-                validated = validate_artifact(
-                    variant, data, catalog_path=catalog_path, bindings=bindings,
-                    derive_bindings=derive_bindings,
+                selected = select_artifact_policy(variant, data, catalog_path=catalog_path)
+                schema_path = _schema_path(resolved_catalog, selected)
+                use_format_checker = selected["name"] in {"outline-specification", "agenda", "sprint"}
+                valid_key = (
+                    (resolved_path, file_id, representation, str(selected["name"]), schema_path, use_format_checker, assets_root)
+                    if file_id is not None
+                    else None
+                )
+                saved_deps = _STORED_SCHEMA_VALID_CACHE.get(valid_key) if valid_key is not None else None
+                if saved_deps is None or not all(_stat_pair(dep_path) == sig for dep_path, sig in saved_deps):
+                    deps = _validate_artifact_schema_and_structure(selected, data, catalog_path=catalog_path)
+                    if valid_key is not None and deps is not None:
+                        _STORED_SCHEMA_VALID_CACHE[valid_key] = deps
+                validated = _validated_bindings(
+                    selected, data, bindings, derive_from_data=derive_bindings
                 )
                 observed["matches"].append((data, body, validated, variant))
             except (OSError, SystemExit) as exc:

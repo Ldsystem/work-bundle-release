@@ -206,11 +206,14 @@ class WorkspaceContext:
     workspace_id: str
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _UniqueKeyLoader(_YAML_SAFE_LOADER):
     pass
 
 
-_UniqueKeyLoader.yaml_implicit_resolvers = deepcopy(yaml.SafeLoader.yaml_implicit_resolvers)
+_UniqueKeyLoader.yaml_implicit_resolvers = deepcopy(_YAML_SAFE_LOADER.yaml_implicit_resolvers)
 for first_character, resolvers in list(_UniqueKeyLoader.yaml_implicit_resolvers.items()):
     _UniqueKeyLoader.yaml_implicit_resolvers[first_character] = [
         (tag, expression)
@@ -273,6 +276,10 @@ _BUNDLED_REFERENCES_ROOT = (_DEFAULT_TOOLKIT_ROOT / "references").resolve()
 _SCHEMA_CATALOG_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
 _SCHEMA_DICT_CACHE: dict[Path, tuple[tuple[int, int], dict[str, Any]]] = {}
 _VALIDATOR_CACHE: dict[tuple[Path, int, int], jsonschema.Draft202012Validator] = {}
+_WORKSPACE_METADATA_CACHE: dict[
+    tuple[str, Path, Path, bool],
+    tuple[tuple[Any, ...], tuple[str, ...], dict[str, Any]],
+] = {}
 
 
 def _file_sig(path: Path) -> tuple[int, int] | None:
@@ -281,6 +288,104 @@ def _file_sig(path: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return (st.st_mtime_ns, st.st_size)
+
+
+def _lstat_sig(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        st = path.lstat()
+    except OSError:
+        return None
+    return (st.st_mode, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _gitdir_pointer_target_sig(dot_git: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        if not dot_git.is_file() or dot_git.is_symlink():
+            return None
+        lines = dot_git.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not lines:
+        return None
+    first_line = lines[0].strip()
+    if not first_line.startswith("gitdir:"):
+        return None
+    raw_target = first_line[len("gitdir:"):].strip()
+    if not raw_target:
+        return None
+    target = Path(raw_target)
+    if not target.is_absolute():
+        target = dot_git.parent / target
+    return _lstat_sig(target / "commondir")
+
+
+def _workspace_metadata_fingerprint(
+    raw_root: Path,
+    resolved_root: Path,
+    resolved_toolkit: Path,
+    *,
+    historical: bool,
+    member_segments: tuple[str, ...],
+) -> tuple[Any, ...]:
+    project_yaml = resolved_root / ".work-bundle/project.yaml"
+    catalog_path = (resolved_toolkit / CATALOG_RELATIVE_PATH).resolve()
+    schema_sigs = (
+        _file_sig(catalog_path),
+        _file_sig(_schema_descriptor_path("workspace-project-metadata", toolkit_root=resolved_toolkit)),
+    )
+    base: tuple[Any, ...] = (
+        _lstat_sig(project_yaml),
+        _file_sig(project_yaml),
+        schema_sigs,
+    )
+    if historical:
+        return base
+    git_env = (
+        os.environ.get("GIT_DIR"),
+        os.environ.get("GIT_WORK_TREE"),
+        os.environ.get("GIT_COMMON_DIR"),
+    )
+    control = resolved_root / ".work-bundle"
+    ancestor_git = tuple(_lstat_sig(parent / ".git") for parent in (resolved_root, *resolved_root.parents))
+    control_sig = (
+        _lstat_sig(control),
+        _lstat_sig(control / ".git"),
+        _lstat_sig(control / ".git/commondir"),
+        _gitdir_pointer_target_sig(control / ".git"),
+    )
+    member_sigs = tuple(
+        (
+            segment,
+            _lstat_sig(resolved_root / segment),
+            _lstat_sig(resolved_root / segment / ".git"),
+            _lstat_sig(resolved_root / segment / ".git/commondir"),
+            _gitdir_pointer_target_sig(resolved_root / segment / ".git"),
+        )
+        for segment in member_segments
+    )
+    return (
+        *base,
+        git_env,
+        _lstat_sig(raw_root),
+        _lstat_sig(resolved_root),
+        ancestor_git,
+        control_sig,
+        member_sigs,
+    )
+
+
+def _declared_member_segments(metadata: Mapping[str, Any]) -> tuple[str, ...]:
+    segments: list[str] = []
+    for repository in metadata.get("source_repositories", []):
+        if not isinstance(repository, Mapping):
+            continue
+        binding = repository.get("workspace_binding", {})
+        if not isinstance(binding, Mapping) or binding.get("type") != "member":
+            continue
+        segment = binding.get("path", binding.get("name"))
+        if isinstance(segment, str) and segment:
+            segments.append(segment)
+    return tuple(segments)
 
 
 def load_schema_catalog(*, toolkit_root: str | Path | None = None) -> dict[str, Any]:
@@ -764,13 +869,42 @@ def load_workspace_metadata(
     workspace_root: str | Path, *, toolkit_root: str | Path | None = None,
     historical: bool = False,
 ) -> dict[str, Any]:
+    raw_root = Path(workspace_root).expanduser()
+    resolved_root = raw_root.resolve()
+    resolved_toolkit = _toolkit_root(toolkit_root)
+    cache_key = (str(raw_root), resolved_root, resolved_toolkit, bool(historical))
+    cached = _WORKSPACE_METADATA_CACHE.get(cache_key)
+    if cached is not None:
+        saved_fingerprint, member_segments, saved_metadata = cached
+        try:
+            current_fingerprint = _workspace_metadata_fingerprint(
+                raw_root,
+                resolved_root,
+                resolved_toolkit,
+                historical=historical,
+                member_segments=member_segments,
+            )
+        except InfrastructureError:
+            current_fingerprint = None
+        if current_fingerprint == saved_fingerprint:
+            return deepcopy(saved_metadata)
+
     metadata = load_infrastructure_document(
-        Path(workspace_root).expanduser().resolve() / ".work-bundle/project.yaml",
+        resolved_root / ".work-bundle/project.yaml",
         family="workspace-project-metadata",
-        toolkit_root=toolkit_root,
+        toolkit_root=resolved_toolkit,
     )
     if not historical:
         validate_current_workspace_layout(metadata, workspace_root=workspace_root)
+    member_segments = _declared_member_segments(metadata)
+    fingerprint = _workspace_metadata_fingerprint(
+        raw_root,
+        resolved_root,
+        resolved_toolkit,
+        historical=historical,
+        member_segments=member_segments,
+    )
+    _WORKSPACE_METADATA_CACHE[cache_key] = (fingerprint, member_segments, deepcopy(metadata))
     return metadata
 
 
