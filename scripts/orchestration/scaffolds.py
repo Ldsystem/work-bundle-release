@@ -557,7 +557,7 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
     elif family == "root-plan":
         result["optional_semantic_fields"] = ["repository_ids"]
     elif family == "phase":
-        result["optional_semantic_fields"] = ["delivery", "repository_ids"]
+        result["optional_semantic_fields"] = ["repository_ids"]
     elif family == "task":
         result["optional_semantic_fields"] = [
             "task_type",

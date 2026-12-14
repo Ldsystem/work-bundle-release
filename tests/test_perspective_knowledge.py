@@ -27,7 +27,23 @@ def modules(monkeypatch):
     try:
         loaded = {name: importlib.import_module(name) for name in names}
         # Real Markdown/FTS/question projections; backend-independent consumer test.
-        monkeypatch.setattr(loaded["indexes"], "build_vector_index_status", lambda *_: {"status": "rebuilt"})
+        def fake_vector_status(root, chunks, project, *_args, **_kwargs):
+            disk_status = {
+                "status": "unavailable",
+                "reason": "isolated vector backend in perspective fixture",
+                "fallback": "sqlite_fts",
+                "chunks_indexed": 0,
+                **loaded["indexes"].expected_vector_metadata(root),
+            }
+            indexes_dir = root / "indexes"
+            indexes_dir.mkdir(parents=True, exist_ok=True)
+            (indexes_dir / loaded["core"].VECTOR_INDEX_STATUS_FILE).write_text(
+                json.dumps(disk_status) + "\n", encoding="utf-8"
+            )
+            (indexes_dir / loaded["core"].VECTOR_INDEX_ARTIFACT_FILE).write_text("", encoding="utf-8")
+            return {"status": "rebuilt"}
+
+        monkeypatch.setattr(loaded["indexes"], "build_vector_index_status", fake_vector_status)
         yield loaded
     finally:
         for name in names:
@@ -165,10 +181,7 @@ def test_doctor_and_initialization_share_custom_leaves(modules, workspace, tmp_p
     tx.mutate_record(knowledge, "fixture", custom_note())
     write_existing(knowledge, custom_question())
     modules["indexes"].build_open_question_index(knowledge, "fixture")
-    # The vector backend is outside these consumers; supply its two diagnostic
-    # artifacts and isolate the unrelated toolkit-link and device-anchor probes.
-    for name in ("vector-index-status.json", "vector-index.jsonl"):
-        (knowledge / "indexes" / name).write_text("{}\n", encoding="utf-8")
+    # Isolate the unrelated toolkit-link and device-anchor probes.
     toolkit = tmp_path / "toolkit"
     toolkit.mkdir()
     doctor = modules["doctor"]
@@ -258,7 +271,8 @@ def test_historical_records_remain_neutral_readable_and_updatable(modules, works
     assert json.loads(capsys.readouterr().out)["id"] == "oq-example"
     tx = modules["transactions"]
     old.update(effect="update", expected_digest=tx.content_digest(path.read_bytes()), body="# Retained historical fields\n")
-    old["record"]["schema_version"] = 2
+    old["record"]["schema_version"] = 3
+    old["record"]["embedding"] = {"include": True}
     assert tx.mutate_record(knowledge, "fixture", old)["canonical_status"] == "replaced"
     reference = {"type": "source_note", "id": old["record"]["id"], "relation": "derives_from"}
     assert modules["references"].resolve_reference(knowledge, reference)["status"] == "resolved"

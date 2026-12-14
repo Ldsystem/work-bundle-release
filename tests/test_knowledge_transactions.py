@@ -15,17 +15,23 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts" / "keep-summarizing"
 
 @pytest.fixture
 def modules():
+    had_fastembed = "fastembed" in sys.modules
     names = ("core", "indexes", "references", "doctor", "transactions", "notes", "questions", "project", "migration", "dispatcher")
     previous = {name: sys.modules.pop(name, None) for name in names}
     sys.path.insert(0, str(SCRIPTS))
     try:
-        yield {name: importlib.import_module(name) for name in names}
+        loaded = {name: importlib.import_module(name) for name in names}
+        yield loaded
     finally:
+        if "indexes" in sys.modules and hasattr(sys.modules["indexes"], "embedding_model"):
+            sys.modules["indexes"].embedding_model.cache_clear()
         sys.path.remove(str(SCRIPTS))
         for name in names:
             sys.modules.pop(name, None)
             if previous[name] is not None:
                 sys.modules[name] = previous[name]
+        if not had_fastembed:
+            sys.modules.pop("fastembed", None)
 
 
 PUBLIC_COMMAND_INPUTS = [
@@ -66,7 +72,7 @@ def note_request(title="Example", status="draft"):
         "path": f"notes/development-design/architecture/decisions/{title.lower()}.md",
         "expected_digest": None,
         "record": {
-            "schema_version": 2,
+            "schema_version": 3,
             "id": f"note-{title.lower()}", "title": title,
             "lifecycle_stage": "development_design",
             "perspective": "development-design/architecture/decisions",
@@ -74,7 +80,7 @@ def note_request(title="Example", status="draft"):
             "owner": "keep-summarizing", "created_at": "2026-09-29",
             "updated_at": "2026-09-29", "visibility": "private", "sensitivity": "normal",
             "tags": [], "evidence": [], "related_notes": [], "supersedes": [],
-            "superseded_by": [], "embedding": {"include": True, "chunk_strategy": "heading"},
+            "superseded_by": [], "embedding": {"include": True},
         },
         "body": "# Example\n\nSemantically poor but structurally valid prose.\n",
     }
@@ -205,8 +211,12 @@ def test_create_then_update_stages_one_sibling_and_rebuilds_existing_projections
     assert result["projection_status"] == "rebuilt"
     assert result["projections"]["counts"]["documents"] == 1
     assert (tmp_path / "indexes" / "knowledge.sqlite").exists()
-    rows = [json.loads(line) for line in (tmp_path / "indexes" / "document-registry.jsonl").read_text().splitlines()]
-    assert rows[0]["status"] == "draft"
+    assert not (tmp_path / "indexes" / "document-registry.jsonl").exists()
+    assert not (tmp_path / "indexes" / "backlink-map.json").exists()
+    import sqlite3
+    with sqlite3.connect(tmp_path / "indexes" / "knowledge.sqlite") as conn:
+        rows = conn.execute("SELECT status FROM knowledge_note").fetchall()
+    assert rows == [("draft",)]
     request.update(effect="update", expected_digest=digest(path), body="# Updated\n\nChanged.\n")
     result = local_projections.mutate_record(tmp_path, "fixture", request)
     assert len(replaced) == 2

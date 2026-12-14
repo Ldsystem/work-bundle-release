@@ -7,8 +7,7 @@ source_note_ids: []
 visibility: private
 sensitivity: normal
 embedding:
-  include: true
-  chunk_strategy: heading
+  include: false
 ---
 
 # Current Context

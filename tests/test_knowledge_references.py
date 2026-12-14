@@ -300,7 +300,7 @@ def test_migration_is_selected_atomic_and_dry_run_is_inert(modules, local_projec
     result = local_projections.migrate_note_references(knowledge, "fixture", request["path"], digest(path))
     assert result["canonical_status"] == "replaced"
     record, body = modules["core"].parse_front_matter(path.read_bytes().decode("utf-8"))
-    assert record == {**request["record"], "schema_version": 2, "evidence": [
+    assert record == {**request["record"], "schema_version": 3, "evidence": [
         {"type": "specification", "id": "spec-one", "relation": "confirms"}, request["record"]["evidence"][1]]}
     assert body == original_body
 
@@ -471,7 +471,7 @@ def test_supported_explicit_v1_note_updates_to_current_writer_version(modules, l
     request.update(effect="update", expected_digest=digest(path), body="A bounded correction.\n")
     assert local_projections.mutate_record(tmp_path, "fixture", request)["canonical_status"] == "replaced"
     record, body = modules["core"].read_front_matter(path)
-    assert record["schema_version"] == 2 and record["id"] == old["record"]["id"] and body == request["body"]
+    assert record["schema_version"] == 3 and record["id"] == old["record"]["id"] and body == request["body"]
 
 
 @pytest.mark.parametrize("evidence", [
@@ -489,11 +489,11 @@ def test_new_invalid_references_refuse_before_effect(modules, tmp_path, evidence
     assert snapshot(tmp_path) == before
 
 
-def test_current_writer_emits_v2(modules, local_projections, tmp_path):
+def test_current_writer_emits_v3(modules, local_projections, tmp_path):
     request = note_request()
     request["record"].pop("schema_version")
     local_projections.mutate_record(tmp_path, "fixture", request)
-    assert modules["core"].read_front_matter(tmp_path / request["path"])[0]["schema_version"] == 2
+    assert modules["core"].read_front_matter(tmp_path / request["path"])[0]["schema_version"] == 3
 
 
 def test_note_id_reference_and_new_legacy_path_refusal(modules, local_projections, tmp_path):
@@ -526,7 +526,7 @@ def test_prose_and_removal_keep_unavailable_unchanged_refs(modules, local_projec
     assert modules["core"].read_front_matter(path)[0]["evidence"] == request["record"]["evidence"]
 
 
-@pytest.mark.parametrize("version", [1, 3, True, "2"])
+@pytest.mark.parametrize("version", [1, 2, 4, True, "3"])
 def test_writer_refuses_unknown_or_old_explicit_version(modules, tmp_path, version):
     request = note_request()
     request["record"]["schema_version"] = version

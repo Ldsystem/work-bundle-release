@@ -23,10 +23,21 @@ workspace treat the workspace scope as absent and resolve `global > default en`.
 Invalid or unknown settings report local diagnostics without turning into an
 ordinary workspace, specification, or execution gate.
 
-Because the active retrieval backend embeds with `BAAI/bge-small-en-v1.5` and
-indexes with SQLite FTS5 default `unicode61`, primary language subtag `en`
-reports `index_compatibility.status: compatible`; non-English tags report
-non-blocking `index_compatibility.status: degraded` with a warning.
+The retrieval backend selects the local embedding model, vector dimensions, and
+SQLite FTS5 tokenizer from the resolved primary language subtag:
+
+| Primary subtag | Embedding model | Dimensions | FTS5 tokenizer |
+| --- | --- | --- | --- |
+| `en` | `BAAI/bge-small-en-v1.5` | `384` | `unicode61` |
+| `zh` | `BAAI/bge-small-zh-v1.5` | `512` | `trigram` |
+| `ja`, `ko` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | `384` | `trigram` |
+| other BCP-47 | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | `384` | `unicode61` |
+
+All valid BCP-47 language tags report `index_compatibility.status: compatible`
+together with their selected `profile`, `embedding_model`,
+`embedding_model_version`, `dimensions`, and `fts_tokenizer`. When an uncached
+local embedding model is unavailable offline, indexing and querying degrade
+cleanly to SQLite FTS5 lexical recall with explicit diagnostic status.
 
 `wb.py set-knowledge-language --scope global|workspace (--language <tag> | --clear)`
 updates or clears only the selected top-level `knowledge` mapping, preserves

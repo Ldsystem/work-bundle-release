@@ -1,9 +1,15 @@
+import unicodedata
+
 from core import *
 from indexes import (
+    EMBEDDING_MODEL,
+    VECTOR_DIMENSIONS,
     cmd_index,
     expected_vector_metadata,
+    inspect_index_freshness,
     load_sqlite_vec,
     local_text_vector,
+    resolve_index_profile,
 )
 
 
@@ -11,22 +17,114 @@ RRF_K = 60
 MAX_VECTOR_DISTANCE = 1.0
 
 
+def clean_query_terms(query: str) -> list[str]:
+    text = query or ""
+    chars: list[str] = []
+    n = len(text)
+    for idx, ch in enumerate(text):
+        cat = unicodedata.category(ch)
+        if ch.isspace() or cat.startswith("Z"):
+            chars.append(" ")
+        elif ch in {"_", "-", "."}:
+            prev_ok = idx > 0 and text[idx - 1].isalnum()
+            next_ok = idx + 1 < n and text[idx + 1].isalnum()
+            chars.append(ch if (prev_ok and next_ok) else " ")
+        elif cat.startswith(("P", "S", "C")):
+            chars.append(" ")
+        else:
+            chars.append(ch)
+    seen: set[str] = set()
+    terms: list[str] = []
+    for token in "".join(chars).split():
+        if any(c.isalnum() for c in token) and token not in seen:
+            seen.add(token)
+            terms.append(token)
+    return terms
+
+
 def fts_literal_query(query: str) -> str:
-    terms = [term.strip() for term in re.split(r"\s+", query or "") if term.strip()]
+    terms = clean_query_terms(query)
     if not terms:
-        return '""'
+        return ""
     return " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
 
 
 def query_anchors(query: str) -> list[str]:
     seen: set[str] = set()
     anchors: list[str] = []
-    for term in re.split(r"\s+", query or ""):
-        anchor = re.sub(r"^[^\w.-]+|[^\w.-]+$", "", term).strip().lower()
+    for term in clean_query_terms(query):
+        anchor = term.lower()
         if anchor and anchor not in seen:
             seen.add(anchor)
             anchors.append(anchor)
     return anchors
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _trigram_like_fallback(
+    conn: sqlite3.Connection,
+    short_terms: list[str],
+    limit: int,
+) -> list[sqlite3.Row | dict[str, object]]:
+    if not short_terms:
+        return []
+    score_exprs: list[str] = []
+    where_clauses: list[str] = []
+    score_params: list[object] = []
+    where_params: list[object] = []
+    for term in short_terms:
+        pattern = f"%{_escape_like(term.lower())}%"
+        score_exprs.append(
+            "(CASE WHEN lower(n.title) LIKE ? ESCAPE '\\' THEN -3.0 ELSE 0.0 END"
+            " + CASE WHEN lower(n.summary) LIKE ? ESCAPE '\\' THEN -2.0 ELSE 0.0 END"
+            " + CASE WHEN lower(n.tags) LIKE ? ESCAPE '\\' THEN -1.5 ELSE 0.0 END"
+            " + CASE WHEN lower(n.body) LIKE ? ESCAPE '\\' THEN -1.0 ELSE 0.0 END)"
+        )
+        score_params.extend([pattern, pattern, pattern, pattern])
+        where_clauses.append(
+            "(lower(n.title) LIKE ? ESCAPE '\\'"
+            " OR lower(n.summary) LIKE ? ESCAPE '\\'"
+            " OR lower(n.body) LIKE ? ESCAPE '\\'"
+            " OR lower(n.tags) LIKE ? ESCAPE '\\')"
+        )
+        where_params.extend([pattern, pattern, pattern, pattern])
+    sql = f"""
+        SELECT n.*, ({' + '.join(score_exprs)}) AS rank
+        FROM knowledge_note n
+        WHERE {' OR '.join(where_clauses)}
+        ORDER BY rank ASC, n.id ASC
+        LIMIT ?
+    """
+    return list(conn.execute(sql, [*score_params, *where_params, limit]))
+
+
+def _merge_lexical_rows(
+    fts_rows: list[sqlite3.Row | dict[str, object]],
+    like_rows: list[sqlite3.Row | dict[str, object]],
+    limit: int,
+) -> list[dict[str, object]]:
+    if not like_rows:
+        return [dict(row) for row in fts_rows[:limit]]
+    if not fts_rows:
+        return [dict(row) for row in like_rows[:limit]]
+    merged: dict[str, dict[str, object]] = {}
+    order: list[str] = []
+    for row in fts_rows:
+        record = dict(row)
+        cid = str(record.get("id") or "")
+        if cid and cid not in merged:
+            merged[cid] = record
+            order.append(cid)
+    for row in like_rows:
+        record = dict(row)
+        cid = str(record.get("id") or "")
+        if cid and cid not in merged:
+            merged[cid] = record
+            order.append(cid)
+    return [merged[cid] for cid in order[:limit]]
 
 
 def vector_index_status(root: Path) -> dict[str, object]:
@@ -39,20 +137,19 @@ def vector_index_status(root: Path) -> dict[str, object]:
         return {"status": "failed", "reason": "invalid vector index status", "fallback": "sqlite_fts"}
 
 
-def vector_compatibility(status: dict[str, object]) -> tuple[str, str | None]:
+def vector_compatibility(status: dict[str, object], root: Path | None = None) -> tuple[str, str | None]:
     state = str(status.get("status", "unavailable"))
     if state != "rebuilt":
         return state if state in {"unavailable", "failed"} else "unavailable", str(
             status.get("reason") or "vector index is not rebuilt"
         )
-    expected = expected_vector_metadata()
+    expected = expected_vector_metadata(root)
     mismatches = [
         key
         for key in (
             "embedding_model",
             "embedding_model_version",
             "embedding_package",
-            "embedding_package_version",
             "dimensions",
             "chunking",
             "index_schema",
@@ -94,18 +191,14 @@ def candidate_record(
         "mechanical_sources": {
             "fts": from_fts,
             "vector": from_vector,
-            "bfs": False,
         },
         "mechanical_scores": {
             "fts_rank": result.get("rank") if from_fts else None,
             "vector_distance": result.get("vector_distance") if from_vector else None,
             "fusion_rank": fusion_rank,
-            "bfs_depth": None,
         },
         "trace": {
             "query_anchors": anchors,
-            "seed_candidate_id": None,
-            "expansion_path": [],
         },
         "policy_hint": policy_hint,
     }
@@ -149,8 +242,12 @@ def cmd_query(args: argparse.Namespace) -> None:
     policy_hint = getattr(args, "target", None)
     if policy_hint and policy_hint not in RETRIEVAL_POLICY_HINTS:
         raise SystemExit(f"Unknown retrieval policy hint: {policy_hint}")
+    freshness = inspect_index_freshness(root)
+    profile = resolve_index_profile(root)
+    built_tokenizer = str(freshness["built"].get("fts_tokenizer") or profile["fts_tokenizer"] or "unicode61")  # type: ignore[union-attr]
+    cleaned_terms = clean_query_terms(args.query)
     anchors = query_anchors(args.query)
-    sql = f"""
+    sql = """
         SELECT n.*, bm25(knowledge_note_fts) AS rank
         FROM knowledge_note n
         JOIN knowledge_note_fts ON knowledge_note_fts.rowid = n.rowid
@@ -162,7 +259,7 @@ def cmd_query(args: argparse.Namespace) -> None:
     conn.row_factory = sqlite3.Row
     try:
         vector_status = vector_index_status(root)
-        vector_state, vector_reason = vector_compatibility(vector_status)
+        vector_state, vector_reason = vector_compatibility(vector_status, root)
         vector_rows: list[sqlite3.Row | dict[str, object]] = []
         if vector_state == "rebuilt":
             sqlite_vec, load_error = load_sqlite_vec(conn)
@@ -171,7 +268,17 @@ def cmd_query(args: argparse.Namespace) -> None:
                 vector_reason = load_error or "sqlite-vec unavailable"
             else:
                 try:
-                    query_vector = local_text_vector(args.query, query=True)
+                    model_name = str(profile["embedding_model"])
+                    dims = int(profile["dimensions"])
+                    if model_name == EMBEDDING_MODEL and dims == VECTOR_DIMENSIONS:
+                        query_vector = local_text_vector(args.query, query=True)
+                    else:
+                        query_vector = local_text_vector(
+                            args.query,
+                            query=True,
+                            model_name=model_name,
+                            dimensions=dims,
+                        )
                     vector_sql = """
                         SELECT n.*, v.distance AS vector_distance
                         FROM knowledge_chunk_vec v
@@ -192,15 +299,38 @@ def cmd_query(args: argparse.Namespace) -> None:
                     vector_state = "failed"
                     vector_reason = f"vector query failed: {exc}"
                     vector_rows = []
-        fts_rows = list(conn.execute(sql, [fts_literal_query(args.query), max(args.limit * 4, 20)]))
-        trace = {
+        lexical_limit = max(args.limit * 4, 20)
+        fts_rows: list[sqlite3.Row | dict[str, object]] = []
+        like_rows: list[sqlite3.Row | dict[str, object]] = []
+        if not cleaned_terms:
+            fts_state = "skipped"
+        elif built_tokenizer == "trigram":
+            long_terms = [term for term in cleaned_terms if len(term) >= 3]
+            short_terms = [term for term in cleaned_terms if len(term) < 3]
+            if long_terms:
+                fts_match = " OR ".join('"' + term.replace('"', '""') + '"' for term in long_terms)
+                fts_rows = list(conn.execute(sql, [fts_match, lexical_limit]))
+            if short_terms:
+                like_rows = _trigram_like_fallback(conn, short_terms, lexical_limit)
+            fts_state = "queried"
+        else:
+            fts_match = fts_literal_query(args.query)
+            if fts_match:
+                fts_rows = list(conn.execute(sql, [fts_match, lexical_limit]))
+                fts_state = "queried"
+            else:
+                fts_state = "skipped"
+        lexical_rows = _merge_lexical_rows(fts_rows, like_rows, lexical_limit)
+        reported_index_status = "fresh" if freshness["index_status"] == "fresh" else "stale"
+        trace: dict[str, object] = {
             "policy_hint": policy_hint,
             "query_anchors": anchors,
             "knowledge_language": redacted_knowledge_language(root),
+            "index_status": reported_index_status,
+            "stale_reason": freshness["stale_reason"],
             "sources": {
-                "fts": "queried",
+                "fts": fts_state,
                 "vector": vector_state,
-                "bfs": "not_configured",
             },
         }
         if vector_reason:
@@ -214,7 +344,7 @@ def cmd_query(args: argparse.Namespace) -> None:
             )
         )
         for fusion_rank, (row, from_fts, from_vector) in enumerate(
-            reciprocal_rank_fusion(fts_rows, vector_rows, args.limit), start=1
+            reciprocal_rank_fusion(lexical_rows, vector_rows, args.limit), start=1
         ):
             print(
                 json.dumps(

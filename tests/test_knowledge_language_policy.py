@@ -144,7 +144,7 @@ def test_precedence_standalone_and_mixed_invalid_scopes(tmp_path: Path) -> None:
     assert (res['language'], res['source'], res['valid']) == ('en-US', 'global', True)
     assert res['index_compatibility']['status'] == 'compatible'
 
-    # Workspace override wins over global and reports degraded compatibility for non-English
+    # Workspace override wins over global and resolves language-keyed compatible profile
     config, workspace = _setup_workspace(
         tmp_path / 'ws-override',
         global_knowledge={'schema_version': 1, 'language': 'en'},
@@ -152,8 +152,11 @@ def test_precedence_standalone_and_mixed_invalid_scopes(tmp_path: Path) -> None:
     )
     res = kp.effective_policy(workspace, config)
     assert (res['language'], res['source'], res['valid']) == ('zh-CN', 'workspace', True)
-    assert res['index_compatibility']['status'] == 'degraded'
-    assert 'BAAI/bge-small-en-v1.5' in str(res['index_compatibility']['warning'])
+    assert res['index_compatibility']['status'] == 'compatible'
+    assert res['index_compatibility']['embedding_model'] == 'BAAI/bge-small-zh-v1.5'
+    assert res['index_compatibility']['dimensions'] == 512
+    assert res['index_compatibility']['fts_tokenizer'] == 'trigram'
+    assert res['index_compatibility']['warning'] is None
 
     # Standalone workspace_root=None treats workspace scope as absent
     standalone = kp.effective_policy(None, config)
@@ -417,7 +420,10 @@ def test_ks_cli_language_policy_query_mutate_doctor_and_breakdown(tmp_path: Path
     assert policy['language'] == 'zh-CN'
     assert policy['source'] == 'workspace'
     assert policy['valid'] is True
-    assert policy['index_compatibility']['status'] == 'degraded'
+    assert policy['index_compatibility']['status'] == 'compatible'
+    assert policy['index_compatibility']['embedding_model'] == 'BAAI/bge-small-zh-v1.5'
+    assert policy['index_compatibility']['dimensions'] == 512
+    assert policy['index_compatibility']['fts_tokenizer'] == 'trigram'
 
     # ks.py mutate-knowledge dry-run surfaces redacted knowledge_language (no paths)
     req_file = tmp_path / 'note-req.yaml'
@@ -429,7 +435,7 @@ def test_ks_cli_language_policy_query_mutate_doctor_and_breakdown(tmp_path: Path
                 'path': 'notes/development-design/architecture/decisions/sample-decision.md',
                 'expected_digest': None,
                 'record': {
-                    'schema_version': 2,
+                    'schema_version': 3,
                     'id': 'ks-development-design-architecture-decisions-sample-decision',
                     'title': 'Sample Decision',
                     'lifecycle_stage': 'development_design',
@@ -447,7 +453,7 @@ def test_ks_cli_language_policy_query_mutate_doctor_and_breakdown(tmp_path: Path
                     'owner': 'keep-summarizing',
                     'visibility': 'private',
                     'sensitivity': 'normal',
-                    'embedding': {'include': True, 'chunk_strategy': 'heading'},
+                    'embedding': {'include': True},
                 },
                 'body': '# Sample Decision\n\n## Summary\n\nDecision text.\n',
             },

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib
 import json
 from pathlib import Path
@@ -118,7 +119,25 @@ def transfer_watchpoints(root: Path, request: dict, *, dry_run: bool = True) -> 
             record, body = item["record"], item["body"]
             require(tx.record_path(knowledge, "note", item["path"], old) == path
                     and identities.get(old["id"]) == [path], "KS_IDENTITY_CONFLICT", "companion note identity/placement is ambiguous")
-            retained = {**old, "schema_version": 2}
+            old_sv = old.get("schema_version", 1)
+            target_sv = record.get("schema_version")
+            require(
+                type(old_sv) is int and old_sv in {1, 2, 3}
+                and type(target_sv) is int and target_sv in {2, 3}
+                and target_sv >= old_sv,
+                "KS_INVALID_RECORD",
+                "companion note schema_version must remain compatible (v2 or v3)",
+            )
+            retained = copy.deepcopy(old)
+            retained["schema_version"] = target_sv
+            if (
+                target_sv == 3
+                and isinstance(retained.get("embedding"), dict)
+                and "chunk_strategy" in retained["embedding"]
+            ):
+                retained["embedding"] = {
+                    k: v for k, v in retained["embedding"].items() if k != "chunk_strategy"
+                }
             allowed = {"evidence", "updated_at"}
             require({key: value for key, value in retained.items() if key not in allowed}
                     == {key: value for key, value in record.items() if key not in allowed},
