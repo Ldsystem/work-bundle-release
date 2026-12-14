@@ -656,22 +656,45 @@ def test_review_identity_hashes_outline_decisions_and_ports_while_preserving_his
     after_rule = review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
     assert after_rule != after_ctr
 
-    # 4. Mutating a slice-relevant settled decision invalidates current hash
-    dec_spec = copy.deepcopy(noisy_spec)
+    # 4. Editorial settled-decision title stays stable while governing rationale invalidates current hash
+    dec_title_spec = copy.deepcopy(noisy_spec)
+    dec_title_node = next(n for n in dec_title_spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    dec_title_node["context"]["decisions"][0]["title"] = "Reworded Editorial Decision Title"
+    store.write_artifact(CATALOG, "specification", {"workspace_root": workspace}, dec_title_spec, state="active")
+    assert review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") == after_rule
+
+    dec_spec = copy.deepcopy(dec_title_spec)
     dec_node = next(n for n in dec_spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
     dec_node["context"]["decisions"][0]["rationale"] = "Changed governing decision rationale."
     store.write_artifact(CATALOG, "specification", {"workspace_root": workspace}, dec_spec, state="active")
     after_dec = review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
     assert after_dec != after_rule
 
-    # 5. Mutating selected implementation_flow inputs[].from or outputs[] invalidates current hash
-    port_spec = copy.deepcopy(dec_spec)
+    # 5. Editorial outputs[].description stays stable while outputs[].id/obligation_ids invalidate current hash
+    desc_spec = copy.deepcopy(dec_spec)
+    desc_node = next(n for n in desc_spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    desc_node["outputs"][0]["description"] = "Reworded editorial output description."
+    store.write_artifact(CATALOG, "specification", {"workspace_root": workspace}, desc_spec, state="active")
+    assert review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4") == after_dec
+
+    port_spec = copy.deepcopy(desc_spec)
     port_node = next(n for n in port_spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
-    port_node["outputs"][0]["description"] = "Changed output contract description."
+    port_node["outputs"][0]["obligation_ids"] = ["IF-001", "REQ-001", "AC-001"]
     store.write_artifact(CATALOG, "specification", {"workspace_root": workspace}, port_spec, state="active")
     after_port = review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
     assert after_port != after_dec
     assert review_identity.task_authority_identity_is_current(workspace, "plan-stage4", "task-stage4", historical_prior) is True
+
+    id_port_spec = copy.deepcopy(port_spec)
+    id_port_node = next(n for n in id_port_spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    id_port_node["outputs"][0]["id"] = "retained-constraints-v2"
+    dispatch_node = next(n for n in id_port_spec["implementation_flow"]["nodes"] if n["id"] == "action-dispatch")
+    dispatch_node["inputs"][0]["from"]["output_id"] = "retained-constraints-v2"
+    store.write_artifact(CATALOG, "specification", {"workspace_root": workspace}, id_port_spec, state="active")
+    after_port_id = review_identity.canonical_task_authority_identity(workspace, "plan-stage4", "task-stage4")
+    assert after_port_id != after_port
+    port_spec = id_port_spec
+    after_port = after_port_id
 
     # 6. Mutating selected implementation_flow inputs[].from invalidates current hash
     input_spec = copy.deepcopy(port_spec)

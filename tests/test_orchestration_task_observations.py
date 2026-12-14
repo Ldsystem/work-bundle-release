@@ -258,7 +258,7 @@ def test_legacy_reads_are_unchanged_and_dependency_identity_is_preserved(
         1: "1e239c481a5fee167b069a958c91f6124fbbd7f98ecdbee8b4d04750b77b8466",
         2: "703b94ef20f294142a17bffe0d8c1ea370b72f9eb79efa478df5ad334d97307e",
     }[version]
-    current_expected = {
+    prior_owner_scoped_expected = {
         1: "43e2a9bc02ff67ca34ffe0deaa03e7da57bf11f96dd559b118c5034db8eb8957",
         2: "d8f872a6ec4a9156a5ade8a110fcee5e6fc6a218047c3d87f71423d280598226",
     }[version]
@@ -268,7 +268,12 @@ def test_legacy_reads_are_unchanged_and_dependency_identity_is_preserved(
     assert review_runtime.task_authority_identity_is_current(
         workspace, "plan-stage5", "task-stage5", {"id": "task-stage5", "sha256": prior_carrier_expected}
     )
-    assert _task_authority(workspace)["sha256"] == current_expected
+    assert review_runtime.task_authority_identity_is_current(
+        workspace, "plan-stage5", "task-stage5", {"id": "task-stage5", "sha256": prior_owner_scoped_expected}
+    )
+    current = _task_authority(workspace)
+    assert current["sha256"] not in {legacy_expected, prior_carrier_expected, prior_owner_scoped_expected}
+    assert review_runtime.task_authority_identity_is_current(workspace, "plan-stage5", "task-stage5", current)
 
 
 def test_successor_timing_only_changes_exact_reference_not_dependency_authority(workspace: Path) -> None:
@@ -282,12 +287,22 @@ def test_successor_timing_only_changes_exact_reference_not_dependency_authority(
     first = write_artifact(CURRENT, "accepted-task-result", {"workspace_root": workspace},
                            accepted, state="active", bindings=bindings)
     authority = _task_authority(workspace)
-    accepted.update(started_at="2026-10-09T01:00:00Z", accepted_at="2026-10-12T12:00:00Z")
+    accepted.update(
+        started_at="2026-10-09T01:00:00Z",
+        accepted_at="2026-10-12T12:00:00Z",
+        date_created="2026-10-01",
+        last_updated="2026-10-12",
+        knowledge_disposition={"action": "update", "reason": "Bookkeeping knowledge note."},
+        semantic_model_disposition={"disposition": "amended", "rationale": "Synced model."},
+    )
     second = write_artifact(CURRENT, "accepted-task-result", {"workspace_root": workspace},
                             accepted, state="active", bindings=bindings)
     assert first["digest"] != second["digest"]
     assert _task_authority(workspace) == authority
-    accepted["knowledge_disposition"]["reason"] = "Changed substantive observation."
+    assert review_runtime.task_authority_identity_is_current(workspace, "plan-stage5", "task-stage5", authority)
+    # Product-bearing predecessor changes still invalidate downstream task authority.
+    accepted["product_identity"]["sha256"] = "9" * 64
     write_artifact(CURRENT, "accepted-task-result", {"workspace_root": workspace},
                    accepted, state="active", bindings=bindings)
     assert _task_authority(workspace) != authority
+    assert not review_runtime.task_authority_identity_is_current(workspace, "plan-stage5", "task-stage5", authority)

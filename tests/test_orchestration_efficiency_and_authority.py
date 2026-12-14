@@ -736,3 +736,578 @@ def test_review_identity_invalidates_on_unserialized_overlap_and_competing_produ
     _seed_plan_with_tasks(ws3, plan_id="plan-concurrent-consumer", task_rows=[*base_tasks, concurrent_consumer])
     assert review_identity.canonical_task_authority_identity(ws3, "plan-concurrent-consumer", "task-4") != b4_cc
     assert review_identity.task_authority_identity_is_current(ws3, "plan-concurrent-consumer", "task-4", b4_cc) is False
+
+
+def test_carrier_authority_l1_and_l8_narrowing_with_protective_invalidations(tmp_path: Path) -> None:
+    import flow_specs
+
+    ws = tmp_path / "ws-l1-l8"
+    anchors = {"workspace_root": ws}
+    plan_id = "plan-l1-l8"
+    spec_id = f"spec-{plan_id}"
+    _seed_plan_with_tasks(
+        ws,
+        plan_id=plan_id,
+        task_rows=[
+            {
+                "id": "task-1",
+                "target_files": ["src/provider.py"],
+                "interfaces": {"consumes": [], "produces": ["CTR-001: provider-api"], "external_targets": []},
+                "source_node_ids": ["action-contract"],
+            },
+            {
+                "id": "task-2",
+                "target_files": ["src/sibling.py"],
+                "interfaces": {"consumes": [], "produces": ["CTR-002: sibling-api"], "external_targets": []},
+                "source_node_ids": ["action-dispatch"],
+            },
+        ],
+    )
+
+    spec = artifact_store.read_artifact(
+        CATALOG, "specification", anchors, identity=spec_id, state="active",
+    )["data"]
+    ac_node = next(n for n in spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    ac_node["outputs"] = [{
+        "id": "out-constraints",
+        "description": "Initial editorial output prose.",
+        "obligation_ids": ["REQ-001"],
+    }]
+    ac_node["context"] = {
+        "decisions": [{
+            "id": "DEC-001",
+            "title": "Initial Editorial Decision Title",
+            "rationale": "Retain constraint set across retries.",
+            "obligation_ids": ["REQ-001"],
+        }],
+    }
+    artifact_store.write_artifact(CATALOG, "specification", anchors, spec, state="active")
+
+    outline = {
+        "artifact_type": "outline-specification",
+        "schema_version": 4,
+        "id": "outline-l1",
+        "title": "L1 Outline",
+        "purpose": "Verify L1 closure-scoped outline authority.",
+        "project": "example",
+        "status": "verified",
+        "date_created": "2026-12-14",
+        "last_updated": "2026-12-14",
+        "repository_ids": [],
+        "source_knowledge": [],
+        "outcomes": [{"id": "OUT-001", "statement": "Primary outcome."}],
+        "boundaries": [{"id": "CON-001", "statement": "Boundary constraint."}],
+        "modules": [
+            {"id": "MOD-001", "title": "Producer", "responsibility": "Produces CTR-001", "owns": ["src/provider.py"], "excludes": []},
+            {"id": "MOD-002", "title": "Consumer", "responsibility": "Consumes CTR-001", "owns": ["src/consumer.py"], "excludes": []},
+        ],
+        "contracts": [
+            {
+                "id": "CTR-001",
+                "kind": "api",
+                "owner_stage_id": "stage-1",
+                "consumer_stage_ids": [],
+                "producer_module_id": "MOD-001",
+                "consumer_module_ids": [],
+                "statement": "Provider API v1.",
+                "source_ids": ["OUT-001"],
+            },
+            {
+                "id": "CTR-002",
+                "kind": "schema",
+                "owner_stage_id": "stage-1",
+                "consumer_stage_ids": [],
+                "producer_module_id": "MOD-001",
+                "consumer_module_ids": [],
+                "statement": "Sibling same-stage contract.",
+                "source_ids": ["OUT-001"],
+            },
+        ],
+        "stages": [
+            {
+                "id": "stage-1",
+                "title": "Stage 1",
+                "intended_outcome": "Deliver stage 1",
+                "source_ids": ["OUT-001"],
+                "specification_id": spec_id,
+                "disposition": "selected",
+                "execution_path": "full",
+                "closure": None,
+                "reason": None,
+                "produces_contract_ids": ["CTR-001", "CTR-002"],
+                "consumes_contract_ids": [],
+                "allocated_rules": ["wb-truth-basis-evidence"],
+            },
+            {
+                "id": "stage-2",
+                "title": "Stage 2",
+                "intended_outcome": "Deliver stage 2",
+                "source_ids": ["OUT-001"],
+                "specification_id": None,
+                "disposition": "proposed",
+                "execution_path": "full",
+                "closure": None,
+                "reason": None,
+                "produces_contract_ids": [],
+                "consumes_contract_ids": [],
+                "allocated_rules": [],
+            },
+        ],
+        "completion": {"state": "open", "summary": None},
+    }
+    artifact_store.write_artifact(CATALOG, "outline-specification", anchors, outline, state="active")
+
+    before = review_identity.canonical_task_authority_identity(ws, plan_id, "task-1")
+
+    # L1 non-domino: adding downstream consumer stage/module on CTR-001 and mutating same-stage unbound CTR-002
+    # must NOT invalidate task-1.
+    outline_downstream = copy.deepcopy(outline)
+    outline_downstream["contracts"][0]["consumer_stage_ids"] = ["stage-2"]
+    outline_downstream["contracts"][0]["consumer_module_ids"] = ["MOD-002"]
+    outline_downstream["stages"][1]["consumes_contract_ids"] = ["CTR-001"]
+    outline_downstream["contracts"][1]["statement"] = "Mutated unbound sibling CTR-002 statement."
+    artifact_store.write_artifact(CATALOG, "outline-specification", anchors, outline_downstream, state="active")
+    assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") == before
+
+    # L8a & L8b non-domino: rewording outputs[].description and settled decision title must NOT invalidate task-1,
+    # while flow_specs.slice_settled_decisions MUST keep returning "title" for compiled briefs.
+    spec_prose = copy.deepcopy(spec)
+    ac_prose = next(n for n in spec_prose["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    ac_prose["outputs"][0]["description"] = "Reworded editorial output prose."
+    ac_prose["context"]["decisions"][0]["title"] = "Reworded Editorial Decision Title"
+    artifact_store.write_artifact(CATALOG, "specification", anchors, spec_prose, state="active")
+    assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") == before
+    sliced = flow_specs.slice_settled_decisions(spec_prose, ["action-contract"], ["REQ-001"])
+    assert sliced == [{
+        "id": "DEC-001",
+        "title": "Reworded Editorial Decision Title",
+        "rationale": "Retain constraint set across retries.",
+        "obligation_ids": ["REQ-001"],
+        "origin_node_id": "action-contract",
+    }]
+
+    # L1 protective invalidation: mutating bound CTR-001 statement/kind/owner_stage_id/producer_module_id/source_ids or own stage rules invalidates.
+    def _transfer_ctr1_owner(o: dict) -> None:
+        o["contracts"][0]["owner_stage_id"] = "stage-2"
+        o["contracts"][0]["consumer_stage_ids"] = ["stage-1"]
+        o["stages"][0]["produces_contract_ids"] = ["CTR-002"]
+        o["stages"][0]["consumes_contract_ids"] = ["CTR-001"]
+        o["stages"][1]["produces_contract_ids"] = ["CTR-001"]
+        o["stages"][1]["consumes_contract_ids"] = []
+
+    for mutator in (
+        lambda o: o["contracts"][0].__setitem__("statement", "Provider API v2 breaking change."),
+        lambda o: o["contracts"][0].__setitem__("kind", "event"),
+        _transfer_ctr1_owner,
+        lambda o: o["contracts"][0].__setitem__("producer_module_id", "MOD-002"),
+        lambda o: o["contracts"][0].__setitem__("source_ids", ["OUT-001", "CON-001"]),
+        lambda o: o["stages"][0].__setitem__("allocated_rules", ["wb-truth-basis-evidence", "test-value"]),
+    ):
+        mutated_outline = copy.deepcopy(outline_downstream)
+        mutator(mutated_outline)
+        artifact_store.write_artifact(CATALOG, "outline-specification", anchors, mutated_outline, state="active")
+        assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") != before
+    artifact_store.write_artifact(CATALOG, "outline-specification", anchors, outline_downstream, state="active")
+    assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") == before
+
+    # L8 protective invalidation: mutating outputs[].id, outputs[].obligation_ids, or decision rationale invalidates.
+    for mutator in (
+        lambda s: next(n for n in s["implementation_flow"]["nodes"] if n["id"] == "action-contract")["outputs"][0].__setitem__("id", "out-v2"),
+        lambda s: next(n for n in s["implementation_flow"]["nodes"] if n["id"] == "action-contract")["outputs"][0].__setitem__("obligation_ids", ["REQ-001", "IF-001"]),
+        lambda s: next(n for n in s["implementation_flow"]["nodes"] if n["id"] == "action-contract")["context"]["decisions"][0].__setitem__("rationale", "Changed normative rationale."),
+    ):
+        mutated_spec = copy.deepcopy(spec_prose)
+        mutator(mutated_spec)
+        artifact_store.write_artifact(CATALOG, "specification", anchors, mutated_spec, state="active")
+        assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") != before
+
+
+def test_authority_l4_barriers_validation_ids_prose_order_and_schema_version(tmp_path: Path) -> None:
+    ws = tmp_path / "ws-l4"
+    anchors = {"workspace_root": ws}
+    plan_id = "plan-l4"
+    spec_id = f"spec-{plan_id}"
+    _seed_plan_with_tasks(
+        ws,
+        plan_id=plan_id,
+        task_rows=[
+            {"id": "task-1", "target_files": ["src/one.py"]},
+            {"id": "task-2", "target_files": ["src/two.py"]},
+            {"id": "task-3", "target_files": ["src/three.py"]},
+        ],
+    )
+
+    # Give task-2 and task-3 distinct validation IDs and record shared source_coverage with validation_ids.
+    for tid, vid in (("task-2", "VAL-002"), ("task-3", "VAL-003")):
+        t = artifact_store.read_artifact(
+            CATALOG, "task", anchors, identity=tid, state="active",
+            bindings={"plan": plan_id, "phase": "phase-1"},
+        )["data"]
+        t["validation"][0]["id"] = vid
+        t["evidence_capability"]["invariants"][0]["evidence_ids"] = [vid]
+        t["evidence_capability"]["invariants"][0]["oracle"] = vid
+        artifact_store.write_artifact(
+            CATALOG, "task", anchors, t, state="active",
+            bindings={"plan": plan_id, "phase": "phase-1"},
+        )
+
+    plan = artifact_store.read_artifact(
+        CATALOG, "root-plan", anchors, identity=plan_id, state="active",
+        bindings={"source_spec": spec_id},
+    )["data"]
+    plan["source_coverage"] = [{
+        "source_id": "REQ-001",
+        "obligation_kind": "requirement",
+        "task_ids": ["task-1", "task-2"],
+        "validation_ids": ["VAL-001", "VAL-002"],
+    }]
+    plan["validation_strategy"] = [
+        {"id": "VAL-001", "kind": "process"},
+        {"id": "VAL-002", "kind": "process"},
+    ]
+    plan["strategy"]["summary"] = "Initial strategy prose."
+    artifact_store.write_artifact(
+        CATALOG, "root-plan", anchors, plan, state="active", bindings={"source_spec": spec_id},
+    )
+
+    # Seed legacy phase schema_version=1 on disk (read-valid via phase-v2) to verify
+    # compatible upgrade to schema_version=3 (plans.py:907).
+    phase_record = artifact_store.read_artifact(
+        CATALOG, "phase", anchors, identity="phase-1", state="active", bindings={"plan": plan_id},
+    )
+    phase = phase_record["data"]
+    phase_v1 = {**phase, "schema_version": 1}
+    phase_v1.pop("repository_ids", None)
+    _bump_file_stat(Path(phase_record["path"]), yaml.safe_dump(phase_v1, sort_keys=False))
+
+    before_t1 = review_identity.canonical_task_authority_identity(ws, plan_id, "task-1")
+
+    # Non-domino L4 edits:
+    # 1. Root non-brief prose, root completion_criteria, strategy.summary, phase_index[].order, sibling validation_ids
+    plan_noisy = copy.deepcopy(plan)
+    plan_noisy.update({
+        "goal": "Reworded root goal",
+        "purpose": "Reworded root purpose",
+        "component": "renamed-component",
+        "version": "2.0",
+        "semantic_loop": {"status": "reopened", "note": "editorial"},
+        "completion_criteria": ["Reworded root completion criteria."],
+        "phase_index": [{"id": "phase-1", "order": 4}],
+    })
+    plan_noisy["strategy"]["summary"] = "Reworded strategy summary."
+    plan_noisy["source_coverage"][0]["task_ids"].append("task-3")
+    plan_noisy["source_coverage"][0]["validation_ids"].append("VAL-003")
+    plan_noisy["validation_strategy"].append({"id": "VAL-003", "kind": "process"})
+    artifact_store.write_artifact(
+        CATALOG, "root-plan", anchors, plan_noisy, state="active", bindings={"source_spec": spec_id},
+    )
+
+    # 2. Phase schema_version upgrade (1 -> 3), phase.order, task_index[].order, unrelated barrier
+    phase_noisy = copy.deepcopy(phase)
+    phase_noisy.update({
+        "schema_version": 3,
+        "order": 4,
+        "task_index": [
+            {"id": "task-3", "order": 1},
+            {"id": "task-2", "order": 2},
+            {"id": "task-1", "order": 9},
+        ],
+        "barriers": [{
+            "id": "bar-siblings-only",
+            "participants": ["task-2"],
+            "convergence_owner": "task-3",
+        }],
+    })
+    artifact_store.write_artifact(
+        CATALOG, "phase", anchors, phase_noisy, state="active", bindings={"plan": plan_id},
+    )
+
+    # 3. Task cosmetic order
+    task1 = artifact_store.read_artifact(
+        CATALOG, "task", anchors, identity="task-1", state="active",
+        bindings={"plan": plan_id, "phase": "phase-1"},
+    )["data"]
+    task1_reordered = {**task1, "order": 9}
+    artifact_store.write_artifact(
+        CATALOG, "task", anchors, task1_reordered, state="active",
+        bindings={"plan": plan_id, "phase": "phase-1"},
+    )
+
+    assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") == before_t1
+
+    # Protective invalidations RETAINED:
+    # (a) Barrier touching closure task-1 invalidates task-1.
+    phase_touching = copy.deepcopy(phase_noisy)
+    phase_touching["barriers"].append({
+        "id": "bar-touches-t1",
+        "participants": ["task-1", "task-2"],
+        "convergence_owner": "task-3",
+    })
+    artifact_store.write_artifact(
+        CATALOG, "phase", anchors, phase_touching, state="active", bindings={"plan": plan_id},
+    )
+    assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") != before_t1
+
+    # (b) Barrier whose after_phases touches closure phase_ids invalidates task-1.
+    phase_after = copy.deepcopy(phase_noisy)
+    phase_after["barriers"].append({
+        "id": "bar-after-phase-1",
+        "after_phases": ["phase-1"],
+        "releases_tasks": ["task-3"],
+    })
+    artifact_store.write_artifact(
+        CATALOG, "phase", anchors, phase_after, state="active", bindings={"plan": plan_id},
+    )
+    assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") != before_t1
+    artifact_store.write_artifact(
+        CATALOG, "phase", anchors, phase_noisy, state="active", bindings={"plan": plan_id},
+    )
+    assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") == before_t1
+
+    # (c) Mutating task.completion_criteria STILL invalidates task-1 (only root completion_criteria excluded).
+    task1_criteria = {**task1_reordered, "completion_criteria": ["Stricter task acceptance check."]}
+    artifact_store.write_artifact(
+        CATALOG, "task", anchors, task1_criteria, state="active",
+        bindings={"plan": plan_id, "phase": "phase-1"},
+    )
+    assert review_identity.canonical_task_authority_identity(ws, plan_id, "task-1") != before_t1
+
+
+def test_authority_l6_serialized_external_targets_and_unserialized_invalidation(tmp_path: Path) -> None:
+    ws = tmp_path / "ws-l6"
+    shared_target = {
+        "target_id": "remote.dev.linux",
+        "permitted_actions": ["run"],
+        "purpose": "Execute remote integration suite",
+    }
+    base_tasks = [
+        {
+            "id": "task-1",
+            "target_files": ["src/a.py"],
+            "interfaces": {"consumes": [], "produces": [], "external_targets": [shared_target]},
+        },
+        {
+            "id": "task-2",
+            "depends_on": ["task-1"],
+            "target_files": ["src/b.py"],
+            "interfaces": {"consumes": [], "produces": [], "external_targets": []},
+        },
+    ]
+    _seed_plan_with_tasks(ws, plan_id="plan-l6", task_rows=base_tasks)
+    before_t1 = review_identity.canonical_task_authority_identity(ws, "plan-l6", "task-1")
+
+    # Serialized successor sharing external_targets does NOT invalidate task-1.
+    serialized_tasks = copy.deepcopy(base_tasks)
+    serialized_tasks[1]["interfaces"]["external_targets"] = [copy.deepcopy(shared_target)]
+    _seed_plan_with_tasks(ws, plan_id="plan-l6", task_rows=serialized_tasks)
+    assert review_identity.canonical_task_authority_identity(ws, "plan-l6", "task-1") == before_t1
+    assert review_identity.task_authority_identity_is_current(ws, "plan-l6", "task-1", before_t1) is True
+
+    # Unserialized concurrent peer sharing external_targets MUST invalidate task-1.
+    rogue_peer = {
+        "id": "task-rogue",
+        "depends_on": [],
+        "target_files": ["src/c.py"],
+        "interfaces": {"consumes": [], "produces": [], "external_targets": [copy.deepcopy(shared_target)]},
+    }
+    _seed_plan_with_tasks(ws, plan_id="plan-l6", task_rows=[*serialized_tasks, rogue_peer])
+    assert review_identity.canonical_task_authority_identity(ws, "plan-l6", "task-1") != before_t1
+    assert review_identity.task_authority_identity_is_current(ws, "plan-l6", "task-1", before_t1) is False
+
+
+def test_plan_tree_identity_l2_narrowed_authority_and_prior_generation_compatibility(tmp_path: Path) -> None:
+    ws = tmp_path / "ws-l2"
+    anchors = {"workspace_root": ws}
+    plan_id = "plan-l2"
+    spec_id = f"spec-{plan_id}"
+    _seed_plan_with_tasks(
+        ws,
+        plan_id=plan_id,
+        task_rows=[
+            {
+                "id": "task-1",
+                "target_files": ["src/one.py"],
+                "source_ids": ["REQ-001", "AUTH-007"],
+                "source_obligations": [
+                    {"source_id": "REQ-001", "semantic": "REQ-001: Retry dispatch uses the originally accepted constraints."},
+                    {"source_id": "AUTH-007", "semantic": "Accepted order constraints remain stable through dispatch retries."},
+                ],
+                "source_node_ids": ["action-contract"],
+            },
+        ],
+    )
+
+    spec = artifact_store.read_artifact(
+        CATALOG, "specification", anchors, identity=spec_id, state="active",
+    )["data"]
+    ac_node = next(n for n in spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    ac_node["outputs"] = [{
+        "id": "out-constraints",
+        "description": "Initial output description.",
+        "obligation_ids": ["REQ-001"],
+    }]
+    ac_node["context"] = {
+        "decisions": [{
+            "id": "DEC-L2",
+            "title": "Initial Decision Title",
+            "rationale": "Keep retry constraints immutable.",
+            "obligation_ids": ["REQ-001"],
+        }],
+        "alternatives": ["Initial alternative"],
+    }
+    artifact_store.write_artifact(CATALOG, "specification", anchors, spec, state="active")
+
+    tree = review_identity.load_canonical_plan_tree(ws, plan_id)
+    spec_rec = review_identity._canonical_specification_record(ws, spec_id)
+    identities = review_identity.canonical_plan_tree_identities(
+        ws, plan_id, plan_tree=tree, specification_record=spec_rec,
+    )
+    assert len(identities) == 2
+    current_narrowed, prior_full_tree = identities
+    assert current_narrowed == review_identity.canonical_plan_tree_identity(ws, plan_id)
+    assert current_narrowed != prior_full_tree
+    assert review_identity.plan_tree_identity_is_current(
+        ws, plan_id, current_narrowed, state="active", finalization=False,
+        plan_tree=tree, specification_record=spec_rec,
+    ) is True
+    assert review_identity.plan_tree_identity_is_current(
+        ws, plan_id, prior_full_tree, state="active", finalization=False,
+        plan_tree=tree, specification_record=spec_rec,
+    ) is True
+    assert review_identity.plan_tree_identity_is_current(
+        ws, plan_id, {"id": plan_id, "sha256": "0" * 64},
+    ) is False
+
+    # Mutate all non-authority bookkeeping, editorial prose, shared-spec unrelated obligations/nodes,
+    # plan.risks, plan.knowledge_base_update, non-brief root prose, cosmetic order, and schema_version.
+    noisy_spec = copy.deepcopy(spec)
+    noisy_spec["semantic_model_disposition"] = {"disposition": "amended", "rationale": "Updated model."}
+    noisy_spec["knowledge_disposition"] = {"disposition": "required", "rationale": "Record follow-up note."}
+    noisy_spec["related_handoffs"] = ["handoff-999"]
+    noisy_spec["source_knowledge"][0]["path"] = ".work-bundle/knowledge/notes/moved-validation.md"
+    noisy_spec["purpose"] = "Reworded spec purpose."
+    noisy_spec["initial_user_purpose"] = "Reworded initial user purpose."
+    noisy_spec["requirement_breakdown"] = ["Reworded breakdown item"]
+    noisy_spec["truth_basis"]["purpose"] = "Reworded spec truth basis."
+    noisy_spec["scope"]["non_goals"] = ["Expanded non-goal note"]
+    noisy_spec["execution_workspace"]["profile"] = "updated-profile"
+    noisy_spec["context"]["rationale"] = "Editorial spec rationale."
+    noisy_spec["context"]["alternatives"] = ["Different rejected alternative"]
+    noisy_spec["context"]["questions"][0]["uncertainty"] = "Edited question text."
+    noisy_spec["business_flow"]["source_basis"]["summary"] = "Reworded basis summary."
+    noisy_spec["business_flow"]["nodes"][0]["summary"] = "Reworded business node summary."
+    noisy_spec["business_flow"]["observations"][0]["statement"] = "Reworded observation."
+    noisy_spec["business_flow"]["gaps"][0]["summary"] = "Reworded gap summary."
+    noisy_spec["obligations"].append({
+        "id": "REQ-999", "kind": "requirement", "text": "Unrelated obligation for another plan on shared spec.",
+    })
+    noisy_spec["implementation_flow"]["nodes"].append({
+        "id": "action-other-plan",
+        "title": "Other plan node",
+        "summary": "Owned by a separate plan sharing this spec.",
+        "repository_ids": [],
+        "obligation_ids": ["REQ-999"],
+    })
+    ac_noisy = next(n for n in noisy_spec["implementation_flow"]["nodes"] if n["id"] == "action-contract")
+    ac_noisy["title"] = "Reworded action title"
+    ac_noisy["summary"] = "Reworded action summary"
+    ac_noisy["outputs"][0]["description"] = "Reworded output description"
+    ac_noisy["context"]["decisions"][0]["title"] = "Reworded Decision Title"
+    ac_noisy["context"]["alternatives"] = ["Reworded alternative"]
+    artifact_store.write_artifact(CATALOG, "specification", anchors, noisy_spec, state="active")
+
+    plan = artifact_store.read_artifact(
+        CATALOG, "root-plan", anchors, identity=plan_id, state="active", bindings={"source_spec": spec_id},
+    )["data"]
+    plan_noisy = copy.deepcopy(plan)
+    plan_noisy.update({
+        "goal": "Reworded plan goal",
+        "purpose": "Reworded plan purpose",
+        "component": "renamed-plan-component",
+        "version": "2.0",
+        "semantic_loop": {"status": "reconciled"},
+        "completion_criteria": ["Reworded plan completion criteria."],
+        "knowledge_base_update": {"action": "update", "note": "Updated kb note"},
+        "risks": [{"id": "RISK-1", "summary": "New editorial risk note."}],
+        "phase_index": [{"id": "phase-1", "order": 7}],
+    })
+    plan_noisy["strategy"]["summary"] = "Reworded plan strategy summary."
+    artifact_store.write_artifact(
+        CATALOG, "root-plan", anchors, plan_noisy, state="active", bindings={"source_spec": spec_id},
+    )
+
+    phase_record = artifact_store.read_artifact(
+        CATALOG, "phase", anchors, identity="phase-1", state="active", bindings={"plan": plan_id},
+    )
+    phase_noisy = {**phase_record["data"], "schema_version": 1, "order": 7, "task_index": [{"id": "task-1", "order": 7}]}
+    phase_noisy.pop("repository_ids", None)
+    _bump_file_stat(Path(phase_record["path"]), yaml.safe_dump(phase_noisy, sort_keys=False))
+
+    task1 = artifact_store.read_artifact(
+        CATALOG, "task", anchors, identity="task-1", state="active",
+        bindings={"plan": plan_id, "phase": "phase-1"},
+    )["data"]
+    artifact_store.write_artifact(
+        CATALOG, "task", anchors, {**task1, "order": 7}, state="active",
+        bindings={"plan": plan_id, "phase": "phase-1"},
+    )
+
+    assert review_identity.canonical_plan_tree_identity(ws, plan_id) == current_narrowed
+    assert review_identity.plan_tree_identity_is_current(ws, plan_id, current_narrowed) is True
+
+    # Substantive protective invalidation: mutating allocated obligation, AUTH constraint,
+    # decision rationale, or flow contract port invalidates plan-tree identity.
+    for mutator in (
+        lambda s: s["obligations"][0].__setitem__("text", "Changed normative REQ-001 behavior."),
+        lambda s: s["source_knowledge"][0].__setitem__("constraint", "Changed AUTH-007 binding constraint."),
+        lambda s: next(n for n in s["implementation_flow"]["nodes"] if n["id"] == "action-contract")["context"]["decisions"][0].__setitem__("rationale", "Changed normative rationale."),
+        lambda s: next(n for n in s["implementation_flow"]["nodes"] if n["id"] == "action-contract")["outputs"][0].__setitem__("id", "out-breaking"),
+    ):
+        broken_spec = copy.deepcopy(noisy_spec)
+        mutator(broken_spec)
+        artifact_store.write_artifact(CATALOG, "specification", anchors, broken_spec, state="active")
+        assert review_identity.canonical_plan_tree_identity(ws, plan_id) != current_narrowed
+        assert review_identity.plan_tree_identity_is_current(ws, plan_id, current_narrowed) is False
+        assert review_identity.plan_tree_identity_is_current(ws, plan_id, prior_full_tree) is False
+
+
+def test_task_authority_identities_linear_four_generation_compatibility(tmp_path: Path) -> None:
+    ws = tmp_path / "ws-4gen"
+    anchors = {"workspace_root": ws}
+    plan_id = "plan-4gen"
+    _seed_plan_with_tasks(
+        ws,
+        plan_id=plan_id,
+        task_rows=[
+            {
+                "id": "task-1",
+                "target_files": ["src/shared.py"],
+                "interfaces": {"consumes": [], "produces": ["CTR-001: shared-api"], "external_targets": []},
+            },
+            {
+                "id": "task-2",
+                "depends_on": ["task-1"],
+                "target_files": ["src/shared.py"],
+                "interfaces": {"consumes": ["Consumes CTR-001"], "produces": [], "external_targets": []},
+            },
+        ],
+    )
+    identities = review_identity._task_authority_identities(ws, plan_id, "task-1")
+    # Linear 4-generation sequence: Gen 1 (serialized + unserialized pair = 2), Gen 2 (1), Gen 3 (1), Gen 4 (1) -> 5.
+    assert len(identities) == 5
+    assert len({item["sha256"] for item in identities}) == 5
+    for recorded in identities:
+        assert review_identity.task_authority_identity_is_current(ws, plan_id, "task-1", recorded) is True
+
+    # Governing mutation invalidates all 4 generations.
+    task1 = artifact_store.read_artifact(
+        CATALOG, "task", anchors, identity="task-1", state="active",
+        bindings={"plan": plan_id, "phase": "phase-1"},
+    )["data"]
+    task1["steps"].append("Added governing implementation step.")
+    artifact_store.write_artifact(
+        CATALOG, "task", anchors, task1, state="active",
+        bindings={"plan": plan_id, "phase": "phase-1"},
+    )
+    for recorded in identities:
+        assert review_identity.task_authority_identity_is_current(ws, plan_id, "task-1", recorded) is False
