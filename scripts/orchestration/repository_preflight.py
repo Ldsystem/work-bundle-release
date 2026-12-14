@@ -8,7 +8,10 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Iterable, Mapping
 
@@ -17,6 +20,7 @@ from core import _infrastructure, resolve_workspace_root
 
 STATUS_COMMAND = ["git", "status", "--porcelain=v1", "--untracked-files=all"]
 TASK_SCOPE_KEYS = ("target_files", "source_files", "references")
+_KS_INDEXES_MODULE = None
 
 
 def _codegraph_module():
@@ -25,6 +29,36 @@ def _codegraph_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _ks_indexes_module():
+    """Load keep-summarizing indexes.py (stdlib + yaml/jsonschema only) without disturbing orchestration core."""
+    global _KS_INDEXES_MODULE
+    if _KS_INDEXES_MODULE is not None:
+        return _KS_INDEXES_MODULE
+    ks_dir = Path(__file__).resolve().parents[1] / "keep-summarizing"
+    ks_core_path = ks_dir / "core.py"
+    ks_indexes_path = ks_dir / "indexes.py"
+    previous_core = sys.modules.get("core")
+    ks_core_spec = importlib.util.spec_from_file_location("_preflight_ks_core", ks_core_path)
+    if ks_core_spec is None or ks_core_spec.loader is None:
+        raise ImportError(f"Unable to load keep-summarizing core: {ks_core_path}")
+    ks_core = importlib.util.module_from_spec(ks_core_spec)
+    ks_core_spec.loader.exec_module(ks_core)
+    sys.modules["core"] = ks_core
+    try:
+        indexes_spec = importlib.util.spec_from_file_location("_preflight_ks_indexes", ks_indexes_path)
+        if indexes_spec is None or indexes_spec.loader is None:
+            raise ImportError(f"Unable to load keep-summarizing indexes: {ks_indexes_path}")
+        indexes_mod = importlib.util.module_from_spec(indexes_spec)
+        indexes_spec.loader.exec_module(indexes_mod)
+    finally:
+        if previous_core is None:
+            sys.modules.pop("core", None)
+        else:
+            sys.modules["core"] = previous_core
+    _KS_INDEXES_MODULE = indexes_mod
+    return _KS_INDEXES_MODULE
 
 
 def _run_git(path: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -145,11 +179,19 @@ def _v4_metadata_repository_entries(root: Path, text: str) -> list[dict[str, obj
             entry["project_root"] = project_root
             entry["path"] = project_root
         project_path = Path(project_root).expanduser().resolve() if project_root else None
-        entry["codegraph"] = _codegraph_module().inspect_codegraph(project_path) if project_path else {
-            "supported": False, "index_present": False, "status": "not-indexed", "reason": "source-unmaterialized"}
-        stored_graph = binding.get('codegraph')
-        if isinstance(stored_graph, dict):
-            entry['codegraph']['last_preparation'] = stored_graph
+        stored_graph = binding.get("codegraph") if isinstance(binding.get("codegraph"), dict) else None
+        entry["codegraph"] = (
+            _codegraph_module().inspect_codegraph(project_path, last_preparation=stored_graph)
+            if project_path
+            else {
+                "supported": False,
+                "index_present": False,
+                "status": "not-indexed",
+                "reason": "source-unmaterialized",
+            }
+        )
+        if stored_graph is not None:
+            entry["codegraph"]["last_preparation"] = stored_graph
         resolved.append(entry)
     return resolved
 
@@ -702,11 +744,164 @@ def inspect_semantic_models(
     return {"status": overall_status, "models": models}
 
 
+def inspect_knowledge_indexes(
+    workspace_root: Path,
+    *,
+    config_root: str | Path | None = None,
+) -> dict[str, object]:
+    """Read-only, stdlib-only knowledge index freshness check without importing fastembed or sqlite_vec."""
+    root = workspace_root.expanduser().resolve()
+    knowledge_root = root / ".work-bundle" / "knowledge"
+    if not knowledge_root.is_dir() or knowledge_root.is_symlink():
+        return {
+            "status": "absent",
+            "index_status": "absent",
+            "requires_rebuild": False,
+            "needs_rebuild": False,
+            "note_count": 0,
+            "stale_reason": None,
+            "stale_reasons": [],
+            "knowledge_root": str(knowledge_root),
+        }
+    try:
+        freshness = _ks_indexes_module().inspect_index_freshness(
+            knowledge_root,
+            config_root=config_root,
+        )
+    except Exception as exc:
+        return {
+            "status": "error",
+            "index_status": "error",
+            "requires_rebuild": False,
+            "needs_rebuild": False,
+            "stale_reason": str(exc),
+            "stale_reasons": [str(exc)],
+            "knowledge_root": str(knowledge_root),
+            "error": str(exc),
+        }
+    requires_rebuild = bool(freshness.get("needs_rebuild"))
+    index_status = str(freshness.get("index_status") or "unknown")
+    return {
+        **freshness,
+        "status": index_status,
+        "requires_rebuild": requires_rebuild,
+        "needs_rebuild": requires_rebuild,
+        "knowledge_root": str(knowledge_root),
+    }
+
+
+def _ks_script_path() -> Path:
+    sibling = Path(__file__).resolve().parents[1] / "ks.py"
+    if sibling.is_file():
+        return sibling
+    bootstrap = _infrastructure.load_bootstrap()
+    return Path(bootstrap["work_bundle_root"]) / "scripts" / "ks.py"
+
+
+def _auto_rebuild_knowledge_indexes(
+    workspace_root: Path,
+    *,
+    config_root: str | Path | None = None,
+    triggered_by: list[str] | None = None,
+) -> dict[str, object]:
+    """Delegate expired/missing/mismatched knowledge index rebuilds to ks.py index offline-safely."""
+    root = workspace_root.expanduser().resolve()
+    reasons = list(triggered_by or [])
+    ks_script = _ks_script_path()
+    if not ks_script.is_file():
+        return {
+            "attempted": False,
+            "status": "unavailable",
+            "reason": f"ks.py script missing: {ks_script}",
+            "triggered_by": reasons,
+        }
+    uv = shutil.which("uv")
+    if uv is None:
+        return {
+            "attempted": False,
+            "status": "unavailable",
+            "reason": "uv executable unavailable for ks.py index delegation",
+            "triggered_by": reasons,
+        }
+    cmd = [
+        uv,
+        "run",
+        "--python",
+        "3.13",
+        "--script",
+        str(ks_script),
+        "index",
+        "--workspace-root",
+        str(root),
+    ]
+    env = dict(os.environ)
+    if config_root is not None:
+        env["WB_CONFIG_ROOT"] = str(config_root)
+    try:
+        completed = subprocess.run(
+            cmd,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {
+            "attempted": True,
+            "status": "failed",
+            "command": cmd,
+            "returncode": None,
+            "reason": str(exc),
+            "triggered_by": reasons,
+        }
+    parsed: dict[str, object] | None = None
+    if completed.stdout.strip():
+        try:
+            loaded = json.loads(completed.stdout)
+            if isinstance(loaded, dict):
+                parsed = loaded
+        except json.JSONDecodeError:
+            parsed = None
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip() or f"exit {completed.returncode}"
+        return {
+            "attempted": True,
+            "status": "failed",
+            "command": cmd,
+            "returncode": completed.returncode,
+            "reason": detail,
+            "triggered_by": reasons,
+        }
+    index_status = (
+        parsed.get("index_status")
+        if isinstance(parsed, dict) and isinstance(parsed.get("index_status"), dict)
+        else {}
+    )
+    vector_status = (
+        parsed.get("vector_status")
+        if isinstance(parsed, dict) and isinstance(parsed.get("vector_status"), dict)
+        else {}
+    )
+    return {
+        "attempted": True,
+        "status": "rebuilt",
+        "command": cmd,
+        "returncode": 0,
+        "sqlite_fts": index_status.get("sqlite_fts"),
+        "vector_status": vector_status.get("status") or index_status.get("vector_index"),
+        "vector_reason": vector_status.get("reason"),
+        "counts": parsed.get("counts") if isinstance(parsed, dict) else None,
+        "triggered_by": reasons,
+    }
+
+
 def repository_preflight(
     targets: Iterable[dict[str, object]],
     accepted_baselines: dict[str, list[str]] | None = None,
     *,
     workspace_root: Path | None = None,
+    config_root: str | Path | None = None,
 ) -> dict[str, object]:
     accepted_baselines = accepted_baselines or {}
     repositories = [
@@ -726,6 +921,7 @@ def repository_preflight(
     }
     if workspace_root is not None:
         payload["semantic_models"] = inspect_semantic_models(workspace_root, repositories)
+        payload["knowledge_indexes"] = inspect_knowledge_indexes(workspace_root, config_root=config_root)
     return {"repository_preflight": payload}
 
 
@@ -766,6 +962,23 @@ def cmd_repository_preflight(args: argparse.Namespace) -> None:
     if not template.is_file():
         raise SystemExit("WB_REFERENCE_ASSET_MISSING")
     agents_sync = _infrastructure.sync_workspace_agents(root, template.read_text(encoding="utf-8"))
-    result = repository_preflight(targets, baselines, workspace_root=root)
+    config_root = getattr(args, "config_root", None)
+    result = repository_preflight(targets, baselines, workspace_root=root, config_root=config_root)
     result["repository_preflight"]["agents_sync"] = agents_sync
+    knowledge_indexes = result["repository_preflight"].get("knowledge_indexes")
+    if isinstance(knowledge_indexes, dict):
+        if knowledge_indexes.get("requires_rebuild"):
+            rebuild_effect = _auto_rebuild_knowledge_indexes(
+                root,
+                config_root=config_root,
+                triggered_by=list(knowledge_indexes.get("stale_reasons") or []),
+            )
+            refreshed = inspect_knowledge_indexes(root, config_root=config_root)
+            refreshed["rebuild_effect"] = rebuild_effect
+            result["repository_preflight"]["knowledge_indexes"] = refreshed
+        else:
+            knowledge_indexes["rebuild_effect"] = {
+                "attempted": False,
+                "status": "not-needed",
+            }
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

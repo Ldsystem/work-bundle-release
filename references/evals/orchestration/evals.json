@@ -100,13 +100,13 @@
     {
       "id": 17,
       "prompt": "Review a completed plan whose validated implementation introduces a new source-of-truth rule that should become durable project knowledge.",
-      "expected_output": "Selects review-plan, identifies a structural update, keeps knowledge-update disposition required, delegates the mixed specification, plan, handoff, validation, and changed-file evidence to ks-extract-valuable-points, validates returned durable paths or an evidence-backed no-write rationale plus index rebuild status, resumes disposition evaluation, and never writes durable knowledge directly.",
+      "expected_output": "Selects review-plan, identifies a structural update, keeps knowledge-update disposition required, delegates the mixed specification, plan, handoff, validation, and changed-file evidence to ks-write-knowledge, validates returned durable paths or an evidence-backed no-write rationale plus index rebuild status, resumes disposition evaluation, and never writes durable knowledge directly.",
       "files": []
     },
     {
       "id": 18,
-      "prompt": "Review a completed plan with a structural update when ks-extract-valuable-points cannot run in the active environment.",
-      "expected_output": "Selects review-plan, keeps knowledge-update disposition required or blocked, does not archive, reports an actionable ks-extract-valuable-points delegation input and next action, and does not treat unavailable or incomplete delegation evidence as completed or not-needed.",
+      "prompt": "Review a completed plan with a structural update when ks-write-knowledge cannot run in the active environment.",
+      "expected_output": "Selects review-plan, keeps knowledge-update disposition required or blocked, does not archive, reports an actionable ks-write-knowledge delegation input and next action, and does not treat unavailable or incomplete delegation evidence as completed or not-needed.",
       "files": []
     },
     {

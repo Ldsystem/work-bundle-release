@@ -127,7 +127,7 @@ def use_registry(monkeypatch: pytest.MonkeyPatch, registry: Path) -> None:
     monkeypatch.setattr(
         preflight_module._infrastructure,
         "load_project_registry",
-        lambda: preflight_module._infrastructure.load_infrastructure_document(
+        lambda **_kwargs: preflight_module._infrastructure.load_infrastructure_document(
             registry, family="project-registry", toolkit_root=REPO_ROOT
         ),
     )
@@ -516,3 +516,144 @@ def test_selected_repository_mapping_preserves_optional_remote_execution(tmp_pat
     preflight = repository_preflight(resolve_target_repositories(workspace))
     assert preflight['repository_preflight']['status'] == 'passed'
     assert preflight['repository_preflight']['repositories'][0]['metadata']['remote_execution'] == marker
+
+
+def test_v4_preflight_propagates_codegraph_fresh_stale_and_unknown_from_stored_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = repository(workspace, "repo-main")
+    (repo / "app.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-qm", "add python file")
+    (repo / ".codegraph").mkdir()
+    head = git(repo, "rev-parse", "HEAD")
+
+    write_workspace_metadata_v4(workspace)
+    registry = tmp_path / "projects.yaml"
+    write_v4_registry(registry, workspace, repo, observed_head=head)
+    use_registry(monkeypatch, registry)
+
+    def _set_stored_codegraph(observation: dict[str, object] | None) -> None:
+        doc = yaml.safe_load(registry.read_text(encoding="utf-8"))
+        entry = doc["device_bindings"]["wb-test"]["repositories"]["repo-main"]
+        if observation is None:
+            entry.pop("codegraph", None)
+        else:
+            entry["codegraph"] = observation
+        registry.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+
+    # 1) Unrecorded synced_commit_id -> unknown / synced-commit-unrecorded
+    _set_stored_codegraph(None)
+    preflight_unknown = repository_preflight(resolve_target_repositories(workspace), workspace_root=workspace)
+    cg_unknown = preflight_unknown["repository_preflight"]["repositories"][0]["metadata"]["codegraph"]
+    assert cg_unknown["index_present"] is True
+    assert cg_unknown["status"] == "unknown"
+    assert cg_unknown["synced_commit_id"] == ""
+
+    # 2) Matching synced_commit_id == HEAD -> fresh
+    _set_stored_codegraph({
+        "root": str(repo.resolve()),
+        "operation": "init",
+        "status": "ready",
+        "synced_commit_id": head,
+        "last_synced_at": "2026-12-14T00:00:00+00:00",
+    })
+    preflight_fresh = repository_preflight(resolve_target_repositories(workspace), workspace_root=workspace)
+    cg_fresh = preflight_fresh["repository_preflight"]["repositories"][0]["metadata"]["codegraph"]
+    assert cg_fresh["status"] == "fresh"
+    assert cg_fresh["synced_commit_id"] == head
+    assert cg_fresh["last_synced_at"] == "2026-12-14T00:00:00+00:00"
+
+    # 3) Commit drifted -> stale (commit-drifted)
+    (repo / "app.py").write_text("def hello():\n    return 2\n", encoding="utf-8")
+    git(repo, "commit", "-am", "advance head")
+    new_head = git(repo, "rev-parse", "HEAD")
+    doc = yaml.safe_load(registry.read_text(encoding="utf-8"))
+    doc["device_bindings"]["wb-test"]["repositories"]["repo-main"]["observed_head"] = new_head
+    registry.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+
+    preflight_stale = repository_preflight(resolve_target_repositories(workspace), workspace_root=workspace)
+    cg_stale = preflight_stale["repository_preflight"]["repositories"][0]["metadata"]["codegraph"]
+    assert cg_stale["status"] == "stale"
+    assert cg_stale["synced_commit_id"] == head
+
+
+def test_inspect_knowledge_indexes_reports_absent_missing_and_stale_without_vector_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    write_workspace_metadata_v4(workspace)
+
+    # Absent knowledge root
+    absent = preflight_module.inspect_knowledge_indexes(workspace)
+    assert absent["status"] == "absent"
+    assert absent["requires_rebuild"] is False
+
+    # Missing sqlite when a note exists -> requires_rebuild True
+    note_dir = workspace / ".work-bundle" / "knowledge" / "notes" / "development-design" / "architecture" / "decisions"
+    note_dir.mkdir(parents=True)
+    (note_dir / "n1.md").write_text(
+        "---\nid: ks-n1\nschema_version: 3\ntitle: Note 1\nlifecycle_stage: development-design\n"
+        "perspective: development-design/architecture/decisions\nstatus: current\nsource_type: decision\n"
+        "---\n\nBody.\n",
+        encoding="utf-8",
+    )
+    missing = preflight_module.inspect_knowledge_indexes(workspace)
+    assert missing["status"] == "missing"
+    assert missing["requires_rebuild"] is True
+    assert missing["note_count"] == 1
+    assert "fastembed" not in sys.modules
+    assert "sqlite_vec" not in sys.modules
+
+
+def test_cmd_repository_preflight_auto_rebuilds_stale_knowledge_indexes_non_blockingly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    repo = repository(workspace, "repo-main")
+    head = git(repo, "rev-parse", "HEAD")
+    write_workspace_metadata_v4(workspace)
+    registry = tmp_path / "projects.yaml"
+    write_v4_registry(registry, workspace, repo, observed_head=head)
+    use_registry(monkeypatch, registry)
+    monkeypatch.setattr(
+        preflight_module._infrastructure,
+        "load_bootstrap",
+        lambda config_root=None: {"work_bundle_root": str(REPO_ROOT)},
+    )
+    note_dir = workspace / ".work-bundle" / "knowledge" / "notes" / "development-design" / "architecture" / "decisions"
+    note_dir.mkdir(parents=True)
+    (note_dir / "n1.md").write_text("---\nid: ks-n1\n---\nBody\n", encoding="utf-8")
+
+    # Simulate failed delegation -> non-blocking (preflight status still "passed")
+    calls: list[list[str]] = []
+
+    def _fake_rebuild(root: Path, *, config_root=None, triggered_by=None):
+        calls.append(list(triggered_by or []))
+        return {
+            "attempted": True,
+            "status": "failed",
+            "returncode": 1,
+            "reason": "simulated offline failure",
+            "triggered_by": list(triggered_by or []),
+        }
+
+    monkeypatch.setattr(preflight_module, "_auto_rebuild_knowledge_indexes", _fake_rebuild)
+    args = preflight_module.argparse.Namespace(
+        workspace_root=str(workspace),
+        project_root=None,
+        task_file=[],
+        reference=[],
+        repository=[],
+        accepted_baseline=None,
+    )
+    preflight_module.cmd_repository_preflight(args)
+    output = json.loads(capsys.readouterr().out)["repository_preflight"]
+    assert output["status"] == "passed"
+    assert len(calls) == 1
+    assert output["knowledge_indexes"]["rebuild_effect"]["attempted"] is True
+    assert output["knowledge_indexes"]["rebuild_effect"]["status"] == "failed"

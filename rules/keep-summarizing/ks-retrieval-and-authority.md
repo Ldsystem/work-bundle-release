@@ -18,14 +18,14 @@ Keep durable knowledge discovery neutral, bounded, and agent-assessed while sepa
 
 ## Must
 
-- Resolve managed knowledge under `$workspace_root/.work-bundle/knowledge`; read an external legacy root only when explicitly selected for read-only intake or migration (selection grants no ordinary write authority).
-- Form bounded neutral queries from the requested artifact, component, file, API, schema, or workflow via the approved query surface, loading only candidate bodies that can materially affect the task. Express `ks.py query` anchors in the resolved knowledge language (`ks.py language-policy`, default `en`) regardless of conversation language so lexical and vector retrieval match the corpus. Narrow lifecycle, status, or perspective partitions only when they are the explicit subject or visibility scope.
+- Resolve managed knowledge under `$workspace_root/.work-bundle/knowledge`; read an external legacy root only when explicitly selected for read-only intake or migration (no ordinary write authority).
+- Form bounded neutral queries from the requested artifact, component, file, API, schema, or workflow via `ks.py query`, loading only material candidate bodies. Express anchors in the resolved knowledge language (`ks.py language-policy`, default `en`) regardless of conversation language so lexical and vector retrieval match. Narrow lifecycle, status, or perspective partitions only when they are the explicit subject or visibility scope.
 - Assess relevance, lifecycle state (`current`/`implemented` vs `draft`/`superseded`/`deprecated`), accepted decisions, supersession, conflicts, and materiality as an agent; script ranks, similarity scores, policy hints, and passing parsers supply evidence only.
-- Separate qualified authority from candidate, background, blocked, or watch context. Surface material supporting, opposing, constraining, or unresolved evidence, resolving non-authority evidence before promoting it into requirements.
+- Separate qualified authority from candidate, background, blocked, or watch context. Surface material supporting, opposing, constraining, or unresolved evidence; resolve non-authority evidence before promoting it into requirements.
 - Respect sensitivity and visibility before loading or returning content; retrieval grants no persistence permission.
 - Treat unconverted `open-questions/` records as watch context, never facts, rules, or execution authority. Use native selected transfer to orchestration agendas only when requested (preserving IDs, content, dates, state, context, and note links while leaving unselected records untouched); route new tracking and post-transfer updates to agendas.
-- Load, build, refresh, migrate, or decompose context packs only on an explicit pack request; keep packs as temporary scaffolding traceable to canonical notes, refreshing or decomposing still-useful packs after 30 days or source changes.
-- Honor the meaning and scope of user off-switches (`draft only`, `do not persist`, `pause`, `stop`) without exact wording: halt restricted note, index, and knowledge Git writes while continuing permitted reads, drafting, and unrelated work. Earlier workflow approval never overrides a later restriction; resume only after clear reauthorization.
+- Load, build, refresh, migrate, or decompose context packs only on explicit pack request; keep packs as temporary scaffolding traceable to canonical notes, refreshing or decomposing still-useful packs after 30 days or source changes.
+- Honor user off-switches (`draft only`, `do not persist`, `pause`, `stop`) by meaning and scope: halt restricted note, index, and knowledge Git writes while continuing permitted reads, drafting, and unrelated work. Earlier approval never overrides a later restriction; resume only after clear reauthorization.
 
 ## Must Not
 

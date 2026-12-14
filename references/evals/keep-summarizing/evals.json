@@ -82,13 +82,13 @@
     {
       "id": 14,
       "prompt": "Durable notes changed after a keep-summarizing write. Refresh indexes for project alpha and report completion.",
-      "expected_output": "Runs index maintenance through ks-maintain-indexes, rebuilds or reports status for document registry, chunk registry, SQLite FTS, vector index artifacts, embedding manifest or chunk hashes, and open-question registry when relevant, and reports vector status as rebuilt, unavailable, skipped, or failed before claiming completion.",
+      "expected_output": "Runs index maintenance through ks-write-knowledge (ks.py index), rebuilds or reports status for chunk registry, SQLite FTS, vector index artifacts, embedding manifest or chunk hashes, and open-question registry when relevant, and reports vector status as rebuilt, unavailable, skipped, or failed before claiming completion.",
       "files": []
     },
     {
       "id": 15,
       "prompt": "Before writing a new note, check whether existing knowledge duplicates or conflicts with this feature. Use any index data that helps.",
-      "expected_output": "Checks duplicates and conflicts through approved neutral query surfaces, does not browse document-registry.jsonl, chunk-registry.jsonl, or open-question-registry.jsonl as the exploration surface, and keeps JSONL files as maintained machine-readable derived outputs.",
+      "expected_output": "Checks duplicates and conflicts through approved neutral query surfaces, does not browse chunk-registry.jsonl or open-question-registry.jsonl as the exploration surface, and keeps JSONL files as maintained machine-readable derived outputs.",
       "files": []
     },
     {

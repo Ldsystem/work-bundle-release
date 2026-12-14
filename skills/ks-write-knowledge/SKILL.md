@@ -1,42 +1,34 @@
 ---
 name: ks-write-knowledge
-description: 'Create or update atomic durable notes when persistence is explicitly authorized and content, ownership, and lifecycle intent are settled. Excludes retrieval and draft-only requests.'
+description: 'Extract durable insights, assess structural value, guard scope/sensitivity, resolve conflicts, apply create/update/lifecycle mutations, and recover stale indexes via ks.py. Excludes retrieval and draft-only requests.'
 ---
 
 # ks-write-knowledge
 
-Write or update atomic curated Markdown notes under `notes/<lifecycle-stage>/<leaf-perspective>/` after all persistence gates pass.
+Extract durable insights, enforce scope/sensitivity gates, resolve conflicts, mutate notes under `notes/<lifecycle-stage>/<leaf-perspective>/`, and rebuild stale derived indexes when needed.
 
-Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from `.work-bundle/project.yaml`. Shared workflow: `$work_bundle_root/references/assets/keep-summarizing/workflow.md`; placement guide: `$work_bundle_root/references/assets/keep-summarizing/perspectives.md`; reference contract: `$work_bundle_root/references/assets/keep-summarizing/contract/note-contract-v2.md`. Run `ks.py guide knowledge-mutation` or `ks.py guide mutate-knowledge` for exact CLI flags and request-file schema AST.
+Resolve `work_bundle_root` from `~/.work-bundle/bootstrap.yaml` and `workspace_root` from `.work-bundle/project.yaml`. Workflow: `$work_bundle_root/references/assets/keep-summarizing/workflow.md`; placement: `$work_bundle_root/references/assets/keep-summarizing/perspectives.md`; contract: `$work_bundle_root/references/assets/keep-summarizing/contract/note-contract-v3.md`. Run `ks.py guide knowledge-mutation` or `ks.py guide knowledge-maintenance` for CLI flags and schema ASTs.
 
 ## Use / Do Not Use
 
-- **Use when**: the user explicitly requests persistence, gave a strong persist signal, or an approved workflow already requires this bounded knowledge follow-up.
-- **Do not use when**: `draft only` off-switch is active, the user only asked what exists (`ks-what-is-helpful`), or only weak approval exists without approved persistence intent.
-
-## Required Inputs
-
-Target leaf perspective path and title, note content/source, lifecycle status (when not `current`), and effective workspace catalog leaf description.
+- **Use when**: extracting durable conclusions from chats/sessions/reviews, evaluating structural value, resolving conflicting/duplicate notes, applying authorized `create`/`update`/`transition`/`supersede`/`deprecate` mutations, or recovering stale/requested derived indexes.
+- **Do not use when**: `draft only` blocks writes, only retrieval is requested (`ks-what-is-helpful`), decomposing a design file or authoring a catalog (`ks-breakdown-design`), or running read-only diagnostics (`ks-doctor`).
 
 ## Workflow
 
-1. Run `ks-guard-scope` checks; stop on any failure.
-2. Verify persistence authorization, structural value, sensitivity exclusions, and off-switches per `ks-persistence-and-scope`.
-3. Query the effective workspace catalog (`wb.py guide perspectives`) to confirm the target is a true leaf for current authoring (unrelated updates to existing historical records may retain unchanged perspective/lifecycle fields where the writer permits).
-4. Enforce granularity (one durable question per note). Check duplicates/conflicts through `ks.py query` with neutral anchors—never by browsing JSONL indexes. Resolve authority before overwriting/deprecating a conflicting `current` note; prefer updating existing notes or linking a short stub over duplicating facts. Extract stable domain semantics from implementation-shaped material first.
-5. Keep pending decisions/ideas/todos out of durable notes; route authorized tracking to `orch-manage-planning`.
-6. Prepare a complete one-record `create` or `update` request per `ks.py guide mutate-knowledge` (`effect`, `kind: note`, knowledge-relative `path`, `expected_digest`, complete `record` front matter, exact Markdown `body`), authoring `title`, `summary`, `tags`, and `body` in the resolved knowledge language per `ks-persistence-and-scope`. Updates preserve identity, perspective, and status; status changes belong to `ks-manage-lifecycle`, and explicit perspective relocations use `ks.py relocate-perspectives`.
-7. Cite stable artifact/note identities per `note-contract-v2.md` (protected paths only for genuine source files). Use native `migrate-references` only for explicitly selected legacy conversions.
-8. Run `"$work_bundle_root/scripts/ks.py" mutate-knowledge --project <slug> --workspace-root <workspace-root> --request-file <request.yaml>` (`--dry-run` to preview). Never hand-edit canonical files or derived indexes.
-9. Report canonical and projection outcomes separately. A successful rebuild needs no duplicate index run; if `canonical_status: replaced` and `projection_status: stale`, preserve the record and report/run the returned rebuild command.
+1. **Extract & judge value**: split mixed input into atomic durable conclusions (one durable question per note; decompose context packs; extract domain semantics from implementation notes). Assign disposition (`save` | `draft-only` | `do-not-save` | `ask-user`) per `ks-persistence-and-scope`. Route authorized pending decisions/ideas/todos to `orch-manage-planning`.
+2. **Guard scope & sensitivity**: verify `.work-bundle/knowledge/` root, off-switches, write authorization, valid `visibility`/`sensitivity`/`embedding.include`, watchpoint read/transfer-only boundary, and authorized knowledge-repo Git scope (never source-repo Git). Confirm target is a true leaf in the effective catalog (`wb.py guide perspectives`; redirect reader-facing docs to `orch-create-document`). Stop on failure.
+3. **Check duplicates & resolve conflicts**: query existing notes via neutral `ks.py query` (never browse JSONL). For overlap/contradiction, choose `merge`, `replace`, `create-new`, or `ask-user`; never silently overwrite contradictory `current` notes. Create/update replacement notes before separate supersession/deprecation requests (one record per command).
+4. **Author one-record transaction**: prepare a complete `ks.py mutate-knowledge` request (`effect: create | update | transition | supersede | deprecate`, `kind: note`, knowledge-relative `path`, `expected_digest`, `schema_version: 3` record per `note-contract-v3.md`, exact `body`) in the resolved knowledge language (`ks.py language-policy`). `update` keeps `id`, `perspective`, `created_at`, and `status`; `supersede` requires existing `superseded_by` notes while `deprecate` allows `superseded_by: []` without replacement; `implemented`/`current` requires front-matter `evidence`. Use `ks.py relocate-perspectives` for explicit moves and `ks.py migrate-references` only for selected legacy reference conversions.
+5. **Execute & recover projections**: run `"$work_bundle_root/scripts/ks.py" mutate-knowledge --workspace-root <workspace-root> --request-file <request.yaml>` (`--dry-run` to preview). Never hand-edit notes or indexes. Report `canonical_status` and `projection_status` separately. Do not repeat a successful rebuild; when `projection_status: stale` or recovery is requested, run `ks.py index` (or `index-open-questions`) and report SQLite FTS, chunk registry, vector status (`rebuilt` | `unavailable` | `skipped` | `failed`), and manifest outcomes.
 
 ## Stop Conditions
 
-Return `Waiting for your direction` instead of writing when project/catalog resolution fails, a current target is a branch or missing leaf, lifecycle status is unclear, a conflict with a `current` note is unresolved, domain rules lack a semantic target, only weak approval exists, or a mixed request leaves persistence scope/content/intent unsettled.
+Return `Waiting for your direction` if catalog resolution fails, target is a branch/missing leaf, status or write intent is unclear, a conflict with a `current` note is unresolved, or only weak approval exists for `current`.
 
 ## Return
 
-Written/updated paths, leaf perspective and mapping reason, lifecycle status, canonical and index rebuild status, and any non-persisted open questions.
+Disposition/conflict decision, written/updated paths, leaf perspective, `old_status`/`status`, `canonical_status`, `projection_status`/vector status, and non-persisted open questions.
 
 ## Runtime Rules
 
@@ -47,6 +39,6 @@ Central `AGENTS.md` owns indexed rule discovery and reuse; consume carried task-
 
 ## Self-check
 
-- [ ] Persistence intent and agent decisions are settled; no internal reasoning is serialized into the request.
-- [ ] One-record request specifies exact `effect`, `path`, `expected_digest`, complete front matter, and current identity references.
-- [ ] Mutation ran via `ks.py mutate-knowledge`; canonical and derived projection outcomes are reported separately.
+- [ ] Value, scope, sensitivity, conflicts, and lifecycle intent were settled without serializing reasoning.
+- [ ] Each `mutate-knowledge` request targets one record with current `expected_digest`, `schema_version: 3`, and stable identity references.
+- [ ] Canonical and projection outcomes are reported separately without repeating a successful rebuild.

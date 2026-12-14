@@ -53,3 +53,37 @@ def test_ks_rules_have_required_body_sections() -> None:
         _front, body = rule_document(path)
         for section in required_sections:
             assert f"## {section}" in body, f"{path.name} missing {section}"
+
+
+def test_ks_and_gateway_rules_have_no_retired_skill_references_and_fit_word_budget() -> None:
+    retired = (
+        "ks-build-context-pack",
+        "ks-detect-structural-update",
+        "ks-extract-valuable-points",
+        "ks-guard-scope",
+        "ks-maintain-indexes",
+        "ks-manage-lifecycle",
+        "ks-resolve-conflicts",
+    )
+    checked = [
+        *ks_rule_paths(),
+        REPO_ROOT / "rules" / "orchestration" / "orch-knowledge-gateway.md",
+        REPO_ROOT / "rules" / "work-bundle" / "wb-project-context-preflight.md",
+    ]
+    for path in checked:
+        text = path.read_text(encoding="utf-8")
+        for name in retired:
+            assert name not in text, f"{path.name} still references retired skill {name}"
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))
+    try:
+        import instruction_audit
+
+        report = instruction_audit.audit_instructions(REPO_ROOT)
+        assert report["broken_references"] == [], report["broken_references"]
+        exceeded = {item["path"] for item in report["soft_threshold_files"]}
+        for path in checked:
+            rel = path.relative_to(REPO_ROOT).as_posix()
+            assert rel not in exceeded, f"{rel} exceeded instruction-audit soft word budget: {report['soft_threshold_files']}"
+    finally:
+        if sys.path and sys.path[0] == str(REPO_ROOT / "scripts" / "work-bundle"):
+            sys.path.pop(0)
