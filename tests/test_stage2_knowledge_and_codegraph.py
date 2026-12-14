@@ -878,6 +878,43 @@ def test_legacy_carries_refines_relations_and_toplevel_precatalog_root_plan_scan
     assert err_spec is None
     assert converted_spec == {"type": "specification", "id": "spec-refines-20260628", "relation": "derives_from"}
 
+    # Nested reviews/archived/ and review/final/archived/<plan_id>/ pre-catalog files MUST resolve recursively
+    nested_impl_review = workspace / ".work-bundle/orchestration/reviews/archived/review-legacy-20260906.json"
+    nested_impl_review.parent.mkdir(parents=True, exist_ok=True)
+    nested_impl_review.write_text(
+        json.dumps({"id": "review-legacy-20260906", "plan_id": "plan-legacy-20260628"}),
+        encoding="utf-8",
+    )
+    converted_impl_rev, err_impl_rev = refs.convert_legacy_reference(
+        knowledge,
+        {"type": "plan_review", "path": ".work-bundle/orchestration/reviews/archived/review-legacy-20260906.json", "relation": "validates"},
+    )
+    assert err_impl_rev is None
+    assert converted_impl_rev == {
+        "type": "implementation-review",
+        "id": "review-legacy-20260906",
+        "bindings": {"plan": "plan-legacy-20260628"},
+        "relation": "validates",
+    }
+
+    nested_final_review = workspace / ".work-bundle/orchestration/review/final/archived/plan-legacy-20260628/final-legacy-20260628.yaml"
+    nested_final_review.parent.mkdir(parents=True, exist_ok=True)
+    nested_final_review.write_text(
+        yaml.safe_dump({"id": "final-legacy-20260628", "plan_id": "plan-legacy-20260628"}, sort_keys=False),
+        encoding="utf-8",
+    )
+    converted_final_rev, err_final_rev = refs.convert_legacy_reference(
+        knowledge,
+        {"type": "plan_review", "path": ".work-bundle/orchestration/review/final/active/plan-legacy-20260628/final-legacy-20260628.yaml", "relation": "validates"},
+    )
+    assert err_final_rev is None
+    assert converted_final_rev == {
+        "type": "final-workflow-review",
+        "id": "final-legacy-20260628",
+        "bindings": {"plan": "plan-legacy-20260628"},
+        "relation": "validates",
+    }
+
 
 def test_trigram_like_fallback_escapes_sql_wildcards_literally(
     ks_modules, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

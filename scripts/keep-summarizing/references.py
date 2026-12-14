@@ -54,9 +54,9 @@ PRECATALOG_FAMILY_DIRS: dict[str, tuple[tuple[str, bool], ...]] = {
     "executor-result": ((".work-bundle/orchestration/handoff/executor/archived", False),),
     "implementation-review": (
         (".work-bundle/orchestration/review/implementation/archived", True),
-        (".work-bundle/orchestration/reviews", False),
+        (".work-bundle/orchestration/reviews", True),
     ),
-    "final-workflow-review": ((".work-bundle/orchestration/review/final/archived", False),),
+    "final-workflow-review": ((".work-bundle/orchestration/review/final/archived", True),),
     "outline-specification": ((".work-bundle/orchestration/outline/archived", False),),
 }
 
