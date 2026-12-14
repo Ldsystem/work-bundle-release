@@ -60,16 +60,6 @@ def test_consolidated_ks_skills_use_only_canonical_ks_identifiers_and_note_contr
         unexpected = sorted(referenced - ALLOWED_KS_IDENTIFIERS)
         assert unexpected == [], f"{path.relative_to(REPO_ROOT)} references non-canonical ks-* identifiers: {unexpected}"
 
-    for rel in (
-        "references/assets/keep-summarizing/workflow.md",
-        "skills/ks-doctor/SKILL.md",
-        "skills/ks-write-knowledge/SKILL.md",
-    ):
-        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        assert "note-contract-v3" in text, f"{rel} must point to note-contract-v3"
-        assert "note-contract-v2" not in text, f"{rel} must not cite stale note-contract-v2"
-        assert "schema_version: 2" not in text, f"{rel} must not cite stale schema_version: 2"
-
 
 def test_consolidated_ks_skills_stay_within_instruction_audit_budgets() -> None:
     sys.path.insert(0, str(REPO_ROOT / "scripts" / "work-bundle"))

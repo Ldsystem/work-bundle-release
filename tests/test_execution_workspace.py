@@ -59,12 +59,14 @@ def prepare_fixture(tmp_path: Path, *, execution_id: str = "exec-1") -> tuple[Pa
 
 
 def test_project_template_declares_portable_v4_metadata_and_runtime_ignore() -> None:
-    project_template = (REPO_ROOT / "references/assets/template/project.yaml").read_text(encoding="utf-8")
+    project_template = yaml.safe_load(
+        (REPO_ROOT / "references/assets/template/project.yaml").read_text(encoding="utf-8")
+    )
     ignore_template = (REPO_ROOT / "references/assets/template/.gitignore.template").read_text(encoding="utf-8")
-    assert "metadata_version: 4" in project_template
-    assert "control_plane:" in project_template
-    assert "workspace_binding:" in project_template
-    assert "execution_workspace_profiles:" not in project_template
+    assert project_template["metadata_version"] == 4
+    assert project_template["authority"] == "canonical"
+    assert "control_plane" in project_template
+    assert "workspace_binding" in project_template["source_repositories"][0]
     assert ".work-bundle/" in ignore_template
 
 

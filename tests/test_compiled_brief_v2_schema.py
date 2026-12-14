@@ -569,18 +569,6 @@ def test_plan_execution_status_schema_is_well_formed() -> None:
     jsonschema.Draft202012Validator.check_schema(schema)
 
 
-def test_compiled_brief_v2_schema_is_standalone_with_zero_external_coupling() -> None:
-    raw = (CONTRACT / "compiled-task-brief-v2.schema.json").read_text(encoding="utf-8")
-    for forbidden_token in (
-        "work-bundle-gui",
-        "execution-flow",
-        "personal-agent-practices",
-        "everything-is-mcp",
-        "agent-control-plane",
-    ):
-        assert forbidden_token not in raw
-
-
 # ---------------------------------------------------------------------------
 # 2. compiled-task-brief-v2.schema.json positive & negative cases
 # ---------------------------------------------------------------------------

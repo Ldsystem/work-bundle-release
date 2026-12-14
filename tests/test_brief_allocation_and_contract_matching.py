@@ -838,7 +838,7 @@ def test_brief_write_only_forbidden_auto_fencing_and_non_blocking_read(
     spec_doc = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
     spec_doc["scope"]["forbidden"] = [
         "Do not edit production configs or legacy scripts",
-        "execution-flow/**",
+        "external-service/**",
         "repo-other/**",
         "repo-main/**",
         "../outside/**",

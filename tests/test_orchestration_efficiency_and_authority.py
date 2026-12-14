@@ -513,7 +513,7 @@ def _seed_plan_with_tasks(ws: Path, *, plan_id: str, task_rows: list[dict]) -> N
             "methodology": {"primary": "dev-test-driven-development", "skills": ["dev-test-driven-development"]},
             "executor_profile": {"capability": "judgment", "context_mode": "compiled-task-brief", "review_capability": "judgment"},
             "acceptance_review": {"required": True, "reviewer_role": "Reviewer"},
-            "allocated_rules": [{"enforcement": "must", "id": "wb-truth-basis-evidence", "requirement": "Verify evidence."}],
+            "allocated_rules": [{"enforcement": "mandatory", "id": "wb-truth-basis-evidence", "requirement": "Verify evidence."}],
             "allocated_skills": [{"name": "orch-execute-plan", "purpose": "Execute task."}],
             "handoff_contract": "executor-result-v2",
         }
@@ -544,7 +544,7 @@ def test_review_identity_repair_successor_preserves_cross_repo_and_upstream_prod
         {
             "id": "task-5",
             "depends_on": ["task-1"],
-            "target_files": ["work-bundle-gui/src/server/registry.ts"],
+            "target_files": ["repo-client/src/server/registry.ts"],
             "interfaces": {"consumes": ["Consumes CTR-001"], "produces": [], "external_targets": []},
         },
     ]
@@ -676,7 +676,7 @@ def test_review_identity_invalidates_on_unserialized_overlap_and_competing_produ
         {
             "id": "task-5",
             "depends_on": ["task-1"],
-            "target_files": ["work-bundle-gui/src/server/registry.ts"],
+            "target_files": ["repo-client/src/server/registry.ts"],
             "interfaces": {"consumes": ["Reads CTR-001 in GUI"], "produces": [], "external_targets": []},
         },
     ]

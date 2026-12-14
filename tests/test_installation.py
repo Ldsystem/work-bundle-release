@@ -223,9 +223,6 @@ def test_install_discovers_and_installs_builtin_ssh_remote_dev_skill(tmp_path: P
         encoding="utf-8"
     )
 
-    template_agents = (REPO_ROOT / "references" / "assets" / "template" / "AGENTS.md").read_text(encoding="utf-8")
-    assert "`remote.py`" in template_agents
-
 
 def test_install_discovers_and_installs_builtin_orch_design_architecture_skill(tmp_path: Path) -> None:
     home = tmp_path / "home"

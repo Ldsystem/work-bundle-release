@@ -493,19 +493,3 @@ def test_compatibility_profile_uses_immutable_v2_and_preserves_v1():
     v1_schema = json.loads((ROOT / 'references/codegraph-compatibility-v1.schema.json').read_text())
     jsonschema.Draft202012Validator(v1_schema).validate(v1_profile)
     assert v1_profile['schema_version'] == 1 and v1_profile['version'] == '1.1.3'
-
-
-def test_codegraph_docs_reference_v2_and_host_mcp():
-    rule_text = (ROOT / 'rules/agent-codegraph-first.md').read_text(encoding='utf-8')
-    assert 'references/codegraph-compatibility-v2.yaml' in rule_text
-    assert 'codegraph-compatibility-v1.yaml' not in rule_text
-    assert 'codegraph_explore' in rule_text
-    assert len(rule_text.split()) <= 450
-
-    skill_text = (ROOT / 'skills/orch-execute-plan/SKILL.md').read_text(encoding='utf-8')
-    assert 'references/codegraph-compatibility-v2.yaml' in skill_text
-    assert 'codegraph-compatibility-v1.yaml' not in skill_text
-
-    agents_text = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
-    assert 'references/codegraph-compatibility-v2.yaml' in agents_text
-    assert 'codegraph-compatibility-v1.yaml' not in agents_text

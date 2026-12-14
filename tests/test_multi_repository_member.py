@@ -42,9 +42,9 @@ def apply(config, workspace, remote, proposal, **kwargs):
 def deferred_args(workspace, *, replay_key="replay-c02", default_branch="work"):
     return [
         "defer-workspace-member", str(workspace),
-        "--repository-id", "execution-flow",
-        "--name", "execution-flow",
-        "--path", "execution-flow",
+        "--repository-id", "member-repo",
+        "--name", "member-repo",
+        "--path", "member-repo",
         "--default-branch", default_branch,
         "--replay-key", replay_key,
     ]
@@ -53,7 +53,7 @@ def deferred_args(workspace, *, replay_key="replay-c02", default_branch="work"):
 def attach_deferred_args(workspace, remote):
     return [
         "attach-deferred-remote", str(workspace),
-        "--repository-id", "execution-flow",
+        "--repository-id", "member-repo",
         "--remote", str(remote),
     ]
 
@@ -62,7 +62,7 @@ def test_deferred_remote_apply_replay_and_attach_are_portable_and_idempotent(mul
     config, workspace, remote = multi
     metadata = workspace / ".work-bundle/project.yaml"
     registry = config / "registry/projects.yaml"
-    member_path = workspace / "execution-flow"
+    member_path = workspace / "member-repo"
 
     dry = run_wb(config, *deferred_args(workspace), "--dry-run")
     assert dry.returncode == 0, dry.stdout + dry.stderr
@@ -83,7 +83,7 @@ def test_deferred_remote_apply_replay_and_attach_are_portable_and_idempotent(mul
     assert deferred["materialization"] == {"required": True, "state": "deferred"}
     assert deferred["deferred_remote"]["replay_key"] == "replay-c02"
     bindings = yaml.safe_load(registry.read_text())["device_bindings"]
-    assert "execution-flow" not in next(iter(bindings.values()))["repositories"]
+    assert "member-repo" not in next(iter(bindings.values()))["repositories"]
     doctor = run_wb(config, "doctor-workspace", str(workspace))
     assert doctor.returncode == 0, doctor.stdout + doctor.stderr
     generic_attach = run_wb(config, "attach-workspace", str(workspace), "--materialize", "missing", "--apply")
@@ -138,10 +138,10 @@ def test_deferred_remote_attach_rejects_stale_and_collision_without_mutation(mul
     assert stale.returncode == 1
     assert json.loads(stale.stdout)["failure_code"] == "WB_CONTROL_PLANE_PROPOSAL_STALE"
     assert before == (metadata.read_bytes(), registry.read_bytes())
-    assert not (workspace / "execution-flow").exists()
+    assert not (workspace / "member-repo").exists()
 
     fresh = json.loads(run_wb(config, *attach_deferred_args(workspace, remote), "--dry-run").stdout)
-    (workspace / "execution-flow").mkdir()
+    (workspace / "member-repo").mkdir()
     before = metadata.read_bytes(), registry.read_bytes()
     collision = run_wb(
         config,
@@ -152,7 +152,7 @@ def test_deferred_remote_attach_rejects_stale_and_collision_without_mutation(mul
     assert collision.returncode == 1
     assert json.loads(collision.stdout)["failure_code"] == "WB_CONTROL_PLANE_MEMBER_COLLISION"
     assert before == (metadata.read_bytes(), registry.read_bytes())
-    assert (workspace / "execution-flow").is_dir()
+    assert (workspace / "member-repo").is_dir()
 
 
 def test_deferred_remote_attach_interruption_rolls_back_and_retry_converges(multi, monkeypatch, capsys):
@@ -181,7 +181,7 @@ def test_deferred_remote_attach_interruption_rolls_back_and_retry_converges(mult
     assert result == 1
     assert json.loads(capsys.readouterr().out)["failure_code"] == "WB_CONTROL_PLANE_TRANSACTION_FAILED"
     assert before == (metadata.read_bytes(), registry.read_bytes())
-    assert not (workspace / "execution-flow").exists()
+    assert not (workspace / "member-repo").exists()
 
     monkeypatch.setattr(control_plane, "_atomic_publish", original_publish)
     retried = run_wb(
@@ -210,7 +210,7 @@ def test_deferred_remote_composite_attach_rejects_external_git_common_dir(tmp_pa
     external = tmp_path / "external-owner"
     subprocess.run(["git", "clone", "-q", str(remote), str(external)], check=True)
     git(external, "branch", "main-local")
-    member = workspace / "execution-flow"
+    member = workspace / "member-repo"
     git(external, "worktree", "add", "-q", str(member), "main-local")
     metadata = workspace / ".work-bundle/project.yaml"
     registry = config / "registry/projects.yaml"
@@ -219,7 +219,7 @@ def test_deferred_remote_composite_attach_rejects_external_git_common_dir(tmp_pa
     attach = run_wb(config, *attach_deferred_args(workspace, remote), "--dry-run")
 
     assert attach.returncode == 1
-    assert json.loads(attach.stdout)["failure_code"] == "WB_CONTROL_PLANE_BOUND_GIT_INVALID:execution-flow"
+    assert json.loads(attach.stdout)["failure_code"] == "WB_CONTROL_PLANE_BOUND_GIT_INVALID:member-repo"
     assert before == (metadata.read_bytes(), registry.read_bytes())
     assert Path(git(member, "rev-parse", "--path-format=absolute", "--git-common-dir")).is_relative_to(external)
 
@@ -227,9 +227,9 @@ def test_deferred_remote_composite_attach_rejects_external_git_common_dir(tmp_pa
 @pytest.mark.parametrize("adopt", [False, True])
 def test_multi_member_add_preserves_mode_and_replays_without_root_git(multi, adopt):
     config, workspace, remote = multi
-    member = workspace / "execution-flow"
+    member = workspace / "member-repo"
     if adopt:
-        materialize_source(workspace, member, 'execution-flow', str(remote), 'work')
+        materialize_source(workspace, member, 'member-repo', str(remote), 'work')
     metadata = workspace / ".work-bundle/project.yaml"
     registry = config / "registry/projects.yaml"
     original = metadata.read_text()
@@ -249,9 +249,9 @@ def test_multi_member_add_preserves_mode_and_replays_without_root_git(multi, ado
     assert git(member, "rev-parse", "HEAD") == git(remote, "rev-parse", "HEAD")
     portable = yaml.safe_load(metadata.read_text())
     assert len(portable["source_repositories"]) == 2
-    assert portable["source_repositories"][1]["workspace_binding"] == {"type": "member", "name": "execution-flow"}
+    assert portable["source_repositories"][1]["workspace_binding"] == {"type": "member", "name": "member-repo"}
     binding = yaml.safe_load(registry.read_text())["device_bindings"][portable["workspace"]["id"]]
-    assert binding["repositories"]["execution-flow"]["checkout_kind"] == "managed-worktree"
+    assert binding["repositories"]["member-repo"]["checkout_kind"] == "managed-worktree"
     before = metadata.read_bytes(), registry.read_bytes()
     replay = apply(config, workspace, remote, propose(config, workspace, remote))
     assert replay.returncode == 0, replay.stdout + replay.stderr
@@ -269,9 +269,9 @@ def test_multi_member_add_preserves_mode_and_replays_without_root_git(multi, ado
 @pytest.mark.parametrize("adopt", [False, True])
 def test_multi_member_failure_preserves_existing_and_removes_only_owned_checkout(multi, adopt):
     config, workspace, remote = multi
-    member = workspace / "execution-flow"
+    member = workspace / "member-repo"
     if adopt:
-        materialize_source(workspace, member, 'execution-flow', str(remote), 'work')
+        materialize_source(workspace, member, 'member-repo', str(remote), 'work')
     proposal = propose(config, workspace, remote)
     metadata = workspace / ".work-bundle/project.yaml"
     registry = config / "registry/projects.yaml"
@@ -285,13 +285,13 @@ def test_multi_member_failure_preserves_existing_and_removes_only_owned_checkout
     assert json.loads(result.stdout)["failure_code"] == "WB_CONTROL_PLANE_TRANSACTION_FAILED"
     assert before == (metadata.read_bytes(), registry.read_bytes())
     assert member.exists() is adopt
-    assert (workspace / '.work-bundle/git/execution-flow.git').exists() is adopt
+    assert (workspace / '.work-bundle/git/member-repo.git').exists() is adopt
     assert not (workspace / ".git").exists()
 
 
 def test_new_member_publication_refuses_ordinary_checkout_without_converting_it(multi):
     config, workspace, remote = multi
-    member = workspace / 'execution-flow'
+    member = workspace / 'member-repo'
     subprocess.run(['git', 'clone', '-q', str(remote), str(member)], check=True)
     git(member, 'checkout', '-b', 'work')
     metadata, registry = workspace / '.work-bundle/project.yaml', config / 'registry/projects.yaml'
@@ -301,7 +301,7 @@ def test_new_member_publication_refuses_ordinary_checkout_without_converting_it(
     assert json.loads(result.stdout)['failure_code'] == 'WB_MANAGED_SOURCE_CONVERSION_REQUIRED'
     assert (member / '.git').is_dir()
     assert before == (metadata.read_bytes(), registry.read_bytes(), git(member, 'rev-parse', 'HEAD'))
-    assert not (workspace / '.work-bundle/git/execution-flow.git').exists()
+    assert not (workspace / '.work-bundle/git/member-repo.git').exists()
 
 
 def test_multi_member_rejects_stale_proposal_and_name_path_disagreement(multi):
@@ -313,13 +313,13 @@ def test_multi_member_rejects_stale_proposal_and_name_path_disagreement(multi):
     assert json.loads(result.stdout)["failure_code"] == "WB_CONTROL_PLANE_PROPOSAL_STALE"
     result = run_wb(config, *add_workspace_member_args(workspace, remote, path="different"), "--dry-run")
     assert result.returncode == 1
-    assert not (workspace / "execution-flow").exists()
+    assert not (workspace / "member-repo").exists()
 
 
 @pytest.mark.parametrize("unsafe", ["symlink", "external-git-store", "wrong-branch", "dirty"])
 def test_multi_member_rejects_unsafe_existing_checkout_without_mutation(multi, tmp_path, unsafe):
     config, workspace, remote = multi
-    member = workspace / "execution-flow"
+    member = workspace / "member-repo"
     external = tmp_path / "external"
     if unsafe == "symlink":
         subprocess.run(["git", "clone", "-q", str(remote), str(external)], check=True)
@@ -351,7 +351,7 @@ def test_multi_member_refuses_missing_required_existing_source(multi):
     result = run_wb(config, *add_workspace_member_args(workspace, remote), "--dry-run")
     assert result.returncode == 1
     assert "source-main" in result.stdout
-    assert not (workspace / "execution-flow").exists()
+    assert not (workspace / "member-repo").exists()
 
 
 @pytest.mark.parametrize("name", [".git", "script", "credentials", ".work-bundle", "../escape"])
@@ -372,11 +372,11 @@ def test_multi_member_replay_refuses_incomplete_binding(multi, damage):
     data = yaml.safe_load(registry.read_text())
     binding = next(iter(data["device_bindings"].values()))["repositories"]
     if damage == "missing":
-        del binding["execution-flow"]
+        del binding["member-repo"]
     elif damage == "kind":
-        binding["execution-flow"]["checkout_kind"] = "nested-member"
+        binding["member-repo"]["checkout_kind"] = "nested-member"
     else:
-        binding["execution-flow"]["project_root"] = str(workspace / "source-main")
+        binding["member-repo"]["project_root"] = str(workspace / "source-main")
     registry.write_text(yaml.safe_dump(data, sort_keys=False))
     before = registry.read_bytes()
     dry = run_wb(config, *add_workspace_member_args(workspace, remote), "--dry-run")
@@ -451,7 +451,7 @@ def test_selected_policy_adoption_preserves_release_other_members_and_unknown_da
     assert binding['repositories'][selected['id']]['observed_branch'] == 'wb'
     assert before_registry['projects'] == after_registry['projects']
     previous_binding = next(iter(before_registry['device_bindings'].values()))
-    assert binding['repositories']['execution-flow'] == previous_binding['repositories']['execution-flow']
+    assert binding['repositories']['member-repo'] == previous_binding['repositories']['member-repo']
 
 
 def test_legacy_descriptive_policy_is_readable_but_adoption_preserves_provenance(multi):
@@ -570,7 +570,7 @@ def test_member_declared_release_and_repository_additions_cannot_be_omitted(mult
         assert result.returncode == 1
         assert json.loads(result.stdout)['failure_code'] == 'WB_WORKING_BRANCH_PROTECTED'
         assert before == (metadata.read_bytes(), registry.read_bytes())
-        assert not (workspace / 'execution-flow').exists()
+        assert not (workspace / 'member-repo').exists()
 
 
 def _native_policy_writer(workspace, source, runtime, repository_id, workspace_id, state, *, isolated=False):

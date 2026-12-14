@@ -2596,7 +2596,7 @@ def test_current_operations_refuse_retired_root_before_writes(tmp_path: Path, op
     else:
         assert metadata.read_bytes() == before[0]
     assert not (workspace / "extra").exists()
-    assert not (workspace / "execution-flow").exists()
+    assert not (workspace / "member-repo").exists()
 
 
 @pytest.mark.parametrize("command", ["init-workspace", "attach-workspace", "doctor-workspace", "doctor-project"])
@@ -2757,9 +2757,9 @@ def add_workspace_member_args(
     workspace: Path,
     remote: Path | str,
     *,
-    repository_id: str = "execution-flow",
-    name: str = "execution-flow",
-    path: str = "execution-flow",
+    repository_id: str = "member-repo",
+    name: str = "member-repo",
+    path: str = "member-repo",
     default_branch: str = "work",
 ) -> list[str]:
     return [
@@ -2778,7 +2778,7 @@ def add_workspace_member_args(
     ]
 
 
-def write_composite_metadata(workspace: Path, *, include_root: bool = True, member_name: str = "execution-flow", member_path: str = "execution-flow") -> None:
+def write_composite_metadata(workspace: Path, *, include_root: bool = True, member_name: str = "member-repo", member_path: str = "member-repo") -> None:
     metadata = workspace / ".work-bundle/project.yaml"
     text = metadata.read_text(encoding="utf-8")
     text = text.replace("  mode: single-repository", "  mode: composite")
@@ -2786,10 +2786,10 @@ def write_composite_metadata(workspace: Path, *, include_root: bool = True, memb
         text = text.replace("      type: root", "      type: member\n      name: relocated-root")
     member = "\n".join(
         [
-            "  - id: execution-flow",
+            "  - id: member-repo",
             "    role: source",
             "    remote:",
-            '      canonical: "https://example.com/execution-flow"',
+            '      canonical: "https://example.com/member-repo"',
             "      aliases: []",
             "    default_branch: main",
             "    workspace_binding:",
@@ -2941,7 +2941,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual(failures, ["WB_WORKSPACE_LAYOUT_NONCANONICAL"])
         self.assertNotIn("WB_CONTROL_PLANE_WORKSPACE_MODE_INVALID", failures)
         self.assertNotIn("WB_CONTROL_PLANE_ROOT_BINDING_MODE_INVALID:source-main", failures)
-        self.assertNotIn("WB_CONTROL_PLANE_MEMBER_BINDING_INVALID:execution-flow", failures)
+        self.assertNotIn("WB_CONTROL_PLANE_MEMBER_BINDING_INVALID:member-repo", failures)
 
     def test_v4_composite_schema_requires_exactly_one_named_root(self) -> None:
         config, workspace, _, _ = historical_root_v4(self.tmp_path)
@@ -2980,7 +2980,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
                 "    workspace_binding:",
                 "      type: member",
                 "      name: other-flow",
-                "      path: execution-flow",
+                "      path: member-repo",
                 "    materialization:",
                 "      required: true",
                 "    operation_policy: inherit",
@@ -3023,7 +3023,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
 
     def test_add_workspace_member_dry_run_emits_digest_bound_proposal_without_writes(self) -> None:
         config, workspace, _, workspace_id = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         metadata = workspace / ".work-bundle/project.yaml"
         metadata_before = metadata.read_bytes()
         registry_before = (config / "registry/projects.yaml").read_bytes()
@@ -3043,26 +3043,26 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual(proposal["target_mode"], "multi-repository")
         self.assertEqual(proposal["root"]["workspace_id"], workspace_id)
         self.assertEqual(proposal["root"]["repository_id"], "")
-        self.assertEqual(proposal["member"]["repository_id"], "execution-flow")
-        self.assertEqual(proposal["member"]["name"], "execution-flow")
-        self.assertEqual(proposal["member"]["path"], "execution-flow")
+        self.assertEqual(proposal["member"]["repository_id"], "member-repo")
+        self.assertEqual(proposal["member"]["name"], "member-repo")
+        self.assertEqual(proposal["member"]["path"], "member-repo")
         self.assertEqual(proposal["member"]["remote"], str(member_remote.resolve()))
         self.assertEqual(proposal["member"]["default_branch"], "work")
         self.assertEqual(proposal["exclude_patterns"], [])
         self.assertEqual(proposal["device_binding_delta"]["checkout_kind"], "managed-worktree")
         self.assertEqual(
             Path(str(proposal["device_binding_delta"]["project_root"])).resolve(),
-            (workspace / "execution-flow").resolve(),
+            (workspace / "member-repo").resolve(),
         )
         self.assertEqual(proposal["metadata_digest"], digest)
         self.assertEqual(metadata.read_bytes(), metadata_before)
         self.assertEqual((config / "registry/projects.yaml").read_bytes(), registry_before)
         self.assertEqual((workspace / "source-main/.git/info/exclude").read_bytes(), exclude_before)
-        self.assertFalse((workspace / "execution-flow").exists())
+        self.assertFalse((workspace / "member-repo").exists())
 
     def test_add_workspace_member_apply_rejects_digest_drift(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         proposed = run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run")
         self.assertEqual(proposed.returncode, 0, proposed.stdout + proposed.stderr)
         proposal_id = json.loads(proposed.stdout)["proposal_id"]
@@ -3080,11 +3080,11 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         data = json.loads(applied.stdout)
         self.assertEqual(data["failure_code"], "WB_CONTROL_PLANE_PROPOSAL_STALE")
         self.assertIn("  mode: multi-repository", metadata.read_text(encoding="utf-8"))
-        self.assertFalse((workspace / "execution-flow").exists())
+        self.assertFalse((workspace / "member-repo").exists())
 
     def test_add_workspace_member_first_apply_preserves_container_and_publishes_recoverably(self) -> None:
         config, workspace, source_remote, workspace_id = init_one_member_v4(self.tmp_path)
-        member_remote, _, member_head = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, member_head = make_remote(self.tmp_path / "member-fixture", "member-repo")
         root_readme = (workspace / "source-main/README.md").read_bytes()
         proposed = run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run")
         self.assertEqual(proposed.returncode, 0, proposed.stdout + proposed.stderr)
@@ -3105,32 +3105,32 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertIn("  mode: multi-repository", metadata)
         self.assertIn(workspace_id, metadata)
         repositories = yaml.safe_load(metadata)["source_repositories"]
-        self.assertEqual([item["id"] for item in repositories], ["source-main", "execution-flow"])
+        self.assertEqual([item["id"] for item in repositories], ["source-main", "member-repo"])
         self.assertEqual(repositories[0]["workspace_binding"], {"type": "member", "name": "source-main"})
         self.assertEqual(
             repositories[1]["workspace_binding"],
-            {"type": "member", "name": "execution-flow"},
+            {"type": "member", "name": "member-repo"},
         )
         self.assertNotIn("workspace_root:", metadata)
         self.assertNotIn("project_root:", metadata)
-        self.assertTrue((workspace / "execution-flow/README.md").is_file())
-        self.assertEqual(git(workspace / "execution-flow", "rev-parse", "HEAD"), member_head)
+        self.assertTrue((workspace / "member-repo/README.md").is_file())
+        self.assertEqual(git(workspace / "member-repo", "rev-parse", "HEAD"), member_head)
         self.assertEqual(
-            Path(git(workspace / "execution-flow", "remote", "get-url", "origin")).resolve(),
+            Path(git(workspace / "member-repo", "remote", "get-url", "origin")).resolve(),
             member_remote.resolve(),
         )
         self.assertFalse((workspace / ".git").exists())
-        self.assertEqual(git(workspace / "source-main", "ls-files", "--", "execution-flow"), "")
+        self.assertEqual(git(workspace / "source-main", "ls-files", "--", "member-repo"), "")
         self.assertEqual((workspace / "source-main/README.md").read_bytes(), root_readme)
         self.assertEqual(git(workspace / "source-main", "remote", "get-url", "origin"), str(source_remote))
         registry = (config / "registry/projects.yaml").read_text(encoding="utf-8")
-        self.assertIn(str((workspace / "execution-flow").resolve()), registry)
+        self.assertIn(str((workspace / "member-repo").resolve()), registry)
         self.assertIn("checkout_kind: managed-worktree", registry)
         self.assertEqual(git(member_remote, "rev-parse", "HEAD"), member_head)
 
     def test_add_workspace_member_later_apply_is_add_only(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        first_remote, _, _ = make_remote(self.tmp_path / "member-a", "execution-flow")
+        first_remote, _, _ = make_remote(self.tmp_path / "member-a", "member-repo")
         second_remote, _, _ = make_remote(self.tmp_path / "member-b", "second-flow")
         first = json.loads(run_wb(config, *add_workspace_member_args(workspace, first_remote), "--dry-run").stdout)
         self.assertEqual(
@@ -3175,15 +3175,15 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         metadata = (workspace / ".work-bundle/project.yaml").read_text(encoding="utf-8")
         repository_ids = [item["id"] for item in yaml.safe_load(metadata)["source_repositories"]]
         self.assertEqual(repository_ids.count("source-main"), 1)
-        self.assertEqual(repository_ids.count("execution-flow"), 1)
+        self.assertEqual(repository_ids.count("member-repo"), 1)
         self.assertEqual(repository_ids.count("second-flow"), 1)
         self.assertIn("  mode: multi-repository", metadata)
-        self.assertTrue((workspace / "execution-flow/README.md").is_file())
+        self.assertTrue((workspace / "member-repo/README.md").is_file())
         self.assertTrue((workspace / "second-flow/README.md").is_file())
 
     def test_add_workspace_member_matching_replay_is_idempotent(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         first = json.loads(run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run").stdout)
         self.assertEqual(
             run_wb(
@@ -3221,7 +3221,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
             with self.subTest(case=case):
                 config, workspace, _, _ = init_one_member_v4(self.tmp_path / case)
                 member_remote, _, _ = make_remote(
-                    self.tmp_path / f"{case}-member", "execution-flow"
+                    self.tmp_path / f"{case}-member", "member-repo"
                 )
                 self._apply_first_member(config, workspace, member_remote)
                 url_remote = f"https://example.test/team/{case}.git"
@@ -3230,7 +3230,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
                 requested = alias if canonical_is_checkout else canonical
                 set_member_declared_remotes(
                     workspace,
-                    "execution-flow",
+                    "member-repo",
                     canonical=canonical,
                     aliases=[alias],
                 )
@@ -3259,18 +3259,18 @@ class DirectMemberLifecycleTests(unittest.TestCase):
     def test_add_workspace_member_replay_rejects_undeclared_checkout_origin_before_mutation(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path / "undeclared-origin")
         member_remote, _, _ = make_remote(
-            self.tmp_path / "undeclared-origin-member", "execution-flow"
+            self.tmp_path / "undeclared-origin-member", "member-repo"
         )
         self._apply_first_member(config, workspace, member_remote)
-        canonical = "https://example.test/team/execution-flow.git"
+        canonical = "https://example.test/team/member-repo.git"
         set_member_declared_remotes(
             workspace,
-            "execution-flow",
+            "member-repo",
             canonical=canonical,
             aliases=[str(member_remote)],
         )
-        member_path = workspace / "execution-flow"
-        git(member_path, "remote", "set-url", "origin", "https://other.test/team/execution-flow.git")
+        member_path = workspace / "member-repo"
+        git(member_path, "remote", "set-url", "origin", "https://other.test/team/member-repo.git")
         metadata = workspace / ".work-bundle/project.yaml"
         registry = config / "registry/projects.yaml"
         before = metadata.read_bytes(), registry.read_bytes()
@@ -3293,17 +3293,17 @@ class DirectMemberLifecycleTests(unittest.TestCase):
     def test_attached_deferred_replay_accepts_declared_alias_without_metadata_change(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path / "deferred-alias")
         member_remote, _, _ = make_remote(
-            self.tmp_path / "deferred-alias-member", "execution-flow"
+            self.tmp_path / "deferred-alias-member", "member-repo"
         )
         deferred_args = [
             "defer-workspace-member",
             str(workspace),
             "--repository-id",
-            "execution-flow",
+            "member-repo",
             "--name",
-            "execution-flow",
+            "member-repo",
             "--path",
-            "execution-flow",
+            "member-repo",
             "--default-branch",
             "work",
             "--replay-key",
@@ -3323,7 +3323,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
             "attach-deferred-remote",
             str(workspace),
             "--repository-id",
-            "execution-flow",
+            "member-repo",
             "--remote",
             str(member_remote),
         ]
@@ -3338,10 +3338,10 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(attached.returncode, 0, attached.stdout + attached.stderr)
 
-        alias = "https://example.test/team/execution-flow.git"
+        alias = "https://example.test/team/member-repo.git"
         set_member_declared_remotes(
             workspace,
-            "execution-flow",
+            "member-repo",
             canonical=str(member_remote),
             aliases=[alias],
         )
@@ -3365,7 +3365,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
 
     def test_add_workspace_member_different_remote_or_path_collides(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         other_remote, _, _ = make_remote(self.tmp_path / "other-fixture", "other-flow")
         first = json.loads(run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run").stdout)
         self.assertEqual(
@@ -3392,7 +3392,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "Windows chmod does not deny directory writes")
     def test_add_workspace_member_rollback_restores_owned_state_only(self) -> None:
         config, workspace, source_remote, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, member_head = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, member_head = make_remote(self.tmp_path / "member-fixture", "member-repo")
         user_exclude = workspace / "source-main/.git/info/exclude"
         user_exclude.write_text(user_exclude.read_text(encoding="utf-8") + "# keep-user-exclude\n", encoding="utf-8")
         metadata_before = (workspace / ".work-bundle/project.yaml").read_bytes()
@@ -3415,13 +3415,13 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual((workspace / ".work-bundle/project.yaml").read_bytes(), metadata_before)
         self.assertEqual((config / "registry/projects.yaml").read_bytes(), registry_before)
         self.assertEqual(user_exclude.read_bytes(), exclude_before)
-        self.assertFalse((workspace / "execution-flow").exists())
+        self.assertFalse((workspace / "member-repo").exists())
         self.assertEqual(git(workspace / "source-main", "remote", "get-url", "origin"), str(source_remote))
         self.assertEqual(git(member_remote, "rev-parse", "HEAD"), member_head)
 
     def test_add_workspace_member_rejects_invalid_paths_and_source_container(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         for invalid in ("foo/bar", "../escape", ".work-bundle", "."):
             result = run_wb(config, *add_workspace_member_args(workspace, member_remote, path=invalid), "--dry-run")
             self.assertEqual(result.returncode, 1, invalid)
@@ -3449,7 +3449,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
 
     def test_add_workspace_member_rejects_credential_remote_without_echo(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        secret_remote = "https://user:super-secret@example.com/execution-flow.git"
+        secret_remote = "https://user:super-secret@example.com/member-repo.git"
         result = run_wb(config, *add_workspace_member_args(workspace, secret_remote), "--dry-run")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["failure_code"], "WB_CONTROL_PLANE_REMOTE_CREDENTIALS_FORBIDDEN")
@@ -3457,13 +3457,13 @@ class DirectMemberLifecycleTests(unittest.TestCase):
 
     def test_attach_and_doctor_keep_sources_independent_and_refuse_root_git(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         self._apply_first_member(config, workspace, member_remote)
         metadata = workspace / ".work-bundle/project.yaml"
         registry = config / "registry/projects.yaml"
         before = metadata.read_bytes(), registry.read_bytes()
         source = workspace / "source-main"
-        self.assertEqual(git(source, "ls-files", "--", "execution-flow"), "")
+        self.assertEqual(git(source, "ls-files", "--", "member-repo"), "")
         self.assertFalse((workspace / ".git").exists())
         repaired = run_wb(config, "doctor-workspace", str(workspace), "--repair")
         self.assertEqual(repaired.returncode, 0, repaired.stdout + repaired.stderr)
@@ -3494,14 +3494,14 @@ class DirectMemberLifecycleTests(unittest.TestCase):
             "--apply",
         )
         self.assertEqual(initialized.returncode, 0, initialized.stdout + initialized.stderr)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         result = run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout)["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:source-main")
 
     def test_add_workspace_member_preflight_rejects_absent_binding_and_non_git_root(self) -> None:
         config, workspace, _, workspace_id = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         registry = config / "registry/projects.yaml"
         registry.write_text("projects: []\nbindings: []\n", encoding="utf-8")
         remove_readonly_tree(workspace / "source-main/.git")
@@ -3530,11 +3530,11 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual(registry.read_bytes(), registry_before)
         self.assertNotIn(workspace_id, registry.read_text(encoding="utf-8"))
         self.assertFalse((workspace / "source-main/.git/info/exclude").exists())
-        self.assertFalse((workspace / "execution-flow").exists())
+        self.assertFalse((workspace / "member-repo").exists())
 
     def test_add_workspace_member_preflight_rejects_mismatched_or_incomplete_root_binding(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         registry = config / "registry/projects.yaml"
         original = registry.read_text(encoding="utf-8")
         bound_root = workspace.resolve()
@@ -3581,12 +3581,12 @@ class DirectMemberLifecycleTests(unittest.TestCase):
             "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:source-main",
         )
         self.assertFalse((invalid_workspace / "source-main/.git/info/exclude").exists())
-        self.assertFalse((invalid_workspace / "execution-flow").exists())
+        self.assertFalse((invalid_workspace / "member-repo").exists())
 
     def test_add_workspace_member_rejects_existing_wrong_branch_without_mutation(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
-        member_path = workspace / "execution-flow"
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
+        member_path = workspace / "member-repo"
         subprocess.run(["git", "clone", "-q", str(member_remote), str(member_path)], check=True)
         git(member_path, "checkout", "-q", "-b", "other")
         metadata = workspace / ".work-bundle/project.yaml"
@@ -3596,7 +3596,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
 
         dry = run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run")
         self.assertEqual(dry.returncode, 1, dry.stdout + dry.stderr)
-        self.assertEqual(json.loads(dry.stdout)["failure_code"], "WB_CONTROL_PLANE_BRANCH_MISMATCH:execution-flow")
+        self.assertEqual(json.loads(dry.stdout)["failure_code"], "WB_CONTROL_PLANE_BRANCH_MISMATCH:member-repo")
         self.assertEqual(git(member_path, "branch", "--show-current"), "other")
 
         applied = run_wb(
@@ -3607,7 +3607,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
             "--apply",
         )
         self.assertEqual(applied.returncode, 1, applied.stdout + applied.stderr)
-        self.assertEqual(json.loads(applied.stdout)["failure_code"], "WB_CONTROL_PLANE_BRANCH_MISMATCH:execution-flow")
+        self.assertEqual(json.loads(applied.stdout)["failure_code"], "WB_CONTROL_PLANE_BRANCH_MISMATCH:member-repo")
         self.assertEqual(git(member_path, "branch", "--show-current"), "other")
         self.assertEqual(metadata.read_bytes(), metadata_before)
         self.assertEqual((config / "registry/projects.yaml").read_bytes(), registry_before)
@@ -3616,7 +3616,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
 
     def test_add_workspace_member_verifies_branch_after_owned_clone(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         metadata = workspace / ".work-bundle/project.yaml"
         metadata_before = metadata.read_bytes()
         proposed = run_wb(
@@ -3633,7 +3633,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
             "--apply",
         )
         self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
-        member = workspace / 'execution-flow'
+        member = workspace / 'member-repo'
         self.assertEqual(git(member, 'branch', '--show-current'), 'develop')
         self.assertEqual(git(member, 'rev-parse', 'main'), git(member_remote, 'rev-parse', 'main'))
         self.assertEqual(git(member, 'rev-parse', 'develop'), git(member, 'rev-parse', 'main'))
@@ -3652,7 +3652,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
 
     def test_add_workspace_member_preflight_rejects_source_remote_or_branch_drift(self) -> None:
         config, workspace, source_remote, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         other_remote, _, _ = make_remote(self.tmp_path / "other-root", "other-root")
         metadata = workspace / ".work-bundle/project.yaml"
         metadata_before = metadata.read_bytes()
@@ -3691,7 +3691,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual(metadata.read_bytes(), metadata_before)
         self.assertEqual((config / "registry/projects.yaml").read_bytes(), registry_before)
         self.assertEqual((workspace / "source-main/.git/info/exclude").read_bytes(), exclude_before)
-        self.assertFalse((workspace / "execution-flow").exists())
+        self.assertFalse((workspace / "member-repo").exists())
         self.assertIn("  mode: multi-repository", metadata.read_text(encoding="utf-8"))
 
     def test_add_workspace_member_dry_run_rejects_invalid_target_proposal(self) -> None:
@@ -3703,18 +3703,18 @@ class DirectMemberLifecycleTests(unittest.TestCase):
 
         empty_branch = run_wb(
             config,
-            *add_workspace_member_args(workspace, "https://example.com/execution-flow", default_branch=""),
+            *add_workspace_member_args(workspace, "https://example.com/member-repo", default_branch=""),
             "--dry-run",
         )
         self.assertEqual(empty_branch.returncode, 1, empty_branch.stdout + empty_branch.stderr)
         empty_branch_payload = json.loads(empty_branch.stdout)
-        self.assertEqual(empty_branch_payload["failure_code"], "WB_CONTROL_PLANE_DEFAULT_BRANCH_MISSING:execution-flow")
+        self.assertEqual(empty_branch_payload["failure_code"], "WB_CONTROL_PLANE_DEFAULT_BRANCH_MISSING:member-repo")
         self.assertNotIn("proposal_id", empty_branch_payload)
         self.assertNotIn("proposal", empty_branch_payload)
 
         empty_branch_apply = run_wb(
             config,
-            *add_workspace_member_args(workspace, "https://example.com/execution-flow", default_branch=""),
+            *add_workspace_member_args(workspace, "https://example.com/member-repo", default_branch=""),
             "--accepted-proposal-id",
             "awm-unaccepted",
             "--apply",
@@ -3722,25 +3722,25 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual(empty_branch_apply.returncode, 1, empty_branch_apply.stdout + empty_branch_apply.stderr)
         self.assertEqual(
             json.loads(empty_branch_apply.stdout)["failure_code"],
-            "WB_CONTROL_PLANE_DEFAULT_BRANCH_MISSING:execution-flow",
+            "WB_CONTROL_PLANE_DEFAULT_BRANCH_MISSING:member-repo",
         )
         self.assertEqual(metadata.read_bytes(), metadata_before)
         self.assertEqual((config / "registry/projects.yaml").read_bytes(), registry_before)
         self.assertEqual((workspace / "source-main/.git/info/exclude").read_bytes(), exclude_before)
-        self.assertFalse((workspace / "execution-flow").exists())
+        self.assertFalse((workspace / "member-repo").exists())
         self.assertIn("  mode: multi-repository", metadata.read_text(encoding="utf-8"))
 
     def test_add_workspace_member_replay_rejects_missing_member_checkout(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         self._apply_first_member(config, workspace, member_remote)
-        remove_readonly_tree(workspace / "execution-flow")
+        remove_readonly_tree(workspace / "member-repo")
         metadata_before = (workspace / ".work-bundle/project.yaml").read_bytes()
         registry_before = (config / "registry/projects.yaml").read_bytes()
         exclude_before = (workspace / "source-main/.git/info/exclude").read_bytes()
 
         replay_proposal = json.loads(run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run").stdout)
-        self.assertEqual(replay_proposal["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:execution-flow")
+        self.assertEqual(replay_proposal["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:member-repo")
         replayed = run_wb(
             config,
             *add_workspace_member_args(workspace, member_remote),
@@ -3750,27 +3750,27 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(replayed.returncode, 1, replayed.stdout + replayed.stderr)
         payload = json.loads(replayed.stdout)
-        self.assertEqual(payload["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:execution-flow")
+        self.assertEqual(payload["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:member-repo")
         self.assertIsNot(payload.get("replay"), True)
         self.assertEqual(payload["changed_files"], [])
         self.assertEqual((workspace / ".work-bundle/project.yaml").read_bytes(), metadata_before)
         self.assertEqual((config / "registry/projects.yaml").read_bytes(), registry_before)
         self.assertEqual((workspace / "source-main/.git/info/exclude").read_bytes(), exclude_before)
-        self.assertFalse((workspace / "execution-flow").exists())
+        self.assertFalse((workspace / "member-repo").exists())
 
     def test_add_workspace_member_replay_rejects_missing_or_mismatched_member_device_binding(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         self._apply_first_member(config, workspace, member_remote)
         registry = config / "registry/projects.yaml"
         original_registry = registry.read_text(encoding="utf-8")
         metadata_before = (workspace / ".work-bundle/project.yaml").read_bytes()
         exclude_before = (workspace / "source-main/.git/info/exclude").read_bytes()
-        member_head = git(workspace / "execution-flow", "rev-parse", "HEAD")
+        member_head = git(workspace / "member-repo", "rev-parse", "HEAD")
 
-        registry.write_text(re.sub(r"      execution-flow:\n(?:        .*\n)+", "", original_registry), encoding="utf-8")
+        registry.write_text(re.sub(r"      member-repo:\n(?:        .*\n)+", "", original_registry), encoding="utf-8")
         missing_proposal = json.loads(run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run").stdout)
-        self.assertEqual(missing_proposal["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:execution-flow")
+        self.assertEqual(missing_proposal["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:member-repo")
         missing = run_wb(
             config,
             *add_workspace_member_args(workspace, member_remote),
@@ -3780,7 +3780,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
         missing_payload = json.loads(missing.stdout)
-        self.assertEqual(missing_payload["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:execution-flow")
+        self.assertEqual(missing_payload["failure_code"], "WB_CONTROL_PLANE_BOUND_CHECKOUT_MISSING:member-repo")
         self.assertIsNot(missing_payload.get("replay"), True)
         self.assertEqual(missing_payload["changed_files"], [])
 
@@ -3800,10 +3800,10 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(kind.returncode, 1, kind.stdout + kind.stderr)
         kind_payload = json.loads(kind.stdout)
-        self.assertEqual(kind_payload["failure_code"], "WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH:execution-flow")
+        self.assertEqual(kind_payload["failure_code"], "WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH:member-repo")
         self.assertIsNot(kind_payload.get("replay"), True)
 
-        member_path = str((workspace / "execution-flow").resolve())
+        member_path = str((workspace / "member-repo").resolve())
         mismatched_path = original_registry.replace(
             f"        project_root: {member_path}\n",
             f"        project_root: {member_path}-stale\n",
@@ -3811,7 +3811,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         )
         registry.write_text(mismatched_path, encoding="utf-8")
         path_proposal = json.loads(run_wb(config, *add_workspace_member_args(workspace, member_remote), "--dry-run").stdout)
-        self.assertEqual(path_proposal["failure_code"], "WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH:execution-flow")
+        self.assertEqual(path_proposal["failure_code"], "WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH:member-repo")
         path = run_wb(
             config,
             *add_workspace_member_args(workspace, member_remote),
@@ -3821,19 +3821,19 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(path.returncode, 1, path.stdout + path.stderr)
         path_payload = json.loads(path.stdout)
-        self.assertEqual(path_payload["failure_code"], "WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH:execution-flow")
+        self.assertEqual(path_payload["failure_code"], "WB_CONTROL_PLANE_MEMBER_DEVICE_BINDING_MISMATCH:member-repo")
         self.assertIsNot(path_payload.get("replay"), True)
         self.assertEqual((workspace / ".work-bundle/project.yaml").read_bytes(), metadata_before)
         self.assertEqual((workspace / "source-main/.git/info/exclude").read_bytes(), exclude_before)
-        self.assertEqual(git(workspace / "execution-flow", "rev-parse", "HEAD"), member_head)
-        self.assertTrue((workspace / "execution-flow/README.md").is_file())
+        self.assertEqual(git(workspace / "member-repo", "rev-parse", "HEAD"), member_head)
+        self.assertTrue((workspace / "member-repo/README.md").is_file())
 
     def test_direct_member_replay_does_not_require_root_source_excludes(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
-        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-fixture", "member-repo")
         self._apply_first_member(config, workspace, member_remote)
         exclude = workspace / "source-main/.git/info/exclude"
-        kept = "\n".join(line for line in exclude.read_text(encoding="utf-8").splitlines() if "execution-flow" not in line)
+        kept = "\n".join(line for line in exclude.read_text(encoding="utf-8").splitlines() if "member-repo" not in line)
         exclude.write_text(kept + "\n", encoding="utf-8")
         metadata_before = (workspace / ".work-bundle/project.yaml").read_bytes()
         registry_before = (config / "registry/projects.yaml").read_bytes()
@@ -3854,7 +3854,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         self.assertEqual((workspace / ".work-bundle/project.yaml").read_bytes(), metadata_before)
         self.assertEqual((config / "registry/projects.yaml").read_bytes(), registry_before)
         self.assertEqual(exclude.read_bytes(), exclude_before)
-        self.assertTrue((workspace / "execution-flow/README.md").is_file())
+        self.assertTrue((workspace / "member-repo/README.md").is_file())
 
     def test_control_plane_rewrites_preserve_remote_execution_marker(self) -> None:
         config, workspace, _, _ = init_one_member_v4(self.tmp_path)
@@ -3869,7 +3869,7 @@ class DirectMemberLifecycleTests(unittest.TestCase):
         doc["source_repositories"][0]["remote_execution"] = marker
         metadata_path.write_text(yaml.safe_dump(doc, sort_keys=True), encoding="utf-8")
 
-        member_remote, _, _ = make_remote(self.tmp_path / "member-preserve", "execution-flow")
+        member_remote, _, _ = make_remote(self.tmp_path / "member-preserve", "member-repo")
         self._apply_first_member(config, workspace, member_remote)
         after_add = yaml.safe_load(metadata_path.read_text(encoding="utf-8"))
         source_main = next(r for r in after_add["source_repositories"] if r["id"] == "source-main")

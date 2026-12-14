@@ -226,7 +226,7 @@ def _task_payload(
         "methodology": {"primary": "dev-test-driven-development", "skills": ["dev-test-driven-development"]},
         "executor_profile": {"capability": "judgment", "context_mode": "compiled-task-brief", "review_capability": "judgment"},
         "acceptance_review": {"required": True, "reviewer_role": "Reviewer"},
-        "allocated_rules": [{"enforcement": "must", "id": "wb-truth-basis-evidence", "requirement": "Verify evidence."}],
+        "allocated_rules": [{"enforcement": "mandatory", "id": "wb-truth-basis-evidence", "requirement": "Verify evidence."}],
         "allocated_skills": [{"name": "orch-execute-plan", "purpose": "Execute task."}],
         "handoff_contract": "executor-result-v2",
         "source_node_ids": ["action-selected"],

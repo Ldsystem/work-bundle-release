@@ -318,7 +318,7 @@ def test_sg07_repair_allows_only_an_authorized_replacement_owner() -> None:
 
 def test_sg08_native_mechanisms_preserve_task_binding_handoff_and_validation_semantics() -> None:
     observed: list[tuple[object, ...]] = []
-    for mechanism in ("host-native", "execution-flow"):
+    for mechanism in ("host-native", "external-runner"):
         adapter = HeldOpenAdapter(expected_dispatches=1)
         adapter.mechanism = mechanism
         task = TaskCandidate("task-001", (), ("src/a.py",), "workspace-a", binding_id="binding-001")
