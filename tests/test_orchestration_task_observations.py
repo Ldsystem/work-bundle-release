@@ -254,12 +254,19 @@ def test_legacy_reads_are_unchanged_and_dependency_identity_is_preserved(
         1: "ef3e6f74362a0fb61a5a6a891919b8f18bc67a0febc7992b04d55f287bbd734a",
         2: "45e30632999258016b158734e46c8df85ee78ccb9031f9a65fda490f6dfaa707",
     }[version]
-    current_expected = {
+    prior_carrier_expected = {
         1: "1e239c481a5fee167b069a958c91f6124fbbd7f98ecdbee8b4d04750b77b8466",
         2: "703b94ef20f294142a17bffe0d8c1ea370b72f9eb79efa478df5ad334d97307e",
     }[version]
+    current_expected = {
+        1: "43e2a9bc02ff67ca34ffe0deaa03e7da57bf11f96dd559b118c5034db8eb8957",
+        2: "d8f872a6ec4a9156a5ade8a110fcee5e6fc6a218047c3d87f71423d280598226",
+    }[version]
     assert review_runtime.task_authority_identity_is_current(
         workspace, "plan-stage5", "task-stage5", {"id": "task-stage5", "sha256": legacy_expected}
+    )
+    assert review_runtime.task_authority_identity_is_current(
+        workspace, "plan-stage5", "task-stage5", {"id": "task-stage5", "sha256": prior_carrier_expected}
     )
     assert _task_authority(workspace)["sha256"] == current_expected
 
