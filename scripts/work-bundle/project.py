@@ -193,9 +193,9 @@ def _source_repository_state(project_root: Path, slug: str | None = None) -> dic
         'codegraph': {
             **graph,
             'capability_reason': graph['reason'],
-            'synced_commit_id': '',
-            'last_synced_at': '',
-            'reason': '' if graph['index_present'] else 'no-index',
+            'synced_commit_id': graph.get('synced_commit_id', ''),
+            'last_synced_at': graph.get('last_synced_at', ''),
+            'reason': graph['reason'] if graph['index_present'] else 'no-index',
         },
     }
 

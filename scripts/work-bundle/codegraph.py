@@ -11,23 +11,38 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = frozenset({".work-bundle", "credentials", "credential", "secrets", "secret",
-                       "node_modules", "vendor", "dist", "build", ".venv", "__pycache__"})
+PROTECTED_SECRETS = frozenset({".work-bundle", "credentials", "credential", "secrets", "secret"})
+IGNORED_NON_SOURCE_DIRS = frozenset({"node_modules", "vendor", "dist", "build", ".venv", "__pycache__"})
+_SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 
 
 def is_generated_graph_path(value: str | Path) -> bool:
     return any(part == ".codegraph" or part.startswith(".codegraph-") for part in Path(value).parts)
 
 
-def _protected(value: str) -> bool:
+def _is_protected_secret(value: str) -> bool:
     path = Path(value)
-    return (is_generated_graph_path(path) or any(part.lower() in PROTECTED for part in path.parts)
+    return (is_generated_graph_path(path) or any(part.lower() in PROTECTED_SECRETS for part in path.parts)
             or path.name == ".env" or path.name.startswith(".env.")
             or path.suffix.lower() in {".pem", ".key", ".secret", ".p12", ".pfx"})
+
+
+def _is_ignored_non_source(value: str) -> bool:
+    return any(part.lower() in IGNORED_NON_SOURCE_DIRS for part in Path(value).parts)
+
+
+def _parse_semver(value: object) -> tuple[int, int, int] | None:
+    if not isinstance(value, str):
+        return None
+    match = _SEMVER_RE.match(value.strip())
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
 
 
 _COMPAT_PROFILE_CACHE: tuple[tuple[int, int], tuple[int, int], dict] | None = None
@@ -35,8 +50,8 @@ _COMPAT_PROFILE_CACHE: tuple[tuple[int, int], tuple[int, int], dict] | None = No
 
 def compatibility_profile() -> dict:
     global _COMPAT_PROFILE_CACHE
-    profile_path = (ROOT / "references/codegraph-compatibility-v1.yaml").resolve()
-    schema_path = (ROOT / "references/codegraph-compatibility-v1.schema.json").resolve()
+    profile_path = (ROOT / "references/codegraph-compatibility-v2.yaml").resolve()
+    schema_path = (ROOT / "references/codegraph-compatibility-v2.schema.json").resolve()
     st_p = profile_path.stat()
     st_s = schema_path.stat()
     sig_p = (st_p.st_mtime_ns, st_p.st_size)
@@ -68,7 +83,7 @@ def installed_distribution() -> dict:
     """
     command = shutil.which("codegraph")
     if not command:
-        return {"verified": False, "reason": "cli-unavailable"}
+        return {"verified": False, "compatibility": "unverified", "warning": "", "reason": "cli-unavailable"}
     binary = Path(command).resolve()
     candidates = [(binary.parent / "lib", binary.parent / "node")]
     if binary.name == "codegraph":
@@ -82,11 +97,27 @@ def installed_distribution() -> dict:
             continue
         if metadata.get("name") != "@colbymchenry/codegraph":
             continue
-        result = {"distribution": metadata["name"], "version": metadata.get("version"),
-                  "package_root": str(package), "node": str(node), "verified": False}
+        raw_version = metadata.get("version")
+        result = {"distribution": metadata["name"], "version": raw_version,
+                  "package_root": str(package), "node": str(node),
+                  "verified": False, "compatibility": "unverified", "warning": ""}
         profile = compatibility_profile()
-        if metadata.get("version") != profile["version"]:
+        installed = _parse_semver(raw_version)
+        verified_ver = _parse_semver(profile["verified_version"])
+        min_ver = _parse_semver(profile["version_range"]["minimum"])
+        max_ver = _parse_semver(profile["version_range"]["maximum_exclusive"])
+        if installed is None or min_ver is None or max_ver is None or not (min_ver <= installed < max_ver):
             return {**result, "reason": "version-unverified"}
+        if installed == verified_ver:
+            version_compat = "verified"
+            version_warning = ""
+        else:
+            version_compat = "compatible"
+            version_warning = (
+                f"CodeGraph {raw_version} is within compatible range "
+                f">={profile['version_range']['minimum']} <{profile['version_range']['maximum_exclusive']} "
+                f"but not the exact verified version ({profile['verified_version']})"
+            )
         main = Path(str(metadata.get("main") or ""))
         if (main.is_absolute() or ".." in main.parts or not main.parts
                 or not (package / main).is_file() or not node.is_file()):
@@ -100,21 +131,70 @@ def installed_distribution() -> dict:
         runtime = profile['node_major']
         if version.returncode or not runtime['minimum'] <= major < runtime['maximum_exclusive']:
             return {**result, "reason": "runtime-unverified"}
-        return {**result, "verified": True, "reason": ""}
-    return {"verified": False, "reason": "installation-unverified"}
+        return {**result, "verified": True, "compatibility": version_compat, "warning": version_warning, "reason": ""}
+    return {"verified": False, "compatibility": "unverified", "warning": "", "reason": "installation-unverified"}
 
 
-def inspect_codegraph(project_root: Path) -> dict:
+def _recorded_sync_observation(root: Path, last_preparation: dict | None) -> tuple[str, str]:
+    if not isinstance(last_preparation, dict):
+        return "", ""
+    if last_preparation.get("operation") == "failed" or last_preparation.get("status") == "not-ready":
+        return "", ""
+    recorded_root = last_preparation.get("root")
+    if isinstance(recorded_root, str) and recorded_root.strip():
+        try:
+            if Path(recorded_root).expanduser().resolve() != root:
+                return "", ""
+        except OSError:
+            return "", ""
+    raw_commit = last_preparation.get("synced_commit_id")
+    raw_synced_at = last_preparation.get("last_synced_at")
+    commit = raw_commit.strip() if isinstance(raw_commit, str) else ""
+    synced_at = raw_synced_at.strip() if isinstance(raw_synced_at, str) else ""
+    return commit, synced_at
+
+
+def inspect_codegraph(project_root: Path, *, last_preparation: dict | None = None) -> dict:
     """Passive capability observation from bounded Git-visible names, not a marker."""
     root = project_root.expanduser().resolve()
     distribution = installed_distribution()
     marker = (root / ".codegraph").is_dir()
     profile = compatibility_profile()
+    dist_ok = distribution.get("compatibility") in {"verified", "compatible"} or bool(distribution.get("verified"))
+    compatibility = distribution.get("compatibility") or ("verified" if distribution.get("verified") else "unverified")
+    compatibility_warning = str(distribution.get("warning") or "") if compatibility == "compatible" else ""
+    synced_commit_id = ""
+    last_synced_at = ""
+    if marker:
+        synced_commit_id, last_synced_at = _recorded_sync_observation(root, last_preparation)
+        if synced_commit_id:
+            try:
+                current_head = _git(root, "rev-parse", "HEAD")
+            except (ValueError, subprocess.TimeoutExpired):
+                current_head = ""
+            if current_head and synced_commit_id == current_head:
+                status = "fresh"
+                freshness_reason = ""
+            elif current_head:
+                status = "stale"
+                freshness_reason = "commit-drifted"
+            else:
+                status = "unknown"
+                freshness_reason = "git-head-unavailable"
+        else:
+            status = "unknown"
+            freshness_reason = "synced-commit-unrecorded"
+    else:
+        status = "not-indexed"
+        freshness_reason = "no-index"
     result = {"root": str(root), "supported": False, "index_present": marker,
-              "status": "unknown" if marker else "not-indexed", "reason": "no-index" if not marker else "",
+              "status": status, "reason": freshness_reason,
               "distribution": distribution.get("distribution", ""), "version": distribution.get("version", ""),
               "node_major": distribution.get('node_major'),
-              "compatibility": "verified" if distribution["verified"] else "unverified",
+              "compatibility": compatibility,
+              "compatibility_warning": compatibility_warning,
+              "synced_commit_id": synced_commit_id,
+              "last_synced_at": last_synced_at,
               "coverage": {"native": [], "specialized": [], "file_only": [], "uncovered_extensions": []}}
     try:
         names = _git(root, "ls-files", "-z", "-c", "-o", "--exclude-standard").split("\0")
@@ -124,12 +204,16 @@ def inspect_codegraph(project_root: Path) -> dict:
     try:
         config = json.loads(config_path.read_text()) if config_path.is_file() and not config_path.is_symlink() else {}
         if not isinstance(config, dict) or config.get("extensions") or config.get("includeIgnored"):
-            return {**result, "compatibility": "unverified", "reason": "project-config-unverified"}
+            return {**result, "compatibility": "unverified", "compatibility_warning": "", "reason": "project-config-unverified"}
         if config_path.is_symlink():
             return {**result, "reason": "linked-project-config"}
     except (OSError, ValueError):
-        return {**result, "reason": "project-config-unverified", "compatibility": "unverified"}
-    extensions = {Path(name).suffix.lower() for name in names[:4096] if name and not _protected(name)}
+        return {**result, "reason": "project-config-unverified", "compatibility": "unverified", "compatibility_warning": ""}
+    extensions = {
+        Path(name).suffix.lower()
+        for name in names[:4096]
+        if name and not _is_protected_secret(name) and not _is_ignored_non_source(name)
+    }
     covered = set()
     for kind in ("native", "specialized", "file_only"):
         for language, suffixes in profile[kind].items():
@@ -142,8 +226,8 @@ def inspect_codegraph(project_root: Path) -> dict:
     result["coverage"]["bounded"] = len(names) <= 4096
     source_extensions = {suffix for kind in ("native", "specialized") for group in profile[kind].values() for suffix in group}
     result["coverage"]['uncovered_unknown'] = len(names) > 4096
-    result["supported"] = distribution["verified"] and bool(meaningful.intersection(source_extensions))
-    if not distribution["verified"]:
+    result["supported"] = dist_ok and bool(meaningful.intersection(source_extensions))
+    if not dist_ok:
         result["reason"] = distribution["reason"]
     elif not result["supported"]:
         result["reason"] = "no-meaningful-source-coverage"
@@ -209,7 +293,7 @@ def _scope_check(root: Path) -> None:
             raise ValueError('generated-directory-override-unverified')
         if explicitly_excluded(name):
             continue
-        if _protected(name):
+        if _is_protected_secret(name):
             raise ValueError("protected-or-generated-git-visible-path")
         path = root / name
         for parent in [path, *path.parents]:
@@ -320,8 +404,13 @@ def prepare_codegraph(project_root: Path, *, execution: dict | None = None, time
             result.update(operation="failed", reason="indexing-errors", status="not-ready")
         else:
             unchanged = operation == "sync" and all(tool.get(key) == 0 for key in ("filesAdded", "filesModified", "filesRemoved", "nodesUpdated"))
+            now = datetime.now(timezone.utc).isoformat()
+            try:
+                synced_commit = _git(root, "rev-parse", "HEAD")
+            except (ValueError, subprocess.TimeoutExpired):
+                synced_commit = ""
             result.update(operation="unchanged" if unchanged else operation, reason="", status="ready",
-                          observed_at=datetime.now(timezone.utc).isoformat())
+                          observed_at=now, synced_commit_id=synced_commit, last_synced_at=now)
         _publish_observation(context, execution, result)
         return result
     except subprocess.TimeoutExpired:

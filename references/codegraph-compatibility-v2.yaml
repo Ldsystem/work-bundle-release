@@ -1,0 +1,56 @@
+schema_version: 2
+distribution: '@colbymchenry/codegraph'
+verified_version: '1.1.3'
+version_range:
+  minimum: '1.1.3'
+  maximum_exclusive: '2.0.0'
+node_major: {minimum: 20, maximum_exclusive: 25}
+native:
+  typescript: [.ts, .mts, .cts]
+  tsx: [.tsx]
+  javascript: [.js, .mjs, .cjs, .xsjs, .xsjslib]
+  jsx: [.jsx]
+  python: [.py, .pyw]
+  go: [.go]
+  rust: [.rs]
+  java: [.java]
+  c: [.c, .h]
+  cpp: [.cpp, .cc, .cxx, .hpp, .hxx]
+  csharp: [.cs]
+  php: [.php, .module, .install, .theme, .inc]
+  ruby: [.rb, .rake]
+  swift: [.swift]
+  kotlin: [.kt, .kts]
+  dart: [.dart]
+  r: [.r]
+  pascal: [.pas, .dpr, .dpk, .lpr, .dfm, .fmx]
+  scala: [.scala, .sc]
+  lua: [.lua]
+  luau: [.luau]
+  objc: [.m, .mm]
+specialized:
+  razor: [.cshtml, .razor]
+  liquid: [.liquid]
+  svelte: [.svelte]
+  vue: [.vue]
+  astro: [.astro]
+file_only:
+  yaml: [.yaml, .yml]
+  twig: [.twig]
+  xml: [.xml]
+  properties: [.properties]
+limitations:
+  - '.h defaults to C; .m is ambiguous and does not establish Objective-C intent.'
+  - 'XML/MyBatis, properties/Spring, Play conf/routes and Shopify config have context-specific tracking, not general source-call coverage.'
+  - 'Custom extension overrides are unverified by this profile; mixed uncovered languages remain disclosed.'
+  - 'No universal dynamic-call completeness is claimed for frameworks or grammars.'
+  - 'Version 1.1.3 is exact-verified; compatible 1.x releases (>1.1.3 <2.0.0) are accepted with an advisory warning; <1.1.3 and >=2.0.0 are rejected.'
+  - 'Node >=20 <25; use the verified installation runtime and --liftoff-only.'
+  - 'CODEGRAPH_NO_WATCH and WSL2 /mnt drive limitations affect watchers; preparation starts no watcher. Windows/WSL use separate local databases.'
+safe_preparation: 'Public package CodeGraph.init(root, {index:false}) then indexAll(), or open(root) then sync(); capture actual results and close(). Never invoke CLI init: its watch-disabled hook offer can install Git hooks.'
+sync_lock_refusal: {filesChecked: 0, durationMs: 0}
+sources:
+  - https://raw.githubusercontent.com/colbymchenry/codegraph/v1.1.3/src/extraction/grammars.ts
+  - https://raw.githubusercontent.com/colbymchenry/codegraph/v1.1.3/package.json
+  - https://raw.githubusercontent.com/colbymchenry/codegraph/v1.1.3/src/index.ts
+  - https://raw.githubusercontent.com/colbymchenry/codegraph/v1.1.3/src/sync/watch-policy.ts

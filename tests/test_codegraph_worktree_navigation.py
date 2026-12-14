@@ -74,11 +74,18 @@ def test_real_baseline_delta_and_selected_local_navigation(tmp_path, monkeypatch
     assert baseline['operation'] == 'init' and baseline['tool_result']['tool_result']['success']
     assert baseline['tool_result']['root'] == str(source)
     assert baseline['tool_result']['stats']['fileCount'] == 4
+    assert baseline['synced_commit_id'] == baseline_head
+    assert baseline['last_synced_at']
     assert 'SYNTHETIC_EXCLUDED_NOT_SOURCE' not in json.dumps(baseline)
     after_registry = rp._infrastructure.parse_yaml_mapping(registry.read_text(), source=str(registry))
     stored = after_registry['device_bindings']['wb-test']['repositories']['repo-main'].pop('codegraph')
     assert after_registry == before_registry
     assert stored['operation'] == 'init'
+    assert stored['synced_commit_id'] == baseline_head
+    assert stored['last_synced_at'] == baseline['last_synced_at']
+    cg = rp._codegraph_module()
+    assert cg.inspect_codegraph(source, last_preparation=stored)['status'] == 'fresh'
+    assert cg.inspect_codegraph(source)['status'] == 'unknown'
     def explore(root, query):
         run = subprocess.run([cli, 'explore', query, '--path', str(root)], cwd=root,
             capture_output=True, text=True, timeout=60)
@@ -159,3 +166,49 @@ def test_real_baseline_delta_and_selected_local_navigation(tmp_path, monkeypatch
     git(target, 'commit', '-qm', 'settled synthetic current changes')
     ew.cleanup_owned(runtime, 'wb-test', 'nav', 'repo-main')
     assert not target.exists() and (source / '.codegraph/codegraph.db').is_file()
+    # Advancing baseline HEAD makes the stored observation stale until re-synced.
+    git(source, 'add', 'library.py')
+    git(source, 'commit', '-qm', 'advance baseline head')
+    stale_obs = cg.inspect_codegraph(source, last_preparation=stored)
+    assert stale_obs['status'] == 'stale' and stale_obs['reason'] == 'commit-drifted'
+    assert stale_obs['synced_commit_id'] == baseline_head
+
+
+def test_real_prepare_allows_tracked_vendor_without_exclude(tmp_path, monkeypatch):
+    cli = shutil.which('codegraph')
+    if cli is None:
+        pytest.skip('Real CodeGraph navigation requires the optional installed CLI')
+    home = tmp_path / 'home'
+    home.mkdir()
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(home / '.config'))
+    monkeypatch.setenv('CODEGRAPH_NO_WATCH', '1')
+    monkeypatch.setenv('DO_NOT_TRACK', '1')
+    monkeypatch.setenv('CODEGRAPH_TELEMETRY', '0')
+    monkeypatch.delenv('CODEGRAPH_DIR', raising=False)
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    source = repository(workspace, 'repo-main')
+    (source / 'app.py').write_text('def main():\n    return 1\n')
+    vendor_file = source / 'vendor/dep.py'
+    vendor_file.parent.mkdir()
+    vendor_file.write_text('def vendored():\n    return 2\n')
+    git(source, 'add', '.')
+    git(source, 'commit', '-qm', 'baseline with tracked vendor')
+    head = git(source, 'rev-parse', 'HEAD')
+    write_workspace_metadata_v4(workspace)
+    config = home / '.work-bundle'
+    config.mkdir()
+    registry = config / 'projects.yaml'
+    write_v4_registry(registry, workspace, source, observed_head=head)
+    (config / 'bootstrap.yaml').write_text(yaml.safe_dump({
+        'bootstrap_version': 'v1', 'authority': 'canonical', 'work_bundle_root': str(ROOT),
+        'project_registry': str(registry), 'skill_registry': str(config / 'skills.yaml')}))
+    run = subprocess.run([sys.executable, str(ROOT / 'scripts/wb.py'), 'prepare-codegraph',
+                          '--project-root', str(source)], capture_output=True, text=True, timeout=150)
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout)
+    assert result['operation'] == 'init' and result['status'] == 'ready'
+    assert result['synced_commit_id'] == head
+    assert result['last_synced_at']

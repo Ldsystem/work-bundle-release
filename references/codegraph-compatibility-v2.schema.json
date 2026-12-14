@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://work-bundle.dev/schemas/codegraph-compatibility-v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "distribution",
+    "verified_version",
+    "version_range",
+    "node_major",
+    "native",
+    "specialized",
+    "file_only",
+    "limitations",
+    "safe_preparation",
+    "sync_lock_refusal",
+    "sources"
+  ],
+  "properties": {
+    "schema_version": {"const": 2},
+    "distribution": {"const": "@colbymchenry/codegraph"},
+    "verified_version": {"type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"},
+    "version_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minimum", "maximum_exclusive"],
+      "properties": {
+        "minimum": {"type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"},
+        "maximum_exclusive": {"type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"}
+      }
+    },
+    "node_major": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minimum", "maximum_exclusive"],
+      "properties": {
+        "minimum": {"type": "integer", "minimum": 1},
+        "maximum_exclusive": {"type": "integer", "minimum": 2}
+      }
+    },
+    "native": {"$ref": "#/$defs/extensions"},
+    "specialized": {"$ref": "#/$defs/extensions"},
+    "file_only": {"$ref": "#/$defs/extensions"},
+    "limitations": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "safe_preparation": {"type": "string", "minLength": 1},
+    "sync_lock_refusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filesChecked", "durationMs"],
+      "properties": {
+        "filesChecked": {"const": 0},
+        "durationMs": {"const": 0}
+      }
+    },
+    "sources": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^https://"}}
+  },
+  "$defs": {
+    "extensions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^\\.[a-z]+$"}
+      }
+    }
+  }
+}
