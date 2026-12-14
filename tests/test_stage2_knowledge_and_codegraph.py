@@ -745,3 +745,175 @@ def test_batch_a_fix3_migrate_references_full_historical_recovery_allow_partial_
     assert saved_b["evidence"][0] == {"type": "specification", "id": "spec-legacy-20260628", "relation": "confirms"}
     assert saved_b["evidence"][1] == {"type": "pull_request", "path": "https://github.com/example/repo/pull/16", "relation": "implements"}
     assert saved_b["schema_version"] == 1  # Does not falsely claim sv=3 while legacy URL entry remains
+
+
+def test_batch_migrate_references_prevalidation_and_midbatch_error_isolation(
+    ks_modules, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tx = ks_modules["transactions"]
+    dispatcher = ks_modules["dispatcher"]
+    workspace, knowledge = _setup_workspace_with_language(tmp_path, "en")
+
+    archived_spec = workspace / ".work-bundle/orchestration/spec/archived/spec-iso-20260628.md"
+    archived_spec.parent.mkdir(parents=True, exist_ok=True)
+    archived_spec.write_text(
+        "---\nid: spec-iso-20260628\ntitle: Isolation Spec\nstatus: archived\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    valid_note = note_request("ValidBatch", status="current")
+    valid_note["record"]["schema_version"] = 1
+    valid_note["record"]["embedding"] = {"include": True, "chunk_strategy": "heading"}
+    valid_note["record"]["evidence"] = [
+        {"type": "specification", "path": ".work-bundle/orchestration/spec/active/spec-iso-20260628.md", "relation": "confirms"},
+    ]
+    valid_path = write_existing(knowledge, valid_note)
+
+    broken_note = note_request("BrokenLink", status="current")
+    broken_note["record"]["schema_version"] = 1
+    broken_note["record"]["embedding"] = {"include": True, "chunk_strategy": "heading"}
+    broken_note["record"]["related_notes"] = ["note-does-not-exist"]
+    broken_note["record"]["evidence"] = [
+        {"type": "specification", "path": ".work-bundle/orchestration/spec/active/spec-iso-20260628.md", "relation": "confirms"},
+    ]
+    broken_path = write_existing(knowledge, broken_note)
+
+    rebuild_calls: list[str] = []
+
+    def counting_rebuild(_root: Path, project: str):
+        rebuild_calls.append(project)
+        return {"index_status": {"sqlite_fts": "rebuilt"}, "vector_status": {"status": "rebuilt"}}
+
+    monkeypatch.setattr(tx, "rebuild_projections", counting_rebuild)
+
+    # (a) Pre-validation: missing second path fails BEFORE modifying valid first note
+    before = snapshot(workspace)
+    parser = dispatcher.build_parser()
+    missing_args = parser.parse_args(
+        [
+            "migrate-references",
+            "--project",
+            "stage2-test",
+            "--knowledge-root",
+            str(knowledge),
+            "--notes",
+            valid_note["path"],
+            "notes/development-design/architecture/decisions/missing.md",
+        ]
+    )
+    with pytest.raises(SystemExit) as exc_missing:
+        missing_args.func(missing_args)
+    assert exc_missing.value.code == 2
+    payload_missing = json.loads(capsys.readouterr().out)
+    assert payload_missing["code"] == "KS_RECORD_NOT_FOUND"
+    assert payload_missing["canonical_status"] == "unchanged"
+    assert snapshot(workspace) == before
+    assert rebuild_calls == []
+
+    # (b) Mid-batch KnowledgeError isolation: valid note migrates, broken_note error isolated,
+    # single post-batch projection rebuild runs, canonical_status is truthful "replaced" (never "unchanged")
+    before_broken = broken_path.read_bytes()
+    iso_args = parser.parse_args(
+        [
+            "migrate-references",
+            "--project",
+            "stage2-test",
+            "--knowledge-root",
+            str(knowledge),
+            "--notes",
+            valid_note["path"],
+            broken_note["path"],
+        ]
+    )
+    with pytest.raises(SystemExit) as exc_iso:
+        iso_args.func(iso_args)
+    assert exc_iso.value.code == 1
+    payload_iso = json.loads(capsys.readouterr().out)
+    assert payload_iso["canonical_status"] == "replaced"
+    assert payload_iso["projection_status"] == "rebuilt"
+    assert payload_iso["notes_selected"] == 2
+    assert payload_iso["notes_migrated"] == 1
+    assert payload_iso["notes_failed"] == 1
+    assert len(payload_iso["errors"]) == 1
+    assert payload_iso["errors"][0]["path"] == broken_note["path"]
+    assert payload_iso["errors"][0]["code"] == "KS_INVALID_LINK"
+    assert len(rebuild_calls) == 1
+
+    saved_valid, _ = ks_modules["core"].read_front_matter(valid_path)
+    assert saved_valid["schema_version"] == 3
+    assert saved_valid["evidence"] == [{"type": "specification", "id": "spec-iso-20260628", "relation": "confirms"}]
+    assert broken_path.read_bytes() == before_broken
+
+
+def test_legacy_carries_refines_relations_and_toplevel_precatalog_root_plan_scan(
+    ks_modules, tmp_path: Path
+) -> None:
+    refs = ks_modules["references"]
+    workspace, knowledge = _setup_workspace_with_language(tmp_path, "en")
+
+    archived_plan = workspace / ".work-bundle/orchestration/plan/archived/plan-legacy-20260628.md"
+    archived_plan.parent.mkdir(parents=True, exist_ok=True)
+    archived_plan.write_text("---\nid: plan-legacy-20260628\ngoal: Legacy Plan\nstatus: Completed\n---\nBody.\n", encoding="utf-8")
+
+    # Nested phase/task YAML under plan/archived/<plan>/ must NOT interfere with top-level root-plan resolution
+    nested_task = workspace / ".work-bundle/orchestration/plan/archived/plan-legacy-20260628/phase-1/task-1.yaml"
+    nested_task.parent.mkdir(parents=True, exist_ok=True)
+    nested_task.write_text("id: plan-legacy-20260628\n", encoding="utf-8")
+
+    archived_spec = workspace / ".work-bundle/orchestration/spec/archived/spec-refines-20260628.md"
+    archived_spec.parent.mkdir(parents=True, exist_ok=True)
+    archived_spec.write_text("---\nid: spec-refines-20260628\ntitle: Refines Spec\nstatus: archived\n---\nBody.\n", encoding="utf-8")
+
+    converted_plan, err_plan = refs.convert_legacy_reference(
+        knowledge,
+        {"type": "plan", "path": ".work-bundle/orchestration/plan/archived/plan-legacy-20260628.md", "relation": "carries"},
+    )
+    assert err_plan is None
+    assert converted_plan == {"type": "root-plan", "id": "plan-legacy-20260628", "relation": "implements"}
+
+    converted_spec, err_spec = refs.convert_legacy_reference(
+        knowledge,
+        {"type": "specification", "path": ".work-bundle/orchestration/spec/archived/spec-refines-20260628.md", "relation": "refines"},
+    )
+    assert err_spec is None
+    assert converted_spec == {"type": "specification", "id": "spec-refines-20260628", "relation": "derives_from"}
+
+
+def test_trigram_like_fallback_escapes_sql_wildcards_literally(
+    ks_modules, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    indexes = ks_modules["indexes"]
+    query = ks_modules["query"]
+    _workspace, knowledge = _setup_workspace_with_language(tmp_path, "zh-CN")
+
+    n_literal = note_request("LiteralWild", status="current")
+    n_literal["record"]["id"] = "note-literal-wild"
+    n_literal["record"]["title"] = "字面下划线 a_ 与百分号 %x"
+    n_literal["record"]["summary"] = "包含字面量 a_ 和 %x。"
+    n_literal["body"] = "# 字面量\n\n仅匹配字面量 a_ 与 %x。\n"
+    write_existing(knowledge, n_literal)
+
+    n_other = note_request("OtherWild", status="current")
+    n_other["record"]["id"] = "note-other-wild"
+    n_other["record"]["title"] = "普通文本 ab 与 yx"
+    n_other["record"]["summary"] = "不包含下划线或百分号，只有 ab 和 yx。"
+    n_other["body"] = "# 普通文本\n\n只有 ab 和 yx。\n"
+    write_existing(knowledge, n_other)
+
+    monkeypatch.setattr(
+        indexes,
+        "embedding_backend_status",
+        lambda _model=indexes.EMBEDDING_MODEL: (None, "offline test"),
+    )
+    indexes.rebuild_indexes(knowledge, "stage2-test")
+
+    with sqlite3.connect(knowledge / "indexes/knowledge.sqlite") as conn:
+        conn.row_factory = sqlite3.Row
+        rows_underscore = query._trigram_like_fallback(conn, ["a_"], 10)
+        assert [dict(r)["id"] for r in rows_underscore] == ["note-literal-wild"]
+        rows_percent = query._trigram_like_fallback(conn, ["%x"], 10)
+        assert [dict(r)["id"] for r in rows_percent] == ["note-literal-wild"]
+        rows_only_wildcard = query._trigram_like_fallback(conn, ["_"], 10)
+        assert [dict(r)["id"] for r in rows_only_wildcard] == ["note-literal-wild"]
+        rows_only_percent = query._trigram_like_fallback(conn, ["%"], 10)
+        assert [dict(r)["id"] for r in rows_only_percent] == ["note-literal-wild"]

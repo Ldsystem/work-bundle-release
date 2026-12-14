@@ -44,18 +44,20 @@ LEGACY_RELATION_MAP: dict[str, str] = {
     "references": "confirms",
     "documents": "confirms",
     "supports": "confirms",
+    "carries": "implements",
+    "refines": "derives_from",
 }
 
-PRECATALOG_FAMILY_DIRS: dict[str, tuple[str, ...]] = {
-    "specification": (".work-bundle/orchestration/spec/archived",),
-    "root-plan": (".work-bundle/orchestration/plan/archived",),
-    "executor-result": (".work-bundle/orchestration/handoff/executor/archived",),
+PRECATALOG_FAMILY_DIRS: dict[str, tuple[tuple[str, bool], ...]] = {
+    "specification": ((".work-bundle/orchestration/spec/archived", False),),
+    "root-plan": ((".work-bundle/orchestration/plan/archived", False),),
+    "executor-result": ((".work-bundle/orchestration/handoff/executor/archived", False),),
     "implementation-review": (
-        ".work-bundle/orchestration/review/implementation/archived",
-        ".work-bundle/orchestration/reviews",
+        (".work-bundle/orchestration/review/implementation/archived", True),
+        (".work-bundle/orchestration/reviews", False),
     ),
-    "final-workflow-review": (".work-bundle/orchestration/review/final/archived",),
-    "outline-specification": (".work-bundle/orchestration/outline/archived",),
+    "final-workflow-review": ((".work-bundle/orchestration/review/final/archived", False),),
+    "outline-specification": ((".work-bundle/orchestration/outline/archived", False),),
 }
 
 
@@ -242,11 +244,12 @@ def _resolve_precatalog_archived(
     if not rel_dirs:
         return None
     matches: list[tuple[Path, dict[str, str]]] = []
-    for rel_dir in rel_dirs:
+    for rel_dir, recursive in rel_dirs:
         base = protected_file(workspace, rel_dir)
         if base is None or not base.is_dir():
             continue
-        for candidate in sorted(base.rglob("*")):
+        candidates = sorted(base.rglob("*")) if recursive else sorted(base.iterdir())
+        for candidate in candidates:
             if not candidate.is_file() or candidate.suffix not in {".md", ".yaml", ".yml", ".json"}:
                 continue
             rel = candidate.relative_to(workspace).as_posix()

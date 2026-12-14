@@ -633,29 +633,54 @@ def migrate_references(
                 f"invalid selected note path: {rel}",
             )
 
-    results: list[dict] = []
-    notes_migrated = 0
-    notes_unchanged = 0
-    total_unresolved = 0
+    # Pre-validate existence and readable bytes of every selected target before mutating any note
+    # so missing-file or invalid-selector pre-flight failures stay strictly canonical_status="unchanged".
+    selected_targets: list[tuple[str, Path]] = []
     for rel in selected_paths:
         target = root / rel
         require(target.is_file(), "KS_RECORD_NOT_FOUND", f"selected note does not exist: {rel}")
-        current_digest = content_digest(target.read_bytes())
-        outcome = migrate_note_references(
-            root,
-            project,
-            rel,
-            current_digest,
-            dry_run=dry_run,
-            allow_partial=allow_partial,
-            rebuild=False,
-        )
-        results.append(outcome)
-        if outcome.get("canonical_status") == "replaced":
-            notes_migrated += 1
-        else:
+        selected_targets.append((rel, target))
+
+    results: list[dict] = []
+    errors: list[dict[str, str]] = []
+    notes_migrated = 0
+    notes_unchanged = 0
+    notes_failed = 0
+    total_unresolved = 0
+    for rel, target in selected_targets:
+        try:
+            current_digest = content_digest(target.read_bytes())
+            outcome = migrate_note_references(
+                root,
+                project,
+                rel,
+                current_digest,
+                dry_run=dry_run,
+                allow_partial=allow_partial,
+                rebuild=False,
+            )
+            results.append(outcome)
+            if outcome.get("canonical_status") == "replaced":
+                notes_migrated += 1
+            else:
+                notes_unchanged += 1
+            total_unresolved += int(outcome.get("unresolved_count") or 0)
+        except (KnowledgeError, PerspectiveCatalogError, ValueError, yaml.YAMLError, OSError) as exc:
+            code = getattr(exc, "code", "KS_INVALID_RECORD")
+            error_entry = {
+                "path": rel,
+                "canonical_status": "unchanged",
+                "projection_status": "not-run",
+                "dry_run": dry_run,
+                "code": code,
+                "error": str(exc),
+                "unresolved": [],
+                "unresolved_count": 0,
+            }
+            results.append(error_entry)
+            errors.append({"path": rel, "code": code, "error": str(exc)})
+            notes_failed += 1
             notes_unchanged += 1
-        total_unresolved += int(outcome.get("unresolved_count") or 0)
 
     batch: dict[str, object] = {
         "mode": "batch",
@@ -663,10 +688,12 @@ def migrate_references(
         "allow_partial": allow_partial,
         "canonical_status": "replaced" if notes_migrated > 0 else "unchanged",
         "projection_status": "not-run",
-        "notes_selected": len(selected_paths),
+        "notes_selected": len(selected_targets),
         "notes_migrated": notes_migrated,
         "notes_unchanged": notes_unchanged,
+        "notes_failed": notes_failed,
         "unresolved_count": total_unresolved,
+        "errors": errors,
         "results": results,
     }
     if notes_migrated > 0 and not dry_run:
@@ -695,9 +722,13 @@ def cmd_migrate_references(args: argparse.Namespace) -> None:
                           **({"details": exc.details} if isinstance(exc, PerspectiveCatalogError) else {})}))
         raise SystemExit(2) from exc
     print(json.dumps(result, ensure_ascii=False))
-    if result.get("unresolved_count") and not allow_partial:
-        _report_safe_ks_code("KS_REFERENCE_UNRESOLVED")
-        raise SystemExit(1)
     if result.get("projection_status") == "stale":
         _report_safe_ks_code(result.get("code", "KS_PROJECTION_STALE"))
+        raise SystemExit(1)
+    if result.get("notes_failed"):
+        first_code = result["errors"][0]["code"] if result.get("errors") else "KS_INVALID_RECORD"
+        _report_safe_ks_code(first_code)
+        raise SystemExit(1)
+    if result.get("unresolved_count") and not allow_partial:
+        _report_safe_ks_code("KS_REFERENCE_UNRESOLVED")
         raise SystemExit(1)
