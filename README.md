@@ -16,13 +16,13 @@ python3 bin/install.py
 
 On Windows, use `py -3.13 bin\install.py` instead of the last command. The installer sets up WorkBundle's local configuration and makes its skills available to agents; it does not turn your projects into WorkBundle workspaces. The installed skills point to this checkout, so keep it in place. Rerun the installer when you want to activate newly added skills.
 
-For Antigravity (or another explicit client skill root that uses regular file copies), pass `--skills-root` and `--skill-mode copy`:
+Antigravity App (`>= 2.36.0`) and CLI (`>= 1.5.16`) discover the default `~/.agents/skills` root directly. Pass `--skills-root` and `--skill-mode copy` only when targeting an explicit client skill root, an Antigravity-only override root, standalone Antigravity IDE (`~/.gemini/config/skills`), or regular file copies:
 
 ```bash
 python3 bin/install.py --skills-root ~/.gemini/config/skills --skill-mode copy
 ```
 
-To install or refresh only the skills into an explicit target directory, run `python3 bin/work-bundle-skill --skills-root ~/.gemini/config/skills --mode copy enable-all --force` (add `--dry-run` to preview). Copy-mode `disable` removes only verified unmodified copies, and overlapping source/destination roots are refused.
+To install or refresh only the skills into an explicit target directory, run `python3 bin/work-bundle-skill --skills-root /absolute/skills-root --mode copy enable-all --force` (add `--dry-run` to preview; omit `--skills-root` for `~/.agents/skills`). Copy-mode `disable` removes only verified unmodified copies, and overlapping source/destination roots are refused.
 
 Workspace awareness comes from the managed `AGENTS.md` entry point and indexed rules. WorkBundle works with clients that follow those instructions; native preflight (`orch.py repository-preflight`, including non-blocking `semantic_models` freshness) and read-only `orch.py doctor [--json]` maintain their freshness and structural health.
 
