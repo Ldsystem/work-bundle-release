@@ -175,7 +175,7 @@ def _index_rows(
     anchors = _plan_anchors(args) if anchors is None else anchors
     policy = _plan_policy(family)
     try:
-        result = rebuild_index(CATALOG_PATH, family, anchors)
+        result = rebuild_index(CATALOG_PATH, family, anchors, allow_cache_write=False)
     except ArtifactError as error:
         print(json.dumps({"family": family, "index_effect": "stale",
                           "index_diagnostics": error.diagnostics,

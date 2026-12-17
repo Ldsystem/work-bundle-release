@@ -778,9 +778,9 @@ def transition_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     )
 
 
-def _print_review_write(writer: Any, args: argparse.Namespace) -> None:
+def _print_review_result(handler: Any, args: argparse.Namespace) -> None:
     try:
-        print(json.dumps(writer(args), ensure_ascii=False, sort_keys=True))
+        print(json.dumps(handler(args), ensure_ascii=False, sort_keys=True))
     except SystemExit as exc:
         if exc.code not in (None, 0):
             attach_safe_diagnostic(exc, "review.invalid")
@@ -788,11 +788,11 @@ def _print_review_write(writer: Any, args: argparse.Namespace) -> None:
 
 
 def cmd_write_implementation_review(args: argparse.Namespace) -> None:
-    _print_review_write(write_implementation_review, args)
+    _print_review_result(write_implementation_review, args)
 
 
 def cmd_transition_implementation_review(args: argparse.Namespace) -> None:
-    print(json.dumps(transition_implementation_review(args), ensure_ascii=False, sort_keys=True))
+    _print_review_result(transition_implementation_review, args)
 
 
 def cmd_list_implementation_reviews(args: argparse.Namespace) -> None:
@@ -800,11 +800,11 @@ def cmd_list_implementation_reviews(args: argparse.Namespace) -> None:
 
 
 def cmd_write_accepted_task_result(args: argparse.Namespace) -> None:
-    _print_review_write(write_accepted_task_result, args)
+    _print_review_result(write_accepted_task_result, args)
 
 
 def cmd_transition_accepted_task_result(args: argparse.Namespace) -> None:
-    print(json.dumps(transition_accepted_task_result(args), ensure_ascii=False, sort_keys=True))
+    _print_review_result(transition_accepted_task_result, args)
 
 
 def cmd_list_accepted_task_results(args: argparse.Namespace) -> None:
@@ -812,7 +812,7 @@ def cmd_list_accepted_task_results(args: argparse.Namespace) -> None:
 
 
 def cmd_write_final_workflow_review(args: argparse.Namespace) -> None:
-    _print_review_write(write_final_workflow_review, args)
+    _print_review_result(write_final_workflow_review, args)
 
 
 def cmd_list_final_workflow_reviews(args: argparse.Namespace) -> None:

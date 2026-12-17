@@ -1419,10 +1419,19 @@ def test_persistent_scan_cache_readonly_invalidation_and_corrupt_recovery(
     with pytest.raises(artifact_store.ArtifactError):
         artifact_store.rebuild_index(catalog_path, "item", anchors)
 
-    # Restore schema and verify corrupt persistent cache fails open on read and recovers on write.
+    # Restore schema and verify type-mismatched and corrupt persistent cache fail open cleanly.
     tightened["$defs"]["valueText"]["minLength"] = 2
     _bump_file_stat(shared_path, json.dumps(tightened))
     assert artifact_store.rebuild_index(catalog_path, "item", anchors)["count"] == 1
+    with sqlite3.connect(cache_path) as conn:
+        conn.execute("UPDATE scan_cache SET size = 'not-an-int'")
+        conn.commit()
+    artifact_store._STORED_PARSE_CACHE.clear()
+    artifact_store._STORED_SCHEMA_VALID_CACHE.clear()
+    bad_row_obs = artifact_store._scan_candidates(
+        catalog_path, policy, anchors, ["active"], readonly=True, include_data=False,
+    )
+    assert len(bad_row_obs) == 1 and "diagnostic" not in bad_row_obs[0]
     cache_path.write_bytes(b"corrupt-not-sqlite")
     artifact_store._STORED_PARSE_CACHE.clear()
     artifact_store._STORED_SCHEMA_VALID_CACHE.clear()

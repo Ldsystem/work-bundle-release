@@ -1178,7 +1178,7 @@ def _stored_candidates(
             if text is None:
                 raw_bytes = path.read_bytes()
                 try:
-                    text = raw_bytes.decode("utf-8")
+                    text = raw_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
                 except UnicodeError:
                     _fail(f"Invalid UTF-8 artifact at {_safe_text(path, 400)}", code="parse.encoding")
                 digest = hashlib.sha256(raw_bytes).hexdigest()
@@ -1700,14 +1700,22 @@ def _load_scan_cache_rows(
                 f"FROM scan_cache WHERE family = ? AND state IN ({placeholders})",
                 (family, *states),
             ).fetchall()
-    except (sqlite3.Error, OSError, ValueError):
+        result: dict[tuple[str, str], tuple[int, int, int, int, int, str, str]] = {}
+        for row in rows:
+            if not (
+                isinstance(row[0], str)
+                and isinstance(row[1], str)
+                and isinstance(row[7], str)
+                and isinstance(row[8], str)
+                and all(type(row[idx]) is int for idx in range(2, 7))
+            ):
+                return {}
+            result[(row[0], row[1])] = (
+                int(row[2]), int(row[3]), int(row[4]), int(row[5]), int(row[6]), row[7], row[8],
+            )
+        return result
+    except (sqlite3.Error, OSError, ValueError, TypeError):
         return {}
-    return {
-        (str(row[0]), str(row[1])): (
-            int(row[2]), int(row[3]), int(row[4]), int(row[5]), int(row[6]), str(row[7]), str(row[8]),
-        )
-        for row in rows
-    }
 
 
 def _save_scan_cache_rows(
@@ -1978,7 +1986,9 @@ def _scan_candidates(
                 schema=variant["schema"]["id"],
                 representation=variant["representation"],
             )
-            obs_digest = cached_hit[0]["digest"] if cached_hit is not None else observed.get("digest")
+            obs_digest = observed.get("digest")
+            if obs_digest is None and cached_hit is not None:
+                obs_digest = cached_hit[0]["digest"]
             if obs_digest is not None:
                 observation["digest"] = obs_digest
             if family in _SCAN_CACHE_EXCLUDED_FAMILIES:
@@ -2116,7 +2126,7 @@ def extract_index_field(data: Mapping[str, Any], field: str) -> Any:
 
 
 def rebuild_index(
-    catalog_path: Path, family: str, anchors: Mapping[str, Path]
+    catalog_path: Path, family: str, anchors: Mapping[str, Path], *, allow_cache_write: bool = True,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
     policy = family_policy(_load_catalog_readonly(catalog_path), family)
@@ -2126,7 +2136,7 @@ def rebuild_index(
     anchor = Path(anchors[str(policy["anchor"])]).resolve()
     observations = _scan_candidates(
         catalog_path, policy, anchors, index_policy["source_states"],
-        readonly=True, include_data=False, allow_cache_write=True,
+        readonly=True, include_data=False, allow_cache_write=allow_cache_write,
     )
     diagnostics = [item["diagnostic"] for item in observations if "diagnostic" in item]
     if diagnostics:

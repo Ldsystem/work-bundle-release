@@ -1143,7 +1143,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
             write_effect="read_only",
             preconditions=(
                 "Use --candidate-commit with --kind commit or --base-commit with --kind worktree",
-                "In commit mode, deleted paths are verified only against the immediate parent of --candidate-commit; pass --diff-filter=ACMR for multi-commit integrated manifests (or per-task worktree manifests for earlier deletions)",
+                "In commit mode, deleted paths are verified only against the immediate parent(s) of --candidate-commit; pass --diff-filter=ACMR to git diff when collecting --changed-path entries for multi-commit integrated manifests (or per-task worktree manifests for earlier deletions)",
             ),
         ),
     ),

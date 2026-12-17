@@ -744,4 +744,4 @@ def test_amend_semantic_model_and_clarified_command_guides():
 
     cand_ast = script_guide.build_level2("orch", "build-implementation-review-candidate")
     cand_pre = " ".join(cand_ast["payload_contract"]["preconditions"])
-    assert "immediate parent" in cand_pre and "--diff-filter=ACMR" in cand_pre
+    assert "immediate parent(s)" in cand_pre and "--diff-filter=ACMR to git diff" in cand_pre
