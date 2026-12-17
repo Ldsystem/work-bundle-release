@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 import hashlib
 import importlib
 import json
@@ -65,6 +66,18 @@ _SCAN_CACHE_VERSION = 1
 _SCAN_CACHE_RELPATH = ".work-bundle/runtime/orchestration-scan-cache-v1.sqlite3"
 _SCAN_CACHE_EXCLUDED_FAMILIES = frozenset({"agenda", "sprint"})
 _SCAN_CACHE_BUSY_TIMEOUT_MS = 50
+_SUPPRESS_SCAN_CACHE_WRITES: ContextVar[bool] = ContextVar(
+    "wb_suppress_scan_cache_writes", default=False,
+)
+
+
+@contextmanager
+def _suppress_scan_cache_writes():
+    token = _SUPPRESS_SCAN_CACHE_WRITES.set(True)
+    try:
+        yield
+    finally:
+        _SUPPRESS_SCAN_CACHE_WRITES.reset(token)
 _INDEX_FIELD_CANONICAL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     "target_sha256": (("target", "sha256"), ("candidate_identity", "sha256")),
     "product_sha256": (("product_identity", "sha256"),),
@@ -2126,7 +2139,7 @@ def extract_index_field(data: Mapping[str, Any], field: str) -> Any:
 
 
 def rebuild_index(
-    catalog_path: Path, family: str, anchors: Mapping[str, Path], *, allow_cache_write: bool = True,
+    catalog_path: Path, family: str, anchors: Mapping[str, Path]
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
     policy = family_policy(_load_catalog_readonly(catalog_path), family)
@@ -2136,7 +2149,8 @@ def rebuild_index(
     anchor = Path(anchors[str(policy["anchor"])]).resolve()
     observations = _scan_candidates(
         catalog_path, policy, anchors, index_policy["source_states"],
-        readonly=True, include_data=False, allow_cache_write=allow_cache_write,
+        readonly=True, include_data=False,
+        allow_cache_write=not _SUPPRESS_SCAN_CACHE_WRITES.get(),
     )
     diagnostics = [item["diagnostic"] for item in observations if "diagnostic" in item]
     if diagnostics:

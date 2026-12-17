@@ -26,6 +26,7 @@ from artifact_store import (
     _load_catalog_readonly,
     _scan_candidates,
     _scope_policy_plan,
+    _suppress_scan_cache_writes,
     artifact_locations,
     atomic_write_bytes,
     canonical_artifact_path,
@@ -175,7 +176,8 @@ def _index_rows(
     anchors = _plan_anchors(args) if anchors is None else anchors
     policy = _plan_policy(family)
     try:
-        result = rebuild_index(CATALOG_PATH, family, anchors, allow_cache_write=False)
+        with _suppress_scan_cache_writes():
+            result = rebuild_index(CATALOG_PATH, family, anchors)
     except ArtifactError as error:
         print(json.dumps({"family": family, "index_effect": "stale",
                           "index_diagnostics": error.diagnostics,
