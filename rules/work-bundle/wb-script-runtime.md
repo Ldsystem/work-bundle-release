@@ -22,6 +22,7 @@ Reuse the toolkit's declared Python runtime and persistent dependency/model cach
 - Use an authorized persistent shared uv cache: check `uv cache dir` and effective `UV_CACHE_DIR` when choosing the runtime or diagnosing hydration, reusing that choice while unchanged. Pass `uv --cache-dir <approved-cache> run ...` where permitted; otherwise report the isolation limit and use the allowed environment.
 - Before model-using knowledge commands, set or reuse an approved persistent `FASTEMBED_CACHE_PATH` (preferably `~/.work-bundle/cache/fastembed`), respecting an existing deliberate persistent setting so FastEmbed does not fall back to a temporary directory. Reuse completed caches rather than restarting downloads.
 - Reuse the canonical entry-script path across workspaces, keep source and control-plane repositories free of dependency/model caches, and report package-environment readiness separately from embedding-model availability.
+- Override the device-local WorkBundle configuration root using `--config-root <path>` or `WB_CONFIG_ROOT` (precedence: `--config-root` > `WB_CONFIG_ROOT` > `~/.work-bundle`). `wb.py` accepts `--config-root` before or after the subcommand (before `--`) and rejects conflicting repeated values.
 
 ## Must Not
 
@@ -30,3 +31,4 @@ Reuse the toolkit's declared Python runtime and persistent dependency/model cach
 - Use `uv run --no-sync`, `--active`, or an unrelated `.venv` to run inline-dependency scripts, or clear/disable caches to fix missing-cache hydration.
 - Override client cache bindings, sandbox boundaries, or network policies without authorization, or silently switch to another writable cache after access denial.
 - Treat cached dependencies as a cached embedding model, claim a partial model download is complete, or modify toolkit code as a workaround for an inaccessible cache.
+- Set `WORK_BUNDLE_CONFIG_ROOT` as a configuration-root override; it is not a supported alias, and `resolve_config_root()` fails closed when it is non-empty without `--config-root` or `WB_CONFIG_ROOT`.

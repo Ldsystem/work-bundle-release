@@ -3107,9 +3107,154 @@ def cmd_doctor_workspace(args: list[str], *, command_name: str = "doctor-workspa
     return 0 if status == "passed" else 1
 
 
+def _metadata_present(metadata_path: Path) -> bool:
+    """Return True when metadata exists or is a symlink; fail closed on inspection errors."""
+    try:
+        os.lstat(metadata_path)
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_READ_FAILED",
+            f"Unable to inspect {metadata_path}: {exc}",
+            details={"path": str(metadata_path)},
+        ) from exc
+
+
+def _read_metadata_workspace_id(metadata_path: Path) -> str:
+    if metadata_path.is_symlink():
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_READ_FAILED",
+            f"Workspace metadata must not be a symlink: {metadata_path}",
+            details={"path": str(metadata_path)},
+        )
+    try:
+        text = metadata_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_READ_FAILED",
+            f"Unable to read {metadata_path}: {exc}",
+            details={"path": str(metadata_path)},
+        ) from exc
+    workspace_id = _workspace_id(text).strip()
+    if not workspace_id:
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_SCHEMA_INVALID",
+            f"Workspace metadata is missing workspace.id: {metadata_path}",
+            details={"path": str(metadata_path)},
+        )
+    return workspace_id
+
+
+def _binding_workspace_root(binding: dict[str, object]) -> Path | None:
+    raw = binding.get("workspace_root")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return Path(raw).expanduser().resolve()
+
+
+def _resolve_detach_workspace_target(
+    selected_root: Path | None,
+    requested_id: str,
+) -> tuple[str, dict[str, dict[str, object]]]:
+    if selected_root is not None:
+        metadata_path = selected_root / ".work-bundle/project.yaml"
+        if _metadata_present(metadata_path):
+            metadata_id = _read_metadata_workspace_id(metadata_path)
+            if requested_id and metadata_id != requested_id:
+                raise InfrastructureError(
+                    "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
+                    f"Workspace metadata ID {metadata_id!r} contradicts --workspace-id {requested_id!r}",
+                    details={"workspace_id": requested_id, "metadata_workspace_id": metadata_id},
+                )
+            bindings = _registry_bindings()
+            binding = bindings.get(metadata_id)
+            if binding is not None:
+                bound_root = _binding_workspace_root(binding)
+                if bound_root is None or bound_root != selected_root:
+                    raise InfrastructureError(
+                        "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
+                        f"Device binding workspace root for {metadata_id!r} contradicts {selected_root}",
+                        details={"workspace_id": metadata_id},
+                    )
+            return metadata_id, bindings
+
+        bindings = _registry_bindings()
+        if requested_id:
+            binding = bindings.get(requested_id)
+            if binding is None:
+                raise InfrastructureError(
+                    "WB_INFRASTRUCTURE_WORKSPACE_BINDING_MISSING",
+                    f"No device binding exists for workspace {requested_id!r}",
+                    details={"workspace_id": requested_id},
+                )
+            bound_root = _binding_workspace_root(binding)
+            if bound_root is None or bound_root != selected_root:
+                raise InfrastructureError(
+                    "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
+                    f"Device binding workspace root for {requested_id!r} contradicts {selected_root}",
+                    details={"workspace_id": requested_id},
+                )
+            return requested_id, bindings
+
+        matches = sorted(
+            workspace_id
+            for workspace_id, binding in bindings.items()
+            if _binding_workspace_root(binding) == selected_root
+        )
+        if not matches:
+            raise InfrastructureError(
+                "WB_INFRASTRUCTURE_WORKSPACE_BINDING_MISSING",
+                f"No device binding matches workspace root {selected_root}",
+                details={"workspace_root": str(selected_root)},
+            )
+        if len(matches) > 1:
+            raise InfrastructureError(
+                "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
+                f"Multiple device bindings match workspace root {selected_root}; specify --workspace-id.",
+                details={"workspace_root": str(selected_root), "matching_workspace_ids": matches},
+            )
+        return matches[0], bindings
+
+    bindings = _registry_bindings()
+    binding = bindings.get(requested_id)
+    if binding is None:
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_WORKSPACE_BINDING_MISSING",
+            f"No device binding exists for workspace {requested_id!r}",
+            details={"workspace_id": requested_id},
+        )
+    bound_root = _binding_workspace_root(binding)
+    if bound_root is None:
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_SCHEMA_INVALID",
+            f"Device binding for {requested_id!r} is missing workspace_root",
+            details={"workspace_id": requested_id},
+        )
+    metadata_path = bound_root / ".work-bundle/project.yaml"
+    if _metadata_present(metadata_path):
+        metadata_id = _read_metadata_workspace_id(metadata_path)
+        if metadata_id != requested_id:
+            raise InfrastructureError(
+                "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
+                f"Workspace metadata ID {metadata_id!r} contradicts --workspace-id {requested_id!r}",
+                details={"workspace_id": requested_id, "metadata_workspace_id": metadata_id},
+            )
+    return requested_id, bindings
+
+
 def cmd_detach_workspace(args: list[str]) -> int:
     parser = WBArgumentParser(prog="wb.py detach-workspace")
-    parser.add_argument("workspace_root")
+    parser.add_argument(
+        "workspace_root",
+        nargs="?",
+        help="Workspace container root (optional when --workspace-id is supplied).",
+    )
+    parser.add_argument(
+        "--workspace-id",
+        help="Workspace ID to detach (supports orphaned bindings when project.yaml is absent).",
+    )
     parser.add_argument("--apply", action="store_true", required=True)
     parser.add_argument(
         "--keep-remote-bindings",
@@ -3117,11 +3262,17 @@ def cmd_detach_workspace(args: list[str]) -> int:
         help="Preserve device-local SSH remote bindings for this workspace.",
     )
     parsed = parser.parse_args(args)
-    workspace_root = Path(parsed.workspace_root).expanduser().resolve()
-    workspace_id = _workspace_id(read(workspace_root / ".work-bundle/project.yaml"))
-    bindings = _registry_bindings()
+    if parsed.workspace_root is not None and not parsed.workspace_root.strip():
+        parser.error("argument workspace_root: expected a non-empty path")
+    requested_id = parsed.workspace_id.strip() if parsed.workspace_id is not None else ""
+    if parsed.workspace_id is not None and not requested_id:
+        parser.error("argument --workspace-id: expected a non-empty workspace ID")
+    if parsed.workspace_root is None and not requested_id:
+        parser.error("at least one of workspace_root or --workspace-id is required")
+    selected_root = Path(parsed.workspace_root).expanduser().resolve() if parsed.workspace_root is not None else None
+    workspace_id, bindings = _resolve_detach_workspace_target(selected_root, requested_id)
     removed = bindings.pop(workspace_id, None) is not None
-    registry = _write_bindings(bindings)
+    registry = _write_bindings(bindings) if removed else resolve_project_registry_path()
     remote_cleanup = _cleanup_remote_workspace_local_state(
         workspace_id,
         keep_bindings=bool(parsed.keep_remote_bindings),

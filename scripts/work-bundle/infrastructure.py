@@ -759,6 +759,16 @@ def resolve_config_root(config_root: str | Path | None = None) -> Path:
     env_root = os.environ.get("WB_CONFIG_ROOT", "").strip()
     if env_root:
         return Path(env_root).expanduser().resolve()
+    if os.environ.get("WORK_BUNDLE_CONFIG_ROOT", "").strip():
+        raise InfrastructureError(
+            "WB_INFRASTRUCTURE_CONFIG_ROOT_ENV_UNSUPPORTED",
+            "WORK_BUNDLE_CONFIG_ROOT is not supported and is not an alias; set WB_CONFIG_ROOT or pass --config-root instead.",
+            details={
+                "unsupported_env": "WORK_BUNDLE_CONFIG_ROOT",
+                "expected_env": "WB_CONFIG_ROOT",
+                "expected_flag": "--config-root",
+            },
+        )
     return (Path.home() / ".work-bundle").resolve()
 
 

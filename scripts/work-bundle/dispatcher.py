@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import importlib.util
+import os
 import sys
 from pathlib import Path
+from typing import Sequence
 
 from core import CLI_HELP_EPILOG, LEGACY_COMMAND_MIGRATIONS, WBArgumentParser, out
-from infrastructure import find_workspace_root, knowledge_policy_module, sprint_policy_module
+from infrastructure import InfrastructureError, find_workspace_root, knowledge_policy_module, resolve_config_root, sprint_policy_module
 from invocation_observation import NO_COMMAND, UNKNOWN_COMMAND, observation_active, report_command, report_failure, report_workspace
 import script_guide
 from doctor import cmd_doctor
@@ -71,6 +74,21 @@ COMMAND_ALIASES = {
     'validate-runtime-artifacts': 'doctor',
     'validate-repository-health': 'repository-health',
 }
+_SUBCOMMANDS_ACCEPTING_CONFIG_ROOT = frozenset({
+    'create-rules',
+    'migrate-rules',
+    'validate-rules',
+    'perspective-list',
+    'perspective-query',
+    'perspective-write',
+    'perspective-update',
+    'perspective-adopt',
+    'perspective-replace',
+    'perspective-export',
+    'migrate-work-bundle-config',
+    'set-sprint-enabled',
+    'set-knowledge-language',
+})
 
 
 def _set_sprint_enabled(args):
@@ -235,7 +253,10 @@ class _DispatchArgumentParser(argparse.ArgumentParser):
         absent = message == 'the following arguments are required: command'
         if not self.command_selected and not absent:
             report_command(UNKNOWN_COMMAND)
-        is_unknown = (not absent) and (not self.command_selected or message.startswith('unknown command: '))
+        is_unknown = (not absent) and (
+            (not self.command_selected and not message.startswith('argument --config-root:'))
+            or message.startswith('unknown command: ')
+        )
         code, safe_msg, stderr_hint = script_guide.diagnose_parser_error(
             self,
             message,
@@ -249,7 +270,86 @@ class _DispatchArgumentParser(argparse.ArgumentParser):
         return super().error(message)
 
 
-def main() -> int:
+def _raw_subcommand_args(raw_argv: Sequence[str], command: str) -> tuple[list[str], bool]:
+    """Return exact post-command tokens and whether '--' terminated options before command."""
+    index = 0
+    count = len(raw_argv)
+    while index < count:
+        token = raw_argv[index]
+        if token == '--':
+            if index + 1 < count and raw_argv[index + 1] == command:
+                return list(raw_argv[index + 2:]), True
+            break
+        if token == '--config-root':
+            index += 2
+            continue
+        if token.startswith('--config-root='):
+            index += 1
+            continue
+        if token == command:
+            return list(raw_argv[index + 1:]), False
+        index += 1
+    return [], False
+
+
+def _extract_config_root_args(args: Sequence[str]) -> tuple[list[str], list[str], str | None]:
+    """Extract --config-root tokens appearing before '--' without touching later tokens."""
+    values: list[str] = []
+    remaining: list[str] = []
+    index = 0
+    count = len(args)
+    while index < count:
+        token = args[index]
+        if token == '--':
+            remaining.extend(args[index:])
+            break
+        if token == '--config-root':
+            if index + 1 >= count:
+                return values, remaining, 'argument --config-root: expected one argument'
+            next_token = args[index + 1]
+            if next_token == '--' or (next_token.startswith('-') and next_token != '-'):
+                return values, remaining, 'argument --config-root: expected one argument'
+            values.append(next_token)
+            index += 2
+            continue
+        if token.startswith('--config-root='):
+            values.append(token.split('=', 1)[1])
+            index += 1
+            continue
+        remaining.append(token)
+        index += 1
+    return values, remaining, None
+
+
+def _resolve_cli_config_root(parser: argparse.ArgumentParser, raw_values: Sequence[str]) -> Path | None:
+    resolved: Path | None = None
+    for raw in raw_values:
+        if not raw.strip():
+            parser.error('argument --config-root: expected a non-empty path')
+        candidate = resolve_config_root(raw)
+        if resolved is not None and candidate != resolved:
+            parser.error('argument --config-root: conflicting values supplied')
+        resolved = candidate
+    return resolved
+
+
+@contextmanager
+def _scoped_config_root(config_root: Path | None):
+    if config_root is None:
+        yield
+        return
+    previous = os.environ.get('WB_CONFIG_ROOT')
+    os.environ['WB_CONFIG_ROOT'] = str(config_root)
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop('WB_CONFIG_ROOT', None)
+        else:
+            os.environ['WB_CONFIG_ROOT'] = previous
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     WBArgumentParser.begin_invocation()
     routes = command_routes()
     report_command(NO_COMMAND)
@@ -258,20 +358,54 @@ def main() -> int:
             report_workspace(find_workspace_root(Path.cwd()))
         except Exception:
             report_workspace(None)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     parser = _DispatchArgumentParser(
         prog='wb.py',
         description='Canonical work-bundle helper CLI.',
         formatter_class=argparse.RawTextHelpFormatter,
         epilog=CLI_HELP_EPILOG,
+        allow_abbrev=False,
+    )
+    parser.add_argument(
+        '--config-root',
+        action='append',
+        default=[],
+        metavar='PATH',
+        help='Override the WorkBundle configuration root (before or after the subcommand, before --; defaults to $WB_CONFIG_ROOT or ~/.work-bundle).',
     )
     parser.add_argument('command', action=_SelectCommand, routes=routes,
                         help='Canonical command (retired legacy commands error with migration guidance).')
     parser.add_argument('args', nargs=argparse.REMAINDER)
-    parsed = parser.parse_args()
+    parsed = parser.parse_args(raw_argv)
     route = routes.get(parsed.command)
     if route is None:
         parser.error(f'unknown command: {parsed.command}')
-    return route(parsed.args)
+    # Read post-command tokens directly because argparse.REMAINDER strips a leading '--'.
+    raw_sub_args, ended_before_command = _raw_subcommand_args(raw_argv, parsed.command)
+    if ended_before_command:
+        post_config_roots, remaining_args, extract_error = [], raw_sub_args, None
+    else:
+        post_config_roots, remaining_args, extract_error = _extract_config_root_args(raw_sub_args)
+    if extract_error is not None:
+        parser.error(extract_error)
+    resolved_config_root = _resolve_cli_config_root(parser, [*parsed.config_root, *post_config_roots])
+    canonical = COMMAND_ALIASES.get(parsed.command, parsed.command)
+    if resolved_config_root is not None and canonical in _SUBCOMMANDS_ACCEPTING_CONFIG_ROOT:
+        dispatch_args = ['--config-root', str(resolved_config_root), *remaining_args]
+    else:
+        dispatch_args = remaining_args
+    try:
+        with _scoped_config_root(resolved_config_root):
+            return route(dispatch_args)
+    except InfrastructureError as exc:
+        out({
+            'command': parsed.command,
+            'status': 'blocked',
+            'failure_code': exc.code,
+            'message': str(exc),
+            'details': exc.details,
+        })
+        return 1
 
 
 if __name__ == '__main__':

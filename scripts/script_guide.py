@@ -320,8 +320,17 @@ COMMANDS: tuple[CommandSpec, ...] = (
             "workspace-project-metadata",
             write_effect="removes_device_binding",
             index_effect="updates_project_registry",
-            preconditions=("Requires --apply",),
-            error_codes=("WB_INFRASTRUCTURE_WORKSPACE_BINDING_MISSING",),
+            preconditions=(
+                "Requires --apply and at least one of workspace_root or --workspace-id",
+                "Orphan fallback runs only when <workspace_root>/.work-bundle/project.yaml does not exist and is not a symlink",
+            ),
+            error_codes=(
+                "WB_INFRASTRUCTURE_WORKSPACE_BINDING_MISSING",
+                "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
+                "WB_INFRASTRUCTURE_READ_FAILED",
+                "WB_INFRASTRUCTURE_YAML_INVALID",
+                "WB_INFRASTRUCTURE_MAPPING_REQUIRED",
+            ),
         ),
     ),
     CommandSpec(
@@ -2770,6 +2779,8 @@ def _build_cli_skeleton(surface: str, command: str, cli_args: list[dict[str, Any
         return f"{script} {command} --scope project --workspace-root <workspace-root>"
     if surface == "wb" and command in ("doctor", "render-doctor-report"):
         return f"{script} {command} <workspace-or-project-root>"
+    if surface == "wb" and command == "detach-workspace":
+        return f"{script} detach-workspace <workspace-root> --apply  # or --workspace-id <workspace-id>"
     parts = [script, command]
     seen_mutex: set[str] = set()
     for arg in cli_args:
@@ -3260,6 +3271,8 @@ def render_help_epilog(surface: str) -> str:
     for cat in data["categories"]:
         lines.append(f"  {cat['slug']:<{width}}  ({cat['command_count']:>2})  {cat['summary']}")
     lines.append("")
+    if surface == "wb":
+        lines.append("Config root: pass --config-root <path> (before or after the subcommand, before --) or set WB_CONFIG_ROOT (default: ~/.work-bundle; WORK_BUNDLE_CONFIG_ROOT is rejected).")
     lines.append(f"Run '{script} guide <category|command>' for categorized usage and contract AST.")
     if surface == "wb":
         lines.append("Run 'wb.py guide --all' to list categories across wb.py, orch.py, ks.py, and remote.py.")
@@ -3381,6 +3394,8 @@ def render_compact(data: Mapping[str, Any]) -> str:
         for cat in data["categories"]:
             lines.append(f"  {cat['slug']:<{width}}  ({cat['command_count']:>2})  {cat['summary']}")
         lines.append("")
+        if data.get("surface") == "wb":
+            lines.append("Config root: --config-root <path> (before or after the subcommand, before --) > WB_CONFIG_ROOT > ~/.work-bundle (WORK_BUNDLE_CONFIG_ROOT is not supported).")
         lines.append(data["next"])
         return "\n".join(lines)
 
