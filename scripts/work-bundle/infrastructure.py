@@ -280,6 +280,10 @@ _WORKSPACE_METADATA_CACHE: dict[
     tuple[str, Path, Path, bool],
     tuple[tuple[Any, ...], tuple[str, ...], dict[str, Any]],
 ] = {}
+_WORKSPACE_LAYOUT_CACHE: dict[
+    tuple[str, Path, tuple[str, ...]],
+    tuple[Any, ...],
+] = {}
 
 
 def _file_sig(path: Path) -> tuple[int, int] | None:
@@ -324,30 +328,11 @@ def _gitdir_pointer_target_sig(dot_git: Path) -> tuple[Any, ...] | None:
     )
 
 
-def _workspace_metadata_fingerprint(
+def _workspace_layout_fingerprint(
     raw_root: Path,
     resolved_root: Path,
-    resolved_toolkit: Path,
-    *,
-    historical: bool,
     member_segments: tuple[str, ...],
 ) -> tuple[Any, ...]:
-    project_yaml = resolved_root / ".work-bundle/project.yaml"
-    catalog_path = (resolved_toolkit / CATALOG_RELATIVE_PATH).resolve()
-    schema_sigs = (
-        _file_sig(catalog_path),
-        _file_sig(_schema_descriptor_path("workspace-project-metadata", toolkit_root=resolved_toolkit)),
-        _file_sig(_schema_descriptor_path("perspective-selection", toolkit_root=resolved_toolkit)),
-        _file_sig(_schema_descriptor_path("repository-branch-policy", toolkit_root=resolved_toolkit)),
-        _file_sig(_schema_descriptor_path("repository-remote-execution", toolkit_root=resolved_toolkit)),
-    )
-    base: tuple[Any, ...] = (
-        _lstat_sig(project_yaml),
-        _file_sig(project_yaml),
-        schema_sigs,
-    )
-    if historical:
-        return base
     git_env = tuple(sorted((key, value) for key, value in os.environ.items() if key.startswith("GIT_")))
     control = resolved_root / ".work-bundle"
     ancestor_git = tuple(_lstat_sig(parent / ".git") for parent in (resolved_root, *resolved_root.parents))
@@ -372,7 +357,6 @@ def _workspace_metadata_fingerprint(
         for segment in member_segments
     )
     return (
-        *base,
         git_env,
         _lstat_sig(raw_root),
         _lstat_sig(resolved_root),
@@ -380,6 +364,33 @@ def _workspace_metadata_fingerprint(
         control_sig,
         member_sigs,
     )
+
+
+def _workspace_metadata_fingerprint(
+    raw_root: Path,
+    resolved_root: Path,
+    resolved_toolkit: Path,
+    *,
+    historical: bool,
+    member_segments: tuple[str, ...],
+) -> tuple[Any, ...]:
+    project_yaml = resolved_root / ".work-bundle/project.yaml"
+    catalog_path = (resolved_toolkit / CATALOG_RELATIVE_PATH).resolve()
+    schema_sigs = (
+        _file_sig(catalog_path),
+        _file_sig(_schema_descriptor_path("workspace-project-metadata", toolkit_root=resolved_toolkit)),
+        _file_sig(_schema_descriptor_path("perspective-selection", toolkit_root=resolved_toolkit)),
+        _file_sig(_schema_descriptor_path("repository-branch-policy", toolkit_root=resolved_toolkit)),
+        _file_sig(_schema_descriptor_path("repository-remote-execution", toolkit_root=resolved_toolkit)),
+    )
+    base: tuple[Any, ...] = (
+        _lstat_sig(project_yaml),
+        _file_sig(project_yaml),
+        schema_sigs,
+    )
+    if historical:
+        return base
+    return (*base, *_workspace_layout_fingerprint(raw_root, resolved_root, member_segments))
 
 
 def _declared_member_segments(metadata: Mapping[str, Any]) -> tuple[str, ...]:
@@ -986,6 +997,16 @@ def validate_current_workspace_layout(
     control = root / ".work-bundle"
     if control.is_symlink():
         refuse("the control plane cannot be a symbolic link")
+    project_yaml = root / ".work-bundle/project.yaml"
+    member_segments = tuple(segment for _repository_id, segment in members)
+    layout_key = (str(raw_root), root, member_segments)
+    layout_fingerprint = (
+        _lstat_sig(project_yaml),
+        _file_sig(project_yaml),
+        *_workspace_layout_fingerprint(raw_root, root, member_segments),
+    )
+    if _WORKSPACE_LAYOUT_CACHE.get(layout_key) == layout_fingerprint:
+        return
 
     def git_value(path: Path, *args: str) -> str:
         if not path.is_dir():
@@ -1009,6 +1030,7 @@ def validate_current_workspace_layout(
         common = git_value(member, "rev-parse", "--path-format=absolute", "--git-common-dir")
         if common and control_common and Path(common).resolve() == Path(control_common).resolve():
             refuse("source and control plane cannot share a Git common directory", repository_id)
+    _WORKSPACE_LAYOUT_CACHE[layout_key] = layout_fingerprint
 
 
 def _is_within(path: Path, root: Path) -> bool:

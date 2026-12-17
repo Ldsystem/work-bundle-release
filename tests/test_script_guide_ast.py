@@ -712,3 +712,36 @@ def test_orch_validate_plan_ready_wave_and_scaffold_guide_parity(tmp_path: Path)
     assert res.returncode == 0, res.stderr
     payload = json.loads(res.stdout)
     assert [item["command"] for item in payload["items"]] == ["validate-plan", "ready-wave"]
+
+
+def test_amend_semantic_model_and_clarified_command_guides():
+    amend_ast = script_guide.build_level2("orch", "amend-semantic-model")
+    pc = amend_ast["payload_contract"]
+    assert pc["schema_id"] == "semantic-model-amendment"
+    assert pc["schema_path"] is None
+    assert set(pc["caller_fields"]) == {
+        "nodes", "relations", "remove_node_ids", "remove_relation_ids",
+        "title", "summary", "basis", "context",
+    }
+    assert all(not field.get("required") for field in pc["caller_fields"].values())
+    assert {"partitions", "relations_present"} <= set(pc["script_owned_fields"])
+    example = amend_ast["minimal_example"]["payload"]
+    assert isinstance(example, dict) and set(example) <= set(pc["caller_fields"])
+    assert "partitions" not in example and "relations_present" not in example
+    assert "semantic.structural-override" in script_guide.render_compact(amend_ast)
+
+    integ_ast = script_guide.build_level2("wb", "execution-workspace-integrate")
+    src_flag = next(opt for opt in integ_ast["cli_args"] if "--source-repository" in (opt.get("flags") or ()))
+    assert "persistent member checkout" in (src_flag.get("help") or src_flag.get("description") or "").lower()
+    assert any("persistent member checkout" in line.lower() for line in integ_ast["payload_contract"]["preconditions"])
+    assert "WB_EXECUTION_GIT_IDENTITY_MISMATCH" in integ_ast["error_codes"]
+
+    attach_ast = script_guide.build_level2("wb", "attach-workspace")
+    assert any("positional" in line.lower() and "--workspace-root" in line for line in attach_ast["payload_contract"]["preconditions"])
+
+    detach_ast = script_guide.build_level2("wb", "detach-workspace")
+    assert "WB_INFRASTRUCTURE_SCHEMA_INVALID" in detach_ast["error_codes"]
+
+    cand_ast = script_guide.build_level2("orch", "build-implementation-review-candidate")
+    cand_pre = " ".join(cand_ast["payload_contract"]["preconditions"])
+    assert "immediate parent" in cand_pre and "--diff-filter=ACMR" in cand_pre

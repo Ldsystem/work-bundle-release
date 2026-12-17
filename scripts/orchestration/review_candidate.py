@@ -130,12 +130,19 @@ def build_implementation_review_candidate(
 
 
 def cmd_build_implementation_review_candidate(args: argparse.Namespace) -> None:
+    from artifact_store import attach_safe_diagnostic
+
     source_root = Path(str(args.source_root)).expanduser().resolve()
-    candidate = _ec().build_implementation_review_candidate(
-        source_root=source_root,
-        kind=str(args.kind),
-        candidate_commit=args.candidate_commit,
-        base_commit=args.base_commit,
-        changed_paths=getattr(args, "changed_path", []),
-    )
+    try:
+        candidate = _ec().build_implementation_review_candidate(
+            source_root=source_root,
+            kind=str(args.kind),
+            candidate_commit=args.candidate_commit,
+            base_commit=args.base_commit,
+            changed_paths=getattr(args, "changed_path", []),
+        )
+    except SystemExit as exc:
+        if exc.code not in (None, 0):
+            attach_safe_diagnostic(exc, "candidate.invalid")
+        raise
     print(json.dumps(candidate, ensure_ascii=False, sort_keys=True))

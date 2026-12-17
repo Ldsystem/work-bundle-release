@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from artifact_store import (
-    CURRENT_CATALOG_PATH as CATALOG, canonical_artifact_path, family_policy, load_catalog, read_artifact,
+    CURRENT_CATALOG_PATH as CATALOG, attach_safe_diagnostic, canonical_artifact_path,
+    family_policy, load_catalog, read_artifact,
 )
 from core import resolve_workspace_root
 from review_identity import (
@@ -579,4 +580,9 @@ def build_scaffold(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def cmd_scaffold(args: argparse.Namespace) -> None:
-    print(json.dumps(build_scaffold(args), ensure_ascii=False, indent=2, sort_keys=True))
+    try:
+        print(json.dumps(build_scaffold(args), ensure_ascii=False, indent=2, sort_keys=True))
+    except SystemExit as exc:
+        if exc.code not in (None, 0):
+            attach_safe_diagnostic(exc, "scaffold.invalid")
+        raise

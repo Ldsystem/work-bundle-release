@@ -304,43 +304,46 @@ def _scan_family(
     diagnostics: list[dict[str, Any]],
     *,
     plan_id: str | None = None,
+    only_ids: set[str] | frozenset[str] | None = None,
 ) -> list[dict[str, Any]]:
     policy = store.family_policy(catalog, family)
     rows: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
+    id_targets = sorted(only_ids) if only_ids is not None else ["*"]
     for variant in store.family_variants(policy):
         template = str(variant["locator"]["template"])
         for state in states:
             if state not in variant["lifecycle"]["states"]:
                 continue
-            values = {"state": state, "id": "*", "plan": plan_id or "*", "phase": "*", "task": "*", "source_spec": "*"}
-            pattern = re.sub(r"\{([^}]+)\}", lambda m: str(values.get(m[1], "*")), template)
-            for path in sorted(ctx.root.glob(pattern)):
-                rel_path = path.relative_to(ctx.root).as_posix() if path.is_relative_to(ctx.root) else str(path)
-                if rel_path in seen_paths:
-                    continue
-                seen_paths.add(rel_path)
-                try:
-                    raw = ctx.read(path, ctx.root)
-                    if variant["representation"] == "yaml":
-                        data = yaml.load(raw, Loader=_YAML_LOADER)
-                    else:
-                        data, _ = store.parse_markdown_artifact(raw.decode("utf-8"))
-                    if not isinstance(data, dict) or not _nullable_id(data.get("id")):
+            for item_id in id_targets:
+                values = {"state": state, "id": item_id, "plan": plan_id or "*", "phase": "*", "task": "*", "source_spec": "*"}
+                pattern = re.sub(r"\{([^}]+)\}", lambda m: str(values.get(m[1], "*")), template)
+                for path in sorted(ctx.root.glob(pattern)):
+                    rel_path = path.relative_to(ctx.root).as_posix() if path.is_relative_to(ctx.root) else str(path)
+                    if rel_path in seen_paths:
                         continue
-                    rows.append({
-                        "id": str(data["id"]),
-                        "state": state,
-                        "path": path.relative_to(ctx.root).as_posix(),
-                        "digest": hashlib.sha256(raw).hexdigest(),
-                        "data": data,
-                    })
-                except (OSError, ValueError, TypeError, yaml.YAMLError, SystemExit):
-                    diagnostics.append({
-                        "code": "WB_PLAN_STATUS_ARTIFACT_INVALID",
-                        "plan_id": plan_id,
-                        "path": path.relative_to(ctx.root).as_posix() if path.is_relative_to(ctx.root) else None,
-                    })
+                    seen_paths.add(rel_path)
+                    try:
+                        raw = ctx.read(path, ctx.root)
+                        if variant["representation"] == "yaml":
+                            data = yaml.load(raw, Loader=_YAML_LOADER)
+                        else:
+                            data, _ = store.parse_markdown_artifact(raw.decode("utf-8"))
+                        if not isinstance(data, dict) or not _nullable_id(data.get("id")):
+                            continue
+                        rows.append({
+                            "id": str(data["id"]),
+                            "state": state,
+                            "path": path.relative_to(ctx.root).as_posix(),
+                            "digest": hashlib.sha256(raw).hexdigest(),
+                            "data": data,
+                        })
+                    except (OSError, ValueError, TypeError, yaml.YAMLError, SystemExit):
+                        diagnostics.append({
+                            "code": "WB_PLAN_STATUS_ARTIFACT_INVALID",
+                            "plan_id": plan_id,
+                            "path": path.relative_to(ctx.root).as_posix() if path.is_relative_to(ctx.root) else None,
+                        })
     return rows
 
 
@@ -651,7 +654,7 @@ def collect_plan_execution_status(
         toolkit_root=ROOT,
     )
     wid = str(portable["workspace"]["id"])
-    catalog = store.load_catalog(CATALOG)
+    catalog = store._load_catalog_readonly(CATALOG)
     diagnostics: list[dict[str, Any]] = []
     states: tuple[str, ...] = (state_filter,) if state_filter in {"active", "archived"} else ("active", "archived")
 
@@ -667,17 +670,29 @@ def collect_plan_execution_status(
             "path": ".work-bundle/runtime/completion-provenance/completion-provenance-v1.json",
         })
 
+    plans = _scan_family(ctx, catalog, "root-plan", states, diagnostics, plan_id=plan_id)
+    if plan_id:
+        plans = [p for p in plans if p["id"] == plan_id]
     spec_diag_start = len(diagnostics)
-    specs = _scan_family(ctx, catalog, "specification", ("active", "archived"), diagnostics)
+    if plan_id is not None or state_filter is not None:
+        needed_spec_ids = {
+            sid
+            for p in plans
+            if (sid := _nullable_id(p["data"].get("source_spec_id"))) is not None
+        }
+        specs = (
+            _scan_family(ctx, catalog, "specification", ("active", "archived"), diagnostics, only_ids=needed_spec_ids)
+            if needed_spec_ids
+            else []
+        )
+    else:
+        specs = _scan_family(ctx, catalog, "specification", ("active", "archived"), diagnostics)
     spec_invalid_paths = {
         str(d.get("path"))
         for d in diagnostics[spec_diag_start:]
         if d.get("code") == "WB_PLAN_STATUS_ARTIFACT_INVALID" and isinstance(d.get("path"), str)
     }
     specs_by_id = {row["id"]: row for row in specs}
-    plans = _scan_family(ctx, catalog, "root-plan", states, diagnostics, plan_id=plan_id)
-    if plan_id:
-        plans = [p for p in plans if p["id"] == plan_id]
 
     outline_settled_plan_ids: set[str] | None = None
     plan_entries: list[dict[str, Any]] = []

@@ -287,9 +287,11 @@ def test_load_workspace_metadata_caches_layout_and_invalidates_on_mutations(
     assert len(git_calls) > 0
     first_call_count = len(git_calls)
 
-    # Cached hit spawns zero git subprocesses and returns an isolated copy.
+    # Cached hit spawns zero git subprocesses and returns an isolated copy; direct layout
+    # validation (as called by join_workspace_binding) also reuses the layout cache.
     first["workspace"]["slug"] = "mutated-caller"
     second = infrastructure.load_workspace_metadata(ws)
+    infrastructure.validate_current_workspace_layout(second, workspace_root=ws.resolve())
     assert len(git_calls) == first_call_count
     assert second["workspace"]["slug"] == "cache-test"
 
@@ -1311,3 +1313,276 @@ def test_task_authority_identities_linear_four_generation_compatibility(tmp_path
     )
     for recorded in identities:
         assert review_identity.task_authority_identity_is_current(ws, plan_id, "task-1", recorded) is False
+
+
+def test_persistent_scan_cache_readonly_invalidation_and_corrupt_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    import sqlite3
+    from types import SimpleNamespace
+    if sys.modules.get("doctor") is not None and Path(getattr(sys.modules["doctor"], "__file__", "")).resolve().parent != ORCH_DIR:
+        monkeypatch.delitem(sys.modules, "doctor")
+    monkeypatch.syspath_prepend(str(ORCH_DIR))
+    import doctor as orch_doctor
+
+    catalog_path, _root_schema, shared_path = _write_temp_ref_catalog(tmp_path)
+    cat_doc = yaml.safe_load(catalog_path.read_text(encoding="utf-8"))
+    cat_doc["families"][0]["index"] = {
+        "format": "jsonl",
+        "path": ".work-bundle/orchestration/item-index.jsonl",
+        "source_states": ["active", "archived"],
+        "projection": ["id", "parent_id", "value"],
+    }
+    _bump_file_stat(catalog_path, yaml.safe_dump(cat_doc))
+    monkeypatch.setattr(artifact_store, "_ASSETS_ROOT", tmp_path / "schemas")
+
+    ws = tmp_path / "ws"
+    (ws / ".work-bundle").mkdir(parents=True)
+    anchors = {"workspace_root": ws}
+    bindings = {"parent": "parent-001"}
+    policy = artifact_store.family_policy(artifact_store.load_catalog(catalog_path), "item")
+
+    written = artifact_store.write_artifact(
+        catalog_path,
+        "item",
+        anchors,
+        {"id": "item-001", "parent_id": "parent-001", "value": "ok"},
+        state="active",
+        bindings=bindings,
+        rebuild=False,
+    )
+    record_path = Path(written["path"])
+    cache_path = ws / artifact_store._SCAN_CACHE_RELPATH
+
+    # Read-only scan creates zero files when cache is absent.
+    obs = artifact_store._scan_candidates(catalog_path, policy, anchors, ["active"], readonly=True)
+    assert len(obs) == 1 and "diagnostic" not in obs[0]
+    assert not (ws / ".work-bundle/runtime").exists()
+
+    # rebuild_index populates the persistent scan cache and index.jsonl.
+    rebuilt = artifact_store.rebuild_index(catalog_path, "item", anchors)
+    assert rebuilt["count"] == 1
+    assert cache_path.is_file()
+    if os.name != "nt":
+        assert (cache_path.stat().st_mode & 0o777) == 0o600
+
+    # Clear in-memory caches: warm rebuild_index hits persistent cache without reparsing YAML.
+    artifact_store._STORED_PARSE_CACHE.clear()
+    artifact_store._STORED_DIGEST_CACHE.clear()
+    artifact_store._STORED_SCHEMA_VALID_CACHE.clear()
+    parse_calls = 0
+    orig_yaml_load = artifact_store.yaml.load
+
+    def _counting_yaml_load(*args, **kwargs):
+        nonlocal parse_calls
+        parse_calls += 1
+        return orig_yaml_load(*args, **kwargs)
+
+    monkeypatch.setattr(artifact_store.yaml, "load", _counting_yaml_load)
+    rebuilt_warm = artifact_store.rebuild_index(catalog_path, "item", anchors)
+    assert rebuilt_warm["digest"] == rebuilt["digest"]
+    assert parse_calls == 0
+    monkeypatch.setattr(artifact_store.yaml, "load", orig_yaml_load)
+
+    # Editing the artifact file invalidates the persistent cache immediately.
+    artifact_store._STORED_PARSE_CACHE.clear()
+    artifact_store._STORED_SCHEMA_VALID_CACHE.clear()
+    _bump_file_stat(record_path, yaml.safe_dump({"id": "item-001", "parent_id": "parent-001", "value": "x"}))
+    with pytest.raises(artifact_store.ArtifactError):
+        artifact_store.rebuild_index(catalog_path, "item", anchors)
+
+    # Restore valid file, warm cache, then verify symlink replacement is rejected before cache hit.
+    _bump_file_stat(record_path, yaml.safe_dump({"id": "item-001", "parent_id": "parent-001", "value": "ok"}))
+    assert artifact_store.rebuild_index(catalog_path, "item", anchors)["count"] == 1
+    external_target = tmp_path / "external-item.yaml"
+    external_target.write_bytes(record_path.read_bytes())
+    record_path.unlink()
+    try:
+        record_path.symlink_to(external_target)
+    except OSError:
+        record_path.write_bytes(external_target.read_bytes())
+    else:
+        sym_obs = artifact_store._scan_candidates(
+            catalog_path, policy, anchors, ["active"], readonly=True, include_data=False,
+        )
+        assert sym_obs[0]["diagnostic"]["code"] == "location.noncanonical"
+        record_path.unlink()
+        record_path.write_bytes(external_target.read_bytes())
+        assert artifact_store.rebuild_index(catalog_path, "item", anchors)["count"] == 1
+
+    # Tightening a transitive referenced schema invalidates the persistent cache across cold in-memory caches.
+    artifact_store._STORED_PARSE_CACHE.clear()
+    artifact_store._STORED_SCHEMA_VALID_CACHE.clear()
+    tightened = json.loads(shared_path.read_text(encoding="utf-8"))
+    tightened["$defs"]["valueText"]["minLength"] = 5
+    _bump_file_stat(shared_path, json.dumps(tightened))
+    with pytest.raises(artifact_store.ArtifactError):
+        artifact_store.rebuild_index(catalog_path, "item", anchors)
+
+    # Restore schema and verify corrupt persistent cache fails open on read and recovers on write.
+    tightened["$defs"]["valueText"]["minLength"] = 2
+    _bump_file_stat(shared_path, json.dumps(tightened))
+    assert artifact_store.rebuild_index(catalog_path, "item", anchors)["count"] == 1
+    cache_path.write_bytes(b"corrupt-not-sqlite")
+    artifact_store._STORED_PARSE_CACHE.clear()
+    artifact_store._STORED_SCHEMA_VALID_CACHE.clear()
+    recovered_obs = artifact_store._scan_candidates(
+        catalog_path, policy, anchors, ["active"], readonly=True, include_data=False,
+    )
+    assert len(recovered_obs) == 1 and "diagnostic" not in recovered_obs[0]
+    assert cache_path.read_bytes() == b"corrupt-not-sqlite"  # read-only never mutates or deletes it
+    assert artifact_store.rebuild_index(catalog_path, "item", anchors)["count"] == 1
+    assert not cache_path.exists()
+    assert artifact_store.rebuild_index(catalog_path, "item", anchors)["count"] == 1
+    assert cache_path.is_file()
+
+    # agenda and sprint families are excluded from the persistent cache.
+    real_catalog = artifact_store.load_catalog(CATALOG)
+    for excluded in ("agenda", "sprint"):
+        assert artifact_store._scan_cache_path(ws, artifact_store.family_policy(real_catalog, excluded)) is None
+    with sqlite3.connect(cache_path) as conn:
+        families = {row[0] for row in conn.execute("SELECT DISTINCT family FROM scan_cache")}
+        assert families == {"item"}
+
+    # Read-only doctor writes zero files when cache is absent and matches warm-cache JSON output.
+    monkeypatch.setattr(artifact_store, "_ASSETS_ROOT", ROOT / "references/assets")
+    doc_ws = _create_v4_workspace(tmp_path / "doc-ws")
+    _seed_plan_with_tasks(
+        doc_ws,
+        plan_id="plan-doc",
+        task_rows=[{"id": "task-1", "target_files": ["repo-a/a.py"]}],
+    )
+    doc_runtime = doc_ws / ".work-bundle/runtime"
+    doc_cache = doc_ws / artifact_store._SCAN_CACHE_RELPATH
+    if doc_cache.exists():
+        doc_cache.unlink()
+    if doc_runtime.exists() and not any(doc_runtime.iterdir()):
+        doc_runtime.rmdir()
+    doc_args = SimpleNamespace(workspace_root=str(doc_ws), project_root=None, config_root=None, json_output=True)
+    try:
+        orch_doctor.cmd_doctor(doc_args)
+        cold_rc = 0
+    except SystemExit as exc:
+        cold_rc = exc.code
+    cold_out = capsys.readouterr().out
+    assert not doc_cache.exists()
+    artifact_store.rebuild_index(CATALOG, "task", {"workspace_root": doc_ws})
+    assert doc_cache.is_file()
+    artifact_store._STORED_PARSE_CACHE.clear()
+    artifact_store._STORED_SCHEMA_VALID_CACHE.clear()
+    try:
+        orch_doctor.cmd_doctor(doc_args)
+        warm_rc = 0
+    except SystemExit as exc:
+        warm_rc = exc.code
+    warm_out = capsys.readouterr().out
+    assert cold_rc == warm_rc
+    assert json.loads(cold_out) == json.loads(warm_out)
+
+
+def test_active_plan_reads_and_set_plan_status_do_not_rebuild_indexes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    import plans
+
+    ws = _create_v4_workspace(tmp_path / "ws-norebuild")
+    monkeypatch.setattr(plans, "resolve_workspace_root", lambda _args: ws)
+    plan_id = "plan-norebuild"
+    _seed_plan_with_tasks(
+        ws,
+        plan_id=plan_id,
+        task_rows=[{"id": "task-1", "target_files": ["src/a.py"]}],
+    )
+    anchors = {"workspace_root": ws}
+    root_plan = artifact_store.read_artifact(
+        CATALOG, "root-plan", anchors, identity=plan_id, state="active", bindings={"source_spec": f"spec-{plan_id}"},
+    )["data"]
+    root_plan["status"] = "draft"
+    artifact_store.write_artifact(
+        CATALOG, "root-plan", anchors, root_plan, state="active", bindings={"source_spec": f"spec-{plan_id}"},
+    )
+
+    catalog = artifact_store.load_catalog(CATALOG)
+    index_paths = [
+        ws / artifact_store.family_policy(catalog, fam)["index"]["path"]
+        for fam in ("root-plan", "phase", "task")
+    ]
+    past_ns = 1_700_000_000_000_000_000
+    before = {}
+    for p in index_paths:
+        assert p.is_file()
+        os.utime(p, ns=(past_ns, past_ns))
+        st = p.stat()
+        before[p] = (st.st_ino, st.st_mtime_ns)
+
+    args = SimpleNamespace(workspace_root=str(ws), project_root=None, config_root=None, id=plan_id, status="draft", kind=None)
+    tasks = plans._current_plan_tasks(args, plan_id)
+    assert set(tasks) == {"task-1"}
+    plans._validate_complete_plan_candidate(args, root_plan, tasks)
+    plans.cmd_set_plan_status(args)
+
+    for p in index_paths:
+        st = p.stat()
+        assert (st.st_ino, st.st_mtime_ns) == before[p], f"{p.name} was unexpectedly rewritten"
+
+
+def test_canonical_graph_outline_family_scope_matches_full_graph(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    import documents
+    import outlines
+
+    ws = tmp_path / "ws-outline-scope"
+    plan_id = "plan-scoped"
+    _seed_plan_with_tasks(
+        ws,
+        plan_id=plan_id,
+        task_rows=[{"id": "task-1", "target_files": ["src/a.py"]}],
+    )
+    outline = {
+        "artifact_type": "outline-specification",
+        "schema_version": 4,
+        "id": "outline-scoped",
+        "title": "Scoped Outline",
+        "purpose": "Verify outline family scoping parity.",
+        "project": "example",
+        "status": "verified",
+        "date_created": "2026-12-17",
+        "last_updated": "2026-12-17",
+        "repository_ids": [],
+        "source_knowledge": [],
+        "outcomes": [{"id": "OUT-001", "statement": "Primary outcome."}],
+        "boundaries": [{"id": "CON-001", "statement": "Boundary constraint."}],
+        "modules": [{
+            "id": "MOD-001",
+            "title": "Core",
+            "responsibility": "Core logic.",
+            "owns": ["src/**"],
+            "excludes": [],
+        }],
+        "contracts": [],
+        "stages": [{
+            "id": "stage-1",
+            "title": "Stage 1",
+            "intended_outcome": "Deliver stage 1",
+            "source_ids": ["OUT-001"],
+            "specification_id": f"spec-{plan_id}",
+            "disposition": "selected",
+            "execution_path": "full",
+            "closure": None,
+            "reason": None,
+            "produces_contract_ids": [],
+            "consumes_contract_ids": [],
+            "allocated_rules": [],
+        }],
+        "completion": {"state": "open", "summary": None},
+    }
+    artifact_store.write_artifact(CATALOG, "outline-specification", {"workspace_root": ws}, outline, state="active")
+    args = SimpleNamespace(workspace_root=str(ws), project_root=None, config_root=None)
+    full = documents.canonical_graph(args, root=ws)
+    scoped = documents.canonical_graph(args, root=ws, families=outlines._OUTLINE_GRAPH_FAMILIES)
+    full_outlines = [row for row in full["artifacts"] if row["family"] == "outline-specification"]
+    scoped_outlines = [row for row in scoped["artifacts"] if row["family"] == "outline-specification"]
+    assert scoped_outlines == full_outlines
+    assert len(scoped_outlines) == 1
+    assert scoped["unresolved"] == []

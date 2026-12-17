@@ -333,3 +333,73 @@ def test_validate_plan_ready_wave_and_scaffold_selectors_observed(native, monkey
         diag = json.loads(recorded(root)[-1]["failure_diagnostic_json"])
         assert diag["code"] == "CLI_ARGUMENT_ERROR"
         assert f"orch.py guide {cmd}" in diag["message"]
+
+
+def test_safe_diagnostic_codes_attached_on_bare_exit_commands(native, monkeypatch, tmp_path):
+    wrapper, _dispatcher, root = native
+    import doctor
+    import plans
+    import review_runtime
+
+    ws = tmp_path / "ws"
+    (ws / ".work-bundle/orchestration/spec/active").mkdir(parents=True)
+    (ws / ".work-bundle/orchestration/spec/active/spec-bad.spec.yaml").write_text("id: spec-bad\n", encoding="utf-8")
+    monkeypatch.setattr(plans, "resolve_workspace_root", lambda _args: ws)
+    monkeypatch.setattr(doctor, "resolve_workspace_root", lambda _args: ws)
+
+    # 1. validate-plan on missing plan -> plan.invalid
+    monkeypatch.setattr(sys, "argv", ["orch.py", "validate-plan", "--workspace-root", str(ws), "--plan-id", "plan-missing"])
+    with pytest.raises(SystemExit) as caught:
+        wrapper.main()
+    assert caught.value.code == 1
+    assert json.loads(recorded(root)[-1]["failure_diagnostic_json"])["code"] == "plan.invalid"
+
+    # 2. doctor on workspace with invalid active spec -> doctor.issues-found
+    monkeypatch.setattr(sys, "argv", ["orch.py", "doctor", "--workspace-root", str(ws), "--json"])
+    with pytest.raises(SystemExit) as caught:
+        wrapper.main()
+    assert caught.value.code == 1
+    assert json.loads(recorded(root)[-1]["failure_diagnostic_json"])["code"] == "doctor.issues-found"
+
+    # 3. scaffold missing paired --stage-id -> scaffold.invalid
+    monkeypatch.setattr(sys, "argv", ["orch.py", "scaffold", "--family", "specification-v4", "--outline-id", "outline-only"])
+    with pytest.raises(SystemExit) as caught:
+        wrapper.main()
+    assert caught.value.code not in (None, 0)
+    assert json.loads(recorded(root)[-1]["failure_diagnostic_json"])["code"] == "scaffold.invalid"
+
+    # 4. build-implementation-review-candidate with invalid commit SHA -> candidate.invalid
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "orch.py", "build-implementation-review-candidate",
+            "--source-root", str(tmp_path),
+            "--kind", "commit",
+            "--candidate-commit", "not-a-40-char-sha-canary",
+        ],
+    )
+    with pytest.raises(SystemExit) as caught:
+        wrapper.main()
+    assert caught.value.code not in (None, 0)
+    assert json.loads(recorded(root)[-1]["failure_diagnostic_json"])["code"] == "candidate.invalid"
+
+    # 5. review_runtime write wrapper preserves specific stale/binding codes and falls back to review.invalid
+    for exc_factory, expected_code in (
+        (lambda _args: review_runtime.raise_safe_exit("secret-canary stale", "review.stale-identity"), "review.stale-identity"),
+        (lambda _args: review_runtime.raise_safe_exit("secret-canary binding", "review.missing-binding"), "review.missing-binding"),
+        (lambda _args: (_ for _ in ()).throw(SystemExit("secret-canary bare")), "review.invalid"),
+    ):
+        monkeypatch.setattr(review_runtime, "write_implementation_review", exc_factory)
+        with pytest.raises(SystemExit) as caught:
+            observation.invoke_observed(
+                "orch",
+                lambda: review_runtime.cmd_write_implementation_review(SimpleNamespace()),
+            )
+        assert caught.value.code not in (None, 0)
+        assert json.loads(recorded(root)[-1]["failure_diagnostic_json"])["code"] == expected_code
+
+    for row in recorded(root):
+        assert "canary" not in (row["failure_diagnostic_json"] or "")
+    for path in (root / "usage").iterdir():
+        assert b"canary" not in path.read_bytes()

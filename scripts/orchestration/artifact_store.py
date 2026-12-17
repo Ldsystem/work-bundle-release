@@ -6,18 +6,19 @@ correctness, evidence sufficiency, qualification, review, or acceptance.
 from __future__ import annotations
 
 import copy
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import importlib
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 import string
 import sys
 import tempfile
-from typing import Any, Mapping
+from typing import Any, Mapping, NoReturn
 from urllib.parse import urljoin, urlsplit
 from urllib.request import url2pathname
 
@@ -48,10 +49,22 @@ _STORED_PARSE_CACHE: dict[
     tuple[Path, str],
     tuple[tuple[int, int, int, int], dict[str, Any], str],
 ] = {}
+_STORED_DIGEST_CACHE: dict[
+    Path,
+    tuple[tuple[int, int, int, int], str],
+] = {}
 _STORED_SCHEMA_VALID_CACHE: dict[
     tuple[Path, str, str, Path, bool, Path],
     tuple[tuple[int, int, int, int], tuple[tuple[Path, tuple[int, int]], ...]],
 ] = {}
+_SCHEMA_DEPS_CACHE: dict[
+    tuple[Path, Path],
+    tuple[dict[Path, tuple[int, int]], tuple[tuple[str, int, int], ...]],
+] = {}
+_SCAN_CACHE_VERSION = 1
+_SCAN_CACHE_RELPATH = ".work-bundle/runtime/orchestration-scan-cache-v1.sqlite3"
+_SCAN_CACHE_EXCLUDED_FAMILIES = frozenset({"agenda", "sprint"})
+_SCAN_CACHE_BUSY_TIMEOUT_MS = 50
 _INDEX_FIELD_CANONICAL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
     "target_sha256": (("target", "sha256"), ("candidate_identity", "sha256")),
     "product_sha256": (("product_identity", "sha256"),),
@@ -67,12 +80,32 @@ def _stat_pair(path: Path) -> tuple[int, int] | None:
     return (st.st_mtime_ns, st.st_size)
 
 
+def _cached_stat_pair(
+    path: Path, cache: dict[Path, tuple[int, int] | None] | None,
+) -> tuple[int, int] | None:
+    if cache is None:
+        return _stat_pair(path)
+    if path in cache:
+        return cache[path]
+    sig = _stat_pair(path)
+    cache[path] = sig
+    return sig
+
+
 def _file_identity(path: Path) -> tuple[int, int, int, int] | None:
     try:
         st = path.stat()
     except OSError:
         return None
     return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _file_scan_identity(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
 
 DIAGNOSTIC_LIMIT = 20
 ALTERNATIVE_LIMIT = 3
@@ -147,6 +180,28 @@ def _build_safe_invocation_diagnostic(diagnostics: list[dict[str, Any]]) -> Any:
         return SafeDiagnostic(code=code, message=message)
     except Exception:
         return None
+
+
+def attach_safe_diagnostic(
+    exc: BaseException, code: str, *, message: str | None = None,
+) -> None:
+    """Attach an owner-approved static SafeDiagnostic when none is already set."""
+    if getattr(exc, "invocation_diagnostic", None) is not None:
+        return
+    diag = _build_safe_invocation_diagnostic([{"code": code}])
+    if diag is not None:
+        if message is not None:
+            diag.message = message
+        setattr(exc, "invocation_diagnostic", diag)
+
+
+def raise_safe_exit(
+    code_or_message: int | str, diagnostic_code: str, *, message: str | None = None,
+) -> NoReturn:
+    """Raise SystemExit carrying an owner-approved static SafeDiagnostic code."""
+    exc = SystemExit(code_or_message)
+    attach_safe_diagnostic(exc, diagnostic_code, message=message)
+    raise exc
 
 
 class ArtifactError(SystemExit):
@@ -456,13 +511,14 @@ def load_active_catalog_manifest(manifest_path: Path | None = None) -> dict[str,
 CURRENT_CATALOG_PATH: Path = (_TOOLKIT_ROOT / load_active_catalog_manifest()["active_catalog_path"]).resolve()
 
 
-def load_catalog(catalog_path: Path) -> dict[str, Any]:
+def _load_catalog_readonly(catalog_path: Path) -> dict[str, Any]:
+    """Return the validated catalog mapping without copying; callers must not mutate it."""
     catalog_path = catalog_path.resolve()
     cached_entry = _CATALOG_CACHE.get(catalog_path)
     if cached_entry is not None:
         fingerprints, cached_catalog = cached_entry
         if all(_stat_pair(dep_path) == (mtime_ns, size) for dep_path, mtime_ns, size in fingerprints):
-            return copy.deepcopy(cached_catalog)
+            return cached_catalog
     deps: dict[Path, tuple[int, int]] = {}
     cat_sig = _stat_pair(catalog_path)
     if cat_sig is not None:
@@ -536,8 +592,12 @@ def load_catalog(catalog_path: Path) -> dict[str, Any]:
                 _fail(f"Incomplete artifact index policy for {name}")
     if len(deps) == len(set(deps)):
         fingerprints = tuple((dep_path, sig[0], sig[1]) for dep_path, sig in sorted(deps.items()))
-        _CATALOG_CACHE[catalog_path] = (fingerprints, copy.deepcopy(catalog))
+        _CATALOG_CACHE[catalog_path] = (fingerprints, catalog)
     return catalog
+
+
+def load_catalog(catalog_path: Path) -> dict[str, Any]:
+    return copy.deepcopy(_load_catalog_readonly(catalog_path))
 
 
 def family_variants(policy: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -613,8 +673,10 @@ def _validate_artifact_schema_and_structure(
     data: Mapping[str, Any],
     *,
     catalog_path: Path,
+    schema_validated: bool = False,
 ) -> tuple[tuple[Path, tuple[int, int]], ...] | None:
-    _raise_schema(policy, _artifact_validator(catalog_path, policy).iter_errors(dict(data)))
+    if not schema_validated:
+        _raise_schema(policy, _artifact_validator(catalog_path, policy).iter_errors(dict(data)))
     if policy["name"] == "outline-specification":
         with _outline_owner() as owner:
             owner._structure(data)
@@ -636,8 +698,12 @@ def validate_artifact(
     bindings: Mapping[str, str] | None = None,
     derive_bindings: bool = False,
 ) -> dict[str, str]:
-    policy = select_artifact_policy(policy, data, catalog_path=catalog_path)
-    _validate_artifact_schema_and_structure(policy, data, catalog_path=catalog_path)
+    policy, schema_validated = _select_artifact_policy_with_status(
+        policy, data, catalog_path=catalog_path,
+    )
+    _validate_artifact_schema_and_structure(
+        policy, data, catalog_path=catalog_path, schema_validated=schema_validated,
+    )
     return _validated_bindings(
         policy, data, bindings, derive_from_data=derive_bindings
     )
@@ -896,14 +962,14 @@ def _narrow_variants(
     return candidates
 
 
-def select_artifact_policy(
+def _select_artifact_policy_with_status(
     policy: Mapping[str, Any],
     data: Mapping[str, Any],
     *,
     catalog_path: Path,
     representation: str | None = None,
-) -> dict[str, Any]:
-    """Select one declared schema from the payload, never its requested filename."""
+) -> tuple[dict[str, Any], bool]:
+    """Select one declared schema from the payload and report whether iter_errors already passed."""
     identity_field = str(policy["identity"]["field"])
     identity = data.get(identity_field)
     if not isinstance(identity, str) or re.fullmatch(str(policy["identity"]["pattern"]), identity) is None:
@@ -914,13 +980,13 @@ def select_artifact_policy(
         raise ArtifactError(f"Invalid artifact identity for {identity_field}: expected {diagnostic['expected']}", [diagnostic])
     variants = family_variants(policy)
     if len(variants) == 1:
-        return variants[0]
+        return variants[0], False
     candidates = _narrow_variants(variants, data, catalog_path=catalog_path, representation=representation)
     if len(candidates) == 1:
         variant = candidates[0]
         errors = list(_artifact_validator(catalog_path, variant).iter_errors(dict(data)))
         if not errors:
-            return variant
+            return variant, True
         _raise_schema(variant, errors)
     matches, failures = [], []
     for variant in candidates:
@@ -934,10 +1000,23 @@ def select_artifact_policy(
     if len(matches) > 1:
         _fail(f"Ambiguous artifact schema/representation for {policy['name']}", code="schema.ambiguous")
     if matches:
-        return matches[0]
+        return matches[0], True
     failures.sort(key=lambda item: (-len(item[1]["instance_path"].split("/")), item[1]["alternative_count"]))
     best_variant, diagnostic = failures[0]
     _raise_diagnostic(best_variant, diagnostic)
+
+
+def select_artifact_policy(
+    policy: Mapping[str, Any],
+    data: Mapping[str, Any],
+    *,
+    catalog_path: Path,
+    representation: str | None = None,
+) -> dict[str, Any]:
+    """Select one declared schema from the payload, never its requested filename."""
+    return _select_artifact_policy_with_status(
+        policy, data, catalog_path=catalog_path, representation=representation,
+    )[0]
 
 
 def canonical_artifact_path(
@@ -1062,11 +1141,21 @@ def _read_stored(
 def _stored_candidates(
     catalog_path: Path, policy: Mapping[str, Any], path: Path, *,
     bindings: Mapping[str, str] | None, derive_bindings: bool = False,
+    readonly: bool = False, validate_schema: bool = True,
+    preverified_schema_id: str | None = None,
+    verified_deps_cache: dict[Path, tuple[int, int] | None] | None = None,
+    file_id: tuple[int, int, int, int] | None = None,
 ) -> dict[str, Any]:
     resolved_path = path.resolve()
-    file_id = _file_identity(resolved_path)
+    if file_id is None:
+        file_id = _file_identity(resolved_path)
     text: str | None = None
-    observed: dict[str, Any] = {"data": None, "matches": [], "errors": []}
+    digest: str | None = None
+    if file_id is not None:
+        cached_digest = _STORED_DIGEST_CACHE.get(resolved_path)
+        if cached_digest is not None and cached_digest[0] == file_id:
+            digest = cached_digest[1]
+    observed: dict[str, Any] = {"data": None, "matches": [], "errors": [], "digest": digest}
     variants = family_variants(policy)
     parsed: dict[str, tuple[dict[str, Any], str]] = {}
     parse_errors: list[BaseException] = []
@@ -1079,21 +1168,34 @@ def _stored_candidates(
         parse_key = (resolved_path, representation) if file_id is not None else None
         cached_parsed = _STORED_PARSE_CACHE.get(parse_key) if parse_key is not None else None
         if cached_parsed is not None and cached_parsed[0] == file_id:
-            parsed_data, parsed_body = copy.deepcopy(cached_parsed[1]), cached_parsed[2]
+            parsed_data = cached_parsed[1] if readonly else copy.deepcopy(cached_parsed[1])
+            parsed_body = cached_parsed[2]
             parsed[representation] = (parsed_data, parsed_body)
             if observed["data"] is None:
                 observed["data"] = parsed_data
             continue
         try:
             if text is None:
-                text = _read_text(path)
+                raw_bytes = path.read_bytes()
+                try:
+                    text = raw_bytes.decode("utf-8")
+                except UnicodeError:
+                    _fail(f"Invalid UTF-8 artifact at {_safe_text(path, 400)}", code="parse.encoding")
+                digest = hashlib.sha256(raw_bytes).hexdigest()
+                observed["digest"] = digest
+                if file_id is not None:
+                    _STORED_DIGEST_CACHE[resolved_path] = (file_id, digest)
             parsed_data, parsed_body = (
                 (parse_yaml_mapping(text, source=str(path)), "")
                 if representation == "yaml"
                 else parse_markdown_artifact(text, source=str(path))
             )
             if parse_key is not None and file_id is not None:
-                _STORED_PARSE_CACHE[parse_key] = (file_id, copy.deepcopy(parsed_data), parsed_body)
+                _STORED_PARSE_CACHE[parse_key] = (
+                    file_id,
+                    parsed_data if readonly else copy.deepcopy(parsed_data),
+                    parsed_body,
+                )
             parsed[representation] = (parsed_data, parsed_body)
             if observed["data"] is None:
                 observed["data"] = parsed_data
@@ -1101,6 +1203,8 @@ def _stored_candidates(
             parse_errors.append(exc)
     if not parsed:
         observed["errors"].extend(parse_errors)
+        return observed
+    if not validate_schema:
         return observed
     resolved_catalog = catalog_path.resolve()
     assets_root = _ASSETS_ROOT.resolve()
@@ -1110,23 +1214,33 @@ def _stored_candidates(
         )
         for variant in candidates:
             try:
-                selected = select_artifact_policy(variant, data, catalog_path=catalog_path)
+                selected, schema_validated = _select_artifact_policy_with_status(
+                    variant, data, catalog_path=catalog_path,
+                )
                 schema_path = _schema_path(resolved_catalog, selected)
                 use_format_checker = selected["name"] in {"outline-specification", "agenda", "sprint"}
+                preverified = (
+                    preverified_schema_id is not None
+                    and str(selected["schema"]["id"]) == preverified_schema_id
+                    and selected["name"] not in _SCAN_CACHE_EXCLUDED_FAMILIES
+                )
                 valid_key = (
                     (resolved_path, representation, str(selected["name"]), schema_path, use_format_checker, assets_root)
                     if file_id is not None
                     else None
                 )
-                cached_valid = _STORED_SCHEMA_VALID_CACHE.get(valid_key) if valid_key is not None else None
-                if (
-                    cached_valid is None
-                    or cached_valid[0] != file_id
-                    or not all(_stat_pair(dep_path) == sig for dep_path, sig in cached_valid[1])
-                ):
-                    deps = _validate_artifact_schema_and_structure(selected, data, catalog_path=catalog_path)
-                    if valid_key is not None and file_id is not None and deps is not None:
-                        _STORED_SCHEMA_VALID_CACHE[valid_key] = (file_id, deps)
+                if not preverified:
+                    cached_valid = _STORED_SCHEMA_VALID_CACHE.get(valid_key) if valid_key is not None else None
+                    if (
+                        cached_valid is None
+                        or cached_valid[0] != file_id
+                        or not all(_cached_stat_pair(dep_path, verified_deps_cache) == sig for dep_path, sig in cached_valid[1])
+                    ):
+                        deps = _validate_artifact_schema_and_structure(
+                            selected, data, catalog_path=catalog_path, schema_validated=schema_validated,
+                        )
+                        if valid_key is not None and file_id is not None and deps is not None:
+                            _STORED_SCHEMA_VALID_CACHE[valid_key] = (file_id, deps)
                 validated = _validated_bindings(
                     selected, data, bindings, derive_from_data=derive_bindings
                 )
@@ -1162,7 +1276,7 @@ def read_artifact(
     bindings: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
-    policy = family_policy(load_catalog(catalog_path), family)
+    policy = family_policy(_load_catalog_readonly(catalog_path), family)
     locations = artifact_locations(policy, anchors, identity=identity, bindings=bindings)
     occupied = [item for item in locations if item["path"].exists()]
     if len(occupied) > 1:
@@ -1220,7 +1334,7 @@ def write_artifact(
     expected_digest: str | None = None,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
-    family_definition = family_policy(load_catalog(catalog_path), family)
+    family_definition = family_policy(_load_catalog_readonly(catalog_path), family)
     policy = family_variants(family_definition)[0]
     validated = validate_artifact(policy, data, catalog_path=catalog_path, bindings=bindings)
     identity = str(data[policy["identity"]["field"]])
@@ -1324,7 +1438,7 @@ def transition_artifact(
     expected_digest: str | None = None,
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
-    family_definition = family_policy(load_catalog(catalog_path), family)
+    family_definition = family_policy(_load_catalog_readonly(catalog_path), family)
     locations = artifact_locations(family_definition, anchors, identity=identity, bindings=bindings,
                                    states=[current_state])
     occupied = [item for item in locations if item["path"].exists()]
@@ -1368,23 +1482,31 @@ def transition_artifact(
     return _result(policy, target, moved, moved_bindings, state=target_state, index_effect="not-rebuilt", partial_effect=False)
 
 
+def _scope_policy_plan(policy: Mapping[str, Any], plan_id: str) -> dict[str, Any]:
+    """Return a copy of policy with {plan} narrowed to a literal plan_id."""
+    if not plan_id or any(ch in plan_id for ch in "*?[]/\\") or plan_id in {".", ".."}:
+        return dict(policy)
+    scoped = copy.deepcopy(dict(policy))
+    scoped["locator"]["template"] = str(policy["locator"]["template"]).replace("{plan}", plan_id)
+    for variant in scoped.get("read_variants", ()):
+        locator = variant.get("locator")
+        if isinstance(locator, dict) and isinstance(locator.get("template"), str):
+            locator["template"] = locator["template"].replace("{plan}", plan_id)
+    return scoped
+
+
 def plan_descendants(
     catalog_path: Path, anchors: Mapping[str, Path], plan_ids: set[str],
 ) -> list[dict[str, Any]]:
     """Resolve every canonical plan-owned record for retention, not acceptance."""
-    catalog = load_catalog(catalog_path)
+    catalog = _load_catalog_readonly(catalog_path)
     members: list[dict[str, Any]] = []
     for family in ("phase", "task", "executor-result", "implementation-review",
                    "accepted-task-result", "final-workflow-review"):
         policy = family_policy(catalog, family)
         for plan_id in sorted(plan_ids):
-            scoped = copy.deepcopy(policy)
-            scoped["locator"]["template"] = policy["locator"]["template"].replace("{plan}", plan_id)
-            for variant in scoped.get("read_variants", ()):
-                locator = variant.get("locator")
-                if isinstance(locator, dict) and isinstance(locator.get("template"), str):
-                    locator["template"] = locator["template"].replace("{plan}", plan_id)
-            for item in _scan_candidates(catalog_path, scoped, anchors, policy["lifecycle"]["states"]):
+            scoped = _scope_policy_plan(policy, plan_id)
+            for item in _scan_candidates(catalog_path, scoped, anchors, policy["lifecycle"]["states"], readonly=True):
                 if "diagnostic" in item:
                     raise ArtifactError("Invalid plan archive member", [item["diagnostic"]])
                 if item["data"]["plan_id"] != plan_id:
@@ -1421,18 +1543,337 @@ def _scoped_identity(
                         if item["name"] in policy["locator"]["variables"]))
 
 
+def _has_symlink_component(path: Path, *, anchor: Path) -> bool:
+    try:
+        relative = path.relative_to(anchor)
+    except ValueError:
+        return True
+    current = anchor
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def _scan_cache_path(anchor: Path, policy: Mapping[str, Any]) -> Path | None:
+    if (
+        policy.get("anchor") != "workspace_root"
+        or policy.get("name") in _SCAN_CACHE_EXCLUDED_FAMILIES
+    ):
+        return None
+    return anchor / _SCAN_CACHE_RELPATH
+
+
+def _schema_dep_stats(
+    schema_path: Path,
+    assets_root: Path,
+    stat_cache: dict[Path, tuple[int, int] | None],
+) -> tuple[tuple[str, int, int], ...] | None:
+    resolved = schema_path.resolve()
+    key = (resolved, assets_root)
+    cached = _SCHEMA_DEPS_CACHE.get(key)
+    if cached is not None:
+        dep_stats, items = cached
+        if all(_cached_stat_pair(dep_path, stat_cache) == sig for dep_path, sig in dep_stats.items()):
+            return items
+    root_sig = _cached_stat_pair(resolved, stat_cache)
+    if root_sig is None:
+        return None
+    dep_stats: dict[Path, tuple[int, int]] = {resolved: root_sig}
+    try:
+        root_schema = _json_mapping(resolved)
+    except (OSError, SystemExit):
+        return None
+    visited: set[Path] = {resolved}
+    pending: list[tuple[str, dict[str, Any]]] = [(resolved.as_uri(), root_schema)]
+    while pending:
+        current_uri, current_schema = pending.pop()
+        for ref in _iter_schema_ref_targets(current_schema):
+            file_part, _sep, _frag = ref.partition("#")
+            if not file_part:
+                continue
+            parsed = urlsplit(urljoin(current_uri, file_part))
+            if parsed.scheme != "file" or parsed.netloc or parsed.query:
+                continue
+            target_path = Path(url2pathname(parsed.path)).resolve()
+            if (
+                not target_path.is_relative_to(assets_root)
+                or _SCHEMA_FILENAME_RE.fullmatch(target_path.name) is None
+                or not target_path.is_file()
+            ):
+                continue
+            if target_path in visited:
+                continue
+            visited.add(target_path)
+            target_sig = _cached_stat_pair(target_path, stat_cache)
+            if target_sig is None:
+                return None
+            dep_stats[target_path] = target_sig
+            try:
+                target_schema = _json_mapping(target_path)
+            except (OSError, SystemExit):
+                return None
+            pending.append((target_path.as_uri(), target_schema))
+    items = tuple((str(dep_path), sig[0], sig[1]) for dep_path, sig in sorted(dep_stats.items()))
+    _SCHEMA_DEPS_CACHE[key] = (dep_stats, items)
+    return items
+
+
+def _family_schema_fingerprint(
+    catalog_path: Path,
+    policy: Mapping[str, Any],
+    stat_cache: dict[Path, tuple[int, int] | None],
+) -> str | None:
+    resolved_catalog = catalog_path.resolve()
+    assets_root = _ASSETS_ROOT.resolve()
+    cat_sig = _cached_stat_pair(resolved_catalog, stat_cache)
+    if cat_sig is None:
+        return None
+    meta_sigs: list[tuple[str, int, int]] = []
+    cached_cat = _CATALOG_CACHE.get(resolved_catalog)
+    if cached_cat is not None:
+        for dep_path, _m, _s in cached_cat[0]:
+            sig = _cached_stat_pair(dep_path, stat_cache)
+            if sig is None:
+                return None
+            meta_sigs.append((str(dep_path), sig[0], sig[1]))
+    variant_entries: list[list[Any]] = []
+    for variant in family_variants(policy):
+        try:
+            sp = _schema_path(resolved_catalog, variant)
+        except (OSError, SystemExit):
+            return None
+        deps = _schema_dep_stats(sp, assets_root, stat_cache)
+        if deps is None:
+            return None
+        variant_entries.append([
+            str(variant["schema"]["id"]),
+            str(variant["representation"]),
+            str(sp),
+            [list(item) for item in deps],
+        ])
+    variant_entries.sort()
+    index_policy = policy.get("index") or {}
+    payload = {
+        "v": _SCAN_CACHE_VERSION,
+        "catalog": [str(resolved_catalog), cat_sig[0], cat_sig[1]],
+        "catalog_deps": meta_sigs,
+        "assets_root": str(assets_root),
+        "family": str(policy["name"]),
+        "identity": [str(policy["identity"]["field"]), str(policy["identity"]["pattern"])],
+        "bindings": [
+            [str(b["name"]), str(b["field"]), bool(b["required"])]
+            for b in policy["relationships"]["bindings"]
+        ],
+        "index_policy": str(index_policy.get("policy") or ""),
+        "projection": list(index_policy.get("projection") or ()),
+        "variants": variant_entries,
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _load_scan_cache_rows(
+    anchor: Path, policy: Mapping[str, Any], states: list[str],
+) -> dict[tuple[str, str], tuple[int, int, int, int, int, str, str]]:
+    cache_path = _scan_cache_path(anchor, policy)
+    if (
+        cache_path is None
+        or not states
+        or _has_symlink_component(cache_path, anchor=anchor)
+        or not cache_path.is_file()
+    ):
+        return {}
+    family = str(policy["name"])
+    placeholders = ",".join("?" for _ in states)
+    try:
+        uri = f"{cache_path.as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=_SCAN_CACHE_BUSY_TIMEOUT_MS / 1000.0)) as conn:
+            conn.execute(f"PRAGMA busy_timeout = {_SCAN_CACHE_BUSY_TIMEOUT_MS}")
+            version_row = conn.execute("PRAGMA user_version").fetchone()
+            if not version_row or int(version_row[0]) != _SCAN_CACHE_VERSION:
+                return {}
+            rows = conn.execute(
+                f"SELECT relpath, state, dev, ino, mtime_ns, ctime_ns, size, schema_fingerprint, payload_json "
+                f"FROM scan_cache WHERE family = ? AND state IN ({placeholders})",
+                (family, *states),
+            ).fetchall()
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    return {
+        (str(row[0]), str(row[1])): (
+            int(row[2]), int(row[3]), int(row[4]), int(row[5]), int(row[6]), str(row[7]), str(row[8]),
+        )
+        for row in rows
+    }
+
+
+def _save_scan_cache_rows(
+    anchor: Path,
+    policy: Mapping[str, Any],
+    upserts: list[tuple[str, str, str, int, int, int, int, int, str, str]],
+    deletes: list[tuple[str, str, str]],
+) -> None:
+    if not upserts and not deletes:
+        return
+    wb_dir = anchor / ".work-bundle"
+    if not wb_dir.is_dir() or wb_dir.is_symlink():
+        return
+    cache_path = _scan_cache_path(anchor, policy)
+    if cache_path is None or _has_symlink_component(cache_path, anchor=anchor):
+        return
+    try:
+        if not cache_path.parent.exists():
+            os.makedirs(cache_path.parent, mode=0o700, exist_ok=True)
+        if not cache_path.parent.is_dir() or cache_path.parent.is_symlink() or cache_path.is_symlink():
+            return
+    except OSError:
+        return
+    corrupt = False
+    try:
+        with closing(sqlite3.connect(
+            str(cache_path), timeout=_SCAN_CACHE_BUSY_TIMEOUT_MS / 1000.0, isolation_level=None,
+        )) as conn:
+            conn.execute(f"PRAGMA busy_timeout = {_SCAN_CACHE_BUSY_TIMEOUT_MS}")
+            conn.execute("PRAGMA journal_mode = DELETE")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+                if version not in (0, _SCAN_CACHE_VERSION):
+                    conn.execute("DROP TABLE IF EXISTS scan_cache")
+                conn.execute("""CREATE TABLE IF NOT EXISTS scan_cache (
+                    relpath TEXT NOT NULL,
+                    family TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    dev INTEGER NOT NULL,
+                    ino INTEGER NOT NULL,
+                    mtime_ns INTEGER NOT NULL,
+                    ctime_ns INTEGER NOT NULL,
+                    size INTEGER NOT NULL,
+                    schema_fingerprint TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (relpath, family, state)
+                )""")
+                conn.execute("CREATE INDEX IF NOT EXISTS scan_cache_family_state ON scan_cache(family, state)")
+                conn.execute(f"PRAGMA user_version = {_SCAN_CACHE_VERSION}")
+                if deletes:
+                    conn.executemany(
+                        "DELETE FROM scan_cache WHERE family = ? AND relpath = ? AND state = ?",
+                        deletes,
+                    )
+                if upserts:
+                    conn.executemany(
+                        """INSERT OR REPLACE INTO scan_cache
+                           (relpath, family, state, dev, ino, mtime_ns, ctime_ns, size, schema_fingerprint, payload_json)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        upserts,
+                    )
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        try:
+            os.chmod(cache_path, 0o600)
+        except OSError:
+            pass
+    except sqlite3.DatabaseError as exc:
+        msg = str(exc).lower()
+        if "locked" not in msg and "busy" not in msg:
+            corrupt = True
+    except (sqlite3.Error, OSError, ValueError):
+        return
+    if corrupt:
+        try:
+            if not cache_path.is_symlink():
+                cache_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _decode_cached_scan_entry(
+    raw_json: str,
+    variants: list[dict[str, Any]],
+    *,
+    has_index: bool,
+    projection_fields: tuple[str, ...],
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    try:
+        payload = json.loads(raw_json)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    schema_id = payload.get("schema")
+    representation = payload.get("representation")
+    identity = payload.get("identity")
+    bindings = payload.get("bindings")
+    binding_values = payload.get("binding_values")
+    digest = payload.get("digest")
+    index_row = payload.get("index_row")
+    if (
+        not isinstance(schema_id, str)
+        or not isinstance(representation, str)
+        or not isinstance(identity, str)
+        or not isinstance(bindings, dict)
+        or not all(isinstance(k, str) and isinstance(v, str) for k, v in bindings.items())
+        or not isinstance(binding_values, dict)
+        or not isinstance(digest, str)
+        or len(digest) != 64
+    ):
+        return None
+    if has_index:
+        if not isinstance(index_row, dict) or set(index_row) != set(projection_fields):
+            return None
+    matching_variant = next(
+        (
+            v for v in variants
+            if str(v["schema"]["id"]) == schema_id and str(v["representation"]) == representation
+        ),
+        None,
+    )
+    if matching_variant is None:
+        return None
+    return payload, matching_variant
+
+
 def _scan_candidates(
     catalog_path: Path, policy: Mapping[str, Any], anchors: Mapping[str, Path],
     states: Any, *, replacement: Path | None = None,
+    readonly: bool = False, validate_schema: bool = True,
+    include_data: bool = True, allow_cache_write: bool = False,
 ) -> list[dict[str, Any]]:
     """Declared catalog discovery only; raw identity remains a fact even if schema fails."""
-    anchor = Path(anchors[str(policy["anchor"])]).resolve()
+    anchor_name = str(policy["anchor"])
+    anchor = Path(anchors[anchor_name]).resolve()
+    resolved_anchors = {**anchors, anchor_name: anchor}
+    state_list = [str(state) for state in states]
+    family = str(policy["name"])
+    identity_field = str(policy["identity"]["field"])
+    binding_defs = policy["relationships"]["bindings"]
+    index_policy = policy.get("index") or {}
+    has_index = index_policy.get("policy") != "none"
+    projection_fields = tuple(str(field) for field in index_policy.get("projection") or ()) if has_index else ()
+    stat_cache: dict[Path, tuple[int, int] | None] = {}
+
+    use_persistent_cache = _scan_cache_path(anchor, policy) is not None
+    cached_rows = _load_scan_cache_rows(anchor, policy, state_list) if use_persistent_cache else {}
+    schema_fingerprint = (
+        _family_schema_fingerprint(catalog_path, policy, stat_cache)
+        if use_persistent_cache and (cached_rows or allow_cache_write)
+        else None
+    )
+    cache_upserts: list[tuple[str, str, str, int, int, int, int, int, str, str]] = []
+    seen_valid_keys: set[tuple[str, str]] = set()
+
     observations: list[dict[str, Any]] = []
     identities: dict[tuple[Any, ...], dict[str, Any]] = {}
     locations = _group_locations(
-        {"policy": variant, "state": str(state), "path": candidate}
-        for variant in family_variants(policy) for state in states
-        for candidate in sorted(anchor.glob(_candidate_pattern(variant, str(state))))
+        {"policy": variant, "state": state, "path": candidate}
+        for variant in family_variants(policy) for state in state_list
+        for candidate in sorted(anchor.glob(_candidate_pattern(variant, state)))
     )
     for location in locations:
         variant, state, candidate = location["policy"], location["state"], location["path"]
@@ -1441,34 +1882,167 @@ def _scan_candidates(
                                        "representation": variant["representation"]}
         observations.append(observation)
         try:
-            if candidate.resolve() != candidate.absolute():
+            if candidate.is_symlink():
                 _fail("Artifact discovery candidate uses a symlink", code="location.noncanonical")
-            observed = _stored_candidates(catalog_path, variant, candidate, bindings=None, derive_bindings=True)
-            observation["data"] = observed["data"]
-            if replacement is not None and candidate == replacement:
+            try:
+                resolved_candidate = candidate.resolve()
+            except RuntimeError:
+                _fail("Artifact discovery candidate uses a symlink", code="location.noncanonical")
+            if resolved_candidate != candidate.absolute():
+                _fail("Artifact discovery candidate uses a symlink", code="location.noncanonical")
+            is_replacement = replacement is not None and candidate == replacement
+            scan_id = _file_scan_identity(resolved_candidate)
+            file_id = (scan_id[0], scan_id[1], scan_id[2], scan_id[4]) if scan_id is not None else None
+            try:
+                relpath: str | None = resolved_candidate.relative_to(anchor).as_posix()
+            except ValueError:
+                relpath = None
+
+            cached_hit: tuple[dict[str, Any], dict[str, Any]] | None = None
+            if (
+                not is_replacement
+                and schema_fingerprint is not None
+                and scan_id is not None
+                and relpath is not None
+            ):
+                entry = cached_rows.get((relpath, state))
+                if entry is not None and entry[:6] == (*scan_id, schema_fingerprint):
+                    decoded = _decode_cached_scan_entry(
+                        entry[6],
+                        family_variants(variant),
+                        has_index=has_index and validate_schema and not include_data,
+                        projection_fields=projection_fields,
+                    )
+                    if decoded is not None:
+                        cached_payload, matched_variant = decoded
+                        try:
+                            expected_cached = canonical_artifact_path(
+                                matched_variant,
+                                resolved_anchors,
+                                identity=cached_payload["identity"],
+                                state=state,
+                                bindings=cached_payload["bindings"],
+                            )
+                        except (OSError, SystemExit):
+                            expected_cached = None
+                        if expected_cached == resolved_candidate:
+                            cached_hit = decoded
+
+            if cached_hit is not None and (not validate_schema or not include_data):
+                cached_payload, matched_variant = cached_hit
+                minimal_data = {identity_field: cached_payload["identity"], **cached_payload["binding_values"]}
+                observation.update(
+                    data=minimal_data,
+                    schema=cached_payload["schema"],
+                    representation=cached_payload["representation"],
+                    digest=cached_payload["digest"],
+                    bindings=dict(cached_payload["bindings"]),
+                )
+                if validate_schema:
+                    scoped_identity = _scoped_identity(
+                        matched_variant, cached_payload["identity"], cached_payload["bindings"],
+                    )
+                    if scoped_identity in identities:
+                        prior = identities[scoped_identity]
+                        prior["diagnostic"] = {"code": "identity.duplicate", "path": str(prior["path"]),
+                                               "family": family, "schema": prior["schema"]}
+                        _fail(f"duplicate identity: {cached_payload['identity']}", code="identity.duplicate")
+                    identities[scoped_identity] = observation
+                    if has_index:
+                        row = cached_payload["index_row"]
+                        observation["index_row"] = row if readonly else copy.deepcopy(row)
+                    assert relpath is not None
+                    seen_valid_keys.add((relpath, state))
                 continue
-            data, _body, bindings, variant = _one_stored_candidate(observed, candidate)
-            observation.update(data=data, schema=variant["schema"]["id"], representation=variant["representation"])
-            if policy["name"] in {"agenda", "sprint"}:
-                _planning_owner().validate_workspace(Path(anchors["workspace_root"]), data)
-            identity = str(data[policy["identity"]["field"]])
-            expected = canonical_artifact_path(variant, anchors, identity=identity,
-                                               state=str(state), bindings=bindings)
-            if candidate.resolve() != expected:
+
+            preverified_schema_id = cached_hit[0]["schema"] if cached_hit is not None else None
+            observed = _stored_candidates(
+                catalog_path,
+                variant,
+                candidate,
+                bindings=None,
+                derive_bindings=True,
+                readonly=readonly,
+                validate_schema=validate_schema and not is_replacement,
+                preverified_schema_id=preverified_schema_id,
+                verified_deps_cache=stat_cache,
+                file_id=file_id,
+            )
+            observation["data"] = observed["data"]
+            if is_replacement or not validate_schema:
+                continue
+            data, body, bindings, variant = _one_stored_candidate(observed, candidate)
+            observation.update(
+                data=data,
+                body=body,
+                schema=variant["schema"]["id"],
+                representation=variant["representation"],
+            )
+            obs_digest = cached_hit[0]["digest"] if cached_hit is not None else observed.get("digest")
+            if obs_digest is not None:
+                observation["digest"] = obs_digest
+            if family in _SCAN_CACHE_EXCLUDED_FAMILIES:
+                _planning_owner().validate_workspace(Path(resolved_anchors["workspace_root"]), data)
+            identity = str(data[identity_field])
+            expected = canonical_artifact_path(variant, resolved_anchors, identity=identity,
+                                               state=state, bindings=bindings)
+            if resolved_candidate != expected:
                 _fail(f"wrong canonical placement: expected {expected}", code="location.noncanonical")
             scoped_identity = _scoped_identity(variant, identity, bindings)
             if scoped_identity in identities:
                 prior = identities[scoped_identity]
                 prior["diagnostic"] = {"code": "identity.duplicate", "path": str(prior["path"]),
-                                       "family": policy["name"], "schema": prior["schema"]}
+                                       "family": family, "schema": prior["schema"]}
                 _fail(f"duplicate identity: {identity}", code="identity.duplicate")
             identities[scoped_identity] = observation
             observation["bindings"] = bindings
+            if relpath is not None and schema_fingerprint is not None and scan_id is not None:
+                seen_valid_keys.add((relpath, state))
+                if allow_cache_write and cached_hit is None:
+                    if obs_digest is None:
+                        obs_digest = hashlib.sha256(resolved_candidate.read_bytes()).hexdigest()
+                        observation["digest"] = obs_digest
+                    index_row = (
+                        {field: extract_index_field(data, field) for field in projection_fields}
+                        if has_index
+                        else None
+                    )
+                    observation["index_row"] = index_row
+                    binding_values = {
+                        str(item["field"]): data[item["field"]]
+                        for item in binding_defs
+                        if item["field"] in data
+                    }
+                    payload_json = json.dumps(
+                        {
+                            "schema": variant["schema"]["id"],
+                            "representation": variant["representation"],
+                            "identity": identity,
+                            "bindings": dict(bindings),
+                            "binding_values": binding_values,
+                            "index_row": index_row,
+                            "digest": obs_digest,
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    )
+                    cache_upserts.append((relpath, family, state, *scan_id, schema_fingerprint, payload_json))
         except (OSError, SystemExit) as exc:
             diagnostic = dict(getattr(exc, "diagnostic", None) or {"code": "read.io"})
             diagnostic.setdefault("schema", variant["schema"]["id"])
-            diagnostic.update(path=str(candidate), family=policy["name"])
+            diagnostic.update(path=str(candidate), family=family)
             observation["diagnostic"] = diagnostic
+    if (
+        allow_cache_write
+        and use_persistent_cache
+        and schema_fingerprint is not None
+        and not any("diagnostic" in obs for obs in observations)
+    ):
+        cache_deletes = [
+            (family, rp, st) for (rp, st) in cached_rows if (rp, st) not in seen_valid_keys
+        ]
+        _save_scan_cache_rows(anchor, policy, cache_upserts, cache_deletes)
     return observations
 
 
@@ -1487,8 +2061,10 @@ def _check_target_conflicts(
             conflicts.append({"code": "target.identity-conflict", "path": str(candidate),
                               "family": policy["name"], "schema": location["policy"]["schema"]["id"],
                               "state": str(state)})
-    for observation in _scan_candidates(catalog_path, policy, anchors,
-                                        policy["lifecycle"]["states"], replacement=target):
+    for observation in _scan_candidates(
+        catalog_path, policy, anchors, policy["lifecycle"]["states"],
+        replacement=target, readonly=True, validate_schema=False, include_data=False,
+    ):
         candidate = observation["path"]
         if candidate.resolve() in occupied_states:
             continue
@@ -1543,18 +2119,25 @@ def rebuild_index(
     catalog_path: Path, family: str, anchors: Mapping[str, Path]
 ) -> dict[str, Any]:
     catalog_path = catalog_path.resolve()
-    policy = family_policy(load_catalog(catalog_path), family)
+    policy = family_policy(_load_catalog_readonly(catalog_path), family)
     index_policy = policy["index"]
     if index_policy.get("policy") == "none":
         _fail(f"Artifact family has no index policy: {family}")
     anchor = Path(anchors[str(policy["anchor"])]).resolve()
-    observations = _scan_candidates(catalog_path, policy, anchors, index_policy["source_states"])
+    observations = _scan_candidates(
+        catalog_path, policy, anchors, index_policy["source_states"],
+        readonly=True, include_data=False, allow_cache_write=True,
+    )
     diagnostics = [item["diagnostic"] for item in observations if "diagnostic" in item]
     if diagnostics:
         raise ArtifactError("Invalid index candidate(s): " + "; ".join(
             f"{item['code']} at {_safe_text(item['path'], None)}" for item in diagnostics), diagnostics)
-    rows = [{field: extract_index_field(item["data"], field) for field in index_policy["projection"]}
-            for item in observations]
+    rows = [
+        item["index_row"]
+        if item.get("index_row") is not None
+        else {field: extract_index_field(item["data"], field) for field in index_policy["projection"]}
+        for item in observations
+    ]
     rows.sort(key=lambda row: str(row[policy["identity"]["field"]]))
     index_relative = _safe_relative(str(index_policy["path"]), label="Artifact index path")
     target = (anchor / index_relative).resolve()

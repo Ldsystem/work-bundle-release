@@ -1,13 +1,18 @@
+from collections.abc import Collection
+import hashlib
 from core import *
 from artifact_store import (
-    CURRENT_CATALOG_PATH as CATALOG, _scan_candidates, extract_index_field,
-    family_policy, load_catalog, read_artifact, read_text_input,
+    CURRENT_CATALOG_PATH as CATALOG, _load_catalog_readonly, _scan_candidates,
+    extract_index_field, family_policy, load_catalog, read_artifact, read_text_input,
 )
 
 BINDING_FAMILIES = {"source_spec": "specification", "plan": "root-plan", "phase": "phase", "task": "task"}
 
 
-def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> dict:
+def canonical_graph(
+    args: argparse.Namespace, *, root: Path | None = None,
+    families: Collection[str] | None = None,
+) -> dict:
     """Read the catalog's candidates; only exact validated relationships are edges.
 
     This disposable envelope never reads or writes a projection and does not
@@ -15,8 +20,14 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
     """
     anchors = {"workspace_root": root if root is not None else resolve_workspace_root(args)}
     records, diagnostics, duplicate_namespaces = [], [], set()
-    policies = [policy for policy in load_catalog(CATALOG)["families"] if policy["anchor"] == "workspace_root"]
-    policy_by_family = {policy["name"]: policy for policy in policies}
+    all_policies = [policy for policy in _load_catalog_readonly(CATALOG)["families"] if policy["anchor"] == "workspace_root"]
+    policy_by_family = {policy["name"]: policy for policy in all_policies}
+    included_families = set(families) if families is not None else None
+    policies = (
+        all_policies
+        if included_families is None
+        else [policy for policy in all_policies if policy["name"] in included_families]
+    )
 
     def namespace(policy, data):
         bindings = {item["name"]: data.get(item["field"]) for item in policy["relationships"]["bindings"]}
@@ -24,7 +35,7 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
                 for name in policy["locator"]["variables"] if name not in {"state", "id"}))
 
     for policy in policies:
-        observations = _scan_candidates(CATALOG, policy, anchors, policy["lifecycle"]["states"])
+        observations = _scan_candidates(CATALOG, policy, anchors, policy["lifecycle"]["states"], readonly=True)
         for observation in observations:
             if "diagnostic" in observation:
                 diagnostic = dict(observation["diagnostic"])
@@ -45,9 +56,25 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
                 if observation["diagnostic"]["code"] == "identity.duplicate":
                     duplicate_namespaces.add(namespace(policy, observation["data"]))
                 continue
-            record = read_artifact(CATALOG, policy["name"], anchors,
-                                   identity=observation["data"][policy["identity"]["field"]],
-                                   state=observation["state"], bindings=observation["bindings"])
+            obs_data = observation["data"]
+            obs_path = observation["path"].resolve()
+            obs_digest = observation.get("digest")
+            if obs_digest is None:
+                obs_digest = hashlib.sha256(obs_path.read_bytes()).hexdigest()
+            record = {
+                "family": policy["name"],
+                "identity": obs_data[policy["identity"]["field"]],
+                "path": str(obs_path),
+                "schema": observation["schema"],
+                "representation": observation["representation"],
+                "state": observation["state"],
+                "digest": obs_digest,
+                "validated_bindings": dict(observation["bindings"]),
+                "index_effect": "none",
+                "partial_effect": False,
+                "data": obs_data,
+                "body": observation.get("body", ""),
+            }
             records.append(record)
 
     # A duplicate identity across lifecycle locations has no chosen winner.
@@ -61,14 +88,24 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
             diagnostics.extend({"code": "identity.duplicate", "family": record["family"],
                                 "path": record["path"], "id": record["identity"]} for record in group)
     by_key = {record["path"]: record for record in records}
+    records_by_family_id = {}
+    for record in records:
+        records_by_family_id.setdefault((record["family"], record["identity"]), []).append(record)
     edges, unresolved, invalid_parents = [], [], set()
 
     def find(family, identity, bindings=None):
-        matches = [record for record in records if record["family"] == family and record["identity"] == identity
-                   and all(record["validated_bindings"].get(name) == value for name, value in (bindings or {}).items())]
+        bucket = records_by_family_id.get((family, identity))
+        if not bucket:
+            return None
+        if not bindings:
+            return bucket[0] if len(bucket) == 1 else None
+        matches = [record for record in bucket
+                   if all(record["validated_bindings"].get(name) == value for name, value in bindings.items())]
         return matches[0] if len(matches) == 1 else None
 
     def relation(source, family, identity, field, bindings=None, digest=None, **details):
+        if included_families is not None and family not in included_families:
+            return None
         target = find(family, identity, bindings)
         if target is None or (digest is not None and target["digest"] != digest):
             unresolved.append({"code": "relationship.unresolved", "source": source["path"], "field": field,
@@ -308,6 +345,7 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
                 scope["task"] = data["task_id"]
             relation(record, family, ref["id"], field, scope, ref["sha256"])
 
+    unresolved_sources = {item["source"] for item in unresolved}
     artifacts = []
     for record in records:
         data = record["data"]
@@ -321,7 +359,7 @@ def canonical_graph(args: argparse.Namespace, *, root: Path | None = None) -> di
                           "state": record["state"], "qualification": data.get("status") if record["family"] in {"outline-specification", "specification", "root-plan"} else None,
                           "grouping": group, "lifecycle_state": "archived" if record["state"] == "archived" else
                           (group["lifecycle_state"] if group else record["state"]),
-                          "relationship_state": "unresolved" if record["path"] in invalid_parents or any(item["source"] == record["path"] for item in unresolved) else "resolved",
+                          "relationship_state": "unresolved" if record["path"] in invalid_parents or record["path"] in unresolved_sources else "resolved",
                           **({"roadmap": roadmap[record["path"]]} if record["family"] == "outline-specification" else {})})
     return {"artifacts": sorted(artifacts, key=lambda row: row["path"]),
             "relationships": sorted(edges, key=lambda row: (row["source"], row["field"], row["target"])),

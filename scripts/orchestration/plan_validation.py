@@ -11,10 +11,11 @@ from typing import Any, Mapping, Sequence
 from artifact_store import (
     CURRENT_CATALOG_PATH,
     ArtifactError,
+    _load_catalog_readonly,
     _scan_candidates,
     canonical_artifact_path,
     family_policy,
-    load_catalog,
+    raise_safe_exit,
     read_artifact,
     read_yaml_mapping,
 )
@@ -747,7 +748,7 @@ def _read_plan_tree_readonly(
     """Read a plan tree in the specified lifecycle state strictly read-only without rewriting indexes."""
     catalog_path = CURRENT_CATALOG_PATH
     anchors = {"workspace_root": root}
-    catalog = load_catalog(catalog_path)
+    catalog = _load_catalog_readonly(catalog_path)
     errors: list[dict[str, Any]] = []
     root_policy = family_policy(catalog, "root-plan")
     plan_path = canonical_artifact_path(root_policy, anchors, identity=plan_id, state=state)
@@ -777,7 +778,7 @@ def _read_plan_tree_readonly(
     # Scan phases belonging to plan_id without writing indexes.
     phase_policy = family_policy(catalog, "phase")
     phases: dict[str, dict[str, Any]] = {}
-    for obs in _scan_candidates(catalog_path, phase_policy, anchors, [state]):
+    for obs in _scan_candidates(catalog_path, phase_policy, anchors, [state], readonly=True):
         data = obs.get("data") or {}
         if str(data.get("plan_id") or "") != plan_id:
             continue
@@ -796,7 +797,7 @@ def _read_plan_tree_readonly(
     task_policy = family_policy(catalog, "task")
     tasks: dict[str, dict[str, Any]] = {}
     task_paths: dict[str, Path] = {}
-    for obs in _scan_candidates(catalog_path, task_policy, anchors, [state]):
+    for obs in _scan_candidates(catalog_path, task_policy, anchors, [state], readonly=True):
         data = obs.get("data") or {}
         if str(data.get("plan_id") or "") != plan_id:
             continue
@@ -1557,4 +1558,4 @@ def cmd_validate_plan(args: argparse.Namespace) -> None:
     report = validate_plan(_plans().resolve_workspace_root(args), str(args.plan_id))
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))
     if not report["valid"]:
-        raise SystemExit(1)
+        raise_safe_exit(1, "plan.invalid")

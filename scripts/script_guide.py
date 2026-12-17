@@ -149,7 +149,7 @@ class CategorySpec:
 
 @dataclass(frozen=True)
 class ContractBinding:
-    kind: str  # orchestration-catalog | orchestration-standalone | ks-mutation | infrastructure-catalog | work-bundle-schema | scaffold-index | none
+    kind: str  # orchestration-catalog | semantic-model-amendment | orchestration-standalone | ks-mutation | infrastructure-catalog | work-bundle-schema | scaffold-index | none
     family: str | None = None
     schema_id: str | None = None
     schema_relpath: str | None = None
@@ -309,7 +309,11 @@ COMMANDS: tuple[CommandSpec, ...] = (
             "workspace-project-metadata",
             write_effect="updates_device_binding_and_optional_member_materialization",
             index_effect="updates_project_registry",
-            preconditions=("Requires --dry-run or --apply", "Workspace must contain valid portable v4 .work-bundle/project.yaml"),
+            preconditions=(
+                "Requires --dry-run or --apply",
+                "Pass <workspace_root> positionally (do not use --workspace-root)",
+                "Workspace must contain valid portable v4 .work-bundle/project.yaml",
+            ),
             error_codes=("WB_INFRASTRUCTURE_READ_FAILED", "WB_INFRASTRUCTURE_SCHEMA_INVALID"),
         ),
     ),
@@ -328,6 +332,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
                 "WB_INFRASTRUCTURE_WORKSPACE_BINDING_MISSING",
                 "WB_INFRASTRUCTURE_WORKSPACE_BINDING_CONTRADICTORY",
                 "WB_INFRASTRUCTURE_READ_FAILED",
+                "WB_INFRASTRUCTURE_SCHEMA_INVALID",
                 "WB_INFRASTRUCTURE_YAML_INVALID",
                 "WB_INFRASTRUCTURE_MAPPING_REQUIRED",
             ),
@@ -552,7 +557,16 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "wb", "execution-workspaces", "execution-workspace-integrate",
         "Integrate accepted commits from an execution workspace into a persistent member", "lifecycle",
-        ContractBinding(kind="none", anchor="workspace_root", write_effect="integrates_execution_commits"),
+        ContractBinding(
+            kind="none",
+            anchor="workspace_root",
+            write_effect="integrates_execution_commits",
+            preconditions=(
+                "Pass the originating persistent member checkout recorded in execution provenance to --source-repository (not the execution worktree path)",
+                "Pass the committed HEAD of the execution worktree to --expected-source-head and the current HEAD of --target-repository to --expected-target-head",
+            ),
+            error_codes=("WB_EXECUTION_GIT_IDENTITY_MISMATCH", "WB_EXECUTION_PROVENANCE_MISSING"),
+        ),
     ),
     CommandSpec(
         "wb", "execution-workspaces", "execution-workspace-mark-terminal",
@@ -1124,8 +1138,14 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "orch", "execution-and-review", "build-implementation-review-candidate",
         "Compute deterministic commit or worktree review target manifest and sha256", "read",
-        _orch_family("implementation-review", write_effect="read_only",
-                     preconditions=("Use --candidate-commit with --kind commit or --base-commit with --kind worktree",)),
+        _orch_family(
+            "implementation-review",
+            write_effect="read_only",
+            preconditions=(
+                "Use --candidate-commit with --kind commit or --base-commit with --kind worktree",
+                "In commit mode, deleted paths are verified only against the immediate parent of --candidate-commit; pass --diff-filter=ACMR for multi-commit integrated manifests (or per-task worktree manifests for earlier deletions)",
+            ),
+        ),
     ),
     CommandSpec(
         "orch", "execution-and-review", "write-implementation-review",
@@ -1213,15 +1233,25 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     CommandSpec(
         "orch", "specifications-and-outlines", "amend-semantic-model",
-        "Replace a semantic model guarded by --expected-digest", "write",
-        _orch_family(
-            "semantic-model",
+        "Apply a partial amendment to a semantic-model-v2 artifact guarded by --expected-digest", "write",
+        ContractBinding(
+            kind="semantic-model-amendment",
+            family="semantic-model",
+            anchor="workspace_root",
             write_effect="amends_canonical_semantic_model",
             index_effect="updates_semantic_model_index",
             structural_source="semantic_models",
             preconditions=(
                 "Requires --expected-digest matching current canonical bytes",
+                "Pass only partial amendment keys (nodes, relations, remove_node_ids, remove_relation_ids, title, summary, basis, context); partitions and relations_present are rejected with semantic.structural-override",
                 "Workspace semantic models describe current authored architecture; semantic_state=proposed is forbidden (use specification business_flow for proposed overlays)",
+            ),
+            error_codes=(
+                "semantic.structural-override",
+                "semantic.scope",
+                "semantic.not-found",
+                "semantic.source-changed",
+                "semantic.duplicate-id",
             ),
         ),
     ),
@@ -2350,6 +2380,8 @@ class _SchemaCompiler:
 
         # Merge allOf branches (properties + required + conditionals)
         merged = dict(resolved)
+        prop_paths: dict[str, Path] = {}
+        prop_seen: dict[str, frozenset[str]] = {}
         conditionals: list[dict[str, Any]] = []
         if "if" in merged and ("then" in merged or "else" in merged):
             conditionals.append(self._summarize_conditional(merged))
@@ -2368,8 +2400,13 @@ class _SchemaCompiler:
                     for k, v in b_res["properties"].items():
                         if k in combined_props and isinstance(combined_props[k], dict) and isinstance(v, dict):
                             combined_props[k] = {**combined_props[k], **v}
+                            if "$ref" in v or k not in prop_paths:
+                                prop_paths[k] = b_path
+                                prop_seen[k] = b_seen
                         else:
                             combined_props[k] = v
+                            prop_paths[k] = b_path
+                            prop_seen[k] = b_seen
                 if isinstance(b_res.get("required"), list):
                     for r in b_res["required"]:
                         if r not in combined_req:
@@ -2475,7 +2512,12 @@ class _SchemaCompiler:
                 if prop_name in exclude_fields:
                     continue
                 if isinstance(prop_schema, dict):
-                    compiled_prop = self.compile_node(prop_schema, cur_path, depth=depth + 1, seen=cur_seen)
+                    compiled_prop = self.compile_node(
+                        prop_schema,
+                        prop_paths.get(prop_name, cur_path),
+                        depth=depth + 1,
+                        seen=prop_seen.get(prop_name, cur_seen),
+                    )
                 else:
                     compiled_prop = {"type": "any"}
                 compiled_prop["required"] = prop_name in req_set
@@ -2900,6 +2942,51 @@ def _compile_payload_contract(
             "script_owned_fields": [],
             "preconditions": list(binding.preconditions),
         }, None
+
+    if binding.kind == "semantic-model-amendment":
+        catalog = _load_orch_catalog()
+        policy = next((item for item in catalog.get("families", []) if item.get("name") == binding.family), None)
+        if policy is None:
+            raise KeyError(f"Unknown orchestration catalog family: {binding.family}")
+        model_v1_path = ORCH_CONTRACT_DIR / "semantic-model-v1.schema.json"
+        model_v1_doc = _COMPILER.load_schema(model_v1_path)
+        script_owned = sorted({*_resolve_structural_fields(binding.structural_source), "partitions", "relations_present"})
+        compiled_v1 = _COMPILER.compile_node(model_v1_doc, model_v1_path, exclude_fields=frozenset(script_owned))
+        v1_fields = _extract_root_fields(compiled_v1)
+        caller_fields: dict[str, Any] = {}
+        for field_name in ("title", "summary", "basis", "nodes", "relations", "context"):
+            if field_name in v1_fields:
+                field_ast = dict(v1_fields[field_name])
+                field_ast["required"] = False
+                if field_name == "nodes":
+                    field_ast.pop("min_items", None)
+                caller_fields[field_name] = field_ast
+        for remove_field in ("remove_node_ids", "remove_relation_ids"):
+            caller_fields[remove_field] = {
+                "type": "array",
+                "required": False,
+                "items": {"type": "string", "min_length": 1},
+            }
+        reader_compat = sorted({policy["schema"]["id"], *set(_resolve_reader_compatible_schemas(str(binding.family)))})
+        payload_contract = {
+            "family": binding.family,
+            "schema_id": "semantic-model-amendment",
+            "schema_path": None,
+            "representation": "yaml-or-json",
+            "anchor": policy.get("anchor"),
+            "accepts_payload_file": accepts_payload,
+            "locator_template": (policy.get("locator") or {}).get("template"),
+            "identity": policy.get("identity"),
+            "lifecycle": policy.get("lifecycle"),
+            "bindings": (policy.get("relationships") or {}).get("bindings", []),
+            "reader_compatible_schemas": reader_compat,
+            "request_envelope": None,
+            "caller_fields": caller_fields,
+            "script_owned_fields": script_owned,
+            "preconditions": list(binding.preconditions),
+        }
+        payload_example = {"summary": "<updated-summary>"} if accepts_payload else None
+        return payload_contract, payload_example
 
     if binding.kind == "orchestration-catalog":
         catalog = _load_orch_catalog()

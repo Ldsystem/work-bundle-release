@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from artifact_store import (
-    ArtifactError, CURRENT_CATALOG_PATH, _scan_candidates,
-    canonical_artifact_path, extract_index_field, family_policy, load_catalog, read_artifact,
-    read_yaml_input, read_yaml_mapping, rebuild_index,
+    ArtifactError, CURRENT_CATALOG_PATH, _scan_candidates, attach_safe_diagnostic,
+    canonical_artifact_path, extract_index_field, family_policy, load_catalog,
+    raise_safe_exit, read_artifact, read_yaml_input, read_yaml_mapping, rebuild_index,
     serialize_artifact, transition_artifact, validate_artifact,
 )
 from core import now_date, resolve_workspace_root
@@ -135,7 +135,7 @@ def _bindings(family: str, *, plan_id: str, task_id: str | None = None) -> dict[
     result = {"plan": plan_id}
     if family == "accepted-task-result" or (family == "implementation-review" and task_id):
         if not task_id:
-            raise SystemExit(f"{family} requires task binding")
+            raise_safe_exit(f"{family} requires task binding", "review.missing-binding")
         result["task"] = task_id
     return result
 
@@ -228,7 +228,7 @@ def _validate_plan_authority(
             root, plan_id, supplied, finalization=finalization, plan_tree=tree,
         )
     ):
-        raise SystemExit("plan/specification identity is stale")
+        raise_safe_exit("plan/specification identity is stale", "review.stale-identity")
     return tree
 
 
@@ -241,11 +241,11 @@ def _validate_review_authority(
     scope = data.get("scope")
     if scope == "task":
         if not task_id:
-            raise SystemExit("Task implementation review requires task binding")
+            raise_safe_exit("Task implementation review requires task binding", "review.missing-binding")
         current = canonical_task_authority_identity(root, plan_id, str(task_id))
     elif scope == "integrated":
         if task_id:
-            raise SystemExit("Integrated implementation review cannot use task binding")
+            raise_safe_exit("Integrated implementation review cannot use task binding", "review.missing-binding")
         current = canonical_plan_tree_identity(root, plan_id)
     else:
         raise SystemExit("Implementation review scope is invalid")
@@ -258,7 +258,7 @@ def _validate_review_authority(
         or supplied != current
         or data.get("specification_id") != tree["root"].get("source_spec_id")
     ):
-        raise SystemExit("review authority/specification identity is stale")
+        raise_safe_exit("review authority/specification identity is stale", "review.stale-identity")
     return tree
 
 
@@ -288,7 +288,7 @@ def _reference(
     anchors = _anchors(args) if anchors is None else anchors
     record = located(Path(anchors["workspace_root"]), family, identity, catalog=CURRENT_CATALOG, bindings=bindings)
     if record is None:
-        raise SystemExit(f"Current {family} reference is not canonical: {identity}")
+        raise_safe_exit(f"Current {family} reference is not canonical: {identity}", "review.missing-binding")
     return record
 
 
@@ -364,7 +364,7 @@ def write_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
             if not isinstance(review_authority, dict) or not task_authority_identity_is_current(
                 root, plan_id, task_id, review_authority, plan_tree=tree,
             ):
-                raise SystemExit("Accepted task result implementation review authority is stale")
+                raise_safe_exit("Accepted task result implementation review authority is stale", "review.stale-identity")
             matched_authority = dict(review_authority)
         if _review_target_sha256(reviewed["data"]) != product.get("sha256"):
             raise SystemExit("Accepted task result product identity does not match review target")
@@ -444,7 +444,7 @@ def validate_final_workflow_chain(
         if _schema_version_at_least(accepted_data, 2):
             recorded_authority = accepted_data.get("authority_identity")
             if not isinstance(recorded_authority, dict) or recorded_authority.get("id") != task_id:
-                raise SystemExit("Accepted task result authority binding mismatch")
+                raise_safe_exit("Accepted task result authority binding mismatch", "review.missing-binding")
             if not task_authority_identity_is_current(
                 anchors["workspace_root"], str(args.plan_id), task_id, recorded_authority, finalization=finalization,
                 accepted_results=accepted_refs if finalization else None,
@@ -456,7 +456,7 @@ def validate_final_workflow_chain(
             raise SystemExit("Accepted task result executor reference is invalid")
         executor = _reference(args, "executor-result", str(executor_ref.get("id")), bindings, anchors=anchors)
         if executor["digest"] != executor_ref.get("sha256"):
-            raise SystemExit("Accepted task result executor reference is stale")
+            raise_safe_exit("Accepted task result executor reference is stale", "review.stale-identity")
         if executor["state"] == "superseded" or (not finalization and executor["state"] not in {"active", "reviewed"}):
             raise SystemExit("Accepted task result executor reference is not current")
         executor_records.append((executor, bindings, str(executor["state"])))
@@ -476,7 +476,7 @@ def validate_final_workflow_chain(
                 args, "implementation-review", review_identity[0], {"plan": str(args.plan_id)}, anchors=anchors
             )
             if reviewed["digest"] != review_identity[1]:
-                raise SystemExit("Accepted task result implementation review is stale")
+                raise_safe_exit("Accepted task result implementation review is stale", "review.stale-identity")
             if reviewed["state"] == "superseded" or (not finalization and reviewed["state"] != "active"):
                 raise SystemExit("Accepted task result implementation review is not current")
             if _schema_version_at_least(reviewed["data"], 3):
@@ -486,13 +486,13 @@ def validate_final_workflow_chain(
                     or reviewed["data"].get("scope") != "task"
                     or reviewed["data"].get("task_id") != task_id
                 ):
-                    raise SystemExit("Accepted task result and implementation review authority binding mismatch")
+                    raise_safe_exit("Accepted task result and implementation review authority binding mismatch", "review.missing-binding")
                 if not task_authority_identity_is_current(
                     anchors["workspace_root"], str(args.plan_id), task_id, review_authority, finalization=finalization,
                     accepted_results=accepted_refs if finalization else None,
                 ):
                     if recorded_authority is None:
-                        raise SystemExit("Accepted task result implementation review authority is stale")
+                        raise_safe_exit("Accepted task result implementation review authority is stale", "review.stale-identity")
                     stale_authority_error = stale_authority_error or "Accepted task result implementation review authority is stale"
             product = accepted_data.get("product_identity")
             if not isinstance(product, dict) or _review_target_sha256(reviewed["data"]) != _accepted_product_sha256(accepted_data):
@@ -526,12 +526,12 @@ def validate_final_workflow_chain(
                 plan_tree=tree,
             )
         ):
-            raise SystemExit("Final workflow review integrated review authority is stale")
+            raise_safe_exit("Final workflow review integrated review authority is stale", "review.stale-identity")
         candidate = data.get("candidate_identity")
         if not isinstance(candidate, dict) or _review_target_sha256(integrated) != candidate.get("sha256"):
-            raise SystemExit("Final workflow review integrated review candidate is stale")
+            raise_safe_exit("Final workflow review integrated review candidate is stale", "review.stale-identity")
     if stale_authority_error and not integrated_refs:
-        raise SystemExit(stale_authority_error)
+        raise_safe_exit(stale_authority_error, "review.stale-identity")
     review_records = [
         _reference(args, "implementation-review", identity, {"plan": str(args.plan_id)}, anchors=anchors)
         for identity, _digest in sorted(declared_review_refs)
@@ -636,7 +636,7 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
     if closure is not None and closure["final_review"]["id"] == args.id:
         old = _reference(args, "final-workflow-review", str(args.id), {"plan": str(args.plan_id)}, anchors=anchors)
         if closure["plan_id"] != args.plan_id:
-            raise SystemExit("Stage settlement reference is stale")
+            raise_safe_exit("Stage settlement reference is stale", "review.stale-identity")
         declared_ids = {
             str(reference.get("id")) for reference in declared_reviews
             if isinstance(reference, dict)
@@ -670,7 +670,7 @@ def write_final_workflow_review(args: argparse.Namespace) -> dict[str, Any]:
             retry_ignored = {"date_created", "last_updated", "schema_version", "target_sha256"}
             if ({key: value for key, value in document.items() if key not in retry_ignored}
                     != {key: value for key, value in old["data"].items() if key not in retry_ignored}):
-                raise SystemExit("Stage settlement reference is stale")
+                raise_safe_exit("Stage settlement reference is stale", "review.stale-identity")
             return refresh_stage_reference(anchors["workspace_root"], association, old)
         closure_fields = {"knowledge_return", "knowledge_disposition", "semantic_model_disposition", "archive_ready", "reasons", "delivery", "repository_finalization"}
         product_fields = set(old["data"]) - CURRENT_STRUCTURAL_FIELDS - closure_fields
@@ -744,7 +744,7 @@ def transition_implementation_review(args: argparse.Namespace) -> dict[str, Any]
     if task_id is not None:
         task_id = str(task_id).strip()
         if not task_id:
-            raise SystemExit("--task-id must not be empty")
+            raise_safe_exit("--task-id must not be empty", "review.missing-binding")
     if task_id is None and str(args.target_state) == "superseded":
         anchors = _anchors(args)
         policy = family_policy(load_catalog(CURRENT_CATALOG), "implementation-review")
@@ -770,7 +770,7 @@ def transition_implementation_review(args: argparse.Namespace) -> dict[str, Any]
 def transition_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     task_id = str(args.task_id).strip()
     if not task_id:
-        raise SystemExit("--task-id must not be empty")
+        raise_safe_exit("--task-id must not be empty", "review.missing-binding")
     return _transition_review_or_acceptance(
         args,
         "accepted-task-result",
@@ -778,8 +778,17 @@ def transition_accepted_task_result(args: argparse.Namespace) -> dict[str, Any]:
     )
 
 
+def _print_review_write(writer: Any, args: argparse.Namespace) -> None:
+    try:
+        print(json.dumps(writer(args), ensure_ascii=False, sort_keys=True))
+    except SystemExit as exc:
+        if exc.code not in (None, 0):
+            attach_safe_diagnostic(exc, "review.invalid")
+        raise
+
+
 def cmd_write_implementation_review(args: argparse.Namespace) -> None:
-    print(json.dumps(write_implementation_review(args), ensure_ascii=False, sort_keys=True))
+    _print_review_write(write_implementation_review, args)
 
 
 def cmd_transition_implementation_review(args: argparse.Namespace) -> None:
@@ -791,7 +800,7 @@ def cmd_list_implementation_reviews(args: argparse.Namespace) -> None:
 
 
 def cmd_write_accepted_task_result(args: argparse.Namespace) -> None:
-    print(json.dumps(write_accepted_task_result(args), ensure_ascii=False, sort_keys=True))
+    _print_review_write(write_accepted_task_result, args)
 
 
 def cmd_transition_accepted_task_result(args: argparse.Namespace) -> None:
@@ -803,7 +812,7 @@ def cmd_list_accepted_task_results(args: argparse.Namespace) -> None:
 
 
 def cmd_write_final_workflow_review(args: argparse.Namespace) -> None:
-    print(json.dumps(write_final_workflow_review(args), ensure_ascii=False, sort_keys=True))
+    _print_review_write(write_final_workflow_review, args)
 
 
 def cmd_list_final_workflow_reviews(args: argparse.Namespace) -> None:

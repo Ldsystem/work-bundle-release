@@ -1674,11 +1674,34 @@ def cmd_execution_workspace(action: str, argv: list[str]) -> int:
         parser.add_argument("--execution-id", required=True, observation_safe=True)
         parser.add_argument("--repository-id", required=True, observation_safe=True)
         if action == "integrate":
-            parser.add_argument("--workspace-root", type=Path, required=True)
-            parser.add_argument("--source-repository", type=Path, required=True)
-            parser.add_argument("--target-repository", type=Path, required=True)
-            parser.add_argument("--expected-source-head", required=True)
-            parser.add_argument("--expected-target-head", required=True)
+            parser.add_argument(
+                "--workspace-root",
+                type=Path,
+                required=True,
+                help="Containing WorkBundle workspace root",
+            )
+            parser.add_argument(
+                "--source-repository",
+                type=Path,
+                required=True,
+                help="Originating persistent member checkout recorded in execution provenance (not the execution worktree path)",
+            )
+            parser.add_argument(
+                "--target-repository",
+                type=Path,
+                required=True,
+                help="Persistent target member checkout receiving the integrated commit",
+            )
+            parser.add_argument(
+                "--expected-source-head",
+                required=True,
+                help="Committed HEAD SHA of the execution worktree to integrate",
+            )
+            parser.add_argument(
+                "--expected-target-head",
+                required=True,
+                help="Expected current HEAD SHA of --target-repository before integration",
+            )
             parser.add_argument("--dry-run", action="store_true")
         if action == "cleanup-owned":
             parser.add_argument(

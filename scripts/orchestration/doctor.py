@@ -9,11 +9,13 @@ from typing import Any
 
 from artifact_store import (
     CURRENT_CATALOG_PATH,
+    _load_catalog_readonly,
     _scan_candidates,
     extract_index_field,
     family_policy,
     load_active_catalog_manifest,
     load_catalog,
+    raise_safe_exit,
 )
 from core import _infrastructure, resolve_workspace_root
 
@@ -119,7 +121,7 @@ CURRENT_COMMANDS = {
 def cmd_catalog_info(_args: argparse.Namespace) -> None:
     """Emit read-only active catalog metadata and family summary from active-catalog.json."""
     manifest = load_active_catalog_manifest()
-    catalog = load_catalog(CATALOG)
+    catalog = _load_catalog_readonly(CATALOG)
     families = [
         {
             "name": family["name"],
@@ -203,10 +205,14 @@ def _check_index_parity(
     index_rel = str(index_policy["path"])
     index_path = workspace_root / index_rel
     source_states = index_policy["source_states"]
-    observations = _scan_candidates(catalog_path, policy, anchors, source_states)
+    observations = _scan_candidates(
+        catalog_path, policy, anchors, source_states, readonly=True, include_data=False,
+    )
     valid_observations = [item for item in observations if "diagnostic" not in item]
     expected_rows = [
-        {field: extract_index_field(item["data"], field) for field in index_policy["projection"]}
+        item["index_row"]
+        if item.get("index_row") is not None
+        else {field: extract_index_field(item["data"], field) for field in index_policy["projection"]}
         for item in valid_observations
     ]
     if not observations and not index_path.exists() and not index_path.is_symlink():
@@ -342,7 +348,7 @@ def _run_workspace_checks(
             state for state in policy["lifecycle"]["states"] if state in {"active", "current"}
         ]
         if active_states:
-            observations = _scan_candidates(catalog_path, policy, anchors, active_states)
+            observations = _scan_candidates(catalog_path, policy, anchors, active_states, readonly=True)
             for item in observations:
                 if "diagnostic" in item:
                     diag = dict(item["diagnostic"])
@@ -431,7 +437,7 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     catalog: dict[str, Any] | None = None
     catalog_id: str | None = None
     try:
-        catalog = load_catalog(CATALOG)
+        catalog = _load_catalog_readonly(CATALOG)
         catalog_id = str(catalog.get("catalog_id") or "")
         if CATALOG.resolve() == CURRENT_CATALOG_PATH.resolve():
             manifest = load_active_catalog_manifest()
@@ -509,11 +515,11 @@ def cmd_doctor(args: argparse.Namespace) -> None:
         }
         print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
         if all_issues:
-            raise SystemExit(1)
+            raise_safe_exit(1, "doctor.issues-found")
         return
 
     if all_issues:
         for issue in all_issues:
             print(issue)
-        raise SystemExit(1)
+        raise_safe_exit(1, "doctor.issues-found")
     print("ok")

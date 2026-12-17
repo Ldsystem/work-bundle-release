@@ -23,7 +23,10 @@ from artifact_store import (
     CURRENT_CATALOG_PATH,
     ArtifactError,
     _check_target_conflicts,
+    _load_catalog_readonly,
     _scan_candidates,
+    _scope_policy_plan,
+    artifact_locations,
     atomic_write_bytes,
     canonical_artifact_path,
     extract_index_field,
@@ -88,7 +91,7 @@ def _plan_anchors(args: argparse.Namespace) -> dict[str, Path]:
 
 
 def _plan_policy(family: str) -> dict[str, object]:
-    return family_policy(load_catalog(CATALOG_PATH), family)
+    return family_policy(_load_catalog_readonly(CATALOG_PATH), family)
 
 
 def _creation_date(data: dict[str, object], today: str) -> str:
@@ -356,17 +359,26 @@ def _paths_overlap(left: str, right: str) -> bool:
     return left == right or left.startswith(right + "/") or right.startswith(left + "/")
 
 
+def _active_plan_children(
+    args: argparse.Namespace, family: str, plan_id: str,
+) -> dict[str, dict[str, object]]:
+    anchors = _plan_anchors(args)
+    scoped = _scope_policy_plan(_plan_policy(family), plan_id)
+    records: dict[str, dict[str, object]] = {}
+    for item in _scan_candidates(CATALOG_PATH, scoped, anchors, ["active"], readonly=True):
+        if "diagnostic" in item:
+            continue
+        data = item["data"]
+        if str(data.get("plan_id") or "") != plan_id:
+            continue
+        records[str(data["id"])] = dict(data)
+    return records
+
+
 def _current_plan_tasks(
     args: argparse.Namespace, plan_id: str
 ) -> dict[str, dict[str, object]]:
-    tasks: dict[str, dict[str, object]] = {}
-    for row in _index_rows(args, "task"):
-        if str(row.get("plan_id") or "") != plan_id:
-            continue
-        tasks[str(row["id"])] = _active_artifact(
-            args, "task", str(row["id"]), _family_bindings("task", row)
-        )
-    return tasks
+    return _active_plan_children(args, "task", plan_id)
 
 
 def _validate_complete_plan_candidate(
@@ -375,10 +387,7 @@ def _validate_complete_plan_candidate(
 ) -> None:
     """Check available complete graphs before writes; draft mode assembly stays open."""
 
-    phases = {
-        str(row["id"]): _active_artifact(args, "phase", str(row["id"]), _family_bindings("phase", row))
-        for row in _index_rows(args, "phase") if row.get("plan_id") == plan["id"]
-    }
+    phases = _active_plan_children(args, "phase", str(plan["id"]))
     if phase_candidate is not None:
         phases[str(phase_candidate["id"])] = phase_candidate
     if not phases or not plan.get("phase_index"):
@@ -752,11 +761,19 @@ def cmd_set_plan_status(args: argparse.Namespace) -> None:
         raise SystemExit("stage5-required: phase/task execution-state mutation is not owned by Stage 4")
     if args.status not in PLAN_QUALIFICATION_STATUSES | {"archived"}:
         raise SystemExit(f"Invalid plan qualification status: {args.status}")
-    rows = [row for row in _index_rows(args, "root-plan") if row["id"] == args.id]
-    if len(rows) != 1:
+    anchors = _plan_anchors(args)
+    try:
+        locations = artifact_locations(_plan_policy("root-plan"), anchors, identity=str(args.id))
+        occupied = [item for item in locations if item["path"].is_file()]
+        if len(occupied) != 1:
+            raise SystemExit(f"Root plan not found at canonical location: {args.id}")
+        raw = read_yaml_mapping(occupied[0]["path"])
+    except ArtifactError:
         raise SystemExit(f"Root plan not found at canonical location: {args.id}")
-    row = rows[0]
-    bindings = _family_bindings("root-plan", row)
+    source_spec_id = raw.get("source_spec_id")
+    if not isinstance(source_spec_id, str) or not source_spec_id:
+        raise SystemExit(f"Root plan not found at canonical location: {args.id}")
+    bindings = {"source_spec": source_spec_id}
     if args.status == "archived":
         from review_runtime import _reference
         record = _reference(args, "root-plan", str(args.id), bindings)

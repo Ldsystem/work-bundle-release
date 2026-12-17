@@ -699,11 +699,24 @@ def read_outline(args: argparse.Namespace, identity: str | None = None) -> dict[
     return record
 
 
+_OUTLINE_GRAPH_FAMILIES = frozenset({
+    FAMILY,
+    "specification",
+    "task-plan",
+    "root-plan",
+    "final-workflow-review",
+})
+
+
 def cmd_read_outline(args: argparse.Namespace) -> None:
     record = read_outline(args)
     from documents import canonical_graph
-    navigation = next(row for row in canonical_graph(args, root=resolve_workspace_root(args))["artifacts"]
-                      if row["family"] == FAMILY and row["path"] == record["path"])
+    navigation = next(
+        row for row in canonical_graph(
+            args, root=resolve_workspace_root(args), families=_OUTLINE_GRAPH_FAMILIES,
+        )["artifacts"]
+        if row["family"] == FAMILY and row["path"] == record["path"]
+    )
     print(json.dumps({**record, "navigation": navigation}, ensure_ascii=False, sort_keys=True))
 
 
@@ -716,7 +729,9 @@ def index_outlines(args: argparse.Namespace) -> list[dict[str, Any]]:
                           "index_diagnostic_count": error.diagnostic_count}, sort_keys=True), file=sys.stderr)
     from documents import canonical_graph
     return [{**read_artifact(CATALOG_PATH, FAMILY, anchors, identity=row["id"], state=row["state"])["data"], **row}
-            for row in canonical_graph(args, root=anchors["workspace_root"])["artifacts"] if row["family"] == FAMILY]
+            for row in canonical_graph(
+                args, root=anchors["workspace_root"], families=_OUTLINE_GRAPH_FAMILIES,
+            )["artifacts"] if row["family"] == FAMILY]
 
 
 def cmd_list_outlines(args: argparse.Namespace) -> None:

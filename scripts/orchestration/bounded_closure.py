@@ -18,6 +18,13 @@ from typing import Any, Iterator, Mapping
 import yaml
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _load_yaml(raw: str | bytes) -> Any:
+    return yaml.load(raw, Loader=_YAML_LOADER)
+
+
 SCRIPT_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPT_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPT_ROOT))
@@ -79,12 +86,12 @@ def resolve_working_workspace(start: Path, *, workspace_id: str | None = None) -
     if not bootstrap.is_file():
         return None
     try:
-        bootstrap_data = yaml.safe_load(bootstrap.read_text(encoding="utf-8"))
+        bootstrap_data = _load_yaml(bootstrap.read_text(encoding="utf-8"))
         registry_value = bootstrap_data.get("project_registry") if isinstance(bootstrap_data, Mapping) else None
         if not isinstance(registry_value, str):
             return None
         registry = Path(registry_value.replace("$work_bundle_config_root", str(config_root))).expanduser().resolve()
-        registry_data = yaml.safe_load(registry.read_text(encoding="utf-8"))
+        registry_data = _load_yaml(registry.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return None
     if not isinstance(registry_data, Mapping):
@@ -145,7 +152,7 @@ def _metadata_path(root: Path) -> Path:
 
 def _load_metadata(root: Path) -> dict[str, Any]:
     try:
-        value = yaml.safe_load(_metadata_path(root).read_text(encoding="utf-8"))
+        value = _load_yaml(_metadata_path(root).read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as error:
         raise BoundedClosureError("WB_POST_EXECUTION_POLICY_INVALID") from error
     if not isinstance(value, dict):
@@ -281,7 +288,7 @@ def restore_implementation_exception(
     if not SHA256_RE.fullmatch(backup_sha256) or hashlib.sha256(content).hexdigest() != backup_sha256:
         raise BoundedClosureError("WB_ORCHESTRATION_BACKUP_INVALID")
     try:
-        original = yaml.safe_load(content)
+        original = _load_yaml(content)
     except yaml.YAMLError as error:
         raise BoundedClosureError("WB_ORCHESTRATION_BACKUP_INVALID") from error
     if not isinstance(original, Mapping) or not isinstance(original.get("orchestration_control"), Mapping):
