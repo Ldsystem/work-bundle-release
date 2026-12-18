@@ -1189,3 +1189,76 @@ def test_nested_and_mismatched_code_fences_preserve_fenced_example_headings(tmp_
     val_payload = json.loads(validated.stdout)
     assert val_payload["failures"] == []
     assert val_payload["warnings"] == []
+
+
+def test_rule_index_checksum_generation_lf_normalization_and_body_drift(tmp_path: Path) -> None:
+    import hashlib
+    import yaml
+
+    root = tmp_path / "rules"
+    root.mkdir()
+    lf_body = valid_rule_md("alpha-rule")
+    crlf_body = lf_body.replace("\n", "\r\n")
+    expected_checksum = hashlib.sha256(lf_body.encode("utf-8")).hexdigest()[:12]
+
+    (root / "alpha-rule.md").write_bytes(crlf_body.encode("utf-8"))
+    created = run_wb("create-rules", str(root))
+    assert created.returncode == 0, created.stdout + created.stderr
+
+    index = yaml.safe_load((root / "index.yaml").read_text(encoding="utf-8"))
+    assert index["rules"][0]["checksum"] == expected_checksum
+
+    validated = run_wb("validate-rules", str(root))
+    assert validated.returncode == 0, validated.stdout + validated.stderr
+    payload = json.loads(validated.stdout)
+    assert payload["failures"] == []
+    assert payload["warnings"] == []
+
+    # Editing rule body prose without regenerating index.yaml must fail with checksum_mismatch.
+    updated_body = lf_body.replace("- must\n", "- must verify updated behavior\n")
+    (root / "alpha-rule.md").write_text(updated_body, encoding="utf-8")
+    stale = run_wb("validate-rules", str(root))
+    assert stale.returncode == 1
+    stale_payload = json.loads(stale.stdout)
+    assert "index.yaml:checksum_mismatch:alpha-rule" in stale_payload["failures"]
+
+    # Re-running create-rules recomputes checksums for all rules and restores valid state.
+    rebuilt = run_wb("create-rules", str(root))
+    assert rebuilt.returncode == 0, rebuilt.stdout + rebuilt.stderr
+    rebuilt_index = yaml.safe_load((root / "index.yaml").read_text(encoding="utf-8"))
+    assert rebuilt_index["rules"][0]["checksum"] == hashlib.sha256(updated_body.encode("utf-8")).hexdigest()[:12]
+    assert rebuilt_index["rules"][0]["checksum"] != expected_checksum
+    revalidated = run_wb("validate-rules", str(root))
+    assert revalidated.returncode == 0, revalidated.stdout + revalidated.stderr
+
+
+def test_rule_index_checksum_legacy_missing_warns_and_malformed_fails(tmp_path: Path) -> None:
+    root = tmp_path / "rules"
+    root.mkdir()
+    (root / "legacy-no-checksum.md").write_text(valid_rule_md("legacy-no-checksum"), encoding="utf-8")
+    legacy_index = (
+        "rules:\n"
+        "  - id: legacy-no-checksum\n"
+        "    path: legacy-no-checksum.md\n"
+        "    applies_when:\n"
+        "      - task runs\n"
+        "    enforcement: mandatory\n"
+        "    load: conditional\n"
+        "    requires: []\n"
+    )
+    (root / "index.yaml").write_text(legacy_index, encoding="utf-8")
+
+    validated = run_wb("validate-rules", str(root))
+    assert validated.returncode == 0, validated.stdout + validated.stderr
+    payload = json.loads(validated.stdout)
+    assert payload["failures"] == []
+    assert any(w["code"] == "WB_RULES_MISSING_CHECKSUM" and w["rule_id"] == "legacy-no-checksum" for w in payload["warnings"])
+    assert "migration_command" not in payload
+    assert (root / "index.yaml").read_text(encoding="utf-8") == legacy_index
+
+    # Malformed checksum fails validation.
+    (root / "index.yaml").write_text(legacy_index + "    checksum: NOTHEX\n", encoding="utf-8")
+    bad = run_wb("validate-rules", str(root))
+    assert bad.returncode == 1
+    assert any("invalid_field:checksum" in f for f in json.loads(bad.stdout)["failures"])
+

@@ -28,6 +28,6 @@ Keep ordinary agent usage and runtime rules discoverable, single-owned, and accu
 ## Must Not
 
 - Copy complete procedures into `AGENTS.md`, duplicate the same policy across rules and skills, or register documentation-only notes as enforceable rules.
-- Add synchronization receipts, digests, reference ledgers, filesystem policing, or scripts that judge semantic completeness or `applies_when` meaning.
+- Add downstream synchronization receipts, acceptance-invalidation digests, reference ledgers, filesystem policing, or scripts that judge semantic completeness or `applies_when` meaning (derived per-rule freshness `checksum` values in `rules/index.yaml` are informational freshness signals only).
 - Edit, migrate, or index an unrelated installed toolkit store from an application workspace, or silently repair another owner's source.
 - Use vague-only `applies_when` phrasing (`when needed`, `when relevant`, `before rule selection`) without observable signals.

@@ -8,6 +8,7 @@ wording); agents own that via ``wb-create-rule`` skill instructions.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util as _importlib_util
 import re
 from pathlib import Path as _Path
@@ -52,6 +53,9 @@ _RULE_STORE_SCOPES = {"toolkit", "global", "project"}
 FAILURE_LEGACY_MIGRATION_REQUIRED = "WB_RULES_LEGACY_MIGRATION_REQUIRED"
 WARNING_LEGACY_ENFORCEMENT = "WB_RULES_LEGACY_ENFORCEMENT"
 WARNING_LEGACY_HEADINGS = "WB_RULES_LEGACY_HEADINGS"
+WARNING_MISSING_CHECKSUM = "WB_RULES_MISSING_CHECKSUM"
+CHECKSUM_HEX_LEN = 12
+_CHECKSUM_RE = re.compile(rf"^[0-9a-f]{{{CHECKSUM_HEX_LEN}}}$")
 
 _FRONT_MATTER_ENFORCEMENT_RE = re.compile(
     r'^(enforcement\s*:\s*)(?:"(must|should)"|\'(must|should)\'|(must|should))(\s*(?:#.*)?)$'
@@ -62,7 +66,15 @@ _FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
 _FENCE_CLOSE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*$")
 
 _VALIDATION_MANIFEST_CACHE: dict[str, object] | None = None
-INDEX_FIELDS = ("id", "path", "applies_when", "enforcement", "load", "requires")
+INDEX_MIRROR_FIELDS = ("id", "path", "applies_when", "enforcement", "load", "requires")
+INDEX_DERIVED_FIELDS = ("checksum",)
+INDEX_FIELDS = INDEX_MIRROR_FIELDS + INDEX_DERIVED_FIELDS
+
+
+def rule_content_checksum(text: str) -> str:
+    """Return a deterministic 12-char SHA-256 hex digest of UTF-8 LF-normalized rule text."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:CHECKSUM_HEX_LEN]
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -122,9 +134,27 @@ def _migration_command(
     return f"wb.py migrate-rules {root} --apply"
 
 
+def _sync_rules_command(
+    scope: str,
+    root: Path,
+    project_root: Path | None = None,
+    config_root: Path | None = None,
+) -> str:
+    if scope == "toolkit":
+        return "wb.py create-rules --scope toolkit"
+    if scope == "global":
+        if config_root is not None:
+            return f"wb.py create-rules --scope global --config-root {config_root}"
+        return "wb.py create-rules --scope global"
+    if scope == "project":
+        ws = project_root if project_root is not None else root.parent.parent
+        return f"wb.py create-rules --scope project --workspace-root {ws}"
+    return f"wb.py create-rules {root}"
+
+
 def metadata_shape_failures(front: dict[str, object], *, indexed: bool = False) -> list[str]:
     failures = []
-    fields = INDEX_FIELDS if indexed else _DEFAULT_REQUIRED_FRONT_MATTER
+    fields = INDEX_MIRROR_FIELDS if indexed else _DEFAULT_REQUIRED_FRONT_MATTER
     for field in fields:
         if field not in front:
             failures.append(f"missing_field:{field}")
@@ -143,6 +173,10 @@ def metadata_shape_failures(front: dict[str, object], *, indexed: bool = False) 
         failures.append("invalid_enforcement")
     if front.get("load") not in ("always", "conditional", "manual"):
         failures.append("invalid_load")
+    if indexed and "checksum" in front:
+        raw_checksum = front.get("checksum")
+        if not isinstance(raw_checksum, str) or not _CHECKSUM_RE.match(raw_checksum):
+            failures.append("invalid_field:checksum")
     for field in prohibited_rule_fields():
         if field in front:
             failures.append(f"prohibited_field:{field}")
@@ -739,7 +773,8 @@ def expected_scope_for_rule_id(rule_id: str) -> str | None:
 
 
 def index_entry(root: Path, path: Path) -> dict[str, object]:
-    front, _ = split_front_matter(read(path))
+    text = read(path)
+    front, _ = split_front_matter(text)
     if front is None:
         front = {}
     return {
@@ -749,6 +784,7 @@ def index_entry(root: Path, path: Path) -> dict[str, object]:
         "enforcement": str(front.get("enforcement", "")),
         "load": str(front.get("load", "")),
         "requires": yaml_list(front.get("requires")),
+        "checksum": rule_content_checksum(text),
     }
 
 
@@ -769,6 +805,9 @@ def render_index(root: Path, entries: list[dict[str, object]]) -> str:
                 lines.append(f"      - {item}")
         else:
             lines.append("    requires: []")
+        checksum = entry.get("checksum")
+        if isinstance(checksum, str) and checksum:
+            lines.append(f'    checksum: "{checksum}"')
     return "\n".join(lines) + "\n"
 
 
@@ -1006,6 +1045,7 @@ def cmd_migrate_rules(args: list[str]) -> int:
             "enforcement": effective_enforcement,
             "load": str(front.get("load", "")),
             "requires": yaml_list(front.get("requires")),
+            "checksum": rule_content_checksum(new_text),
         })
 
     if failures:
@@ -1196,34 +1236,81 @@ def validate_no_scoped_indexes(root: Path) -> list[str]:
     return failures
 
 
-def validate_index(root: Path, *, dependency_entries: list[dict[str, object]] | None = None) -> list[str]:
+def _missing_checksum_warning(
+    *,
+    scope: str,
+    rule_id: str,
+    rel_path: str,
+    repair_command: str,
+) -> dict[str, object]:
+    return {
+        "code": WARNING_MISSING_CHECKSUM,
+        "scope": scope,
+        "rule_id": rule_id,
+        "path": rel_path,
+        "message": f"Indexed rule '{rule_id}' has no content checksum; run '{repair_command}' to refresh rules/index.yaml.",
+        "repair_command": repair_command,
+    }
+
+
+def _validate_index_detailed(
+    root: Path,
+    *,
+    dependency_entries: list[dict[str, object]] | None = None,
+    scope: str = "explicit",
+    repair_command: str | None = None,
+) -> tuple[list[str], list[dict[str, object]]]:
     failures: list[str] = []
+    warnings: list[dict[str, object]] = []
     index_path = root / "index.yaml"
     if not index_path.exists():
-        return ["index.yaml:missing"]
+        return ["index.yaml:missing"], warnings
     try:
         entries = _parse_rule_index(index_path, "explicit", root)
     except (ValueError, OSError) as exc:
-        return [f"index.yaml:{exc}"]
+        return [f"index.yaml:{exc}"], warnings
     failures.extend(f"index.yaml:{failure}" for failure in dependency_failures(entries if dependency_entries is None else dependency_entries))
     indexed = {entry["id"]: entry for entry in entries}
     bodies: dict[str, list[dict[str, object]]] = {}
     for path in markdown_rules(root):
-        front, _ = split_front_matter(read(path))
+        text = read(path)
+        front, _ = split_front_matter(text)
         if front and front.get("id"):
-            bodies.setdefault(str(front["id"]), []).append({**front, "path": path.relative_to(root).as_posix()})
+            bodies.setdefault(str(front["id"]), []).append({
+                **front,
+                "path": path.relative_to(root).as_posix(),
+                "checksum": rule_content_checksum(text),
+            })
+    cmd = repair_command or _sync_rules_command(scope, root)
     for rule_id, matching in bodies.items():
         if len(matching) > 1:
             failures.append(f"index.yaml:duplicate_body_id:{rule_id}")
         if rule_id in indexed:
-            for field in INDEX_FIELDS:
+            for field in INDEX_MIRROR_FIELDS:
                 if indexed[rule_id][field] != matching[0].get(field):
                     failures.append(f"index.yaml:mirror_mismatch:{rule_id}:{field}")
+            indexed_checksum = indexed[rule_id].get("checksum")
+            if indexed_checksum is None:
+                warnings.append(
+                    _missing_checksum_warning(
+                        scope=scope,
+                        rule_id=rule_id,
+                        rel_path=str(matching[0]["path"]),
+                        repair_command=cmd,
+                    )
+                )
+            elif indexed_checksum != matching[0]["checksum"]:
+                failures.append(f"index.yaml:checksum_mismatch:{rule_id}")
     missing = sorted(set(bodies) - set(indexed))
     extra = sorted(set(indexed) - set(bodies))
     failures.extend(f"index.yaml:missing_rule:{rule_id}" for rule_id in missing)
     failures.extend(f"index.yaml:unknown_rule:{rule_id}" for rule_id in extra)
-    return sorted(set(failures))
+    return sorted(set(failures)), warnings
+
+
+def validate_index(root: Path, *, dependency_entries: list[dict[str, object]] | None = None) -> list[str]:
+    failures, _warnings = _validate_index_detailed(root, dependency_entries=dependency_entries)
+    return failures
 
 
 def _dedupe_warnings(warnings: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -1269,7 +1356,15 @@ def cmd_validate_rules(args: list[str]) -> int:
         failures.extend(file_failures)
         warnings.extend(file_warnings)
     failures.extend(validate_no_scoped_indexes(root))
-    failures.extend(validate_index(root, dependency_entries=dependency_entries))
+    sync_cmd = _sync_rules_command(scope, root, project_root, config_root)
+    index_failures, index_warnings = _validate_index_detailed(
+        root,
+        dependency_entries=dependency_entries,
+        scope=scope,
+        repair_command=sync_cmd,
+    )
+    failures.extend(index_failures)
+    warnings.extend(index_warnings)
     warnings = _dedupe_warnings(warnings)
     payload: dict[str, object] = {
         "status": "passed" if not failures else "issues-found",
@@ -1278,8 +1373,9 @@ def cmd_validate_rules(args: list[str]) -> int:
         "failures": failures,
         "warnings": warnings,
     }
-    if warnings:
-        target_warning = next((w for w in warnings if w.get("scope") == scope), warnings[0])
+    migration_warnings = [w for w in warnings if "migration_command" in w]
+    if migration_warnings:
+        target_warning = next((w for w in migration_warnings if w.get("scope") == scope), migration_warnings[0])
         payload["migration_command"] = str(target_warning["migration_command"])
     out(payload)
     return 0 if not failures else 1

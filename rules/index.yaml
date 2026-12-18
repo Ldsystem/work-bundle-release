@@ -8,6 +8,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "0e438a27cc91"
   - id: agent-facing-reference-maintenance
     path: agent-facing-reference-maintenance.md
     applies_when:
@@ -18,6 +19,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "e6db85193dc8"
   - id: bottom-up-composition-and-closure
     path: bottom-up-composition-and-closure.md
     applies_when:
@@ -27,6 +29,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "9d3f8a5edc24"
   - id: execution-path-selection
     path: execution-path-selection.md
     applies_when:
@@ -37,6 +40,7 @@ rules:
     load: conditional
     requires:
       - verification-evidence-before-claim
+    checksum: "d713db5b1867"
   - id: ks-persistence-and-scope
     path: keep-summarizing/ks-persistence-and-scope.md
     applies_when:
@@ -49,6 +53,7 @@ rules:
     load: conditional
     requires:
       - rule-work-bundle-security-exclusion
+    checksum: "e84c6e31c253"
   - id: ks-retrieval-and-authority
     path: keep-summarizing/ks-retrieval-and-authority.md
     applies_when:
@@ -59,6 +64,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "b13c4bc10398"
   - id: macos-ssh-public-key-keychain-authentication
     path: macos-ssh-public-key-keychain-authentication.md
     applies_when:
@@ -68,6 +74,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "f8dffa7b6e1b"
   - id: orch-artifact-authoring
     path: orchestration/orch-artifact-authoring.md
     applies_when:
@@ -77,6 +84,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "de25976dd60a"
   - id: orch-bounded-closure
     path: orchestration/orch-bounded-closure.md
     applies_when:
@@ -85,6 +93,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "f5b1fdd72e48"
   - id: orch-handoff-required
     path: orchestration/orch-handoff-required.md
     applies_when:
@@ -93,6 +102,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "d3750178aea2"
   - id: orch-knowledge-gateway
     path: orchestration/orch-knowledge-gateway.md
     applies_when:
@@ -102,6 +112,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "c20fb130584b"
   - id: orch-open-questions
     path: orchestration/orch-open-questions.md
     applies_when:
@@ -110,6 +121,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "573e3aa21e9a"
   - id: orch-orchestration-boundary
     path: orchestration/orch-orchestration-boundary.md
     applies_when:
@@ -119,6 +131,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "788af2962440"
   - id: orch-review-completion
     path: orchestration/orch-review-completion.md
     applies_when:
@@ -129,6 +142,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "322f4e22c205"
   - id: pattern-first-composition
     path: pattern-first-composition.md
     applies_when:
@@ -138,6 +152,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "cce8db014e65"
   - id: rule-work-bundle-lifecycle-authority
     path: lifecycle-authority.md
     applies_when:
@@ -148,6 +163,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "18335ee0ec17"
   - id: rule-work-bundle-repository-boundary
     path: repository-boundary.md
     applies_when:
@@ -157,6 +173,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "a84ea12d7c9c"
   - id: rule-work-bundle-security-exclusion
     path: security-exclusion.md
     applies_when:
@@ -167,6 +184,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "a0f7e01715b9"
   - id: script-stage-determinacy
     path: script-stage-determinacy.md
     applies_when:
@@ -175,6 +193,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "ff10239edcdf"
   - id: ssh-remote-development
     path: ssh-remote-development.md
     applies_when:
@@ -184,6 +203,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "4d48cd62daee"
   - id: verification-evidence-before-claim
     path: verification-evidence-before-claim.md
     applies_when:
@@ -193,6 +213,7 @@ rules:
     enforcement: mandatory
     load: always
     requires: []
+    checksum: "73780d4cf82f"
   - id: wb-defect-handling
     path: work-bundle/wb-defect-handling.md
     applies_when:
@@ -202,6 +223,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "8ff01d94b2b3"
   - id: wb-project-context-preflight
     path: work-bundle/wb-project-context-preflight.md
     applies_when:
@@ -212,6 +234,7 @@ rules:
     enforcement: mandatory
     load: always
     requires: []
+    checksum: "219c8f415f53"
   - id: wb-project-registry
     path: work-bundle/wb-project-registry.md
     applies_when:
@@ -221,6 +244,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "5f7d78c1c4e2"
   - id: wb-script-runtime
     path: work-bundle/wb-script-runtime.md
     applies_when:
@@ -230,6 +254,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "6262a8d86158"
   - id: wb-skill-registry
     path: work-bundle/wb-skill-registry.md
     applies_when:
@@ -238,6 +263,7 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "d2a90f4c5e50"
   - id: wb-truth-basis-evidence
     path: work-bundle/wb-truth-basis-evidence.md
     applies_when:
@@ -247,6 +273,7 @@ rules:
     enforcement: mandatory
     load: always
     requires: []
+    checksum: "7757d3bdbf09"
   - id: workspace-owner-coordination
     path: workspace-owner-coordination.md
     applies_when:
@@ -255,3 +282,4 @@ rules:
     enforcement: mandatory
     load: conditional
     requires: []
+    checksum: "a4c947328c37"

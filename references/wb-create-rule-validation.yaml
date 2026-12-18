@@ -3,6 +3,8 @@ status: current
 
 index_mechanics:
   mirror_fields: [id, path, applies_when, enforcement, load, requires]
+  derived_fields: [checksum]
+  checksum_format: sha256_lf_12hex
   dependency_checks: [unique_ids_across_enabled_scopes, existing_requires, acyclic_requires]
   applicability_assessment: agent-owned
 

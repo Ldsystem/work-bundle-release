@@ -27,14 +27,14 @@ Place scoped rules by ID prefix (`wb-` → `work-bundle/`, `ks-` → `keep-summa
 - **Required front matter**: `id`, `applies_when` (non-empty concrete conditions), `enforcement` (`mandatory` | `advisory`), `load` (`always` | `conditional` | `manual`), `requires` (`[]` or rule IDs). Drop legacy fields (`scope`, `type`, `blocks`, `severity`, `status`, `source_authority`).
 - **Required body sections**: `# <Title>`, `## Purpose`, plus `## Must` / `## Must Not` for `mandatory`, or `## Advisory` / `## Avoid` for `advisory` (never retain `## Must`/`## Must Not` on canonical `advisory`). `## Validation` and `## On Violation` are optional when non-additive.
 - Keep each rule concise (`<= 450W`, `< 500` lines), one contract per file, no `.mdc` files or doc-only notes. Prefer `load: conditional` (`load: always` is reserved for universal axioms).
-- `mandatory` blocks on violation; `advisory` requires reporting material deviations. Every rule must mirror its front matter in `index.yaml`.
+- `mandatory` blocks on violation; `advisory` requires reporting material deviations. Every rule mirrors its front matter in `index.yaml` plus a derived 12-char LF-normalized SHA-256 `checksum` (computed by `wb.py create-rules`; never hand-authored).
 
 ## Workflow
 
 1. Resolve rule-store scope and verify authorization (including toolkit-source protection when `toolkit`).
 2. Author or migrate the rule Markdown at its canonical path. For legacy YAML, map `applies_when`/`enable_when`, `enforcement`/`severity` (`must` → `mandatory`, `should`/`warning` → `advisory`), `required_behavior` → `## Must`/`## Advisory`, `prohibited_behavior` → `## Must Not`/`## Avoid`, drop legacy fields, and remove the `.yaml`. For legacy `must`/`should` Markdown stores, preview with `wb.py migrate-rules --dry-run` and apply with `--apply` before `create-rules` (which blocks with `WB_RULES_LEGACY_MIGRATION_REQUIRED` on unmigrated stores).
 3. **Agent semantic validation (`applies_when` & Trigger Clarity)**: scripts check mechanics only; agents own trigger quality. Reject vague (`when relevant`, `if needed`, `as appropriate`, `when applicable`, `for general use`) or circular (`before rule selection`, `when selecting rules`) triggers; start every entry with an observable user- or workflow-visible signal.
-4. Sync `index.yaml` via `wb.py create-rules` and verify via `wb.py validate-rules` (`--scope <toolkit|global|project>` or `<rules-root>`). Read-only `validate-rules` surfaces legacy `must`/`should` rules as warnings with a `migration_command` without mutating files.
+4. Sync `index.yaml` via `wb.py create-rules` (recomputes all rule `checksum` digests from disk) and verify via `wb.py validate-rules` (`--scope <toolkit|global|project>` or `<rules-root>`). Read-only `validate-rules` warns on legacy `must`/`should` rules or missing checksums without mutating files, and fails on `checksum_mismatch`.
 
 ## Promotion & Graduation
 
