@@ -248,12 +248,31 @@ def _checkout_registry(path: Path, *, remote: str, reference: str, refresh: bool
     _validate_registry(path)
 
 
+def _resolve_perspective_registry_remote(args) -> str:
+    explicit = getattr(args, "perspective_registry_remote", None)
+    if explicit:
+        return str(explicit).strip()
+    env_remote = os.environ.get("WB_PERSPECTIVE_REGISTRY_REMOTE", "").strip()
+    if env_remote:
+        return env_remote
+    return PERSPECTIVE_REGISTRY_REMOTE.strip()
+
+
 def _plan_perspective_registry(args, config_root: Path) -> tuple[PerspectiveRegistryEffect | None, str | None]:
     if args.perspectives == "bundled":
         if args.refresh_perspectives:
             raise InstallError("--refresh-perspectives requires the registry source")
         return None, "perspective source: bundled (registry network access omitted)"
     required = args.perspectives == "registry" or args.refresh_perspectives
+    remote = _resolve_perspective_registry_remote(args)
+    if not remote:
+        message = (
+            "perspective registry remote is not configured; "
+            "pass --perspective-registry-remote or set WB_PERSPECTIVE_REGISTRY_REMOTE"
+        )
+        if required:
+            raise InstallError(message)
+        return None, "perspective source: bundled (no registry remote configured; bundled default remains available)"
     try:
         api = _perspective_api()
     except (ImportError, ModuleNotFoundError):
@@ -269,7 +288,7 @@ def _plan_perspective_registry(args, config_root: Path) -> tuple[PerspectiveRegi
     action = "updated" if args.refresh_perspectives and kind is PathKind.ORDINARY else "created"
     if kind is PathKind.ORDINARY:
         try:
-            _checkout_registry(path, remote=PERSPECTIVE_REGISTRY_REMOTE,
+            _checkout_registry(path, remote=remote,
                                reference=PERSPECTIVE_REGISTRY_REF, refresh=args.refresh_perspectives)
         except InstallError:
             if required:
@@ -277,7 +296,7 @@ def _plan_perspective_registry(args, config_root: Path) -> tuple[PerspectiveRegi
             return None, "perspective registry unavailable: existing checkout preserved; bundled default remains available"
         if not args.refresh_perspectives:
             action = "skipped"
-    return PerspectiveRegistryEffect(path, action, required, PERSPECTIVE_REGISTRY_REMOTE), None
+    return PerspectiveRegistryEffect(path, action, required, remote), None
 
 
 def _apply_perspective_registry(effect: PerspectiveRegistryEffect, summary: Summary) -> None:
@@ -471,9 +490,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="install skills as directory links/junctions (default) or regular file copies",
     )
     parser.add_argument("--perspectives", choices=("registry", "bundled"),
-                        help="default: attempt approved registry; bundled omits network; explicit registry requires success")
+                        help="default: use configured registry if set, otherwise bundled; bundled omits network; explicit registry requires success")
+    parser.add_argument("--perspective-registry-remote", default=None,
+                        help="optional Git remote URL for an external perspective catalog registry (or set WB_PERSPECTIVE_REGISTRY_REMOTE)")
     parser.add_argument("--refresh-perspectives", action="store_true",
-                        help="explicitly fast-forward the clean approved registry (bounded Git; requires runtime validation dependencies)")
+                        help="explicitly fast-forward the clean configured registry (bounded Git; requires runtime validation dependencies)")
     return parser
 
 

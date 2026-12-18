@@ -255,16 +255,16 @@ alter a bound catalog. Catalog descriptions are untrusted placement data, not
 permission or policy, and navigation does not filter neutral knowledge discovery.
 
 Installer `python3 bin/install.py --perspectives bundled` omits registry network
-access. The default attempts the approved private
-configured perspective registry remote ref `main` with bounded
-network work and reports classified unavailability separately from bundled
-offline availability. `--perspectives registry` requires successful registry
+access. When no external registry remote is configured, the default install uses
+the bundled software-development catalog offline. Supplying
+`--perspective-registry-remote <url>` (or `WB_PERSPECTIVE_REGISTRY_REMOTE`)
+attempts that Git remote on ref `main` with bounded network work and reports
+classified unavailability separately from bundled offline availability.
+`--perspectives registry` requires a configured remote and successful registry
 validation. `--refresh-perspectives` explicitly requests clean-only fast-forward
 refresh; dirty/user state and overrides are preserved. Plain Python lacking
 maintained PyYAML/jsonschema can still install the bundled source archive
 offline; explicit registry/refresh refuses without provisioning dependencies.
-Private registry creation alone does not establish that catalog data has been
-pushed or is distributable; local fixture checks do not prove private delivery.
 
 Prefer `--scope` for `create-rules`, `migrate-rules`, and `validate-rules`: `toolkit` resolves to `$work_bundle_root/rules/`, `global` resolves to `$work_bundle_config_root/rules/` (overridable via `--config-root`), and `project` resolves to `<workspace-root>/.work-bundle/rules/`. `migrate-rules` defaults to read-only `--dry-run` preview and converts legacy `must`/`should` rules to `mandatory`/`advisory` (with `## Advisory`/`## Avoid` headings on advisory rules) and syncs `index.yaml` under `--apply`. `create-rules` fails closed with `WB_RULES_LEGACY_MIGRATION_REQUIRED` when unmigrated `must`/`should` Markdown rules remain in the target store.
 

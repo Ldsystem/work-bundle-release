@@ -229,6 +229,28 @@ def test_invalid_refresh_does_not_change_existing_catalog_or_head(tmp_path, monk
     assert (destination / "index.yaml").read_bytes() == content
 
 
+def test_unconfigured_remote_defaults_to_bundled_and_accepts_explicit_remote(tmp_path, monkeypatch, registry):
+    module = installer()
+    home = tmp_path / "home"
+    monkeypatch.setattr(module.Path, "home", lambda: home)
+    monkeypatch.delenv("WB_PERSPECTIVE_REGISTRY_REMOTE", raising=False)
+    monkeypatch.setattr(module, "_run_skill_preview", lambda *a, **k: module.SkillEffect((), ()))
+
+    assert module.PERSPECTIVE_REGISTRY_REMOTE == ""
+    effects = module.build_effect_plan(module.build_parser().parse_args([]))
+    assert not any(isinstance(effect, module.PerspectiveRegistryEffect) for effect in effects.effects)
+    assert any("no registry remote configured" in notice for notice in effects.notices)
+
+    with pytest.raises(module.InstallError, match="not configured"):
+        module.build_effect_plan(module.build_parser().parse_args(["--perspectives", "registry"]))
+
+    explicit = module.build_effect_plan(
+        module.build_parser().parse_args(["--perspective-registry-remote", str(registry)])
+    )
+    apply(module, explicit)
+    assert (home / ".work-bundle/perspective/registry/index.yaml").is_file()
+
+
 def test_existing_other_origin_is_not_repurposed(tmp_path, monkeypatch, registry):
     module = installer()
     effects, destination = plan(module, tmp_path, monkeypatch, registry)
