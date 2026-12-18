@@ -173,9 +173,6 @@ def _prepare(item: dict, config_root) -> dict:
     if _digest(original) != item["expected_sha256"]:
         raise ValueError("migration.original-digest")
     project = task_plans.project_context(root, plan["source_spec_id"])
-    authority = task_plans.resolve_working_workspace(root)
-    if authority is not None:
-        task_plans.require_orchestration_admission(authority, operation="ordinary_new", flow_id=plan["id"])
     today = task_plans.now_date()
     data = {
         "outcome": outcome,

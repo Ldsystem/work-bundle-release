@@ -15,7 +15,6 @@ from artifact_store import (
     load_catalog, parse_markdown_artifact, read_artifact, read_markdown_artifact,
     rebuild_index, transition_artifact, validate_artifact, write_artifact,
 )
-from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from core import _infrastructure, now_date, resolve_workspace_root
 from planning import located
 from artifact_presentation import retain_fields
@@ -88,9 +87,6 @@ def _creation_date(existing: dict[str, Any], today: str) -> str:
 def write_task_plan(args: argparse.Namespace) -> dict[str, Any]:
     root = resolve_workspace_root(args)
     identity = args.id or f"task-plan-{now_date().replace('-', '')}-{uuid4().hex[:8]}"
-    authority = resolve_working_workspace(root)
-    if authority is not None:
-        require_orchestration_admission(authority, operation="ordinary_new", flow_id=identity)
     policy = family_policy(load_catalog(CATALOG), FAMILY)
     anchors = {"workspace_root": root}
     semantic, _body, version = _semantic_input(args.content_file)

@@ -40,7 +40,6 @@ Choose form by settledness (`execution-path-selection`): `dev-create-task-plan` 
 - `orch-knowledge-gateway`: `rules/orchestration/orch-knowledge-gateway.md`
 - `orch-open-questions`: `rules/orchestration/orch-open-questions.md`
 - `orch-orchestration-boundary`: `rules/orchestration/orch-orchestration-boundary.md`
-- `orch-bounded-closure`: `rules/orchestration/orch-bounded-closure.md` (forced-closure residuals)
 
 Central `AGENTS.md` owns indexed rule discovery and loading.
 

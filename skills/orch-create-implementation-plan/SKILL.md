@@ -40,7 +40,6 @@ Run `orch.py guide plans-and-tasks` (or `write-plan` / `write-phase` / `write-ta
 - `orch-handoff-required`: `rules/orchestration/orch-handoff-required.md`
 - `orch-open-questions`: `rules/orchestration/orch-open-questions.md`
 - `orch-orchestration-boundary`: `rules/orchestration/orch-orchestration-boundary.md`
-- `orch-bounded-closure`: `rules/orchestration/orch-bounded-closure.md` (post-execution repair)
 
 Central `AGENTS.md` owns indexed rule discovery; never read durable knowledge directly during execution.
 

@@ -48,7 +48,6 @@ from completion_provenance import (
     validate_execution_binding_ownership,
     validate_ownership_shape,
 )
-from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from review_identity import (
     canonical_plan_tree_identity,
     extract_interface_contract_tokens,
@@ -670,12 +669,6 @@ def cmd_index_plans(args: argparse.Namespace) -> None:
     print(f"indexed {sum(result['count'] for result in results)} plan artifacts")
 
 
-def _require_plan_admission(args: argparse.Namespace, flow_id: str) -> None:
-    authority = resolve_working_workspace(resolve_workspace_root(args))
-    if authority is not None:
-        require_orchestration_admission(authority, operation="ordinary_new", flow_id=flow_id)
-
-
 def cmd_write_plan(args: argparse.Namespace) -> None:
     if getattr(args, "filename", None):
         raise SystemExit("Plan filename override is not supported by the canonical family")
@@ -684,7 +677,6 @@ def cmd_write_plan(args: argparse.Namespace) -> None:
     if args.status == "verified":
         raise SystemExit("Create the root plan as draft, then qualify its complete canonical tree with set-plan-status")
     pid = args.id or _next_plan_id(args)
-    _require_plan_admission(args, pid)
     semantic = _semantic_yaml(
         args.content_file, PLAN_STRUCTURAL_INPUT_FIELDS, "Root plan"
     )
@@ -811,7 +803,6 @@ def cmd_set_plan_status(args: argparse.Namespace) -> None:
 def cmd_write_phase(args: argparse.Namespace) -> None:
     if args.status != PLANNED_STATUS:
         raise SystemExit("Phase status must be planned; execution states require Stage 5")
-    _require_plan_admission(args, str(args.plan_id))
     semantic = _semantic_yaml(
         args.content_file, PHASE_STRUCTURAL_INPUT_FIELDS, "Phase"
     )
@@ -865,7 +856,6 @@ def _prepare_task_write(
 ) -> tuple[dict[str, object], dict[str, str], dict[str, object] | None, dict[str, object] | None]:
     if args.status != PLANNED_STATUS:
         raise SystemExit("Task status must be planned; execution states require Stage 5")
-    _require_plan_admission(args, str(args.plan_id))
     semantic = _semantic_yaml(
         args.content_file, TASK_STRUCTURAL_INPUT_FIELDS, "Task"
     )

@@ -25,7 +25,6 @@ PINNED_PACKAGES = (
 # Real platform seams, not just OS-adapter unit tests. The full profile discovers
 # all modules, including schema, policy and orchestration semantics.
 NATIVE_MODULES = (
-    "test_blocking_fact_skill.py",
     "test_codegraph_preparation.py",
     "test_codegraph_worktree_navigation.py",
     "test_completion_provenance.py",

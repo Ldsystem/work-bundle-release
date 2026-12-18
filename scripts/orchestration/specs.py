@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from core import *
 from core import _infrastructure
-from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from artifact_presentation import retain_fields
 from artifact_store import (
     ArtifactError, CURRENT_CATALOG_PATH as CATALOG_PATH, _fail, _scan_candidates,
@@ -121,10 +120,6 @@ def cmd_write_spec(args: argparse.Namespace) -> None:
     if args.status not in QUALIFICATION_STATUSES:
         raise SystemExit(f"Invalid spec qualification status: {args.status}")
     identity = args.id or _next_identity(args)
-    root = resolve_workspace_root(args)
-    authority = resolve_working_workspace(root)
-    if authority is not None:
-        require_orchestration_admission(authority, operation="ordinary_new", flow_id=identity)
     semantic, _body, version = _semantic_input(args.content_file)
     paths = [item for item in artifact_locations(_policy(), _anchors(args), identity=identity,
                                                         states=["active"]) if item["path"].exists()]

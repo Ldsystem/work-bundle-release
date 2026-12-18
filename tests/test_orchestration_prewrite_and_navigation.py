@@ -242,8 +242,9 @@ def test_evaluation_observation_exclusions_use_current_result_and_review_stores(
 
 
 def test_orchestration_rules_match_required_structure_and_index_metadata() -> None:
+    import hashlib
+
     rule_ids = (
-        "orch-bounded-closure",
         "orch-handoff-required",
         "orch-orchestration-boundary",
         "orch-review-completion",
@@ -259,6 +260,7 @@ def test_orchestration_rules_match_required_structure_and_index_metadata() -> No
         assert front_matter["enforcement"] == "mandatory"
         for section in ("Purpose", "Must", "Must Not"):
             assert f"## {section}" in text
+        expected_checksum = hashlib.sha256(text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")).hexdigest()[:12]
         assert entries[rule_id] == {
             "id": rule_id,
             "path": f"orchestration/{rule_id}.md",
@@ -266,6 +268,7 @@ def test_orchestration_rules_match_required_structure_and_index_metadata() -> No
             "enforcement": front_matter["enforcement"],
             "load": front_matter["load"],
             "requires": front_matter["requires"],
+            "checksum": expected_checksum,
         }
 
 

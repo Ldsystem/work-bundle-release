@@ -24,7 +24,6 @@ from artifact_store import (
     write_artifact,
 )
 from core import now_date, rel, resolve_workspace_root
-from bounded_closure import require_orchestration_admission, resolve_working_workspace
 
 FAMILY = "outline-specification"
 STRUCTURAL_INPUT_FIELDS = {
@@ -755,9 +754,6 @@ def _is_markdown_front_matter(text: str) -> bool:
 
 def cmd_write_outline(args: argparse.Namespace) -> None:
     root = resolve_workspace_root(args)
-    authority = resolve_working_workspace(root)
-    if authority is not None:
-        require_orchestration_admission(authority, operation="ordinary_new", flow_id=args.id)
     if args.status not in QUALIFICATION_TRANSITIONS:
         _fail("Invalid outline qualification status")
     source_label = "<stdin>" if str(args.content_file) == "-" else str(args.content_file)
@@ -936,9 +932,6 @@ def cmd_settle_lightweight_stage(args: argparse.Namespace) -> None:
             _fail("Outline task plan project mismatch", code="outline.project-mismatch")
         if spec_id is not None and tp["data"].get("source_spec_id") != spec_id:
             _fail("Settlement task plan source_spec_id contradicts stage specification_id", code="outline.settlement-binding")
-    authority = resolve_working_workspace(root)
-    if authority is not None:
-        require_orchestration_admission(authority, operation="ordinary_new", flow_id=data["id"])
     candidate["last_updated"] = now_date()
     written = write_artifact(CATALOG_PATH, FAMILY, {"workspace_root": root}, candidate,
                              state="active", body=None)

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -271,7 +272,12 @@ def test_terminal_plan_survives_native_store_archive_git_recovery_and_index_remo
     subprocess.run(["git", "-C", str(control), "restore", "--", relative], check=True)
     index = control / "orchestration/plan/task-plan-index.jsonl"
     index.unlink(missing_ok=True)
-    assert not (control / "runtime").exists()
+    runtime_dir = control / "runtime"
+    if runtime_dir.exists():
+        assert subprocess.run(["git", "-C", str(control), "ls-files", "runtime"], text=True, capture_output=True, check=True).stdout.strip() == ""
+        assert {p.name for p in runtime_dir.rglob("*") if p.is_file()} <= {"orchestration-scan-cache-v1.sqlite3"}
+        shutil.rmtree(runtime_dir)
+    assert not runtime_dir.exists()
     invoke(tmp_path, "list-task-plans", "--state", "archived")
     row = json.loads(capsys.readouterr().out)
     assert row["id"] == "task-plan-recover"

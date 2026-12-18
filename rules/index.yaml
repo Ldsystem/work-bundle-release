@@ -85,15 +85,6 @@ rules:
     load: conditional
     requires: []
     checksum: "de25976dd60a"
-  - id: orch-bounded-closure
-    path: orchestration/orch-bounded-closure.md
-    applies_when:
-      - a workspace has an active blocker or scoped exemption recorded in orchestration metadata before a write-*, dispatch, or reconciliation command runs
-      - an orchestration command refuses work due to a workspace blocker, or a user asks to add, apply, or retire a scoped implementation exemption
-    enforcement: mandatory
-    load: conditional
-    requires: []
-    checksum: "f5b1fdd72e48"
   - id: orch-handoff-required
     path: orchestration/orch-handoff-required.md
     applies_when:

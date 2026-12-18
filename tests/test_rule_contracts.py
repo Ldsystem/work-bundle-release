@@ -1012,7 +1012,7 @@ def test_toolkit_rules_axioms_vocabulary_and_instruction_audit_budgets() -> None
         entries = index["rules"]
         by_id = {entry["id"]: entry for entry in entries}
 
-        assert len(entries) == 28
+        assert len(entries) == 27
         assert all(entry["enforcement"] == "mandatory" for entry in entries)
 
         always_ids = {entry["id"] for entry in entries if entry["load"] == "always"}

@@ -13,7 +13,6 @@ from artifact_store import (
     canonical_artifact_path, family_policy, family_variants, load_catalog, read_yaml_input,
     rebuild_index, serialize_artifact, validate_artifact, write_artifact,
 )
-from bounded_closure import require_orchestration_admission, resolve_working_workspace
 from core import now_date, resolve_workspace_root
 from flow_specs import read_source, source_records, validate_light, validate_specification
 from planning import located
@@ -230,11 +229,8 @@ def convert_selected(root: Path, request: Mapping[str, Any], *, apply: bool = Fa
             row.update(status="blocked", diagnostic=getattr(error, "diagnostic", {"code": "conversion.input"}))
     if any(row["status"] == "blocked" for row in rows) or not apply:
         return {"command": "convert-flow-artifacts", "dry_run": not apply, "items": rows}
-    authority = resolve_working_workspace(root)
     for entry, row in zip(prepared, rows):
         try:
-            if authority is not None:
-                require_orchestration_admission(authority, operation="ordinary_new", flow_id=entry["item"]["id"])
             row.update(_apply(root, entry))
         except (Exception, SystemExit) as error:
             applied = entry["destination"].exists()

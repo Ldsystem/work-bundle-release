@@ -43,7 +43,6 @@ Controller assesses independent advice against purpose, authority, product, and 
 - `orch-artifact-authoring`: `rules/orchestration/orch-artifact-authoring.md`
 - `orch-handoff-required`: `rules/orchestration/orch-handoff-required.md`
 - `orch-orchestration-boundary`: `rules/orchestration/orch-orchestration-boundary.md`
-- `orch-bounded-closure`: `rules/orchestration/orch-bounded-closure.md` (bounded/forced closure)
 
 ## Self-check
 

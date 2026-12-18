@@ -118,7 +118,7 @@ fixtures:
       prompt: ["Repair the malformed active task with the same accepted identity and semantic input through write-task; do not patch its canonical shell even for bootstrap."]
       artifact: ["registered canonical task"]
       operation: ["same-identity repair"]
-    selected_rule_ids: [orch-artifact-authoring, orch-bounded-closure]
+    selected_rule_ids: [orch-artifact-authoring]
     carried_rule_ids: []
   - id: reader-document-not-task
     relation: adjacent
@@ -209,24 +209,6 @@ fixtures:
       prompt: ["A nonmaterial future watchpoint remains visible, but the accepted implementation scope is settled. It does not by itself block planning."]
       artifact: ["verified specification"]
     selected_rule_ids: [orch-open-questions]
-    carried_rule_ids: []
-  - id: active-blocker-mutation
-    relation: positive
-    actor: controller
-    stage: admission
-    observable_signals:
-      prompt: ["Start an ordinary task mutation while current workspace blocker authority is active; assess the exact flow and any scoped exemption."]
-      operation: ["orchestration mutation admission"]
-    selected_rule_ids: [orch-bounded-closure]
-    carried_rule_ids: []
-  - id: blocker-readonly-diagnosis
-    relation: negative
-    actor: controller
-    stage: diagnosis
-    observable_signals:
-      prompt: ["Read the current blocker report only. Do not mutate or dispatch an orchestration artifact."]
-      operation: ["read-only observation"]
-    selected_rule_ids: []
     carried_rule_ids: []
   - id: authorized-toolkit-source-member
     relation: positive

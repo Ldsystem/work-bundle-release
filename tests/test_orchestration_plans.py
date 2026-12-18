@@ -18,7 +18,6 @@ sys.path.insert(0, str(ORCHESTRATION))
 from artifact_store import CURRENT_CATALOG_PATH, family_policy, load_catalog, read_artifact, serialize_artifact, select_artifact_policy, canonical_artifact_path, write_artifact  # noqa: E402
 import plans  # noqa: E402
 import specs  # noqa: E402
-import bounded_closure  # noqa: E402
 
 
 LEGACY_CATALOG_V7 = REPO_ROOT / "references/assets/orchestration/contract/legacy/artifact-family-catalog-v7.yaml"
@@ -57,7 +56,6 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ".work-bundle/orchestration/plan/archived",
     ]:
         (tmp_path / relative).mkdir(parents=True)
-    monkeypatch.setattr(bounded_closure, "resolve_working_workspace", lambda _root: None)
     monkeypatch.setattr("execution_context.resolve_workspace_root", lambda _args: tmp_path)
     for module in (plans, specs):
         monkeypatch.setattr(module, "resolve_workspace_root", lambda _args: tmp_path)

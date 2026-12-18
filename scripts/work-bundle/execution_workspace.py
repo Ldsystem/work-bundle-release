@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+
+import yaml
 
 # Load the sibling module by path: both script families expose a top-level
 # `core.py`, and shared Python harnesses must not bind this helper to the other one.
@@ -24,8 +28,84 @@ utc_now_rfc3339 = _work_bundle_core.utc_now_rfc3339
 work_bundle_config_root = _work_bundle_core.work_bundle_config_root
 from workspace_resources import _load_yaml
 from invocation_observation import report_workspace
-from platform_runtime import contains_link_like_component
+from platform_runtime import contains_link_like_component, is_link_like
 from branch_policy import BranchPolicyError, require_nonprotected_working_branch, resolve_branch_policy
+
+
+def resolve_working_workspace(start: Path, *, workspace_id: str | None = None) -> Path | None:
+    """Resolve portable workspace root from a workspace, member, or bound worktree."""
+    current = Path(os.path.abspath(start.expanduser()))
+    if not is_link_like(current) and current.is_file():
+        current = current.parent
+    for candidate in (current, *current.parents):
+        metadata = candidate / ".work-bundle/project.yaml"
+        if metadata.is_file():
+            if is_link_like(candidate) or contains_link_like_component(metadata, anchor=candidate):
+                return None
+            return candidate.resolve()
+    config_root = Path(os.environ.get("WB_CONFIG_ROOT", Path.home() / ".work-bundle")).expanduser()
+    bootstrap = config_root / "bootstrap.yaml"
+    if not bootstrap.is_file():
+        return None
+    try:
+        bootstrap_data = _load_yaml(bootstrap.read_text(encoding="utf-8"))
+        registry_value = bootstrap_data.get("project_registry") if isinstance(bootstrap_data, Mapping) else None
+        if not isinstance(registry_value, str):
+            return None
+        registry = Path(registry_value.replace("$work_bundle_config_root", str(config_root))).expanduser().resolve()
+        registry_data = _load_yaml(registry.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(registry_data, Mapping):
+        return None
+    bindings = registry_data.get("device_bindings")
+    if not isinstance(bindings, Mapping):
+        return None
+    candidates = bindings.items() if workspace_id is None else [(workspace_id, bindings.get(workspace_id))]
+    for identity, raw in candidates:
+        if not isinstance(raw, Mapping):
+            continue
+        root_value = raw.get("workspace_root")
+        if not isinstance(root_value, str):
+            continue
+        raw_root = Path(root_value).expanduser()
+        if is_link_like(raw_root):
+            continue
+        root = raw_root.resolve()
+        metadata = root / ".work-bundle/project.yaml"
+        if (
+            not metadata.is_file()
+            or is_link_like(root)
+            or contains_link_like_component(metadata, anchor=root)
+        ):
+            continue
+        if workspace_id is not None and identity == workspace_id:
+            return root
+        repositories = raw.get("repositories", [])
+        raw_locators = [root_value]
+        repository_values = repositories.values() if isinstance(repositories, Mapping) else repositories
+        if isinstance(repository_values, (list, tuple)) or hasattr(repository_values, "__iter__"):
+            raw_locators.extend(
+                str(item["project_root"])
+                for item in repository_values
+                if isinstance(item, Mapping) and isinstance(item.get("project_root"), str)
+            )
+        for raw_locator in raw_locators:
+            unresolved = Path(raw_locator).expanduser()
+            if is_link_like(unresolved):
+                continue
+            locator = unresolved.resolve()
+            anchor = next(
+                (
+                    candidate
+                    for candidate in (current, *current.parents)
+                    if not is_link_like(candidate) and candidate.resolve() == locator
+                ),
+                None,
+            )
+            if anchor is not None and not contains_link_like_component(current, anchor=anchor):
+                return root
+    return None
 
 
 _ORCHESTRATION_MODULE_CACHE: dict[tuple[str, str], object] = {}
@@ -363,17 +443,9 @@ def prepare_worktree(
     flow_id: str | None = None,
 ) -> dict[str, object]:
     source_repository = source_repository.expanduser().resolve()
-    with _orchestration_context():
-        admission = _load_orchestration_module("bounded_closure.py", alias="_wb_execution_admission")
-        if admission is None:
-            raise ExecutionWorkspaceError("WB_ORCHESTRATION_ADMISSION_UNAVAILABLE")
-        authority = Path(workspace_root).expanduser().resolve() if workspace_root else admission.resolve_working_workspace(source_repository, workspace_id=workspace_id)
-        if authority is not None:
-            try:
-                admission.require_orchestration_admission(authority, operation="ordinary_new", flow_id=flow_id)
-            except admission.BoundedClosureError as error:
-                raise ExecutionWorkspaceError(error.code, {"detail": error.detail or str(error)}) from error
-            report_workspace(authority)
+    authority = Path(workspace_root).expanduser().resolve() if workspace_root else resolve_working_workspace(source_repository, workspace_id=workspace_id)
+    if authority is not None:
+        report_workspace(authority)
     repository = None
     if authority is not None and (authority / ".work-bundle/project.yaml").is_file():
         repository, _ = _selected_repository(authority, workspace_id, repository_id)
@@ -468,11 +540,7 @@ def register_existing(
         raise ExecutionWorkspaceError("WB_EXECUTION_WORKSPACE_COLLISION", {"state_path": str(record)})
     identity = _git_identity(path, path)
     branch_ref = identity.get("branch_ref", "")
-    with _orchestration_context():
-        admission = _load_orchestration_module("bounded_closure.py", alias="_wb_execution_admission")
-        if admission is None:
-            raise ExecutionWorkspaceError("WB_ORCHESTRATION_ADMISSION_UNAVAILABLE")
-        authority = workspace_root or admission.resolve_working_workspace(path, workspace_id=workspace_id)
+    authority = workspace_root or resolve_working_workspace(path, workspace_id=workspace_id)
     repository = _selected_repository(authority, workspace_id, repository_id)[0] if authority else None
     branch = _require_working_branch(branch_ref.removeprefix("refs/heads/"), repository)
     state: dict[str, object] = {
@@ -681,10 +749,6 @@ def _current_binding_owners(
             owner = _load_orchestration_module("execution_context.py", alias="_wb_cleanup_execution_context")
             if owner is None:
                 raise ExecutionWorkspaceError("WB_EXECUTION_BINDING_OWNERSHIP_INVALID")
-            bounded = sys.modules.get("bounded_closure") or _load_orchestration_module(
-                "bounded_closure.py", alias="_wb_execution_admission",
-            )
-            resolve_working_workspace = bounded.resolve_working_workspace
             recorded_root = (state.get('working_integration') or {}).get('workspace_root')
             root = workspace_root or (Path(str(recorded_root)).resolve() if recorded_root else None)
             if root is not None:
